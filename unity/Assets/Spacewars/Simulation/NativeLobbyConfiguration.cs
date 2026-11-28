@@ -10,6 +10,7 @@ namespace Spacewars.Simulation
     {
         public string Name;
         public int Team, Color;
+        public int HealthBonusPercent;
         public bool Human;
         // Presentation slot: -1 means no bot camera (humans are normalized to a mandatory slot).
         public int ScreenSlot=-1;
@@ -38,7 +39,7 @@ namespace Spacewars.Simulation
                 for(int i=0;i<8;i++)Participants.Add(new NativeLobbyParticipant{Name=i==0&&HumanPresent?HumanName:"ИИ",Human=i==0&&HumanPresent,Team=DeafMirror?i/4+1:i+1,Color=i,Difficulty=Difficulty});
                 return;
             }
-            if(WhiteMeridian){
+            if(WhiteMeridian || Nereida){
                 for(int i=0;i<4;i++)Participants.Add(new NativeLobbyParticipant{Name=i==0&&HumanPresent?HumanName:"ИИ",Human=i==0&&HumanPresent,Team=i/2+1,Color=i,Difficulty=Difficulty});
                 return;
             }
@@ -87,6 +88,7 @@ namespace Spacewars.Simulation
         public bool CrimsonGrove;
         public bool AntennaCity;
         public bool DeafMirror;
+        public bool Nereida;
         public bool BasaltCrown;
         public bool MossHighland;
         public bool WhiteMeridian;
@@ -102,6 +104,7 @@ namespace Spacewars.Simulation
         public int ExplicitSeed;
         public int ResolveSeed()=>AiMatchSeed.Resolve(HasExplicitSeed?(int?)ExplicitSeed:null);
         public string DifficultyLabel=>DifficultyNames[(int)Difficulty];
+        public static readonly int[] HealthBonusOptions = { 0, 10, 25, 50 };
         public static readonly string[] DifficultyNames = { "Кадет", "Боец", "Ветеран", "Эксперт", "Читер" };
         public static readonly string[] ColorNames = { "Голубой", "Красный", "Лайм", "Жёлтый", "Фиолетовый", "Оранжевый", "Мятный", "Белый" };
         public static readonly string[] ColorHex = { "#59d8ff", "#ff5a73", "#a8ff53", "#ffd34e", "#c682ff", "#ff9e58", "#54f0c4", "#f1f1f1" };
@@ -125,6 +128,7 @@ namespace Spacewars.Simulation
                 if(Participants.Count<2)return "Добавьте не менее двух участников.";
                 if(Participants.Count>Capacity(profile))return "Состав превышает вместимость карты. Освободите лишние места.";
                 if(Participants.Any(p=>p==null||p.Human&&(string.IsNullOrWhiteSpace(p.Name)||p.Name.Trim().Length>24)))return "Укажите имена участников: не более 24 символов.";
+                if(Participants.Any(p=>Array.IndexOf(HealthBonusOptions,p.HealthBonusPercent)<0))return "Выберите бонус здоровья участника.";
                 if(Participants.Any(p=>p.Team<1||p.Team>8))return "Команда: от 1 до 8.";
                 if(Participants.Select(p=>p.Team).Distinct().Count()<2)return "На карте нужны две противоборствующие команды.";
                 if(Participants.Any(p=>p.Color<0||p.Color>=ColorHex.Length)||Participants.Select(p=>p.Color).Distinct().Count()!=Participants.Count)return "Каждому участнику нужен уникальный цвет.";

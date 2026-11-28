@@ -7,7 +7,10 @@ namespace Spacewars.Simulation
     // edges can span a ramp; executed legs always describe its real support.
     internal interface IRecastPhysicalTerrain : ILayeredPlayableTerrain
     {
+        LayeredNavigationProvider ForGeometry(NavGeometry geometry, string hold);
         MapSupport PhysicalSupportAt(NavLocation location);
+        bool DirectPhysical(NavLocation from, NavLocation to, double radius);
+        bool TryTraverse(NavLocation from, NavLocation to, double radius, out NavLocation reached);
         bool NativePortal(string id);
         bool NativeSupport(MapSupport support);
         NavLocation NativeEndpoint(NavLocation endpoint,NavLocation other);
@@ -72,14 +75,13 @@ namespace Spacewars.Simulation
             string binding=NavContract.Digest(w=>{w.Write(Id);w.Write(Revision);w.Write("ramp-height:x+2;-2<=x<2;flat-landings;right-continuous-gradient-v1");foreach(var s in supports){w.Write(s.Id);w.Write(s.SurfaceId);NavContract.Polygon(w,s.Bounds.Footprint);w.Write(s.Height);NavContract.Point(w,s.Gradient);NavContract.Point(w,s.Origin);}foreach(var p in portals)p.Write(w);});
             Provider=new LayeredNavigationProvider(Id,Revision,SurfaceSemanticsVersion,Revision,binding,surfaces,portals);
         }
-        internal LayeredNavigationProvider ForGeometry(NavGeometry geometry,string hold){
-            if(geometry==null||geometry.HalfExtent!=HalfExtent)throw new ArgumentException("Physical provider geometry mismatch.");
-            if(geometry.Obstacles.Count==0&&hold==null&&geometry.Revision==Revision)return Provider;
-            string binding=NavContract.Digest(w=>{w.Write(Provider.Binding);w.Write(geometry.Revision);w.Write(hold??"");w.Write(geometry.Obstacles.Count);foreach(var o in geometry.Obstacles){w.Write(o.MinX);w.Write(o.MinZ);w.Write(o.MaxX);w.Write(o.MaxZ);w.Write(o.CircleRadius);w.Write(o.PhysicalLayer);w.Write(o.Bottom);w.Write(o.Top);w.Write(o.Polygon!=null);if(o.Polygon!=null)NavContract.Polygon(w,o.Polygon);}});
-            var surfaces=Provider.Surfaces.Select(s=>new NavLayerSurface(s.Id,s.CombatFamily,s.Height,s.DistanceCost,new NavTraversalArea(s.Area.Boundary,HalfExtent,s.Area.Blockers.Concat(geometry.Obstacles.Where(o=>o.PhysicalLayer<0||o.PhysicalLayer<Provider.Surfaces.Count&&Provider.Surfaces[o.PhysicalLayer].Id==s.Id))))).ToArray();
-            var portals=Provider.Portals.Select(p=>new NavLayerPortal(p.Id,p.Entry,p.Exit,p.Direction,p.Open,p.TraversalCost,new NavTraversalArea(p.Corridor.Boundary,HalfExtent,p.Corridor.Blockers.Concat(geometry.Obstacles.Where(o=>o.PhysicalLayer<0||o.PhysicalLayer<Provider.Surfaces.Count&&(Provider.Surfaces[o.PhysicalLayer].Id==p.Entry.SurfaceId||Provider.Surfaces[o.PhysicalLayer].Id==p.Exit.SurfaceId)))),p.MobilityClasses)).ToArray();
-            return new LayeredNavigationProvider(Id,Revision,SurfaceSemanticsVersion,geometry.Revision,binding,surfaces,portals);
-        }
+        internal LayeredNavigationProvider ForGeometry(NavGeometry geometry, string hold)
+            => RecastPhysicalConnectors.WithGeometry(Provider, geometry, hold);
+        LayeredNavigationProvider IRecastPhysicalTerrain.ForGeometry(NavGeometry geometry, string hold)
+            => ForGeometry(geometry,hold);
+        bool IRecastPhysicalTerrain.DirectPhysical(NavLocation from, NavLocation to, double radius)
+            => from.SurfaceId=="ramp-support"&&to.SurfaceId=="ramp-support"&&
+                Provider.CanSweep(from,to,new NavClearanceProfile("ground",1,"ground",0,radius));
         bool IRecastPhysicalTerrain.NativeSupport(MapSupport support)=>support.SurfaceId!="ramp-support";
         NavLocation IRecastPhysicalTerrain.NativeEndpoint(NavLocation endpoint,NavLocation other){
             if(endpoint.SurfaceId!="ramp-support")return endpoint;

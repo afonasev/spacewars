@@ -16,6 +16,13 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(4,sites.Count(s=>s.Kind==PlayableBuildingKind.Headquarters));
             Assert.AreEqual(4,sites.Count(s=>s.Kind==PlayableBuildingKind.Outpost));
             Assert.AreEqual(12,sites.Count(s=>s.Kind==PlayableBuildingKind.Mine));
+            var towers=sites.Where(s=>s.Kind==PlayableBuildingKind.RelayTower).ToArray();
+            Assert.AreEqual(4,towers.Length);
+            for(int q=0;q<4;q++){
+                Assert.AreEqual(map.Point(q,0,116),towers[q].Position);
+                Assert.True(map.TryLocate(towers[q].Position,p.RelayCaptureRadius,out var surface));
+                Assert.AreEqual("ice",surface.SurfaceId);
+            }
             var all=new List<Tuple<NavPoint,double>>();
             foreach(var site in sites) {
                 Check(site.Position,TerritoryRules.Radius(p,site.Kind));
@@ -105,6 +112,40 @@ namespace Spacewars.Tests.EditMode
                 var point=new NavPoint(x*scale,z*scale);
                 bool rendered=lower.Any(s=>s.Contains(point));
                 Assert.AreEqual(rendered,map.IsValidLocation(new NavLocation(point,"ice"),0),"Lower shore mismatch at "+point);
+            }
+        }
+        [Test] public void NativeBridgeAndRampLinksExpandToContinuousPhysicalRoutes()
+        {
+            var map = new NereidaMap(new NereidaProfileData());
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            var geometry = new NavGeometry(map.HalfExtent,Array.Empty<NavObstacle>(),1);
+            using var native = new RecastNavigationMap(RecastAuthorityGeometry.Prepare(map,geometry,profile.Navigation));
+            NavLocation At(double x, double z, string surface) => new NavLocation(map.Point(0,x,z),surface);
+
+            var bridge = Route(At(42,42,"terrace/0"),At(-44,42,"terrace/1"));
+            CollectionAssert.Contains(bridge.Select(point => point.Location.SurfaceId).ToArray(),"bridge/0");
+            var ice = Route(At(0,66,"ice"),At(0,19,"ice"));
+            Assert.That(ice.All(point => point.Location.SurfaceId=="ice"),Is.True);
+            var ramp = Route(At(88,102,"home/0"),At(0,66,"ice"));
+            CollectionAssert.Contains(ramp.Select(point => point.Location.SurfaceId).ToArray(),"home-x/0");
+            CollectionAssert.Contains(ramp.Select(point => point.Location.SurfaceId).ToArray(),"ice-access/0");
+
+            RecastRoutePoint[] Route(NavLocation from, NavLocation to)
+            {
+                using var query = native.Query(from,to);
+                for (int i=0; i<128 && query.Status==RecastQueryStatus.Pending; i++) query.Step(256);
+                Assert.That(query.Status,Is.EqualTo(RecastQueryStatus.Full));
+                var route = query.CopyTypedRoute();
+                for (int i=1; i<route.Length; i++)
+                {
+                    var a=route[i-1].Location;
+                    var b=route[i].Location;
+                    if (a.SurfaceId==b.SurfaceId) continue;
+                    Assert.That(route[i].PortalId,Is.Not.Null);
+                    Assert.That(a.Position,Is.EqualTo(b.Position));
+                    Assert.That(OrbitalRepairNanobots.Height(map,a),Is.EqualTo(OrbitalRepairNanobots.Height(map,b)).Within(1e-9));
+                }
+                return route;
             }
         }
         [Test] public void SeededPlacementsPreserveAllModesAndUseEveryStart()

@@ -6,7 +6,7 @@ using UnityEngine;
 public sealed class NativeRbGroupGestureTests
 {
     NativeLocalInputProfile p;OfflinePadGestures g;
-    OfflinePadSector Slot(bool occupied=true,bool selection=true)=>new OfflinePadSector("1",occupied||selection){RecallEnabled=occupied,CanAssign=selection,CanAdd=occupied&&selection};
+    OfflinePadSector Slot(bool occupied=true,bool selection=true)=>new OfflinePadSector("1",occupied||selection){RecallEnabled=occupied,CanAssign=selection};
     string[] Step(double t,int mask,OfflinePadSector slot=null)=>g.StepDetailed(t,mask,true,true,p,sector:slot).Select(i=>i.Kind).ToArray();
     [SetUp] public void Setup(){p=JsonUtility.FromJson<NativeLocalInputProfile>(Resources.Load<TextAsset>("NativeLocalInputProfile").text);g=new OfflinePadGestures();Step(0,0);}
     [TestCase("repeat")][TestCase("sell")][TestCase("other-hold")]
@@ -25,6 +25,40 @@ public sealed class NativeRbGroupGestureTests
         var slot=new OfflinePadSector("action",true,hold);g.SetMode("buildingWheel");Step(0,0,slot);Step(10,1,slot);Step(10+p.RadialHoldFeedbackDelayMs/2,1,slot);Assert.Zero(g.Progress);
         var result=Step(11+p.RadialHoldFeedbackDelayMs/2,0,slot);CollectionAssert.AreEqual(hold=="sell"?new string[0]:new[]{"activate"},result);Assert.Zero(g.Progress);
     }
+    [Test] public void BuildingXUsesTapOrRepeatHoldAndCancelsOnContextChange()
+    {
+        g.SetMode("buildingWheel");
+        double start=10, delay=p.RadialHoldFeedbackDelayMs, threshold=p.RadialHoldMs;
+        string[] BuildingStep(double t,int mask,int building=7,string repeat="tank")
+            =>g.StepDetailed(t,mask,true,true,p,building:building,repeatSector:repeat).Select(i=>i.Kind).ToArray();
+
+        BuildingStep(0,0);
+        CollectionAssert.AreEqual(new[]{"buildingXStart"},BuildingStep(start,4));
+        CollectionAssert.AreEqual(new[]{"buildingXTap"},BuildingStep(start+delay/2,0));
+        start+=threshold;
+        BuildingStep(start,4);
+        Assert.IsEmpty(BuildingStep(start+(delay+threshold)/2,4));
+        Assert.AreEqual(.5,g.RepeatCancelProgress,.00001);
+        Assert.IsEmpty(BuildingStep(start+threshold-1,0));
+        Assert.Zero(g.RepeatCancelProgress);
+        start+=threshold;
+        BuildingStep(start,4);
+        CollectionAssert.AreEqual(new[]{"buildingXHold"},BuildingStep(start+threshold,4));
+        Assert.IsEmpty(BuildingStep(start+threshold+1,4));
+        Assert.IsEmpty(BuildingStep(start+threshold+2,0));
+        start+=threshold+3;
+        BuildingStep(start,4);
+        Assert.IsEmpty(BuildingStep(start+delay/2,0,8));
+    }
+    [Test] public void BuildingXTapWorksWithoutAnOpenWheelForUnfinishedConstruction()
+    {
+        string[] BuildingStep(double t,int mask,int building=7)
+            =>g.StepDetailed(t,mask,true,true,p,building:building).Select(i=>i.Kind).ToArray();
+        CollectionAssert.AreEqual(new[]{"buildingXStart"},BuildingStep(10,4));
+        CollectionAssert.AreEqual(new[]{"buildingXTap"},BuildingStep(10+p.RadialHoldFeedbackDelayMs/2,0));
+        BuildingStep(20+p.RadialHoldMs,4);
+        Assert.IsEmpty(BuildingStep(21+p.RadialHoldMs,0,0));
+    }
     double OpenRb(OfflinePadSector slot=null)
     {
         Step(10,32);
@@ -35,13 +69,16 @@ public sealed class NativeRbGroupGestureTests
     }
     [Test] public void GroupAFeedbackWaitsAndXWinsEvenAfterTheFillCompletes()
     {
-        var slot=Slot();double start=OpenRb(slot);Step(start,33,slot);
+        var slot=Slot();slot.CanRemove=true;
+        double start=OpenRb(slot);Step(start,33,slot);
         Assert.IsEmpty(Step(start+p.RadialHoldFeedbackDelayMs,33,slot));Assert.Zero(g.Progress);
         Assert.IsEmpty(Step(start+(p.RadialHoldFeedbackDelayMs+p.RadialHoldMs)/2,33,slot));Assert.AreEqual(.5,g.Progress,.00001);
         Assert.IsEmpty(Step(start+p.RadialHoldMs,33,slot));Assert.AreEqual(1,g.Progress);
-        CollectionAssert.AreEqual(new[]{"addGroup"},Step(start+p.RadialHoldMs+1,37,slot));Assert.Zero(g.Progress);Assert.True(g.Added);
-        Assert.IsEmpty(Step(start+p.RadialHoldMs+2,32,slot));
-        Assert.IsEmpty(Step(start+p.RadialHoldMs+3,0,slot));
+        double removeStart=start+p.RadialHoldMs+1;
+        Assert.IsEmpty(Step(removeStart,37,slot));Assert.Zero(g.Progress);Assert.False(g.GroupEdited);
+        CollectionAssert.AreEqual(new[]{"removeGroup"},Step(removeStart+p.RadialHoldMs,36,slot));
+        Assert.True(g.GroupEdited);
+        Assert.IsEmpty(Step(removeStart+p.RadialHoldMs+1,0,slot));
     }
     [Test] public void ABecomesScreenExactlyAtOneSecondAndDoesNotRepeat()
     {
@@ -93,13 +130,16 @@ public sealed class NativeRbGroupGestureTests
         Step(start+p.RadialHoldMs+2,33,slot);
         CollectionAssert.AreEqual(new[]{"recallGroup"},Step(start+p.RadialHoldMs+3,32,slot));
     }
-    [Test] public void XAddsOnceAndReleaseNeverStopsHoldsRecallsOrReplaces()
+    [Test] public void ShortXDoesNotEditAnOccupiedGroupOrLeakAWorldCommand()
     {
-        Step(10,32);Step(20,32,Slot());CollectionAssert.AreEqual(new[]{"addGroup"},Step(30,36,Slot()));
-        Assert.IsEmpty(Step(900,36,Slot()));Assert.IsEmpty(Step(901,4,Slot()));Assert.IsEmpty(Step(902,0));Assert.IsEmpty(Step(1500,0));
+        var slot=Slot();double start=OpenRb(slot);
+        Assert.IsEmpty(Step(start,36,slot));
+        Assert.IsEmpty(Step(start+40,32,slot));
+        Assert.IsEmpty(Step(start+50,36,slot));Assert.IsEmpty(Step(start+51,4,slot));
+        Assert.IsEmpty(Step(start+52,0));Assert.IsEmpty(Step(start+1000,0));
     }
-    [Test] public void XCannotAddToEmptySlotAndDoesNotLeakStop()
-    {Step(10,32);Step(20,32,Slot(false));Assert.IsEmpty(Step(30,36,Slot(false)));Assert.IsEmpty(Step(40,32,Slot(false)));Assert.IsEmpty(Step(50,0,Slot(false)));}
+    [Test] public void XDoesNotEditAnEmptySlotOrLeakStop()
+    {var slot=Slot(false);double start=OpenRb(slot);Assert.IsEmpty(Step(start,36,slot));Assert.IsEmpty(Step(start+40,32,slot));Assert.IsEmpty(Step(start+50,0,slot));}
     [Test] public void NeutralSingleAndDoubleRbStillCycleAndSelectArmy()
     {
         Step(10,32);CollectionAssert.AreEqual(new[]{"cycleGroup"},Step(20,0));Assert.IsEmpty(Step(20+p.doubleTapMs,0));
@@ -107,8 +147,50 @@ public sealed class NativeRbGroupGestureTests
         Assert.IsEmpty(Step(20+p.doubleTapMs+2,0));
         Setup();Step(10,32);Step(20,0);Step(21,0);Step(100,32);CollectionAssert.AreEqual(new[]{"selectAllArmy"},Step(110,0));Step(111,0);Assert.IsEmpty(Step(1000,0));
     }
-    [Test] public void XOnSecondRbCanAddInsteadOfDoubleTap()
-    {Step(10,32);Step(20,0);Step(21,0);Step(100,32);CollectionAssert.AreEqual(new[]{"addGroup"},Step(110,36,Slot()));Assert.IsEmpty(Step(120,0,Slot()));}
+    [Test] public void XBeforeTheWheelOpensCancelsDoubleTapWithoutEditingAHiddenGroup()
+    {
+        Step(10,32);Step(20,0);Step(21,0);Step(100,32);
+        Assert.IsEmpty(Step(110,36,Slot()));Assert.IsEmpty(Step(120,0,Slot()));
+    }
+    [TestCase("release")][TestCase("sector")][TestCase("bumper")]
+    public void InterruptedGroupRemovalDoesNotEditTheGroup(string interruption)
+    {
+        var slot=Slot();slot.CanRemove=true;
+        double start=OpenRb(slot),mid=start+(p.RadialHoldMs+p.RadialHoldFeedbackDelayMs)/2;
+        Assert.IsEmpty(Step(start,36,slot));Assert.IsEmpty(Step(mid,36,slot));
+        Assert.AreEqual(.5,g.GroupRemovalProgress,.00001);
+        var other=Slot();other.Id="2";other.CanRemove=true;
+        if(interruption=="bumper")Assert.IsEmpty(Step(mid+1,4,slot));
+        else if(interruption=="sector")
+        {
+            Assert.IsEmpty(Step(mid+1,36,other));
+            Assert.IsEmpty(Step(start+p.RadialHoldMs+1,36,slot));
+        }
+        Assert.IsEmpty(Step(interruption=="sector"?start+p.RadialHoldMs+2:mid+2,interruption=="bumper"?0:32,slot));
+        Assert.Zero(g.GroupRemovalProgress);
+    }
+    [Test] public void ZeroFeedbackDelayShowsRemovalFillButShortXDoesNotEdit()
+    {
+        p.holdFeedbackDelayMs=0;
+        var slot=Slot();slot.CanRemove=true;
+        double start=OpenRb(slot);
+        Assert.IsEmpty(Step(start,36,slot));
+        Assert.IsEmpty(Step(start+p.holdMs/4,36,slot));
+        Assert.Greater(g.GroupRemovalProgress,0);
+        Assert.IsEmpty(Step(start+p.holdMs/2,32,slot));
+        Assert.False(g.GroupEdited);
+    }
+    [Test] public void HoldingXRemovesExactlyOnce()
+    {
+        var slot=Slot();slot.CanRemove=true;
+        double start=OpenRb(slot);
+        Assert.IsEmpty(Step(start,36,slot));
+        CollectionAssert.AreEqual(new[]{"removeGroup"},Step(start+p.RadialHoldMs,36,slot));
+        Assert.AreEqual("1",g.EditedSectorId);
+        Assert.IsEmpty(Step(start+p.RadialHoldMs+1,36,slot));
+        Assert.IsEmpty(Step(start+p.RadialHoldMs+2,32,slot));
+        Assert.IsEmpty(Step(start+p.RadialHoldMs+3,0,slot));
+    }
     [Test] public void RtIsInertIncludingPendingSingleRb()
     {Assert.IsEmpty(Step(10,128));Assert.AreEqual("world",g.Mode);Step(11,0);Step(20,32);Step(30,0);Step(31,0);Assert.IsEmpty(Step(40,128));CollectionAssert.AreEqual(new[]{"focusCycledGroup"},Step(31+p.doubleTapMs,128));}
     [TestCase(32,"cycleGroup","selectAllArmy")][TestCase(64,"cycleBase","cycleBase")]
@@ -157,8 +239,42 @@ public sealed class NativeRbGroupGestureTests
         var units=new[]{new KeyboardSelectable(1,0,true,false,0,0),new KeyboardSelectable(2,0,true,false,1,0),new KeyboardSelectable(3,0,false,false,2,0)};
         var groups=new KeyboardControlGroups();groups.Apply(1,true,0,new[]{1},units,p.doubleTapMs,out _);Assert.True(groups.Add(1,new[]{2,3},units));CollectionAssert.AreEqual(new[]{1,2},groups.Members(1,units));
         Assert.True(groups.Add(1,new[]{2},units));CollectionAssert.AreEqual(new[]{1,2},groups.Members(1,units));
-        var slot=groups.PadActions(new[]{2},units,false,new[]{1,2});Assert.True(slot[0].CanAdd);Assert.True(slot[1].CanAssign);Assert.False(slot[1].RecallEnabled);Assert.False(slot[1].CanAdd);
+        var slot=groups.PadActions(new[]{2},units,false,new[]{1,2});Assert.False(slot[0].CanAssign);Assert.True(slot[0].CanRemove);Assert.True(slot[1].CanAssign);Assert.False(slot[1].RecallEnabled);
         CollectionAssert.AreEqual(new[]{2},groups.Members(1,new[]{units[1],units[2]}));
+    }
+    [Test] public void HeldAAddsMissingMembersWithoutReplacingTheOccupiedSlot()
+    {
+        var entities=new[]{new KeyboardSelectable(1,0,true,false,0,0),new KeyboardSelectable(2,0,true,false,1,0),
+            new KeyboardSelectable(3,0,true,false,2,0)};
+        var groups=new KeyboardControlGroups();
+        groups.Apply(1,true,0,new[]{1,2},entities,p.doubleTapMs,out _);
+        var before=groups.PadActions(new[]{2,3},entities,false,new[]{1})[0];
+        Assert.True(before.CanAssign);
+        Assert.True(groups.Add(1,new[]{2,3},entities,activateIfSelected:true));
+        CollectionAssert.AreEqual(new[]{1,2,3},groups.Members(1,entities));
+        Assert.IsNull(groups.Active,"the full group is not selected");
+        var after=groups.PadActions(new[]{2,3},entities,false,new[]{1})[0];
+        Assert.False(after.CanAssign);
+        Assert.True(after.CanRemove);
+        Assert.True(groups.Add(2,new[]{2,3},entities,activateIfSelected:true));
+        Assert.AreEqual(2,groups.Active);
+    }
+    [Test] public void RemovingSelectedMembersLeavesOtherMembersAndGroupsIntact()
+    {
+        var units=new[]{new KeyboardSelectable(1,0,true,false,0,0),new KeyboardSelectable(2,0,true,false,1,0),
+            new KeyboardSelectable(3,0,true,false,2,0),new KeyboardSelectable(4,0,false,false,3,0)};
+        var groups=new KeyboardControlGroups();
+        groups.Apply(1,true,0,new[]{1,2},units,p.doubleTapMs,out _);
+        groups.Apply(2,true,0,new[]{1},units,p.doubleTapMs,out _);
+        var selected=new[]{1,3,4};
+        var action=groups.PadActions(selected,units,false,new[]{1})[0];
+        Assert.True(action.CanAssign);Assert.True(action.CanRemove);
+        Assert.True(groups.Remove(1,selected,units));
+        CollectionAssert.AreEqual(new[]{2},groups.Members(1,units));
+        CollectionAssert.AreEqual(new[]{1},groups.Members(2,units));
+        Assert.False(groups.Remove(1,selected,units));
+        Assert.True(groups.Remove(1,new[]{2},units));
+        Assert.IsEmpty(groups.Members(1,units));
     }
     [Test] public void OtherSeatDoesNotShareRbOrGroupState()
     {var other=new OfflinePadGestures();other.Step(0,0,true,true,p);Step(10,32);Step(20,0);other.Step(30,32,true,true,p);CollectionAssert.AreEqual(new[]{"cycleGroup"},other.Step(40,0,true,true,p));}

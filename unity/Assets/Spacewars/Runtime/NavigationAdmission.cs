@@ -90,7 +90,7 @@ namespace Spacewars.Runtime
     }
     public sealed class NavigationAdmission
     {
-        internal static bool SupportsAuthoredTerrain(IPlayableTerrain terrain)=>PartitionNavigationProvider.SupportsTerrain(terrain)||terrain is StackedRampQualificationMap;
+        internal static bool SupportsAuthoredTerrain(IPlayableTerrain terrain)=>PartitionNavigationProvider.SupportsTerrain(terrain)||terrain is IRecastPhysicalTerrain;
         // Shared exact flat provider factory for host admission and authority
         // qualification; both sides must derive the same binding from geometry.
         public static LayeredNavigationProvider CertifiedFlatProvider(NavGeometry geometry)

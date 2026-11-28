@@ -47,7 +47,7 @@ namespace Spacewars.Runtime
         {
             internal NavPoint Nominal,Final;
             internal double AssignedHeight,NominalClearance,CruiseSpeed;
-            internal bool HeightAssigned;
+            internal bool HeightAssigned,WaitForPolicy;
         }
         private readonly struct AirVisibility
         {internal readonly PlayableOwner Owner;internal readonly NavPoint Point;internal AirVisibility(PlayableOwner owner,NavPoint point){Owner=owner;Point=point;}}
@@ -90,6 +90,40 @@ namespace Spacewars.Runtime
                 return Domain.Hostile(owner,observer)&&Visible(observer,pos);
             }
         }
+        // A certified repair can outlive its remaining travel and healing time.
+        // Keep that aircraft in the separation set with its exact motor and order.
+        private bool AirRepairWait(Unit u,int index,PlayableOrderStamp[] denied) =>
+            u.Kind==PlayableEntityKind.Hawk && u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Move &&
+            u.LastOrder?.Origin==PlayableOrderOrigin.Ai && !u.Air.Actor.Held && !u.Air.Departing &&
+            u.Air.Actor.Moving && u.Air.Deferred.Count==0 && !Frozen(u) && !u.Air.Yielding &&
+            u.Air.Actor.Goal.Equals(u.CurrentOrder.Destination) &&
+            airAuthority is AiCombatMicroAirMotionAuthority authority && ((denied!=null && (uint)index<(uint)denied.Length && ReferenceEquals(denied[index],u.LastOrder))||authority.WaitsForRepair(u.Owner,u.Id));
+
+        private bool AirPolicyWait(Unit unit, int index, PlayableOrderStamp[] denied, ref int grant)
+        {
+            if (unit.Kind == PlayableEntityKind.Hawk && unit.CurrentOrder?.Kind == PlayableTacticalOrderKind.Follow &&
+                unit.LastOrder?.Kind == PlayableCommandKind.Follow && unit.LastOrder.Origin == PlayableOrderOrigin.Ai &&
+                unit.LastOrder.UnitId == unit.Id && unit.LastOrder.Tick <= Tick &&
+                !unit.Air.Departing && !unit.Air.Actor.Held && unit.Air.Deferred.Count == 0 &&
+                !unit.Air.Yielding && !Frozen(unit) &&
+                airAuthority is AiCombatMicroAirMotionAuthority authority)
+                return authority.WaitsForReturn(OwnerName(unit.Owner), unit.LastOrder, unit.CurrentOrder, ref grant);
+            if (IsArrivedAirRepairCandidate(unit) &&
+                airAuthority is AiCombatMicroAirMotionAuthority repairAuthority)
+                return repairAuthority.WaitsAtRepairTower(unit.Owner, unit.LastOrder, unit.Air.Actor.Goal, ref grant);
+            return AirRepairWait(unit, index, denied);
+        }
+
+        private bool IsArrivedAirRepairCandidate(Unit unit) =>
+            unit.Kind == PlayableEntityKind.Hawk && unit.CurrentOrder == null &&
+            unit.LastOrder?.Kind == PlayableCommandKind.Move && unit.LastOrder.UnitId == unit.Id &&
+            unit.LastOrder.Origin == PlayableOrderOrigin.Ai && unit.Air.Actor.Outcome == NavigationOutcome.Arrived &&
+            !unit.Air.Actor.Moving && unit.Air.Velocity.Equals(default(NavPoint)) &&
+            Distance(unit.Air.Actor.Position, unit.Air.Actor.Goal) <= profile.Navigation.ArrivalTolerance &&
+            !unit.Air.Actor.Held && !unit.Air.Departing && !unit.Air.Yielding && !unit.Air.Short &&
+            unit.Air.Deferred.Count == 0 && !Frozen(unit) &&
+            (!tacticalQueues.TryGetValue(unit.Id, out var queue) || queue.Pending == null && queue.Deferred.Count == 0);
+
         private static Unit CloneAirUnit(Unit source)
         {
             var u=source.CopyForAir();var a=source.Air;var n=a.Actor;
@@ -115,7 +149,7 @@ namespace Spacewars.Runtime
         // real solids/building tops and the existing visibility observations.
         private bool AirVisible(PlayableOwner owner,NavPoint point)=>visions.TryGetValue(TeamOf(owner),out var vision)&&vision.IsVisible(point);
         private void WriteAirInputs(BinaryWriter w,double dt,AirVisibility[] observations,INavStorageReservation reservation,
-            ref AirStaticInputRanges ranges,byte[] captured=null)
+            ref AirStaticInputRanges ranges,Unit[] aircraft,int policyWaits,PlayableOrderStamp[] denied,ref int grant,AirTrace[] traces=null,byte[] captured=null)
         {
             using var measured=PerformanceProfile.Measure(ProfileStage.AirMotionInputs);
             w.Write(1);w.Write(navigation.Generation);w.Write(Tick);Number(w,dt);w.Write(nextOrderRevision);
@@ -142,6 +176,18 @@ namespace Spacewars.Runtime
             };
             w.Write(wrecks.Count);foreach(var wreck in wrecks.Values.OrderBy(v=>v.Id)){w.Write(wreck.Id);WorldWire.Write(w,wreck.Position);w.Write(wreck.Blocks(Tick));}
             w.Write(observations.Length);foreach(var v in observations){w.Write((int)v.Owner);WorldWire.Write(w,v.Point);w.Write(AirVisible(v.Owner,v.Point));}
+            // Preserve the legacy wire for flights without a waiting policy subject.
+            // The same live eligibility is re-read during final input validation.
+            if(policyWaits>0){w.Write(0x41525731);w.Write(policyWaits);}
+            if(airAuthority is AiCombatMicroAirMotionAuthority){
+                int written=0;
+                for(int i=0;i<aircraft.Length;i++){
+                    int id=aircraft[i].Id;
+                    bool waiting=traces!=null?traces[i].WaitForPolicy:AirPolicyWait(units[id],i,denied,ref grant);
+                    if(waiting){w.Write(id);written++;}
+                }
+                if(written!=policyWaits)throw new AirMotionUnavailableException("Air policy wait eligibility changed.");
+            }
             if(immobilityUntil>elapsed)
             {
                 var frozen=units.Values.Where(u=>u.Air!=null&&Frozen(u)).OrderBy(u=>u.Id).ToArray();
@@ -158,6 +204,7 @@ namespace Spacewars.Runtime
             internal readonly double Dt;
             internal long NextRevision;
             internal Unit[] After;
+            internal int PolicyWaits;
             internal AirVisibility[] Observations;
             internal AirMotionReceiver[] Rows;
             internal NavigationCaptureBytes Inputs,Output;
@@ -167,22 +214,31 @@ namespace Spacewars.Runtime
             internal override bool IsImmutableCaptureRoot=>true;
             private AirSource(long bytes,long generation,long operation,long tick,double dt):base(bytes)
             {Generation=generation;Operation=operation;Tick=tick;Dt=dt;Retain();}
-            internal static AirSource Calculate(PlayableDomain d,long operation,double dt,INavStorageReservation r,out AirStaticInputRanges staticInputs)
+            internal static AirSource Calculate(PlayableDomain d,long operation,double dt,INavStorageReservation r,out AirStaticInputRanges staticInputs,PlayableOrderStamp[] denied,ref int grant)
             {
                 staticInputs=default;
                 // Includes clone/queue/trace/dictionary backing and its construction
-                // peak. Serialization backing is admitted separately by Write.
-                long bytes=checked(NavStorageLayout.ObjectBytesBound(typeof(AirSource))+4096L+4096L*d.units.Count+256L*d.units.Values.Sum(u=>u.Air?.Deferred.Count??0));
+                // peak, including an aligned wait flag for each aircraft trace.
+                // Serialization backing is admitted separately by Write.
+                long bytes=checked(NavStorageLayout.ObjectBytesBound(typeof(AirSource))+4096L+4096L*d.units.Count+d.units.Values.Sum(u=>u.Air==null?0L:8L+256L*u.Air.Deferred.Count));
                 using(var allocation=new NavStorageAllocation(r.TryReserve)){
                     allocation.Reserve(bytes);var s=allocation.Register(new AirSource(bytes,d.navigation.Generation,operation,d.Tick,dt));
                     try{
                         var frame=new AirCalculation(d);var before=frame.Units.Select(CaptureAirActor).ToArray();
+                        if(d.airAuthority is AiCombatMicroAirMotionAuthority){
+                            for(int i=0;i<frame.Units.Length;i++){
+                                var trace=frame.Traces[i];
+                                trace.WaitForPolicy=d.AirPolicyWait(frame.Units[i],i,denied,ref grant);
+                                if(trace.WaitForPolicy)s.PolicyWaits++;
+                            }
+                        }
                         using(PerformanceProfile.Measure(ProfileStage.AirMotionLaw))d.CalculateHawks(frame,dt);
                         s.After=frame.Units;s.NextRevision=frame.NextRevision;s.Observations=frame.Observations.ToArray();
                         if(d.airAuthority!=null){
+                            int unusedGrant=0; // Initial wire copies the decisions already paid for above.
                             var captured=d.airInputTemplateRanges;
                             var template=d.airInputTemplate?.Bytes;
-                            s.Inputs=NavigationCaptureBytes.Write(r,w=>d.WriteAirInputs(w,dt,s.Observations,r,ref captured,template));
+                            s.Inputs=NavigationCaptureBytes.Write(r,w=>d.WriteAirInputs(w,dt,s.Observations,r,ref captured,frame.Units,s.PolicyWaits,denied,ref unusedGrant,frame.Traces,template));
                             s.RequireEdge(s.Inputs);
                             staticInputs=captured;
                         }
@@ -354,6 +410,15 @@ namespace Spacewars.Runtime
         private void AdvanceHawks(double dt)
         {
             AssertAirOperational();AssertAirThread();
+            var adopter=airAuthority as AiCombatMicroAirMotionAuthority;
+            // A custom admission callback may change current state between preparations.
+            var step=new AiCombatMicroAirMotionAuthority.Step(Tick,adopter!=null && navigation.PhysicalHostBudget.AllocationAdmission==null);
+            try{do{AdvanceHawksOnce(dt,adopter,ref step);}while(adopter!=null && adopter.RetryCurrentStep(ref step));}
+            finally{step.Dispose();}
+        }
+        private void AdvanceHawksOnce(double dt,AiCombatMicroAirMotionAuthority adopter,ref AiCombatMicroAirMotionAuthority.Step step)
+        {
+            var denied=step.Denied;
             if(!units.Values.Any(u=>u.Air!=null)){if(airInputTemplate!=null)ReleaseAirInputTemplate();return;}
             bool knownAdopter=airAuthority is AiCombatMicroAirMotionAuthority&&navigation.PhysicalHostBudget.AllocationAdmission==null;
             bool cacheInputs=knownAdopter&&(profile.AuthoredMap is CrimsonGroveMap||profile.AuthoredMap is ThreeCrossingsMap||
@@ -366,10 +431,10 @@ namespace Spacewars.Runtime
             AirSource candidate=null;AirRegistry next=null,retired=null;NavigationMotionAdoption adoption=null;AirMotionPublication publication=null;
             using(scope){try{
                 var r=scope.CapacityReservationOwned();
-                candidate=AirSource.Calculate(this,checked(AirOperationWatermark+1),dt,r,out var staticInputs);
+                candidate=AirSource.Calculate(this,checked(AirOperationWatermark+1),dt,r,out var staticInputs,denied,ref step.Remaining);
                 scope.Attach(candidate);
                 if(airAuthority!=null){publication=new AirMotionPublication(this,candidate);airPhase=1;preparingAir=publication;
-                    try{using(PerformanceProfile.Measure(ProfileStage.AirMotionAdoption))adoption=airAuthority.Prepare(publication);if(adoption==null)return;if(publication.Selected==null||resumingAir!=null&&!ReferenceEquals(resumingAir,publication.Selected))throw new InvalidOperationException("Air adoption has no exact accepted source.");next=AirRegistry.Change(airSources,airSources.Watermark,(AirSource)publication.Selected,true,false,r);}finally{preparingAir=null;airPhase=0;}}
+                    try{using(PerformanceProfile.Measure(ProfileStage.AirMotionAdoption))adoption=adopter!=null?adopter.Prepare(publication,ref step):airAuthority.Prepare(publication);if(adoption==null)return;if(publication.Selected==null||resumingAir!=null&&!ReferenceEquals(resumingAir,publication.Selected))throw new InvalidOperationException("Air adoption has no exact accepted source.");next=AirRegistry.Change(airSources,airSources.Watermark,(AirSource)publication.Selected,true,false,r);}finally{preparingAir=null;airPhase=0;}}
                 Action<object> install=_=>{lock(airGate){airPhase=2;for(int i=0;i<candidate.After.Length;i++)InstallAirUnit(units[candidate.After[i].Id],candidate.After[i]);nextOrderRevision=candidate.NextRevision;
                     if(next!=null){next.Retain();retired=airSources;airSources=next;}publication?.MarkCommittedNoThrow();
                     try{adoption?.ApplyCommittedNoThrow();airPhase=0;}catch(Exception error){airAdoptionFailure=error;candidate.Retain();failedAirSource=candidate;failedAirAdoption=adoption;adoption=null;}}};
@@ -380,18 +445,20 @@ namespace Spacewars.Runtime
                     // Re-emit every live field and compare the complete wire.
                     bool reuse=knownAdopter&&navigation.PhysicalHostBudget.AllocationAdmission==null&&ReferenceEquals(profile,staticInputs.Profile);
                     var captured=reuse?candidate.Inputs.Bytes:null;
+                    int validationGrant = step.Remaining;
                     bool matches;
                     if(reuse)
-                        matches=NavigationCaptureBytes.MatchesWrite(candidate.Inputs.Bytes,r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,captured));
+                        matches=NavigationCaptureBytes.MatchesWrite(candidate.Inputs.Bytes,r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,candidate.After,candidate.PolicyWaits,denied,ref validationGrant,captured:captured));
                     else{
-                        using var current=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs));
+                        using var current=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,candidate.After,candidate.PolicyWaits,denied,ref validationGrant));
                         matches=candidate.Inputs.Bytes.AsSpan().SequenceEqual(current.Bytes);
                     }
+                    step.Remaining = validationGrant;
                     if(!matches)throw new InvalidOperationException("Air source inputs changed.");
 #if UNITY_INCLUDE_TESTS
                     if(reuse&&VerifyAirInputReuseForTests){
-                        AirStaticInputRanges fresh=default;
-                        using var oracle=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref fresh));
+                        AirStaticInputRanges fresh=default;int oracleGrant=4096;
+                        using var oracle=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref fresh,candidate.After,candidate.PolicyWaits,denied,ref oracleGrant));
                         if(!oracle.Bytes.AsSpan().SequenceEqual(candidate.Inputs.Bytes))throw new InvalidOperationException("Reused Air input wire differs from a complete write.");
                         Interlocked.Increment(ref VerifiedAirInputReusesForTests);
                         if(airInputTemplate!=null)Interlocked.Increment(ref VerifiedAirInputTemplatesForTests);

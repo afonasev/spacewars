@@ -117,19 +117,43 @@ public sealed class AiOpeningsMidgameTests
         CollectionAssert.AreEqual(bytes,Save(b));a.Observe(View(mine:true),null,null,ai);b.Observe(View(mine:true),null,null,ai);CollectionAssert.AreEqual(Save(a),Save(b));
     }
 
-    [Test] public void CurrentAuthorityRoundtripKeepsExactContinuationThroughRealHostService()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void CurrentAuthorityRoundtripKeepsExactContinuationThroughRealHostService(bool openingPlans)
     {
         var basis=Spacewars.Tests.EditMode.OfflineParticipantAuthorityTests.Config(2,false,seed:771205);
         var costs=new double[basis.Starts.Count,basis.Starts.Count];for(int i=0;i<basis.Starts.Count;i++)for(int j=0;j<basis.Starts.Count;j++)costs[i,j]=i==j?0:1;
         var config=new OfflineMatchConfiguration(basis.Profile,basis.SourceIdentity,basis.MapIdentity,basis.RouteProvenance,basis.Seed,basis.Roster.Select(p=>new OfflineParticipant(p.Id,p.LogicalPlayer,p.Team,OfflineControl.Ai)).ToArray(),basis.Starts.ToArray(),basis.Sites.ToArray(),basis.Obstacles.ToArray(),costs);
-        var a=new PlayableAuthorityTick(config,71);PlayableAuthorityTick b=null;
+        var aiData=AiProfile.Initial.CopyData();
+        aiData.fields.Single(field=>field.path=="plans.version").value=openingPlans?1:0;
+        var ai=openingPlans?new AiProfile(aiData):AiProfile.Initial;
+        var a=new PlayableAuthorityTick(config,71,ai);PlayableAuthorityTick b=null;
         using var ra=new UnityHostRouteService();using var rb=new UnityHostRouteService();
-        void Step(PlayableAuthorityTick t,UnityHostRouteService host){for(int tries=0;!t.TryAdvance();tries++){Assert.Less(tries,4096,"bounded real host admission");host.Service(t,64);}}
+        void Step(PlayableAuthorityTick t,UnityHostRouteService host)
+        {
+            for(int tries=0;!t.TryAdvance();tries++)
+            {
+                if(tries>=4096)
+                {
+                    var navigation=t.Domain.Navigation;
+                    var root=navigation.PinCommittedHostRoot();
+                    try
+                    {
+                        Assert.Fail($"bounded real host admission at {t.Tick} ({(ReferenceEquals(t,a)?"hot":"cold")}); " +
+                            $"requests={t.Requests.Count}, answers={t.Answers.Count}, stage={root?.Frontier.Stage}, " +
+                            $"quantum={root?.QuantumTick}/{root?.QuantumSerial}/{root?.ConsumedQuantum}, " +
+                            $"work={root?.Rows.Count}, maintenance={t.MaintenancePendingFor(navigation)}, host={navigation.HasCertifiedHost}");
+                    }
+                    finally{root?.Release();}
+                }
+                host.Service(t,64);
+            }
+        }
         try
         {
             for(int i=0;i<15;i++)Step(a,ra);
-            var bytes=a.CaptureBytes();b=PlayableAuthorityTick.RestoreBytes(bytes,config);CollectionAssert.AreEqual(bytes,b.CaptureBytes());
-            using(var old=PlayableWorldState.Decode(bytes)){BitConverter.GetBytes(AiStateWire.Version-1).CopyTo(old.AiAuthority,4);var rejected=Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(old.Encode(),config));StringAssert.Contains("unsupported authority schema",rejected.Message);}
+            var bytes=a.CaptureBytes();b=PlayableAuthorityTick.RestoreBytes(bytes,config,ai);CollectionAssert.AreEqual(bytes,b.CaptureBytes());
+            using(var old=PlayableWorldState.Decode(bytes)){BitConverter.GetBytes(AiStateWire.Version-1).CopyTo(old.AiAuthority,4);var rejected=Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(old.Encode(),config,ai));StringAssert.Contains("unsupported authority schema",rejected.Message);}
             for(int i=0;i<30;i++){
                 Step(a,ra);Step(b,rb);var left=a.CaptureBytes();var right=b.CaptureBytes();
                 if(!left.SequenceEqual(right)){
@@ -223,12 +247,101 @@ public sealed class AiOpeningsMidgameTests
         var pending=new AiBudgetLedger(o.OwnerId,71);pending.ObserveBank(o.Credits);Assert.True(pending.Accept(new AiBudgetEntry("paid-later","economy",factory,building,1,100,400,"pending invoice",Array.Empty<string>(),p.ProfileId+"@"+p.Revision,receipt:new AiReceiptIdentity(71,o.OwnerId,1,1))));
         Assert.Zero(e.HomeEconomyFundingProtection(o,p,ai,pending.Capture()),"accepted unpaid Factory already covers its own quote");
     }
-    [Test] public void TeamWinnerSurvivesProfileApplyBeforeProducerDecision()
+    [TestCase("EnemyArmy", 101, true, false, false)]
+    [TestCase("EnemyMine", 201, true, false, false)]
+    [TestCase("EnemyMine", 101, false, false, false)]
+    [TestCase("Relay", 201, true, true, false)]
+    [TestCase("Relay", 101, false, true, false)]
+    [TestCase("Relay", 0, true, true, true)]
+    public void FirstArmyPrefersItsDrawnObjectiveWhenItHasAUsableRoute(string objective, int target, bool mineRoute,
+        bool greedyPressure, bool threatened)
     {
-        var p=PlayableProfile.Default;var ai=AiProfile.Initial;var participants=new[]{new OfflineParticipant("a",1,1,OfflineControl.Ai),new OfflineParticipant("b",2,1,OfflineControl.Ai),new OfflineParticipant("c",3,1,OfflineControl.Ai)};
-        int seed=Enumerable.Range(0,128).First(s=>AiOpeningExecutor.TeamAirOwner(View(seed:s,owner:"a",participants:participants),ai)=="a");
-        var e=new AiOpeningExecutor(PlayableAiOpeningComposition.Initialize(seed,"a",forcedOpening:PlayableAiOpening.Safe),71){PlayableProfileForObservation=p};e.Observe(View(income:0,seed:seed,owner:"a",participants:participants),null,null,ai);
-        var changed=ai.CopyData();changed.revision++;foreach(var f in changed.fields.Where(f=>f.path=="openingsMidgame.teamAir2"||f.path=="openingsMidgame.teamAir3"))f.value=0;
-        e.Observe(View(seed:seed,owner:"a",participants:participants),null,null,new AiProfile(changed));Assert.True(e.Air,"genesis team winner is durable, not rerolled by supported profile apply");
+        var p = PlayableProfile.Default;
+        var ai = AiProfile.Initial;
+        const string owner = "player-1";
+        const int generation = 71;
+        const int tick = 100;
+        var opening = Enumerable.Range(0,32).Select(seed =>
+            PlayableAiOpeningComposition.Initialize(seed,owner,forcedOpening:greedyPressure?PlayableAiOpening.GreedySafe:PlayableAiOpening.BlindRush))
+            .First(state=>state.FirstObjective.ToString()==objective);
+        var friendly = Enumerable.Range(1,3).Select(id =>
+            new PlayableEntitySnapshot(id,PlayableOwner.Player,PlayableEntityKind.Tank,new NavPoint(-8,id),
+                p.TankHealth,false,0,0,0)).ToArray();
+        var hostile = new PlayableEntitySnapshot(101,PlayableOwner.Enemy,PlayableEntityKind.Tank,new NavPoint(threatened?-13:greedyPressure?30:8,0),
+            p.TankHealth,false,0,0,0);
+        var mine = new PlayableBuildingSnapshot(201,PlayableOwner.Enemy,PlayableBuildingKind.Mine,new NavPoint(greedyPressure?30:8,8),
+            100,1,0,0,default,phase:ConstructionPhase.Ready);
+        var home = new PlayableBuildingSnapshot(202,PlayableOwner.Player,PlayableBuildingKind.Headquarters,
+            new NavPoint(-14,0),p.HeadquartersHealth,1,0,0,default,phase:ConstructionPhase.Ready);
+        var targets = mineRoute ? new[] {(hostile.Id,hostile.Position),(mine.Id,mine.Position)}
+            : new[] {(hostile.Id,hostile.Position)};
+        var routes = friendly.SelectMany(unit=>targets.Select(site=>
+            new PlayableRouteProof(unit.Id,PlayableOwner.Player,generation,tick,1,unit.Position,p.TankCollisionRadius,
+                PlayableRouteTargetKind.VisibleEnemy,site.Id,site.Position,site.Position,new[]{site.Position}))).ToArray();
+        var vision = new PlayableVision(0,50,50,1,1);
+        vision.Refresh(new[]{new VisionSource(default,50)},Array.Empty<KnownBuilding>());
+        var snapshot = new PlayableSnapshot(p.ProfileId,p.Revision,generation,opening.MatchSeed,1,tick,
+            RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,friendly.Append(hostile).ToArray(),
+            greedyPressure?new[]{mine,home}:new[]{mine},Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+            vision:vision.Snapshot(),routeProofs:routes,ownerId:owner);
+        var planner = new AiArmyPlanner(owner,generation){OpeningMinimum=2,EarlyGroundOpening=!greedyPressure,GreedyOpeningPressure=greedyPressure};
+        var registry = new AiArmyRegistry(owner,generation,ai,AiDifficulty.Fighter);
+        var order = planner.Propose(PlayableAiObservation.From(snapshot),opening,p,ai,registry);
+        if(threatened)
+        {
+            Assert.AreNotEqual(PlayableCommandKind.Attack,order?.Kind);
+            return;
+        }
+        Assert.AreEqual(PlayableCommandKind.Attack,order?.Kind);
+        Assert.AreEqual(target,order?.TargetId);
+    }
+
+    [Test] public void GreedyPressureUsesFortyPercentAndDoesNotChangeOnProfileRebindOrRestore()
+    {
+        var ai=AiProfile.Initial;
+        const string key="openingsMidgame.greedyPressureShare";
+        Assert.AreEqual(.4,ai.Value(key));
+        Assert.True(NativeBalanceFields.AiLabFields.Any(f=>f.Path==key));
+        var changed=ai.CopyData();
+        changed.revision++;
+        changed.fields.Single(f=>f.path==key).value=0;
+        var rebound=new AiProfile(changed);
+        int selected=0;
+        for(int seed=0;seed<1024;seed++)
+        {
+            var opening=PlayableAiOpeningComposition.Initialize(seed,"greedy-owner",forcedOpening:PlayableAiOpening.GreedySafe);
+            var observation=View(income:0,seed:seed,owner:opening.OwnerId);
+            var executor=new AiOpeningExecutor(opening,71){PlayableProfileForObservation=PlayableProfile.Default};
+            executor.Observe(observation,null,null,ai);
+            bool pressure=executor.GreedyPressure;
+            var draw=AiRandom.Key(seed,opening.OwnerId,opening.ProfileIdentity,"greedy-opening-pressure",0);
+            Assert.AreEqual(draw/4294967296d<.4,pressure,$"Seed {seed}");
+            if(pressure)selected++;
+            using var saved=new MemoryStream();
+            using(var writer=new BinaryWriter(saved,System.Text.Encoding.UTF8,leaveOpen:true))executor.WriteState(writer);
+            saved.Position=0;
+            var restored=new AiOpeningExecutor(opening,71){PlayableProfileForObservation=PlayableProfile.Default};
+            using(var reader=new BinaryReader(saved))restored.ReadState(reader,observation.Tick);
+            restored.Observe(observation,null,null,rebound);
+            Assert.AreEqual(pressure,restored.GreedyPressure);
+        }
+        TestContext.WriteLine($"GREEDY_PRESSURE_DRAWS selected={selected}/1024");
+        Assert.That(selected,Is.InRange(350,470));
+    }
+
+    [Test] public void OwnAirOpeningSurvivesProfileApplyBeforeProducerDecision()
+    {
+        const int seed=7;
+        var p=PlayableProfile.Default;var ai=AiProfile.Initial;
+        var participants=new[]{new OfflineParticipant("a",1,1,OfflineControl.Ai),new OfflineParticipant("b",2,1,OfflineControl.Ai),new OfflineParticipant("c",3,1,OfflineControl.Ai)};
+        var state=PlayableAiOpeningComposition.Initialize(seed,"a",forcedOpening:PlayableAiOpening.Air);
+        var executor=new AiOpeningExecutor(state,71){PlayableProfileForObservation=p};
+        executor.Observe(View(income:0,seed:seed,owner:"a",participants:participants),null,null,ai);
+        Assert.False(executor.ProducerChosen);
+        var changed=ai.CopyData();changed.revision++;
+        foreach(var field in changed.fields.Where(f=>f.path.StartsWith("openingsMidgame.opening.")))
+            field.value=field.path.EndsWith(".doubleIncome")?100:0;
+        executor.Observe(View(income:3,seed:seed,owner:"a",participants:participants),null,null,new AiProfile(changed));
+        Assert.True(executor.Air,"Profile changes do not replace the bot's selected opening.");
     }
 }

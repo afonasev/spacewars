@@ -32,11 +32,14 @@ namespace Spacewars.Simulation.Ai
             Plan("aggressive",PlayableAiOpening.BlindRush,"aggressive"),
             Plan("all-in",PlayableAiOpening.ExplorerAllIn,"allIn"),
             Plan("air",PlayableAiOpening.Air,"air")});
-        private static AiOpeningDefinition Plan(string id,PlayableAiOpening opening,string weight)=>new AiOpeningDefinition(id,opening,"openingsMidgame.opening."+weight,new[]{
+        private static readonly AiOpeningDefinition FastTech=Plan("fast-tech",PlayableAiOpening.FastTech,"fastTech");
+        internal static IReadOnlyList<AiOpeningDefinition> Pool(AiProfile profile) => profile.OpeningPlans ? Plans : All;
+        private static readonly IReadOnlyList<AiOpeningDefinition> Plans=Array.AsReadOnly(All.Where(d=>d.Opening!=PlayableAiOpening.Air).Append(FastTech).ToArray());
+        private static AiOpeningDefinition Plan(string id,PlayableAiOpening opening,string weight)=>new AiOpeningDefinition(id,opening,opening==PlayableAiOpening.FastTech?"plans.fastTechWeight":"openingsMidgame.opening."+weight,new[]{
             new AiOpeningMilestone("income",AiOpeningGoal.Income),new AiOpeningMilestone("factory",AiOpeningGoal.Factory,"income"),
             new AiOpeningMilestone("force",AiOpeningGoal.Force,"factory"),new AiOpeningMilestone("pressure",AiOpeningGoal.Pressure,"force")});
         // Historical enum names remain decodable, but cannot select retired expansion/scout behavior.
-        public static AiOpeningDefinition For(PlayableAiOpening opening)=>All.Single(d=>d.Opening==
+        public static AiOpeningDefinition For(PlayableAiOpening opening)=>opening==PlayableAiOpening.FastTech?FastTech:All.Single(d=>d.Opening==
             (opening==PlayableAiOpening.GreedyMine||opening==PlayableAiOpening.DoubleMineExplorerRush?PlayableAiOpening.GreedySafe:opening));
     }
 }

@@ -89,6 +89,11 @@ namespace Spacewars.Presentation
                 }
                 shell.transform.position=new Vector3((float)p.Position.X,(float)p.Height,(float)p.Position.Z);
                 shell.transform.rotation=Quaternion.Euler(0,-(float)p.Heading*Mathf.Rad2Deg,0)*Quaternion.Euler(0,0,(float)p.Pitch*Mathf.Rad2Deg);
+                if(p.Kind==PlayableEntityKind.Explorer&&!p.Rocket)
+                {
+                    float width=PlayableWorld.VisibleEffectWidth(cameraView,(float)profile.ExplorerTracerThickness);
+                    shell.transform.localScale=new Vector3((float)profile.ExplorerTracerLength,width,width);
+                }
                 if(p.DirectLaunchTick.HasValue)ApplyDirectLaunch(p,shell.transform,created);
                 if((p.Kind==PlayableEntityKind.Hawk||p.Rocket))shell.transform.localScale=Vector3.one*(float)profile.HawkMissileVisualScale;
                 if((p.Kind==PlayableEntityKind.Hawk||p.Rocket))

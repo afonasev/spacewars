@@ -91,12 +91,16 @@ public sealed class NativeDesignLabTests
             for(int i=0;i<5;i++)yield return null;
             foreach(string key in new[]{"lab-profiles","lab-revisions","lab-copy","lab-back"}){var e=view.Page.Q(key);Assert.Greater(e.worldBound.width,0,key);Assert.LessOrEqual(e.worldBound.xMax,size.x+.5f,key);Assert.LessOrEqual(e.worldBound.yMax,size.y+.5f,key);}
             Assert.True(view.Page.Q<TextField>("lab-field-tankHealth").isReadOnly);Assert.False(view.Page.Q<Button>("lab-rename").enabledSelf);Assert.AreEqual(DisplayStyle.None,view.Page.Q("lab-release").resolvedStyle.display);Capture(target,"production-"+size.x+"x"+size.y);
-            nav.ActivateElement(view.Page.Q<Button>("lab-copy"));root.Q<TextField>("lab-name").value="Эксперимент";nav.ActivateElement(root.Q<Button>("lab-name-accept"));Assert.True(store.CanEdit);Assert.False(view.Page.Q<TextField>("lab-field-tankHealth").isReadOnly);
+            var originalIds=store.Profiles.Select(profile=>(string)profile["id"]).ToArray();
+            nav.ActivateElement(view.Page.Q<Button>("lab-copy"));root.Q<TextField>("lab-name").value="Эксперимент";nav.ActivateElement(root.Q<Button>("lab-name-accept"));
+            string experimentId=store.SelectedId;
+            CollectionAssert.DoesNotContain(originalIds,experimentId);
+            Assert.True(store.CanEdit);Assert.False(view.Page.Q<TextField>("lab-field-tankHealth").isReadOnly);
             view.Page.Q<TextField>("lab-search").value="tank.health";view.Page.Q<TextField>("lab-field-tankHealth").value=(baseline.TankHealth+100).ToString();nav.ActivateElement(view.Page.Q<Button>("lab-reset"));Assert.NotNull(root.Q("lab-confirm"));StringAssert.Contains("100 → 200",root.Q("lab-confirm-diff").Q<Label>().text);
             for(int i=0;i<5;i++)yield return null;
-            var footer=root.Q("lab-confirm").Q<Label>("menu-copyright");Assert.NotNull(footer);StringAssert.Contains(OrbitalTheme.Copyright,footer.text);Assert.AreEqual(DisplayStyle.Flex,footer.resolvedStyle.display);Assert.Greater(footer.worldBound.height,0);Assert.LessOrEqual(footer.worldBound.yMax,size.y);
+            Assert.IsNull(root.Q("lab-confirm").Q("menu-copyright"));
             Capture(target,"discard-dialog-"+size.x+"x"+size.y);
-            var cancel=root.Q<Button>("lab-confirm-cancel");Assert.LessOrEqual(cancel.worldBound.yMax,size.y);nav.ActivateElement(cancel);Assert.AreEqual(1,store.SelectedVersion);Assert.True(view.Page.Q<Button>("lab-save").enabledSelf);nav.ActivateElement(view.Page.Q<Button>("lab-reset"));nav.ActivateElement(root.Q<Button>("lab-confirm-accept"));Assert.AreNotEqual(NativeBalanceStore.DefaultId,store.SelectedId);Assert.AreEqual(baseline.TankHealth,store.Active.TankHealth);Assert.AreEqual(2,store.Profiles.Count,"Discard preserves the experiment");nav.Back();Assert.IsNull(root.Q("laboratory-screen"));
+            var cancel=root.Q<Button>("lab-confirm-cancel");Assert.LessOrEqual(cancel.worldBound.yMax,size.y);nav.ActivateElement(cancel);Assert.AreEqual(1,store.SelectedVersion);Assert.True(view.Page.Q<Button>("lab-save").enabledSelf);nav.ActivateElement(view.Page.Q<Button>("lab-reset"));nav.ActivateElement(root.Q<Button>("lab-confirm-accept"));Assert.AreNotEqual(NativeBalanceStore.DefaultId,store.SelectedId);Assert.AreEqual(baseline.TankHealth,store.Active.TankHealth);CollectionAssert.AreEquivalent(originalIds.Append(experimentId),store.Profiles.Select(profile=>(string)profile["id"]),"Discard preserves the original profiles and the experiment");nav.Back();Assert.IsNull(root.Q("laboratory-screen"));
         }}finally{nav.Dispose();panel.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(panel);}
     }
     [UnityTest] public IEnumerator LabTreeShowsSkatAndRocketLauncherArtwork()

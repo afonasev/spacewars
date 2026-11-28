@@ -109,7 +109,7 @@ namespace Spacewars.Presentation
                 var viewport=cameraView.WorldToViewportPoint(world.Point(signal.Point));
                 if(viewport.z<=0||viewport.x<0||viewport.x>1||viewport.y<0||viewport.y>1)continue;
                 var at=new Vector2(viewport.x*root.contentRect.width,(1-viewport.y)*root.contentRect.height);
-                TeamSignalArtwork.Mark(ctx.painter2D,at,signal.Kind,(float)profile.TeamSignalGlyphPixels,(float)signal.Alpha(TeamSignalTick,profile),false);
+                TeamSignalArtwork.Mark(ctx.painter2D,at,signal.Kind,(float)profile.TeamSignalGlyphPixels,(float)signal.Alpha(TeamSignalTick,profile),false,SignalAuthorPaint(signal.Author));
             }
         }
     }

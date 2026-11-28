@@ -76,7 +76,7 @@ namespace Spacewars.Presentation
                 space.style.fontSize=wars.style.fontSize=font;space.style.letterSpacing=wars.style.letterSpacing=font*.14f;wordmark.style.marginTop=h*.022f;
                 activity.style.width=Mathf.Min(400,w*.65f);
             });
-            screen.Q("menu-copyright").BringToFront();return screen;
+            return screen;
         }
     }
 }

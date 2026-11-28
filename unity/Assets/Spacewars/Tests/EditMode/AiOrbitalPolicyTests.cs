@@ -50,12 +50,24 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(5,Count(Snapshot(orbital,hostiles.Take(2).ToArray(),buildings)));
             Assert.AreEqual(2,Count(Snapshot(orbital,hostiles.Take(2).ToArray(),buildings.Skip(1).ToArray())));
         }
-        [Test] public void MissingInformationChoosesScanAndSecondChoiceIsDifferent()
+        [Test] public void OpeningAbilityRollIsIndependentOfTacticsAndCannotRepeatAnUnlockedAbility()
         {
-            var first=Plan(Snapshot(Orbital(1),objectives:new[]{Objective(2,Target)},visible:false),personality:AiPersonality.Harassing);
-            Assert.AreEqual(PlayableCommandKind.ChooseOrbital,first.Kind);Assert.AreEqual(1,first.TargetId);
-            var second=Plan(Snapshot(Orbital(2,1),new[]{Unit(101,PlayableOwner.Enemy,Target)},objectives:new[]{Objective(2,Target)}));
-            Assert.AreEqual(PlayableCommandKind.ChooseOrbital,second.Kind);Assert.AreNotEqual(1,second.TargetId);
+            var first = Orbital(1);
+            var counts = first.Options.ToDictionary(id=>id,id=>0);
+            for (int seed=0;seed<90;seed++)
+            {
+                var quiet = Plan(Snapshot(first, objectives:new[]{Objective(2,Target)}, visible:false,seed:seed),
+                    personality:AiPersonality.Harassing);
+                var combat = Plan(Snapshot(first,new[]{Unit(101,PlayableOwner.Enemy,Target)},seed:seed),
+                    personality:AiPersonality.Aggressive);
+                Assert.AreEqual(PlayableCommandKind.ChooseOrbital,quiet.Kind);
+                Assert.AreEqual(quiet.TargetId,combat.TargetId);
+                counts[quiet.TargetId]++;
+                var second = Plan(Snapshot(Orbital(2,quiet.TargetId),seed:seed));
+                Assert.AreEqual(PlayableCommandKind.ChooseOrbital,second.Kind);
+                Assert.AreNotEqual(quiet.TargetId,second.TargetId);
+            }
+            Assert.That(counts.Values,Has.All.InRange(14,46));
         }
         [TestCase(49.999,true)][TestCase(50,false)][TestCase(0,false)]
         public void HackUsesStrictExactHealthBoundary(double health,bool valid)

@@ -22,66 +22,67 @@ namespace Spacewars.Presentation
             if (!staged) LoadingPreparation.Drain(Preparation);
         }
 
-        public static string Group(string mapKey) => "TacticalMinimap-" + mapKey;
         public static string OverheadGroup(string mapKey) => "OverheadBattle-" + mapKey;
         // Two texels per logical pixel at the configured maximum TAB size.
         public static int Resolution(PlayableProfile profile) => Mathf.CeilToInt((float)profile.MinimapTacticalSize) * 2;
 
+        internal static Texture2D LoadPackagedTexture(PlayableProfile profile)
+        {
+            var group = OverheadGroup(PreparedMapCache.MapKey(profile.AuthoredMap));
+            return Decode(PreparedMapCache.ReadPackaged(group));
+        }
+
         private IEnumerator Prepare(PlayableProfile profile, PlayableWorld overheadSource)
         {
-            int size = Resolution(profile);
             if (overheadSource != null && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
-            {
-                PrepareOverhead(profile, overheadSource, size);
-                yield break;
-            }
-            string group = Group(PreparedMapCache.MapKey(profile.AuthoredMap));
-            string key = PreparedMapCache.Key(profile.AuthoredMap, profile, size);
-            byte[] bytes = PreparedMapCache.Read(group, key);
-            Texture = new Texture2D(size, size, TextureFormat.RGBA32, false, true)
-            {
-                name = "Prepared tactical map terrain",
-                filterMode = FilterMode.Bilinear,
-                wrapMode = TextureWrapMode.Clamp
-            };
-            if (bytes != null && bytes.Length == size * size * 4)
-            {
-                Texture.LoadRawTextureData(bytes);
-                PreparationCacheHit = true;
-            }
+                PrepareOverhead(profile, overheadSource, Resolution(profile));
             else
             {
-                var terrain = new Color[size * size];
-                yield return PlayableMapTerrain.Rasterize(profile, size, terrain);
-                var pixels = Texture.GetRawTextureData<Color32>();
-                for (int i = 0; i < terrain.Length; i++) pixels[i] = terrain[i];
-                bytes = Texture.GetRawTextureData();
-                PreparedMapCache.Write(group, key, PreparedMapCache.Envelope(key, writer => writer.Write(bytes)));
+                Texture = LoadPackagedTexture(profile);
+                PreparationCacheHit = Texture != null;
             }
-            Texture.Apply(false, true);
+
+            if (Texture != null)
+            {
+                CompactTerrain = Downsample(Texture.GetPixels32(), Texture.width);
+                Texture.Apply(false, true);
+            }
+
+            yield break;
         }
 
         private void PrepareOverhead(PlayableProfile profile, PlayableWorld world, int size)
         {
             string group = OverheadGroup(PreparedMapCache.MapKey(profile.AuthoredMap));
             string key = PreparedMapCache.Key(profile.AuthoredMap, profile, size);
-            byte[] bytes = PreparedMapCache.Read(group, key);
-            Texture = new Texture2D(2, 2, TextureFormat.RGB24, false, true)
+            Texture = Decode(PreparedMapCache.Read(group, key), size);
+            PreparationCacheHit = Texture != null;
+            if (PreparationCacheHit) return;
+
+            var bytes = PlayableMapOverheadCapture.Capture(world, profile, size);
+            Texture = Decode(bytes, size);
+            if (Texture == null)
+                throw new InvalidOperationException("Invalid overhead map capture for " + group);
+            PreparedMapCache.Write(group, key, PreparedMapCache.Envelope(key, writer => writer.Write(bytes)));
+        }
+
+        private static Texture2D Decode(byte[] bytes, int expectedSize = 0)
+        {
+            if (bytes == null) return null;
+            var texture = new Texture2D(2, 2, TextureFormat.RGB24, false, true)
             {
                 name = "Prepared overhead map terrain",
                 filterMode = FilterMode.Bilinear,
                 wrapMode = TextureWrapMode.Clamp
             };
-            PreparationCacheHit = bytes != null && Texture.LoadImage(bytes) && Texture.width == size && Texture.height == size;
-            if (!PreparationCacheHit)
-            {
-                bytes = PlayableMapOverheadCapture.Capture(world, profile, size);
-                if (!Texture.LoadImage(bytes) || Texture.width != size || Texture.height != size)
-                    throw new InvalidOperationException("Invalid overhead map capture for " + group);
-                PreparedMapCache.Write(group, key, PreparedMapCache.Envelope(key, writer => writer.Write(bytes)));
-            }
-            CompactTerrain = Downsample(Texture.GetPixels32(), size);
-            Texture.Apply(false, true);
+            if (texture.LoadImage(bytes) && texture.width == texture.height &&
+                texture.width >= PlayableVision.RasterResolution &&
+                (expectedSize == 0 || texture.width == expectedSize))
+                return texture;
+
+            if (Application.isPlaying) Object.Destroy(texture);
+            else Object.DestroyImmediate(texture);
+            return null;
         }
 
         private static Color[] Downsample(Color32[] source, int sourceSize)

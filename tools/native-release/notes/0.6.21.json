@@ -1,0 +1,442 @@
+{
+  "schema": 2,
+  "baseline": "v0.6.20",
+  "balance_reviewed": true,
+  "entries": [
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На «Нереиде» команды сражаются за четыре вышки. Наземные отряды могут двигаться по мосту и по ледяному шельфу под ним.",
+      "en": "On Nereida, teams fight over four relays. Ground squads can cross the bridge or travel across the ice shelf below it.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.21-nereida-bridge.png",
+          "source_commit": "6f0b0b0d394d5748db2a63809b9f53e6d3a5c144",
+          "ru": "Движение по мосту на «Нереиде»",
+          "en": "Units crossing Nereida’s bridge"
+        }
+      ]
+    },
+    {
+      "category_ru": "Доминирование",
+      "category_en": "Domination",
+      "ru": "Время до победы при непрерывном доминировании",
+      "en": "Time to win under uninterrupted domination",
+      "highlight": true,
+      "balance": {
+        "before": 200,
+        "after": 300,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Дебют ва-банк теперь отправляет первую волну к стартовой позиции соперника. После отражённого штурма бот возвращается к развитию экономики.",
+      "en": "An all-in opening now sends its first wave to the opponent’s starting position. The bot returns to building its economy if the attack is repelled.",
+      "highlight": true
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Бот отзывает ближайшего Исследователя из разведки для перехвата замеченного налёта. При угрозе повторного налёта он пополняет прикрытие у базы.",
+      "en": "A bot recalls a nearby Explorer from scouting to intercept a detected raid. It builds up local cover if another raid threatens."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Бот подбирает сопровождение для танков по разведанному составу противника.",
+      "en": "Bots choose tank escorts based on the enemy units they have scouted."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Боты оценивают, успеют ли отойти от превосходящих сил и помочь у другой позиции. Если отход отдаст последний штаб или помешает сорвать доминирование, защитники продолжают бой.",
+      "en": "Bots consider whether outmatched troops can fall back in time to defend another position. Defenders keep fighting if a retreat would cost the last headquarters or leave too little time to break domination."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Крупные силы на высоких сложностях могут выделить самостоятельную группу на вторую цель, если основная армия остаётся боеспособной.",
+      "en": "On higher difficulties, a large force can dispatch a separate group to a second objective when the main army can keep fighting."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Базовый вес агрессивного дебюта",
+      "en": "Base weight for the aggressive opening",
+      "balance": {
+        "before": 20,
+        "after": 25,
+        "unit": {
+          "ru": "ед. веса",
+          "en": "weight"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Базовый вес экономического дебюта с двумя источниками дохода",
+      "en": "Base weight for the two-income economic opening",
+      "balance": {
+        "before": 40,
+        "after": 25,
+        "unit": {
+          "ru": "ед. веса",
+          "en": "weight"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Базовый вес дебюта ва-банк",
+      "en": "Base weight for the all-in opening",
+      "balance": {
+        "before": 18,
+        "after": 10,
+        "unit": {
+          "ru": "ед. веса",
+          "en": "weight"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Базовый вес воздушного дебюта",
+      "en": "Base weight for the air opening",
+      "balance": {
+        "before": 10,
+        "after": 0,
+        "unit": {
+          "ru": "ед. веса",
+          "en": "weight"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Доля жадных наземных дебютов, которые после подготовки первой группы ищут ранний рейд",
+      "en": "Share of greedy ground openings that look for an early raid after forming the first squad",
+      "balance": {
+        "before": null,
+        "after": 40,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Лимит маневрирующих групп Ветерана",
+      "en": "Veteran mobile group limit",
+      "balance": {
+        "before": 4,
+        "after": 5,
+        "unit": {
+          "ru": "групп",
+          "en": "groups"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Лимит маневрирующих групп Эксперта",
+      "en": "Expert mobile group limit",
+      "balance": {
+        "before": 4,
+        "after": 7,
+        "unit": {
+          "ru": "групп",
+          "en": "groups"
+        }
+      }
+    },
+    {
+      "category_ru": "Орбитальные способности",
+      "category_en": "Orbital abilities",
+      "ru": "Порог первой ступени эскалации",
+      "en": "First escalation threshold",
+      "balance": {
+        "before": 250,
+        "after": 300,
+        "unit": {
+          "ru": "очков",
+          "en": "points"
+        }
+      }
+    },
+    {
+      "category_ru": "Орбитальные способности",
+      "category_en": "Orbital abilities",
+      "ru": "Порог второй ступени эскалации",
+      "en": "Second escalation threshold",
+      "balance": {
+        "before": 1000,
+        "after": 900,
+        "unit": {
+          "ru": "очков",
+          "en": "points"
+        }
+      }
+    },
+    {
+      "category_ru": "Орбитальные способности",
+      "category_en": "Orbital abilities",
+      "ru": "Порог третьей ступени эскалации",
+      "en": "Third escalation threshold",
+      "balance": {
+        "before": 2000,
+        "after": 1800,
+        "unit": {
+          "ru": "очков",
+          "en": "points"
+        }
+      }
+    },
+    {
+      "category_ru": "Орбитальные способности",
+      "category_en": "Orbital abilities",
+      "ru": "Порог четвёртой ступени эскалации",
+      "en": "Fourth escalation threshold",
+      "balance": {
+        "before": 4000,
+        "after": 3600,
+        "unit": {
+          "ru": "очков",
+          "en": "points"
+        }
+      }
+    },
+    {
+      "category_ru": "Орбитальные способности",
+      "category_en": "Orbital abilities",
+      "ru": "Верхний порог эскалации",
+      "en": "Maximum escalation threshold",
+      "balance": {
+        "before": 8000,
+        "after": 7200,
+        "unit": {
+          "ru": "очков",
+          "en": "points"
+        }
+      }
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На «Переправе» обновились свет и погода.",
+      "en": "The Crossing has updated lighting and weather."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "В «Нова-Сити» появились дождь и новое освещение.",
+      "en": "Nova City has rain and updated lighting."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На «Белом меридиане» обновились рельеф, покрытие солончаков и погодные эффекты.",
+      "en": "White Meridian has updated terrain, salt flats and weather effects."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "В «Огненном разломе» обновились поверхность, площадки у шахт и вид карты сверху.",
+      "en": "Foundry has updated terrain, mine pads and an overhead map."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "У карт появились новые описания колоний и причин конфликта.",
+      "en": "Map briefings describe the colonies and what brought them into conflict."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "В круговом меню групп кнопка X редактирует состав. Удержание X убирает выбранных бойцов из группы.",
+      "en": "X edits control groups in the gamepad wheel. Hold X to remove selected units from the group."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Кнопкой X можно отменить заказ в очереди здания.",
+      "en": "Press X to cancel an order in a building queue."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В лобби появился компактный переключатель режима матча.",
+      "en": "The lobby has a compact match-mode toggle."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "При смене карты на меньшую лобби сокращает список участников, начиная с ботов в нижних строках.",
+      "en": "When switching to a smaller map, the lobby trims the roster starting with bots in the bottom rows."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В режиме наблюдателя можно выбрать окраску по командам.",
+      "en": "Spectators can choose team colors."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Голограммы размещаемых зданий видны над площадками в тумане войны.",
+      "en": "Building placement holograms stay visible above pads in the fog of war."
+    },
+    {
+      "category_ru": "Лаунчер",
+      "category_en": "Launcher",
+      "ru": "У лаунчера новый вид с панорамой, а история выпусков открывается с главного экрана.",
+      "en": "The launcher has a new panoramic design and release history opens from the main screen.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.21-launcher-panorama.png",
+          "source_commit": "7d8c9ccc30e9accb5d7b5a6d1e3fb68f6d4f50aa",
+          "ru": "Новый лаунчер на примере экрана обновления",
+          "en": "The new launcher showing an example update"
+        }
+      ]
+    },
+    {
+      "category_ru": "Звук",
+      "category_en": "Audio",
+      "ru": "Командиры-боты реагируют по радио на события боя. Их реплики можно отключить в настройках.",
+      "en": "Bot commanders react to battle events over the radio. You can turn off their remarks in Settings.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "Исправили падение симуляции, когда бот ждёт маршрут отхода, а очередь приказов уже опустела.",
+      "en": "Fixed a simulation crash when a bot waited for a retreat route after its order queue had emptied."
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "Самолёты корректнее обходят соседние звенья и сохраняют приказы на ремонт во время ожидания.",
+      "en": "Aircraft route around neighboring flights and retain repair orders while waiting."
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "После загрузки сохраняются препятствия от обломков, которые ещё не убраны из навигации.",
+      "en": "Loading preserves wreck obstacles that have yet to be cleared from navigation."
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "Сохранения крупных матчей занимают меньше места за счёт повторного использования уже записанной геометрии маршрутов.",
+      "en": "Large-match saves use less space by reusing route geometry already written to the save."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Как бот выбирает первое производственное здание",
+      "en": "How the bot chooses its first production building",
+      "balance": {
+        "before": {
+          "ru": "Воздушный дебют определял первый ангар.",
+          "en": "The air opening determined the first hangar."
+        },
+        "after": {
+          "ru": "Первый ангар разыгрывается отдельно от плана дебюта.",
+          "en": "The first hangar is drawn independently of the opening plan."
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Вероятность первого ангара при отдельном выборе",
+      "en": "Chance of choosing a first hangar independently",
+      "balance": {
+        "before": null,
+        "after": 25,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Вес дебюта «Быстрый Т2»",
+      "en": "Fast Tier 2 opening weight",
+      "balance": {
+        "before": null,
+        "after": 20,
+        "unit": {
+          "ru": "ед. веса",
+          "en": "weight"
+        }
+      }
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Доля ранних наземных фабрик Эксперта через отдельный выбор старого профиля",
+      "en": "Expert early ground factory share through the old independent rule",
+      "balance": {
+        "before": 100,
+        "after": 0,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Доминирование",
+      "category_en": "Domination",
+      "ru": "Ветеран и Эксперт могут атаковать открытые шахты, форпосты и штабы, пока успевают вернуться к вышкам и сорвать победу соперника.",
+      "en": "Veteran and Expert bots can attack exposed mines, outposts and headquarters while they still have time to return to the relays and stop an enemy win."
+    },
+    {
+      "category_ru": "Орбитальные способности",
+      "category_en": "Orbital abilities",
+      "ru": "Боты выбирают доступные варианты улучшения орбитальных способностей с равной вероятностью.",
+      "en": "Bots give each available orbital unlock an equal chance."
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "Исправили остановку симуляции при перепроверке уже пройденных участков маршрута.",
+      "en": "Fixed a simulation stall when rechecking a route after a unit had already passed a waypoint."
+    },
+    {
+      "category_ru": "Загрузка",
+      "category_en": "Loading",
+      "ru": "При подготовке карты мелкие ресурсы загружаются за один кадр в пределах бюджета загрузки.",
+      "en": "Map preparation now loads multiple small resources in a frame when the loading budget allows it."
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "ИИ дожидается освобождения навигации перед выполнением тактического приказа. Это устраняет отказы при одновременном расчёте маршрутов.",
+      "en": "AI tactical orders wait for navigation to finish its current work. This prevents rejections while routes are being calculated."
+    },
+    {
+      "category_ru": "Исправления",
+      "category_en": "Fixes",
+      "ru": "«Цербер» учитывает дальность огнемёта, когда проверяет, может ли поразить цель из текущего положения.",
+      "en": "Cerberus accounts for flamethrower range when checking whether it can hit a target from its current position."
+    }
+  ]
+}

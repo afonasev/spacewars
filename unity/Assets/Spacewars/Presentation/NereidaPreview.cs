@@ -16,12 +16,14 @@ namespace Spacewars.Presentation
         private static readonly Color Snow=new Color(.78f,.86f,.89f), Ice=new Color(.19f,.55f,.65f),
             Road=new Color(.17f,.23f,.28f), Water=new Color(.025f,.10f,.17f), Amber=new Color(1,.62f,.22f);
         public static NereidaProfileData LoadProfile() => JsonUtility.FromJson<NereidaProfileData>(Resources.Load<TextAsset>("NereidaProfile").text);
-        public void Build(NereidaProfileData data)
+        public void Build(NereidaProfileData data) => Build(new NereidaMap(data),data,true);
+        internal void BuildWorld(NereidaMap terrain) => Build(terrain,null,false);
+        private void Build(NereidaMap terrain,NereidaProfileData data,bool inspection)
         {
             if(Map!=null)throw new InvalidOperationException("Create a fresh preview for each profile.");
-            Map=new NereidaMap(data);
+            Map=terrain;
             Art=NereidaArtProfile.Load();
-            string cacheKey=PreparedMapCache.Key(Map,null,new{data=JsonUtility.ToJson(data),art=JsonUtility.ToJson(Art)});bool cacheEligible=transform.childCount==0;
+            string cacheKey=PreparedMapCache.Key(Map,null,new{relayLayout=1,data=JsonUtility.ToJson(data),art=JsonUtility.ToJson(Art)});bool cacheEligible=inspection&&transform.childCount==0;
             if(cacheEligible&&TryPrepared(cacheKey))return;
             if(cacheEligible)PreparedMapCache.PrimeResources("Preview-Nereida");
             iceMaterial=Art.Material("Environment/NaturalFrontier/Rock",new Vector3(.13677501f,.13289979f,.14225178f),0);
@@ -33,7 +35,7 @@ namespace Spacewars.Presentation
             material=new Material(Shader.Find("Universal Render Pipeline/Lit"));owned.Add(material);
             material.SetFloat("_Smoothness",.18f);
             Prism("Open water (not traversable)",Map.Box(0,-144,-144,144,144),-Map.WaterDepth-.1,-Map.WaterDepth,Water);
-            foreach(var s in Map.Supports) {
+            foreach(var s in Map.VisibleSupports) {
                 bool ramp=System.Linq.Enumerable.Contains(Map.Ramps,s);
                 Color color=s.IsBridge?Road:s.Id.StartsWith("home")?Snow:s.Id.StartsWith("terrace")?new Color(.42f,.56f,.60f):Ice;
                 if(ramp)color=Road;
@@ -58,7 +60,12 @@ namespace Spacewars.Presentation
                 }
             }
             var profile=PlayableProfile.Default;
-            foreach(var site in Map.Sites(profile)) {
+            if(inspection)foreach(var site in Map.Sites(profile)) {
+                if(site.Kind==PlayableBuildingKind.RelayTower){
+                    Disc("Relay site "+site.Id,site.Position,.15,profile.RelayFootprintRadius,Road);
+                    Label("R"+(site.Id-20),site.Position,.4,Amber);
+                    continue;
+                }
                 double height=site.Kind==PlayableBuildingKind.Headquarters?Map.HomeHeight:site.Kind==PlayableBuildingKind.Outpost?Map.MiddleHeight:site.Id<=12?Map.HomeHeight:site.Id<=16?Map.MiddleHeight:0;
                 Color color=site.Kind==PlayableBuildingKind.Mine?new Color(.93f,.74f,.32f):site.Kind==PlayableBuildingKind.Outpost?Amber:Snow;
                 double radius=site.Kind==PlayableBuildingKind.Mine?profile.MineFootprintRadius:profile.SlotRingRadius+profile.FactoryFootprintRadius;

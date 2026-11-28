@@ -30,6 +30,75 @@ namespace Spacewars.Tests.EditMode
             return PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,7,10,10,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,entities,buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
                 vision:vision.Snapshot(),routeProofs:proofs,ownCenterDamage:damage?new[]{new PlayableCenterDamageSnapshot(60,PlayableOwner.Player,101,71,9,8)}:Array.Empty<PlayableCenterDamageSnapshot>()));
         }
+        [TestCase(AiDifficulty.Expert,200,0,false,true)]
+        [TestCase(AiDifficulty.Cheater,200,0,false,true)]
+        [TestCase(AiDifficulty.Recruit,200,0,false,false)]
+        [TestCase(AiDifficulty.Fighter,200,0,false,false)]
+        [TestCase(AiDifficulty.Veteran,200,0,false,true)]
+        [TestCase(AiDifficulty.Veteran,200,1,false,false)]
+        [TestCase(AiDifficulty.Expert,1,0,false,false)]
+        [TestCase(AiDifficulty.Expert,200,0,true,false)]
+        public void HeadquartersRaceProtectsOnlyTheWinningAssault(AiDifficulty difficulty,
+            int ownHealth,double veteranRetreat,bool otherCenter,bool keep)
+        {
+            var profileData=AiProfile.Initial.CopyData();
+            profileData.fields.Single(f=>f.path=="victoryConversion.veteranRaceRetreatChance").value=veteranRetreat;
+            var ai=new AiProfile(profileData);
+            var east=new NavPoint(30,0);
+            var west=new NavPoint(-30,0);
+            var force=Enumerable.Range(1,3).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,
+                PlayableEntityKind.Tank,new NavPoint(27,id),100,false,61,0,0,
+                new PlayableTacticalOrderSnapshot(id,PlayableOwner.Player,71,1,1,PlayableTacticalOrderKind.Attack,east,61))).ToArray();
+            var raider=new PlayableEntitySnapshot(101,PlayableOwner.Enemy,PlayableEntityKind.Tank,
+                new NavPoint(-28,0),100,false,60,0,0);
+            var units=force.Concat(new[]{raider,new PlayableEntitySnapshot(4,PlayableOwner.Player,
+                PlayableEntityKind.Tank,new NavPoint(-25,0),100,false,0,0,0)}).ToArray();
+            var buildings=new[]{new PlayableBuildingSnapshot(60,PlayableOwner.Player,PlayableBuildingKind.Headquarters,
+                west,ownHealth,1,0,0,default),new PlayableBuildingSnapshot(61,PlayableOwner.Enemy,
+                PlayableBuildingKind.Headquarters,east,90,1,0,0,default)};
+            if(otherCenter)buildings=buildings.Append(new PlayableBuildingSnapshot(62,PlayableOwner.Enemy,
+                PlayableBuildingKind.Outpost,new NavPoint(20,15),300,1,0,0,default)).ToArray();
+            var vision=new PlayableVision(0,64,64,1,1);
+            vision.Refresh(new[]{new VisionSource(east,60),new VisionSource(west,20)},Array.Empty<KnownBuilding>());
+            var routes=units.Where(u=>u.Owner==PlayableOwner.Player).Select(u=>new PlayableRouteProof(u.Id,u.Owner,71,10,1,
+                u.Position,P.TankCollisionRadius,PlayableRouteTargetKind.VisibleEnemy,101,raider.Position,raider.Position,new[]{raider.Position})).ToArray();
+            var o=PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,7,10,10,RuntimeStatus.Running,
+                false,PlayableMatchOutcome.Playing,100,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),
+                new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes,
+                ownCenterDamage:new[]{new PlayableCenterDamageSnapshot(60,PlayableOwner.Player,101,71,9,8)}),difficulty);
+            var knowledge=new AiKnowledgeTracker(o.OwnerId,o.Generation);
+            knowledge.Observe(o,ai);
+            var race=AiHeadquartersRace.Assess(o,P,ai,difficulty,knowledge.Capture(),AiDefensePlanner.Threats(o,P));
+            Assert.NotNull(race);
+            Assert.AreEqual(keep,race.Continue);
+            var registry=new AiArmyRegistry(o.OwnerId,71,ai,difficulty);
+            var planner=new AiArmyPlanner(o.OwnerId,71);
+            planner.Rebind(P);
+            var attack=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,
+                PlayableCommandKind.Attack,new[]{1,2,3},east,targetId:61,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+            planner.Commit(o,attack,registry);
+            planner.ObserveReceipt(new PlayableAiTraceRecord(o.Identity,1,10,1,10,PlayableAiDeliveryStatus.Applied,
+                PlayableCommandStatus.Applied,"installed",o.OwnerId,attack.SourceIdentity,new AiReceiptIdentity(71,o.OwnerId,1,1),
+                AiArmyPlanner.Policy,PlayableCommandKind.Attack));
+            var recall=planner.ProposeHeadquartersRecall(o,registry,race);
+            if(keep)
+            {
+                Assert.Null(recall);
+                var reserve=new AiDefensePlanner(o.OwnerId,71).Propose(o,P,ai,registry,race);
+                Assert.NotNull(reserve);
+                CollectionAssert.AreEqual(new[]{4},reserve.EntityIds);
+            }
+            else
+            {
+                Assert.NotNull(recall);
+                Assert.AreEqual(raider.Id,recall.TargetId);
+                CollectionAssert.AreEquivalent(new[]{1,2,3},recall.EntityIds);
+                planner.CommitHeadquartersRecall(o,recall,registry);
+                Assert.True(planner.RecallingHeadquarters);
+                Assert.False(planner.HasAppliedOrder,"The attack receipt cannot acknowledge the recall.");
+            }
+        }
+
         [TestCase(false)][TestCase(true)]
         public void LastHeadquarters_OneDefenderFightsSuperiorForceEvenWithOutpost(bool outpost)
         {

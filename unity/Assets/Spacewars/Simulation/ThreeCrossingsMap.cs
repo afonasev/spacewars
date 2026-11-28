@@ -34,7 +34,7 @@ namespace Spacewars.Simulation
         public double HeightAt(NavPoint p)=>Height+(p.X-Origin.X)*Gradient.X+(p.Z-Origin.Z)*Gradient.Z;
         public bool Contains(NavPoint p)=>Bounds.Contains(p);
     }
-    public sealed partial class ThreeCrossingsMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed partial class ThreeCrossingsMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public static readonly IReadOnlyList<ThreeCrossingsField> Fields=Array.AsReadOnly(new[]{
             new ThreeCrossingsField("halfExtent","Layout","Half extent","Overall bank and route reserve.",48,96,1),
@@ -84,6 +84,8 @@ namespace Spacewars.Simulation
         public double DirectFireHeight{get;} public double WaterDepth{get;} public double DeckThickness{get;} public double PlatformInspectionSize{get;} public double OverviewSize{get;} public double OverviewHeight{get;} public double OverviewOffset{get;}
         public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Water{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers{get;}
         private readonly NavGeometry geometry;
+        // Surface art is placed against the physical rocks and water, without vehicle clearance.
+        public NavGeometry SurfaceGeometry { get; }
         private readonly TerrainLocations locations;
         TerrainLocations INavArrivalPointTerrain.ArrivalLocations=>locations;
         public int SurfaceSemanticsVersion=>1;
@@ -101,7 +103,8 @@ namespace Spacewars.Simulation
             RailHeight=d.railHeight;RailThickness=d.railThickness;PostHeight=d.postHeight;PostWidth=d.postWidth;Id=d.id;Revision=d.revision;HalfExtent=d.halfExtent;RiverHalfWidth=d.riverHalfWidth;CrossingZ=d.crossingZ;SideBridgeWidth=d.sideBridgeWidth;CentralBridgeWidth=d.centralBridgeWidth;CentralBridgeHalfSpan=d.centralBridgeHalfSpan;StartAnchorInset=d.startAnchorInset;BaseCoordinate=d.baseCoordinate;MineX=d.mineX;MineZ=d.mineZ;PocketX=d.pocketX;DirectFireHeight=d.directFireHeight;WaterDepth=d.waterDepth;DeckThickness=d.deckThickness;PlatformInspectionSize=d.platformInspectionSize;OverviewSize=d.overviewSize;OverviewHeight=d.overviewHeight;OverviewOffset=d.overviewOffset;
             BuildContours(d,out var supports,out var water,out var rocks);
             Supports=Array.AsReadOnly(supports.ToArray());Water=Array.AsReadOnly(water.ToArray());
-            Solids=Array.AsReadOnly(rocks.ToArray());MovementBlockers=Array.AsReadOnly(rocks.Concat(water).ToArray());geometry=new NavGeometry(HalfExtent,MovementBlockers.ToArray(),Revision);
+            Solids=Array.AsReadOnly(rocks.ToArray());MovementBlockers=Array.AsReadOnly(TerrainObstacleClearance.MovementSolids(rocks,HalfExtent).Concat(water).ToArray());geometry=new NavGeometry(HalfExtent,MovementBlockers.ToArray(),Revision);
+            SurfaceGeometry=new NavGeometry(HalfExtent,rocks.Concat(water).ToArray(),Revision);
             var transitions=new List<NavSurfaceTransition>();
             void Link(string a,string b)=>transitions.Add(new NavSurfaceTransition(a+"~"+b,a,b));
             foreach(string bridge in new[]{"bridge/south","bridge/central","bridge/north"}){Link("bank/west",bridge);Link("bank/east",bridge);}

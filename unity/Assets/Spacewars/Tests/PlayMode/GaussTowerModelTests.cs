@@ -15,11 +15,13 @@ namespace Spacewars.Tests.PlayMode
             try
             {
                 using var world=new PlayableWorld(root.transform,p);world.Fog.ShowPublic();
+                world.SetPresentationLayer(8);
                 var actor=world.Building(900,"GaussTower",true);world.FaceBuilding(actor);
+                Assert.That(actor.Hull.GetComponentsInChildren<LineRenderer>(true).Select(line=>line.gameObject.layer), Is.All.EqualTo(8));
                 var rig=actor.Hull.GetComponent<SentryTurretRig>();Assert.NotNull(rig);Assert.NotNull(actor.Gauss);Assert.NotNull(actor.DetailLod);
                 var materials=actor.Hull.GetComponentsInChildren<MeshRenderer>(true).SelectMany(r=>r.sharedMaterials).ToArray();long previous=long.MaxValue;
                 var sun=new GameObject("Review light").AddComponent<Light>();sun.transform.SetParent(root.transform);IndustrialLightingProfile.Load("three-crossings").ApplyScene(sun);
-                var cam=new GameObject("Review camera").AddComponent<Camera>();cam.transform.SetParent(root.transform);cam.orthographic=true;cam.orthographicSize=2.1f;cam.nearClipPlane=.05f;cam.farClipPlane=100;cam.transform.position=new Vector3(4,3.5f,-5);cam.transform.LookAt(Vector3.up*1.15f);cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=new Color(.1f,.12f,.14f);
+                var cam=new GameObject("Review camera").AddComponent<Camera>();cam.transform.SetParent(root.transform);cam.cullingMask=1<<8;cam.orthographic=true;cam.orthographicSize=2.1f;cam.nearClipPlane=.05f;cam.farClipPlane=100;cam.transform.position=new Vector3(4,3.5f,-5);cam.transform.LookAt(Vector3.up*1.15f);cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=new Color(.1f,.12f,.14f);
                 texture=new RenderTexture(1200,900,24);texture.Create();cam.targetTexture=texture;pixels=new Texture2D(1200,900,TextureFormat.RGB24,false);
                 string output=Path.GetFullPath("../.local/gauss-visual");Directory.CreateDirectory(output);
                 void Capture(string name){cam.Render();var old=RenderTexture.active;RenderTexture.active=texture;pixels.ReadPixels(new Rect(0,0,1200,900),0,0);pixels.Apply();RenderTexture.active=old;File.WriteAllBytes(Path.Combine(output,name),pixels.EncodeToPNG());}

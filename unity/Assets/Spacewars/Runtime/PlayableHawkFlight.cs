@@ -29,7 +29,8 @@ namespace Spacewars.Runtime
         private static double ApproachAir(double value,double target,double delta)=>value+Math.Max(-delta,Math.Min(delta,target-value));
         private bool AirInside(NavPoint p)=>AirInside(profile,p);
         private static bool AirInside(PlayableProfile profile,NavPoint p)=>!double.IsNaN(p.X)&&!double.IsNaN(p.Z)&&!double.IsInfinity(p.X)&&!double.IsInfinity(p.Z)&&Math.Abs(p.X)<=profile.ArenaHalfExtent-profile.HawkRadius&&Math.Abs(p.Z)<=profile.ArenaHalfExtent-profile.HawkRadius;
-        private double AirSurface(NavPoint p)=>profile.AuthoredMap?.SupportAt(p)?.HeightAt(p)??0;
+        private double AirSurface(NavPoint p) => profile.AuthoredMap is NereidaMap nereida
+            ? nereida.OverheadSurfaceHeight(p) : profile.AuthoredMap?.SupportAt(p)?.HeightAt(p) ?? 0;
 #if UNITY_INCLUDE_TESTS
         [ThreadStatic] internal static bool DisableAirClearanceBoundsForTests;
         [ThreadStatic] internal static long AirClearanceExactQueriesForTests;
@@ -318,6 +319,19 @@ namespace Spacewars.Runtime
                 (unit.CurrentOrder?.Kind == PlayableTacticalOrderKind.Move ||
                 unit.CurrentOrder?.Kind == PlayableTacticalOrderKind.AttackMove) && !unit.DroneRepair.Detour;
 
+        private static bool CanClearBlockedAirStep(Unit unit)
+        {
+            if (AirFormationOrder(unit)) return true;
+            // Skat executes a targeted Attack as AttackMove and keeps the original command stamp.
+            var stamp = unit.LastOrder;
+            var order = unit.CurrentOrder;
+            return unit.Kind == PlayableEntityKind.Skat && stamp?.Kind == PlayableCommandKind.Attack &&
+                order?.Kind == PlayableTacticalOrderKind.AttackMove && unit.HasAttackMove &&
+                stamp.Sequence == order.CommandSequence && stamp.Generation == order.Generation &&
+                stamp.Owner == order.Owner && stamp.Tick == order.IssuedTick &&
+                !unit.DroneRepair.Detour && !unit.ExplicitTarget;
+        }
+
         private static bool SameFormationCommand(PlayableOrderStamp stamp, PlayableOrderStamp order)
             => stamp != null && stamp.Owner == order.Owner && stamp.Generation == order.Generation &&
                 stamp.Sequence == order.Sequence && stamp.Origin == order.Origin && stamp.Kind == order.Kind &&
@@ -330,7 +344,9 @@ namespace Spacewars.Runtime
                 frame.Traces[i].CruiseSpeed = all[i].Air.Actor.Speed;
             foreach(var u in all)
             {
-                var a=u.Air;var n=a.Actor;var trace=frame.Trace(u.Id);a.PreviousHeight=a.Height;
+                var a=u.Air;var n=a.Actor;var trace=frame.Trace(u.Id);
+                a.PreviousHeight=a.Height;
+                if(trace.WaitForPolicy)continue;
                 bool skat=u.Kind==PlayableEntityKind.Skat;
                 double yawSpeed=PlayableUnitRules.Turn(profile,u.Kind);
                 double yawAcceleration=skat?profile.SkatYawAcceleration:profile.HawkYawAcceleration;
@@ -430,13 +446,15 @@ namespace Spacewars.Runtime
                         double x=-sign*Math.Sin(n.Heading)*step,z=sign*Math.Cos(n.Heading)*step;
                         double bypassHeight=double.PositiveInfinity;
                         NavPoint bypass=default;
+                        int blockedSides=0;
                         for(int attempt=0;attempt<2;attempt++)
                         {
                             var side=new NavPoint(n.Position.X+x,n.Position.Z+z);
                             bool withinRepairLeash = !u.DroneRepair.Detour || u.DroneRepair.Returning || yielding ||
                                 Distance(u.DroneRepair.Anchor,side) <= profile.CombatResponsePursuitRadius;
                             x=-x;z=-z;
-                            if(!withinRepairLeash||!AirInside(side)||!AirSeparation(u,side,all))continue;
+                            if(!withinRepairLeash||!AirInside(side))continue;
+                            if(!AirSeparation(u,side,all)){blockedSides++;continue;}
 
                             double sideHeight=ClearHeight(side);
                             if(a.Height>=sideHeight&&AirSweepClear(n.Position,side,a.Height))
@@ -458,6 +476,8 @@ namespace Spacewars.Runtime
                             a.Height=ApproachAir(beforeHeight,desiredHeight,dt*(beforeHeight<desiredHeight?profile.HawkClimbSpeed:profile.HawkDescentSpeed));
                             if(a.Height>=bypassHeight)next=bypass;
                         }
+                        if(blockedSides==2&&!n.Held&&!yielding&&u.Target==0&&CanClearBlockedAirStep(u))
+                            ClearBlockedAirStep(u,trace.Nominal,all);
                     }
                     velocity=new NavPoint((next.X-n.Position.X)/dt,(next.Z-n.Position.Z)/dt);
                 }
@@ -516,12 +536,21 @@ namespace Spacewars.Runtime
             // steps here can push straight into peers off the direct chord.
             if(distance>lookahead)
             {
+                // Two peers can bracket the mover even when their own clearance discs are disjoint.
+                bool blockerNear = Distance(from, blocker) < 2 * spacing;
                 bool grouped=false;
                 foreach(var other in all)
                 {
                     if(other==self)continue;
                     var position=other.Air.Actor.Position;
-                    if(!position.Equals(blocker)&&Distance(position,blocker)<2*spacing){grouped=true;break;}
+                    if (position.Equals(blocker)) continue;
+                    if (Distance(position, blocker) < 2 * spacing ||
+                        blockerNear && Distance(position, from) < 2 * spacing &&
+                        SegmentDistance(from, blocker, position) <= actor.Radius)
+                    {
+                        grouped = true;
+                        break;
+                    }
                 }
                 if(!grouped)return false;
             }
@@ -529,9 +558,12 @@ namespace Spacewars.Runtime
             // Bounded scratch and work for the local search. Every candidate
             // chord is checked against all peers, including those outside the
             // search. The real motor still checks every committed flight step.
-            const int peerLimit=8;
             const int samples=8;
-            Span<NavPoint> points=stackalloc NavPoint[2+peerLimit*samples];
+            const int waypointLimit=64;
+            // In a crowd many ring samples are occupied. Inspect up to two rings
+            // per eight waypoint slots, while retaining the original graph size.
+            const int ringLimit=2*waypointLimit/samples;
+            Span<NavPoint> points=stackalloc NavPoint[2+waypointLimit];
             points[0]=from;
             points[1]=ahead;
             int count=2,peers=0;
@@ -541,8 +573,8 @@ namespace Spacewars.Runtime
                 if(other==self)continue;
                 var position=other.Air.Actor.Position;
                 if(SegmentDistance(position,from,ahead)>lookahead+spacing)continue;
-                if(++peers>peerLimit)return false;
-                for(int i=0;i<samples;i++)
+                if(++peers>ringLimit||count==points.Length)break;
+                for(int i=0;i<samples&&count<points.Length;i++)
                 {
                     double angle=i*2*Math.PI/samples;
                     var point=new NavPoint(position.X+radius*Math.Cos(angle),position.Z+radius*Math.Sin(angle));
@@ -576,10 +608,67 @@ namespace Spacewars.Runtime
             }
             return false;
         }
+        // Try a wingmate only after peers block the direct step and both side steps.
+        private void ClearBlockedAirStep(Unit mover, NavPoint nominal, Unit[] aircraft)
+        {
+            var actor = mover.Air.Actor;
+            var from = actor.Position;
+            double length = Distance(from, actor.Goal);
+            if (length <= profile.Navigation.ArrivalTolerance) return;
+            double dx = (actor.Goal.X - from.X) / length;
+            double dz = (actor.Goal.Z - from.Z) / length;
+            double spacing = 2 * profile.HawkRadius + profile.HawkSeparation;
+            foreach (var peer in aircraft)
+            {
+                if (peer == mover || peer.Owner != mover.Owner || !AvailableForAirTraffic(peer)) continue;
+                var air = peer.Air;
+                var position = air.Actor.Position;
+                if (SegmentDistance(position, from, nominal) >= spacing) continue;
+
+                double along = (position.X - from.X) * dx + (position.Z - from.Z) * dz;
+                if (along <= 0 || along >= length) continue;
+                double offset = (position.Z - from.Z) * dx - (position.X - from.X) * dz;
+                double margin = spacing + profile.Navigation.ArrivalTolerance;
+                double side = offset < 0 ? -margin : margin;
+                for (int attempt = 0; attempt < 2; attempt++, side = -side)
+                {
+                    double shift = side - offset;
+                    var goal = new NavPoint(position.X - dz * shift, position.Z + dx * shift);
+                    if (!AirInside(goal) || !AirTrafficChordClear(peer, position, goal, aircraft, spacing) ||
+                        ClearHeight(goal) > air.Height || !AirSweepClear(position, goal, air.Height)) continue;
+                    // A normal motor goal leaves the wingmate free to accept a new command.
+                    air.Actor.Goal = goal;
+                    air.Actor.Moving = true;
+                    air.Actor.Outcome = NavigationOutcome.Moving;
+                    return;
+                }
+            }
+        }
+
+        private bool AvailableForAirTraffic(Unit unit)
+        {
+            var air = unit.Air;
+            return !air.Actor.Held && !air.Actor.Moving && !air.Departing && !air.Yielding &&
+                air.Velocity.Equals(default(NavPoint)) && air.Deferred.Count == 0 && !Frozen(unit) &&
+                unit.CurrentOrder == null && !unit.HasAttackMove && !unit.ExplicitTarget && unit.Target == 0 &&
+                unit.BurstRemaining == 0 && unit.DefaultCombat is not { Phase: not DefaultCombatPhase.Idle } &&
+                !unit.DroneRepair.Detour && unit.DroneRepair.Target == 0 && unit.DroneRepair.BeamTarget == 0;
+        }
+
         private static bool AirTrafficChordClear(Unit self,NavPoint from,NavPoint to,Unit[] all,double spacing)
         {
+            // SegmentDistance reconstructs the closest point by interpolation.
+            // Keep roundoff at either endpoint inside the exact check.
+            double bound=spacing+1e-7;
+            double minX=Math.Min(from.X,to.X)-bound,maxX=Math.Max(from.X,to.X)+bound;
+            double minZ=Math.Min(from.Z,to.Z)-bound,maxZ=Math.Max(from.Z,to.Z)+bound;
             foreach(var other in all)
-                if(other!=self&&SegmentDistance(other.Air.Actor.Position,from,to)<spacing)return false;
+            {
+                if(other==self)continue;
+                var p=other.Air.Actor.Position;
+                if(p.X<minX||p.X>maxX||p.Z<minZ||p.Z>maxZ)continue;
+                if(SegmentDistance(p,from,to)<spacing)return false;
+            }
             return true;
         }
         private bool AirSeparation(Unit self,NavPoint next,Unit[] all)

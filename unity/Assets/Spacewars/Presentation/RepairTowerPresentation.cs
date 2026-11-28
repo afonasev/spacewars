@@ -7,9 +7,6 @@ namespace Spacewars.Presentation
 {
     public sealed class RepairTowerPresentation:MonoBehaviour
     {
-        // Keep the airborne beam rasterizable at match and split-screen zoom levels.
-        const float MinimumAirBeamPixels = 2;
-
         SentryTurretRig rig;Transform emitter;LineRenderer beam;
         public LineRenderer Beam=>beam;
         public void Initialize()
@@ -23,7 +20,7 @@ namespace Spacewars.Presentation
             beam.sharedMaterial=Resources.Load<Material>("SentryTargetLaser");beam.enabled=false;
         }
         public void Drive(PlayableBuildingSnapshot building,PlayableSnapshot view,PlayableProfile profile,
-            Camera camera=null,IReadOnlyDictionary<int,PlayableWorld.Actor> actors=null)
+            Camera camera=null,IReadOnlyDictionary<int,PlayableWorld.Actor> actors=null,bool spectator=false)
         {
             Initialize();var state=building.Healing;
             if(state!=null)rig.SetWorldAngles(state.Heading,state.Pitch);
@@ -33,6 +30,7 @@ namespace Spacewars.Presentation
             if(!beam.enabled)return;
 
             float width=(float)profile.TurretLaserWidth;
+            if(spectator||target!=null&&PlayableUnitRules.Aircraft(target.Kind))width=PlayableWorld.VisibleEffectWidth(camera,width);
             Vector3 end;
             if(structure!=null)
             {
@@ -46,8 +44,6 @@ namespace Spacewars.Presentation
                     ?actor.Root.position
                     :new Vector3((float)target.Position.X,(float)target.Altitude,(float)target.Position.Z);
                 end=position+Vector3.up*(float)(PlayableUnitRules.AircraftBodyHeight(profile,target.Kind)/2);
-                if(camera&&camera.orthographic&&camera.scaledPixelHeight>0)
-                    width=Mathf.Max(width,MinimumAirBeamPixels*2*camera.orthographicSize/camera.scaledPixelHeight);
             }
             else
             {

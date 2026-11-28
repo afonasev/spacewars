@@ -61,7 +61,7 @@
 #settings-scroll .settings-value { margin-left: 232px; }
 
 /* Shared quiet signature, with reserved space on every menu page. */
-.orbital-screen { padding-bottom: 58px; }
+#native-main-menu { padding-bottom: 58px; }
 .orbital-copyright { position: absolute; left: 24px; right: 24px; bottom: 16px; color: rgb(227,240,247); background-color: rgba(4,10,15,0.9); padding: 6px 12px; border-radius: 2px; font-size: 13px; white-space: normal; -unity-text-align: middle-center; flex-shrink: 0; margin: 0; }
 .orbital-loading-shade { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
 .orbital-loading-stack { position: absolute; top: 17%; left: 0; right: 0; align-items: center; }
@@ -71,7 +71,6 @@
 .orbital-loading-activity { position: absolute; bottom: 17%; align-items: center; }
 .orbital-loading-status { color: rgb(195,214,223); font-size: 15px; margin: 0 0 22px 0; padding: 0; -unity-text-align: middle-center; white-space: normal; }
 .orbital-loading-line { width: 100%; height: 2px; }
-.orbital-loading .orbital-copyright { bottom: 4.5%; font-size: 11px; color: rgb(127,155,168); background-color: transparent; }
 
 
 /* The settings scrollbar is isolated from label and control columns. */
@@ -104,7 +103,6 @@
 .lab-info { width: 22px; min-width: 22px; height: 24px; flex-shrink: 0; padding: 0; margin: 0; border-width: 0; background-color: transparent; color: rgb(69,217,240); -unity-text-align: middle-center; font-size: 12px; }
 .lab-help { min-height: 44px; max-height: 62px; white-space: normal; font-size: 13px; color: rgb(164,190,203); margin-top: 5px; padding: 5px 8px; background-color: rgb(16,29,36); }
 #laboratory-screen .orbital-hints { margin-top: 4px; }
-#laboratory-screen .orbital-copyright { bottom: 7px; }
 
 #audio-laboratory-screen { padding: 0 0 28px 0; }
 #audio-laboratory-screen .orbital-lab-card { width: 100%; height: 100%; max-width: 100%; max-height: 100%; padding: 10px; border-width: 0; }
@@ -112,7 +110,6 @@
 #audio-laboratory-screen .unity-base-field { min-height: 30px; margin-bottom: 0; font-size: 14px; }
 #audio-laboratory-screen .unity-base-field__label { width: 280px; }
 #audio-laboratory-screen .orbital-button { height: 32px; min-height: 32px; font-size: 14px; }
-#audio-laboratory-screen .orbital-copyright { bottom: 7px; }
 
 .lab-tree-children { margin-left: 12px; padding-left: 5px; border-left-width: 1px; border-left-color: rgb(58,84,99); margin-bottom: 5px; }
 #laboratory-screen .orbital-lab-groups .lab-tree-section { height: auto; min-height: 34px; -unity-font-style: bold; }

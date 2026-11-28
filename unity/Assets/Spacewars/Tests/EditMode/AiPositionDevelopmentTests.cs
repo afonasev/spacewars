@@ -21,6 +21,66 @@ namespace Spacewars.Tests.EditMode
         }
         internal static PlayableAiOpeningCompositionState Opening(PlayableAiOpening kind,PlayableAiOpeningPhase phase=PlayableAiOpeningPhase.Active)=>PlayableAiOpeningComposition.Initialize(7,"player-1",aiProfile:AiProfile.Initial,forcedOpening:kind).WithPhase(phase);
         static PlayableAiAction Build(PlayableAiObservation o,PlayableBuildingKind kind,int slot)=>new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.BuildAt,siteId:1,slotId:slot,parentId:1,buildingKind:kind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+        [TestCase(1, false)]
+        [TestCase(2, true)]
+        public void DistantHawksRequestHomeCoverAndEscalateToASentry(int count,bool needsSentry)
+        {
+            var site=TerritoryRules.Sites(P)[0];
+            var from=new NavPoint(site.Position.X+P.HeadquartersVisionRange+1,site.Position.Z);
+            var enemies=Enumerable.Range(20,count).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Enemy,PlayableEntityKind.Hawk,from,60,false,0,0,0));
+            var factory=new PlayableBuildingSnapshot(10,PlayableOwner.Player,PlayableBuildingKind.Factory,site.Slots[0].Position,P.FactoryHealth,1,0,0,default,siteId:site.Id);
+            var o=View(science:false,extra:new[]{factory},units:enemies.ToArray());
+            var registry=new AiArmyRegistry(o.OwnerId,o.Generation,AiProfile.Initial,AiDifficulty.Recruit);
+            var plan=AiRaidPreparation.Assess(o,P,AiProfile.Initial,null,registry);
+            Assert.AreEqual(needsSentry,plan.NeedsSentry);
+            Assert.AreEqual(count,plan.MissingExplorers);
+            Assert.AreEqual(PlayableCommandKind.QueueExplorer,plan.OrderExplorer(o,P).Kind);
+        }
+
+        [Test]
+        public void RaidCountsOnlyLocalAvailableCoverAndAlreadyPaidRecruits()
+        {
+            var site=TerritoryRules.Sites(P)[0];
+            var units=Enumerable.Range(20,3).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Enemy,PlayableEntityKind.Hawk,site.Position,60,false,0,0,0))
+                .Concat(new[]{new PlayableEntitySnapshot(3,PlayableOwner.Player,PlayableEntityKind.Explorer,site.Position,80,false,0,0,0),
+                    new PlayableEntitySnapshot(4,PlayableOwner.Player,PlayableEntityKind.Explorer,new NavPoint(site.Position.X+P.HeadquartersVisionRange+1,site.Position.Z),80,false,0,0,0)}).ToArray();
+            var factory=new PlayableBuildingSnapshot(10,PlayableOwner.Player,PlayableBuildingKind.Factory,site.Slots[0].Position,P.FactoryHealth,1,1,0,default,
+                siteId:site.Id,orders:new[]{new PlayableProductionOrderSnapshot(1,PlayableEntityKind.Explorer,100,1,10,5,true)});
+            var o=View(science:false,extra:new[]{factory},units:units);
+            var plan=AiRaidPreparation.Assess(o,P,AiProfile.Initial,null,new AiArmyRegistry(o.OwnerId,o.Generation,AiProfile.Initial,AiDifficulty.Recruit));
+            CollectionAssert.AreEquivalent(new[]{3},plan.HomeGuard);
+            Assert.AreEqual(1,plan.MissingExplorers);
+        }
+
+        [Test]
+        public void MixedColumnRemembersObservedTanksAfterTheyLeaveSight()
+        {
+            var o=View();
+            var tank=new AiKnownContact(20,PlayableOwner.Enemy,false,(int)PlayableEntityKind.Tank,
+                default,100,o.Tick-30,0.9,false);
+            var intel=new AiKnowledgeState(o.OwnerId,o.Generation,o.Tick,new[]{tank},Array.Empty<AiVisitedArea>());
+            var plan=AiRaidPreparation.Assess(o,P,AiProfile.Initial,intel,new AiArmyRegistry(o.OwnerId,o.Generation,AiProfile.Initial,AiDifficulty.Fighter));
+            var column=new[]{PlayableEntityKind.Tank,PlayableEntityKind.Explorer,PlayableEntityKind.Explorer}.Select((k,i)=>
+                new PlayableEntitySnapshot(i+3,PlayableOwner.Player,k,default,80,false,0,0,0)).ToArray();
+            Assert.True(plan.OmitTankEscort(column));
+            plan.ExplorerCore=true;
+            Assert.False(plan.OmitTankEscort(column));
+        }
+
+        [TestCase(PlayableEntityKind.Tank,true)]
+        [TestCase(PlayableEntityKind.Explorer,false)]
+        [TestCase(PlayableEntityKind.Hawk,false)]
+        public void TankEscortUsesObservedOpposition(PlayableEntityKind foe,bool omit)
+        {
+            var enemies=new[]{new PlayableEntitySnapshot(20,PlayableOwner.Enemy,foe,default,80,false,0,0,0)};
+            var o=View(units:enemies);
+            var plan=AiRaidPreparation.Assess(o,P,AiProfile.Initial,null,new AiArmyRegistry(o.OwnerId,o.Generation,AiProfile.Initial,AiDifficulty.Fighter));
+            var column=new[]{PlayableEntityKind.Tank,PlayableEntityKind.Tank,PlayableEntityKind.Explorer}.Select((k,i)=>
+                new PlayableEntitySnapshot(i+3,PlayableOwner.Player,k,default,80,false,0,0,0)).ToArray();
+            Assert.AreEqual(omit,plan.OmitTankEscort(column,PlayableOwner.Enemy));
+            Assert.False(plan.OmitTankEscort(column.Where(u=>u.Kind==PlayableEntityKind.Explorer)));
+        }
+
         [TestCase(PlayableAiOpening.Safe)][TestCase(PlayableAiOpening.BlindRush)][TestCase(PlayableAiOpening.ExplorerAllIn)][TestCase(PlayableAiOpening.Air)]
         public void OrdinaryOpeningsCannotBuyUnrequestedTowers(PlayableAiOpening opening)
         {Assert.IsEmpty(AiPositionDevelopmentPlanner.Plan(View(),P,AiProfile.Initial,Opening(opening),null,true));}

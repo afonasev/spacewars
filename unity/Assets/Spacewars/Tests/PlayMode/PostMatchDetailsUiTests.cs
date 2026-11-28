@@ -157,7 +157,7 @@ public sealed class PostMatchDetailsUiTests:InputTestFixture
             var tile=ui.Root.Q("result-total-icon-UnitCompleted-"+(int)kind);
             Assert.IsNotNull(tile,"Missing "+kind);
             var glyph=tile.Q<OrbitalGlyph>();
-            Assert.That(glyph.worldBound.width,Is.EqualTo(56).Within(.5f));
+            Assert.That(glyph.worldBound.width,Is.EqualTo(44.8f).Within(.5f));
             AssertUnitPortrait(glyph,kind);
         }
         Assert.Greater(ui.Root.Q("result-popup").worldBound.yMin,cell.worldBound.yMax);

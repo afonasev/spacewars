@@ -32,7 +32,7 @@ public sealed class LoadingScreenTests
         Assert.IsNull(Get<GameObject>(game,"startupLoadingHost"),"Startup overlay must be removed.");
         var menu=Get<NativeMainMenu>(game,"nativeMainMenu");Assert.NotNull(menu.ScreenRoot);
         Assert.AreEqual(OrbitalTheme.FooterText,menu.ScreenRoot.Q<Label>("menu-copyright").text);
-        Call(game,"ShowLobby");var lobby=Get<VisualElement>(game,"lobbyScreen");Assert.NotNull(lobby.Q<Label>("menu-copyright"));
+        Call(game,"ShowLobby");var lobby=Get<VisualElement>(game,"lobbyScreen");Assert.IsNull(lobby.Q<Label>("menu-copyright"));
         Call(game,"LaunchLobbyMatch");var loading=Get<VisualElement>(game,"loadingScreen");
         Assert.IsTrue(Get<bool>(game,"preparing"));Assert.AreEqual(DisplayStyle.Flex,loading.style.display.value);
         Assert.IsNull(Get<PlayableRuntime>(game,"runtime"),"Overlay must precede synchronous session creation.");
@@ -61,7 +61,7 @@ public sealed class LoadingScreenTests
         yield return null;Assert.NotNull(Get<NativeMainMenu>(game,"nativeMainMenu").ScreenRoot.Q<Label>("menu-copyright"));
     }
 
-    [UnityTest] public IEnumerator RenderedLoadingAndMenuFootersFitSmallAndWideWindows()
+    [UnityTest] public IEnumerator LoadingAndSettingsFitWithFooterOnlyOnTheMainMenu()
     {
         host=new GameObject("loading layout");panel=ScriptableObject.CreateInstance<PanelSettings>();
         panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");var doc=host.AddComponent<UIDocument>();doc.panelSettings=panel;
@@ -82,25 +82,27 @@ public sealed class LoadingScreenTests
                     var brand=screen.Q("loading-wordmark");
                     Assert.GreaterOrEqual(brand.worldBound.xMin,screen.worldBound.xMin);
                     Assert.LessOrEqual(brand.worldBound.xMax,screen.worldBound.xMax);
-                    var footer=screen.Q<Label>("menu-copyright");var line=screen.Q(className:"orbital-loading-line");
-                    Assert.Greater(footer.worldBound.width,100);Assert.Greater(line.worldBound.width,100);
-                    Assert.GreaterOrEqual(footer.worldBound.yMin,line.worldBound.yMax);
-                    Assert.LessOrEqual(footer.worldBound.yMax,screen.worldBound.yMax);
-                    Assert.GreaterOrEqual(footer.worldBound.xMin,screen.worldBound.xMin);
-                    Assert.LessOrEqual(footer.worldBound.xMax,screen.worldBound.xMax);
+                    Assert.IsNull(screen.Q("menu-copyright"));
+                    var line=screen.Q(className:"orbital-loading-line");
+                    Assert.Greater(line.worldBound.width,100);
+                    Assert.LessOrEqual(line.worldBound.yMax,screen.worldBound.yMax);
                     Save(target,(status.StartsWith("Загрузка")?"startup-":"match-")+size.x+"x"+size.y+".png");
                     screen.RemoveFromHierarchy();
                 }
                 var menu=host.AddComponent<NativeMainMenu>();menu.HostRoot=doc.rootVisualElement;
                 for(int i=0;i<8;i++)yield return null;
-                var signature=menu.ScreenRoot.Q<Label>("menu-copyright");var info=menu.ScreenRoot.Q(className:"orbital-menu-footer");
-                Assert.LessOrEqual(info.worldBound.yMax,signature.worldBound.yMin,"Menu metadata must not cover copyright.");
+                var signature=menu.ScreenRoot.Q<Label>("menu-copyright");
+                Assert.NotNull(signature);
+                Assert.Greater(signature.worldBound.width,100);
+                Assert.LessOrEqual(menu.ScreenRoot.Q<Button>("main-exit").worldBound.yMax,signature.worldBound.yMin,"Menu actions must fit above the footer.");
+                Assert.LessOrEqual(signature.worldBound.yMax,menu.ScreenRoot.worldBound.yMax);
                 Save(target,"main-"+size.x+"x"+size.y+".png");
                 var nav=menu.Navigation;
                 var settings=NativeSettingsView.Open(doc.rootVisualElement,nav,()=>{});
                 for(int i=0;i<8;i++)yield return null;
                 var card=settings.Q(className:"orbital-settings-card");
-                Assert.LessOrEqual(card.worldBound.yMax,settings.Q<Label>("menu-copyright").worldBound.yMin);
+                Assert.IsNull(settings.Q("menu-copyright"));
+                Assert.LessOrEqual(card.worldBound.yMax,settings.worldBound.yMax);
                 Save(target,"settings-"+size.x+"x"+size.y+".png");settings.RemoveFromHierarchy();
                 UnityEngine.Object.DestroyImmediate(menu);
             }
@@ -148,8 +150,10 @@ public sealed class LoadingScreenTests
         Assert.IsTrue(Get<bool>(game,"preparing"));
         var runtime=Get<PlayableRuntime>(game,"runtime");
         UnityEngine.Object.DestroyImmediate(host);host=null;
-        for(int i=0;i<4;i++)yield return null;
-        Assert.IsTrue(runtime==null||runtime.IsStopped,"Destroyed preparation cannot retain an authority.");
+        Assert.NotNull(runtime,"Destroy must interrupt an already created authority.");
+        Assert.True(runtime.IsStopRequested,"Destroy signals cancellation before cleaning up presentation.");
+        while(!runtime.IsStopped&&Time.realtimeSinceStartup<deadline)yield return null;
+        Assert.True(runtime.IsStopped,"Destroyed preparation cannot retain an authority.");
     }
     [UnityTest] public IEnumerator StagedTerrainPreservesExactMeshesAndMaskPixels()
     {

@@ -19,7 +19,7 @@ namespace Spacewars.Simulation
     }
     // Approved metric v3/A geometry is immutable authored content, like MossHighlandLayout.
     // Each ramp top is an exact edge of its terrace. No overlapping-height shortcut is legal.
-    public sealed class CrimsonGroveMap:IPlayableTerrain,INavArrivalPointTerrain
+    public sealed class CrimsonGroveMap:IBoundedSupportTerrain,INavArrivalPointTerrain
     {
         public const string DisplayName="Рубиновая котловина (8)";
         public static readonly IReadOnlyList<CrimsonGroveField> Fields=Array.AsReadOnly(new[]{
@@ -74,7 +74,7 @@ namespace Spacewars.Simulation
             Supports=supports.AsReadOnly();WoodedRidges=rocks.AsReadOnly();Border=border.AsReadOnly();Solids=Array.AsReadOnly(rocks.Concat(border).ToArray());
             var links=new List<NavSurfaceTransition>();for(int i=0;i<supports.Count;i++)for(int j=i+1;j<supports.Count;j++)links.Add(new NavSurfaceTransition(supports[i].SurfaceId+"~"+supports[j].SurfaceId,supports[i].SurfaceId,supports[j].SurfaceId));
             var partition=new TerrainLocations(new NavGeometry(HalfExtent,Solids.ToArray(),Revision),Supports,links);
-            var blockers=Solids.ToList();const double epsilon=.0001;
+            var blockers=TerrainObstacleClearance.MovementSolids(Solids,HalfExtent);const double epsilon=.0001;
             foreach(var seam in partition.Seams.Where(s=>!s.Allowed)){
                 var a=seam.From;var b=seam.To;double dx=b.X-a.X,dz=b.Z-a.Z,len=Math.Sqrt(dx*dx+dz*dz);if(len<epsilon)continue;
                 double nx=-dz/len*epsilon,nz=dx/len*epsilon;

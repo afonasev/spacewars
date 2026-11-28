@@ -31,6 +31,7 @@ namespace Spacewars.Runtime
                 actor.Team=TeamOf(owner);
                 if(unit.Air!=null){var air=unit.Air;air.Deferred.Clear();air.Short=false;air.Escape=false;air.Departing=false;air.FacingTarget=0;air.Yielding=false;air.ShortRemaining=0;actor.Goal=actor.Position;actor.Moving=false;actor.Held=false;actor.Outcome=NavigationOutcome.Stopped;}
                 else navigation.Crowd.SetSpeed(id,PlayableUnitRules.Speed(profile,unit.Kind,unit.Kind==PlayableEntityKind.Tank&&Chassis(owner)));
+                NotifyAiUnitLoss(previous, id);
                 MatchEvent(MatchEventKind.UnitCaptured,previous,point);
             }
             else if(buildings.TryGetValue(id,out var mine)&&mine.Kind==PlayableBuildingKind.Mine)

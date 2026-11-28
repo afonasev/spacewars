@@ -21,7 +21,7 @@ namespace Spacewars.Simulation
         private readonly IPlayableTerrain terrain;private readonly NavGeometry sourceGeometry;
         internal double SupportHalfExtent {get;}
         internal NavOwnedStorage SourceStorageRoot=>sourceGeometry?.StorageRoot;
-        internal bool DirectPhysical(NavLocation from,NavLocation to)=>terrain is StackedRampQualificationMap physical&&from.SurfaceId=="ramp-support"&&to.SurfaceId=="ramp-support"&&physical.Provider.CanSweep(from,to,new NavClearanceProfile("ground",1,"ground",0,Radius))&&(sourceGeometry==null||sourceGeometry.SegmentFree(from.Position,to.Position,Radius));
+        internal bool DirectPhysical(NavLocation from,NavLocation to)=>terrain is IRecastPhysicalTerrain physical&&physical.DirectPhysical(from,to,Radius)&&(sourceGeometry==null||sourceGeometry.SegmentFree(from.Position,to.Position,Radius));
         internal readonly float CellSize,CellHeight,Radius,RasterClimb;
         public string Binding{get;}
         public int TriangleCount=>Areas.Length;

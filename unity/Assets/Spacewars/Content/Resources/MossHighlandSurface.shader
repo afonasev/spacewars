@@ -33,6 +33,7 @@ Shader "Spacewars/MossHighlandSurface"
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+ #include "MapDetailProjection.hlsl"
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
  TEXTURE2D(_Transitions);SAMPLER(sampler_Transitions);
  TEXTURE2D(_PaintA);SAMPLER(sampler_PaintA);TEXTURE2D(_PaintB);SAMPLER(sampler_PaintB);
@@ -57,7 +58,6 @@ Shader "Spacewars/MossHighlandSurface"
  float3 s=float3(noise(p+float2(7,31)),noise(p+float2(53,11)),noise(p+float2(29,71)));float top=max(s.x,max(s.y,s.z));float3 a=smoothstep(top-_DetailSettings.z,top,s);return a/max(dot(a,1),.0001);}
  // Ground and ramps share undistorted XZ coordinates. Vertical rock gets a
  // side projection with equal texel scale; never average several sharp images.
- float2 detailPosition(float3 p,float3 n){return abs(n.y)>.5?p.xz:float2(p.x+p.z,-p.y);}
  #define FAMILY(role,smp,uv,vw) ((SAMPLE_TEXTURE2D(_##role##Tex,smp,uv).rgb*vw.x + SAMPLE_TEXTURE2D(_##role##TexB,smp,uv).rgb*_##role##VariantGain.y*vw.y + SAMPLE_TEXTURE2D(_##role##TexC,smp,uv).rgb*_##role##VariantGain.z*vw.z)/max(_##role##VariantGain.w,.001))
  // Nine neighbouring cells avoid a visible selection grid. Chips are flat shading.
  float2 chips(float2 p,float density){
@@ -80,7 +80,7 @@ Shader "Spacewars/MossHighlandSurface"
  float2 mapUV=v.p.xz/(2*_FogBounds.xy)+.5;float4 a=SAMPLE_TEXTURE2D(_PaintA,sampler_PaintA,mapUV),b=SAMPLE_TEXTURE2D(_PaintB,sampler_PaintB,mapUV);
  float plateauRim=b.a;
  float total=max(dot(a,1)+b.x+b.y+b.z,.001);a/=total;b/=total;
- float2 texelPosition=detailPosition(v.p,normalize(v.n));float3 weights=variants(v.p.xz);
+ float2 texelPosition=MapDetailPlane(v.p,v.n);float3 weights=variants(v.p.xz);
  // Mostly one sibling pattern is visible; blending occurs only at region edges.
  float2 rockPosition=texelPosition/_RoleDetail.x;
  float3 cliffWeights=variants(v.p.xz*_DetailSettings.y/_CliffVariation.y);

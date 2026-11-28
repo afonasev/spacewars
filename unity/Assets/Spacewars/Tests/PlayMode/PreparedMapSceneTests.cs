@@ -73,16 +73,16 @@ public sealed class PreparedMapSceneTests
         bool bakeComplete=false;Author("BeginBake");
         try{foreach(string key in Maps){var host=new GameObject("Generate "+key);PlayableWorld world=null;PlayableMapTerrain mini=null;var clock=Stopwatch.StartNew();
             try{if(key=="Nereida"){host.AddComponent<NereidaPreview>().Build(NereidaPreview.LoadProfile());clock.Stop();fingerprints[key]=Fingerprint(host.transform);}
-                else{var p=Profile(key);world=new PlayableWorld(host.transform,p,staged:true);yield return world.Preparation;mini=new PlayableMapTerrain(p,staged:true);yield return mini.Preparation;using var tactical = new PlayableTacticalMapTerrain(p, staged: true);yield return tactical.Preparation;
+                else{var p=Profile(key);world=new PlayableWorld(host.transform,p,staged:true);yield return world.Preparation;
                     fingerprints[key]=Fingerprint(world.GraphicsRoot,world);
-                    if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
-                    {
-                        if (p.AuthoredMap == null)
-                            foreach (var obstacle in PlayableMap.SolidObstacles(p)) world.Obstacle(obstacle);
-                        using var overhead = new PlayableTacticalMapTerrain(p, staged: true, overheadSource: world);
-                        yield return overhead.Preparation;
-                    }
-                    clock.Stop();Assert.False(world.PreparationCacheHit,key);Assert.False(tactical.PreparationCacheHit,key+" TAB terrain");mini.ShowPublicTerrain();minimaps[key]=mini.Texture.GetRawTextureData();}
+                    bool canCapture = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+                    if (canCapture && p.AuthoredMap == null)
+                        foreach (var obstacle in PlayableMap.SolidObstacles(p)) world.Obstacle(obstacle);
+                    using var overhead = new PlayableTacticalMapTerrain(p, staged: true, overheadSource: world);
+                    yield return overhead.Preparation;
+                    Assert.AreEqual(!canCapture, overhead.PreparationCacheHit, key + " TAB terrain");
+                    mini=new PlayableMapTerrain(p, overheadTerrain:overhead.CompactTerrain);
+                    clock.Stop();Assert.False(world.PreparationCacheHit,key);mini.ShowPublicTerrain();minimaps[key]=mini.Texture.GetRawTextureData();}
                 timings[key]=clock.Elapsed.TotalSeconds;UnityEngine.Debug.Log("MAP_GENERATED "+key+" "+timings[key]);
             }finally{mini?.Dispose();world?.Dispose();Object.Destroy(host);}yield return null;
         }bakeComplete=true;}finally{Author(bakeComplete?"EndBake":"AbortBake");}

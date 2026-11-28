@@ -13,13 +13,17 @@ import (
 
 // The native view receives presentation only, never the IPC token or update paths.
 type LauncherView struct {
-	Title     string `json:"title"`
-	Version   string `json:"version"`
-	Message   string `json:"message"`
-	Primary   string `json:"primary"`
-	Secondary string `json:"secondary"`
-	Progress  int    `json:"progress"`
-	Busy      bool   `json:"busy"`
+	Title        string `json:"title"`
+	Release      string `json:"release"`
+	Detail       string `json:"detail"`
+	Highlight    string `json:"highlight"`
+	ShowProgress bool   `json:"show_progress"`
+	Version      string `json:"version"`
+	Message      string `json:"message"`
+	Primary      string `json:"primary"`
+	Secondary    string `json:"secondary"`
+	Progress     int    `json:"progress"`
+	Busy         bool   `json:"busy"`
 }
 
 func launcherReleaseLabel(version, date string) string {
@@ -34,6 +38,16 @@ func launcherView(s Status, running bool) LauncherView {
 	if channel == "test" {
 		v.Version += " · test"
 	}
+	switch s.State {
+	case "available", "downloading", "prepared", "applying":
+		if s.Available != "" {
+			v.Release = "v" + s.Available
+		}
+	}
+	if s.State == "available" && s.Notice == "" {
+		v.Highlight = s.highlight
+	}
+	v.ShowProgress = s.State == "downloading" || s.State == "applying"
 	switch s.State {
 	case "checking":
 		v.Title = "Проверяем обновления"
@@ -85,9 +99,17 @@ func launcherView(s Status, running bool) LauncherView {
 	}
 	if running {
 		v.Title = "Spacewars запущена"
+		v.Release, v.Highlight = "", ""
 		v.Primary = "Игра запущена"
 		v.Busy = true
 		v.Secondary = ""
+	}
+	v.Detail = v.Message
+	if v.Release != "" && s.Notice == "" && (s.State == "available" || s.State == "prepared") {
+		v.Detail = "Дата выпуска не указана"
+		if published, err := time.Parse("2006-01-02", s.AvailableDate); err == nil {
+			v.Detail = "Дата выпуска · " + published.Format("02.01.2006")
+		}
 	}
 	return v
 }

@@ -10,8 +10,8 @@ namespace Spacewars.Presentation
 {
     internal sealed class ResultGraph:VisualElement
     {
-        internal const int EventIconSize=48;
-        private const int StackFrameInset=2;
+        internal const float EventIconSize = 48 * PostMatchResultsView.IconScale;
+        private static readonly int StackFootprint = Mathf.CeilToInt(EventIconSize + 4);
 
         internal sealed class Line
         {
@@ -97,8 +97,7 @@ namespace Spacewars.Presentation
                 .OrderBy(f=>f.Seconds).ThenBy(f=>f.Sequence))
             {
                 var pt=EventPoint(f);
-                const int footprint=EventIconSize+2*StackFrameInset;
-                var bounds=new Rect(pt.x-footprint/2f,pt.y-footprint/2f,footprint,footprint);
+                var bounds=new Rect(pt.x-StackFootprint/2f,pt.y-StackFootprint/2f,StackFootprint,StackFootprint);
                 // Only visible marker footprints block space. Dense runs of events
                 // must not merge into a single stack that spans the whole timeline.
                 var stack=Stacks.FirstOrDefault(s=>s.Anchor==null&&s.Bounds.Overlaps(bounds));
@@ -129,8 +128,8 @@ namespace Spacewars.Presentation
             var outline=new Color(.58f,.70f,.75f);
             var frame=new VisualElement{name="result-stack-frame",pickingMode=PickingMode.Ignore};
             frame.style.position=Position.Absolute;
-            frame.style.left=frame.style.top=-StackFrameInset;
-            frame.style.width=frame.style.height=EventIconSize+2*StackFrameInset;
+            frame.style.left=frame.style.top=(EventIconSize-StackFootprint)/2f;
+            frame.style.width=frame.style.height=StackFootprint;
             frame.style.borderTopWidth=frame.style.borderRightWidth=frame.style.borderBottomWidth=frame.style.borderLeftWidth=1.5f;
             TintStackPlate(frame,outline);
             anchor.Add(frame);

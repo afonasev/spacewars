@@ -7,7 +7,8 @@ namespace Spacewars.Presentation
         // Authored semantic materials, never inferred from a pixel's brightness.
         public static GroundTrailSurfaceKind At(IPlayableTerrain map,NavPoint p)
         {
-            if(map==null)return GroundTrailSurfaceKind.Hard;
+            // Nereida's authored surfaces are bare ice and hard station/deck materials.
+            if(map==null||map is NereidaMap)return GroundTrailSurfaceKind.Hard;
             if(double.IsNaN(p.X)||double.IsInfinity(p.X)||double.IsNaN(p.Z)||double.IsInfinity(p.Z))return GroundTrailSurfaceKind.Hard;
             foreach(var solid in map.Solids)if(solid.Contains(p))return GroundTrailSurfaceKind.Hard;
             // Bridge decks can overlap the bank support: hard coverage wins at the seam.

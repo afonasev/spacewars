@@ -20,9 +20,9 @@ namespace Spacewars.Runtime
             double spread=(hash/(double)uint.MaxValue*2-1)*spreadDegrees*Math.PI/180;
             double angle=Math.Atan2(dz+velocity.Z*t,dx+velocity.X*t)+spread;
             double x=Math.Cos(angle),z=Math.Sin(angle),offset=profile.ExplorerMuzzleOffset;
-            var predicted=new NavPoint(target.X+velocity.X*t,target.Z+velocity.Z*t);double slope=(GroundHeight(predicted)-GroundHeight(from))/Math.Max(1e-9,Distance(from,predicted));
+            var predicted=new NavPoint(target.X+velocity.X*t,target.Z+velocity.Z*t);double slope=(TargetGroundHeight(u.Target,predicted)-TargetGroundHeight(u.Id,from))/Math.Max(1e-9,Distance(from,predicted));
             double length=Distance(from,predicted);
-            double startHeight=GroundHeight(from)+DirectFireHeight;
+            double startHeight=TargetGroundHeight(u.Id,from)+DirectFireHeight;
             double travel=profile.ExplorerRange*(1+profile.ProjectileExtraRangePercent/100);
             double end=Math.Min(length,travel);
             var muzzle=new NavPoint(from.X+x*offset,from.Z+z*offset);

@@ -10,8 +10,9 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PostMatchResultsView
     {
-        private const int InventoryIconSize = 30;
-        private const int InventoryRowHeight = InventoryIconSize+4;
+        private const float InventoryIconSize = 30 * IconScale;
+        private const float MetricIconSize = 16 * IconScale;
+        private const int InventoryRowHeight = 34;
         private bool hideEvents;
         private int activeGraphIndex=-1;
         private double cursorTime;
@@ -305,13 +306,13 @@ namespace Spacewars.Presentation
             {
                 var row=AddValueRow("result-hover-value-"+player.Slot,playerName(player),
                     MetricValue(metric,player.Owner,cursorTime).ToString("0.#")+MetricUnit(metric),playerColor(player),closest==player.Owner);
-                if(metric<2){var glyph=new OrbitalGlyph(metric==0?"credits":"army"){Tint=playerColor(player)};glyph.style.width=16;glyph.style.height=16;glyph.style.marginLeft=4;row.Add(glyph);}
+                if(metric<2){var glyph=new OrbitalGlyph(metric==0?"credits":"army"){Tint=playerColor(player)};glyph.style.width=MetricIconSize;glyph.style.height=MetricIconSize;glyph.style.marginLeft=4;row.Add(glyph);}
                 if(metric!=2){
                     var counts=Row();counts.name="result-building-counts-"+player.Slot;counts.pickingMode=PickingMode.Ignore;counts.style.flexWrap=Wrap.Wrap;
                     foreach(PlayableBuildingKind kind in Enum.GetValues(typeof(PlayableBuildingKind))){
                         int count=Result.BuildingCount(player.Owner,kind,cursorTime);if(count==0||BuildingMetric(kind)!=metric)continue;
                         var cell=Row();cell.name="result-building-count-"+player.Slot+"-"+kind;cell.pickingMode=PickingMode.Ignore;cell.style.width=156;cell.style.height=InventoryRowHeight;cell.style.alignItems=Align.Center;
-                        var icon=new OrbitalGlyph(OrbitalPrecision.BuildingGlyph(kind)){Tint=playerColor(player),pickingMode=PickingMode.Ignore};icon.style.width=InventoryIconSize;icon.style.height=InventoryIconSize;icon.style.marginRight=4;icon.FitEventContent(2);cell.Add(icon);
+                        var icon=new OrbitalGlyph(OrbitalPrecision.BuildingGlyph(kind)){Tint=playerColor(player),pickingMode=PickingMode.Ignore};icon.style.width=InventoryIconSize;icon.style.height=InventoryIconSize;icon.style.marginRight=4;icon.FitEventContent(2 * IconScale);cell.Add(icon);
                         var label=Text(OfflinePadWorldActions.Name(kind)+" ×"+count,10,playerColor(player));label.pickingMode=PickingMode.Ignore;label.style.marginBottom=0;cell.Add(label);counts.Add(cell);
                     }
                     cursorRows.Add(counts);

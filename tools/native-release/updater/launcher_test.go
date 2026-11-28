@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,6 +69,40 @@ func TestLauncherVersionDatesAndDiscoveryTruth(t *testing.T) {
 		}
 	}
 }
+func TestPanoramaReleaseHighlightAndProgress(t *testing.T) {
+	body := "## Русский\r\n### Главное для игроков\r\n#### Карты\r\n- Новая карта — подробности.\r\n### Всё остальное\r\n- Другая запись"
+	highlight := launcherReleaseHighlight(body)
+	if highlight != "Новая карта" || launcherReleaseHighlight("## Русский\n- Обычная запись") != "" {
+		t.Fatalf("unexpected featured release item: %q", highlight)
+	}
+	if got := launcherReleaseHighlight("### Главное для игроков\n- Первая фраза. Подробное описание."); got != "Первая фраза." {
+		t.Fatal(got)
+	}
+	longBody := "### Главное для игроков\n- " + strings.Repeat("Карта ", 40)
+	if len([]rune(launcherReleaseHighlight(longBody))) > 116 {
+		t.Fatal("panoramic highlight must fit a short label")
+	}
+	status := Status{State: "available", Version: "1.0.0", Available: "1.0.1", AvailableDate: "2026-11-04", highlight: highlight}
+	v := launcherView(status, false)
+	if v.Release != "v1.0.1" || v.Detail != "Дата выпуска · 04.11.2026" || v.Highlight != highlight || v.ShowProgress {
+		t.Fatal(v)
+	}
+	status.Notice = "Рабочая версия сохранена."
+	v = launcherView(status, false)
+	if v.Highlight != "" || !strings.HasPrefix(v.Message, status.Notice) {
+		t.Fatal(v)
+	}
+	status.State = "downloading"
+	v = launcherView(status, false)
+	if !v.ShowProgress || v.Release != "v1.0.1" || v.Secondary != "Отменить" {
+		t.Fatal(v)
+	}
+	v = launcherView(Status{State: "current"}, false)
+	if v.Release != "" || v.Highlight != "" || v.ShowProgress {
+		t.Fatal(v)
+	}
+}
+
 func TestLauncherHostPersistentAndCloseDuringPlayer(t *testing.T) {
 	for _, closePlaying := range []bool{false, true} {
 		t.Run(map[bool]string{false: "return-and-replay", true: "close-during-player"}[closePlaying], func(t *testing.T) {

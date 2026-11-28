@@ -35,10 +35,11 @@ namespace Spacewars.Presentation
             {
                 var defeat=defeats[nextAiDefeat++];
                 var line=AiDefeatLines.Choose(defeat,defeatRandom,usedDefeatLines);
-                if(!matchChat.SendAiPublicLine(defeat.Slot,line.Text,now,farewell:true))continue;
+                double readable=speech?.FarewellReadingSeconds(line.Key)??AiDefeatLines.ReadingSeconds;
+                if(!matchChat.SendAiPublicLine(defeat.Slot,line.Text,now,readable))continue;
                 usedDefeatLines.Add(line.Key);
                 lastAiDefeatTick=defeat.Tick;
-                defeatReadUntil=now+AiDefeatLines.ReadingSeconds;
+                defeatReadUntil=now+readable;
                 speech?.PlayFarewell(line.Key,now);
             }
         }

@@ -51,11 +51,15 @@ namespace Spacewars.Tests.EditMode
             var r=Registry();Assert.IsNull(new AiArmyPlanner("player-1",71).ProposePositioning(View(routes:false),P,AiProfile.Initial,r));
             Assert.IsNull(new AiArmyPlanner("player-1",71).ProposePositioning(View(order:PlayableTacticalOrderKind.Move),P,AiProfile.Initial,r));
         }
-        [Test] public void QuietGuardCannotExceedExistingMajorCapOrUseForeignRegistry()
+        [Test] public void QuietGuardAtFullManeuverCapacityRetainsOwnershipAndCannotConvertToAnotherActiveGroup()
         {
             var o=View(tanks:10);var r=Registry();
             for(int i=0;i<r.MajorCap;i++)Assert.True(r.TryCreate(o,AiArmyRole.Attack,"future-escort",Enumerable.Range(i*3+1,3),out _));
-            var planner=new AiArmyPlanner(o.OwnerId,o.Generation);Assert.IsNull(planner.ProposePositioning(o,P,AiProfile.Initial,r));Assert.Zero(r.ArmyFor(10));
+            var planner=new AiArmyPlanner(o.OwnerId,o.Generation);planner.Rebind(P);
+            var guard=planner.ProposePositioning(o,P,AiProfile.Initial,r);Assert.NotNull(guard);
+            planner.Commit(o,guard,r);long id=r.ArmyFor(10);
+            Assert.Greater(id,0);Assert.AreEqual(r.MajorCap,r.ManeuverCount);
+            Assert.False(r.PreemptDefense(id,new[]{10}));Assert.AreEqual(id,r.ArmyFor(10));
             Assert.Throws<ArgumentException>(()=>planner.ProposePositioning(o,P,AiProfile.Initial,new AiArmyRegistry("other",71,AiProfile.Initial,AiDifficulty.Fighter)));
         }
         [Test] public void QuietGuardReleasesHumanOrderAndDoesNotRecruitItAgain()

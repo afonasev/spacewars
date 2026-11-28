@@ -13,7 +13,7 @@ namespace Spacewars.Tests.EditMode
    var map=new CrimsonGroveMap();
    var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
    var art=CrimsonGroveArtProfile.Load();
-   var terrain=new PlayableMapTerrain(profile);
+   var terrain=PlayableMapTerrain.CreateDiagnosticRaster(profile);
    try{
     terrain.ShowPublicTerrain();
     Color PixelAt(NavPoint point){

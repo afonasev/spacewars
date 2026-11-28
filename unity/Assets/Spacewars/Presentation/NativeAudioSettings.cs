@@ -10,9 +10,18 @@ namespace Spacewars.Presentation
         private static void Set(string kind,float value){if(NativeSilentStartup.IsSilent)return;NativePreferenceWriter.SetFloat(Prefix+kind,Mathf.Clamp01(value));}
         public static float Music{get=>Get("music");set=>Set("music",value);}
         public static float Effects{get=>Get("effects");set=>Set("effects",value);}
+        public static float Weather => Get("weather");
         public static float Notifications{get=>Get("notifications");set=>Set("notifications",value);}
         public static float Voice{get=>Get("voice");set=>Set("voice",value);}
-        public static bool VoiceEnabled{get=>PlayerPrefs.GetInt(Prefix+"voiceEnabled",1)!=0;set{if(!NativeSilentStartup.IsSilent)NativePreferenceWriter.SetInt(Prefix+"voiceEnabled",value?1:0);}}
+        public static bool BotVoiceEnabled { get => PlayerPrefs.GetInt(Prefix+"botVoiceEnabled", PlayerPrefs.GetInt(Prefix+"voiceEnabled",1))!=0; set { if(!NativeSilentStartup.IsSilent)NativePreferenceWriter.SetInt(Prefix+"botVoiceEnabled",value?1:0); } }
+        public static bool VoiceEnabled{get=>PlayerPrefs.GetInt(Prefix+"voiceEnabled",1)!=0;set{
+            if(NativeSilentStartup.IsSilent)return;
+            bool oldBotSetting=BotVoiceEnabled;
+            NativePreferenceWriter.Apply(()=>{
+                if(!PlayerPrefs.HasKey(Prefix+"botVoiceEnabled"))PlayerPrefs.SetInt(Prefix+"botVoiceEnabled",oldBotSetting?1:0);
+                PlayerPrefs.SetInt(Prefix+"voiceEnabled",value?1:0);
+            });
+        }}
         public static float UnitVoice => Get("unitVoice");
         public static bool UnitVoiceEnabled
         {
@@ -22,9 +31,12 @@ namespace Spacewars.Presentation
         public static void AddSliders(VisualElement content)
         {
             Add(content,"Музыка","music",Music);Add(content,"Эффекты","effects",Effects);Add(content,"Подтверждения и уведомления","notifications",Notifications);
+            Add(content,"Громкость погоды","weather",Weather);
             var voice=new Toggle("Голосовые сигналы"){name="settings-audio-voice-enabled",value=VoiceEnabled};
             voice.RegisterValueChangedCallback(e=>VoiceEnabled=e.newValue);content.Add(voice);
             Add(content,"Громкость голоса","voice",Voice);
+            var bots=new Toggle("Голоса ботов"){name="settings-audio-botVoice-enabled",value=BotVoiceEnabled};
+            bots.RegisterValueChangedCallback(e=>BotVoiceEnabled=e.newValue);content.Add(bots);
             var units = new Toggle("Голоса юнитов"){name="settings-audio-unitVoice-enabled",value=UnitVoiceEnabled};
             units.RegisterValueChangedCallback(e => UnitVoiceEnabled = e.newValue);
             content.Add(units);

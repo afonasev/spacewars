@@ -99,9 +99,10 @@ namespace Spacewars.Tests.EditMode
             credit.Invoke(domain,new object[]{(PlayableOwner?)PlayableOwner.Player,(PlayableOwner)2,300d});
             Assert.AreEqual(1,((OrbitalEscalationSnapshot)view.Invoke(domain,new object[]{PlayableOwner.Player})).Level);Assert.AreEqual(0,((OrbitalEscalationSnapshot)view.Invoke(domain,new object[]{PlayableOwner.Enemy})).Level);
         }
-        [TestCase(18,1750)]
-        [TestCase(19,1250)]
-        public void PackagedDefaultUnlocksFourAbilitiesAtItsDamageMilestones(int revision,int secondMilestone)
+        [TestCase(18,250,1750,3750,7750,15750)]
+        [TestCase(19,250,1250,3250,7250,15250)]
+        [TestCase(22,300,1200,3000,6600,13800)]
+        public void PackagedDefaultUnlocksFourAbilitiesAtItsDamageMilestones(int revision,params int[] milestones)
         {
             var path=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid()+".json");
             var store=new NativeBalanceStore(PlayableProfile.Default,path,authoring:false,startOnRelease:true);
@@ -112,7 +113,6 @@ namespace Spacewars.Tests.EditMode
             Assert.False(store.Resolve(17).UsesCompactOrbitalProgression);
             var state=new OrbitalEscalationState(compact:true);
             var choices=new[]{OrbitalAbilities.ControlHack,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.NuclearStrike};
-            var milestones=new[]{250,secondMilestone,secondMilestone+2000,secondMilestone+6000,secondMilestone+14000};
             int total=0;
             for(int i=0;i<milestones.Length;i++)
             {

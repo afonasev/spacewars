@@ -126,11 +126,12 @@ class GeneratedSource(unittest.TestCase):
     def test_shader_prefilter_and_generated_map_only(self):
         bs.validate_change(bs.PIPELINE,b'  m_PrefilterFoo: 1\nquality: 5\n',b'  m_PrefilterFoo: 0\nquality: 5\n')
         bs.validate_change(bs.GLOBAL,b'x\n      - rid: 1\n',b'x\n      - rid: 1\n      - rid: 2\n')
-        for name in ('World-CrimsonGrove.bytes', 'TacticalMinimap-NullDock.bytes',
+        for name in ('World-CrimsonGrove.bytes', 'Preview-Nereida.bytes',
                      'OverheadBattle-ThreeCrossings.bytes', 'overhead-stamp.txt'):
             with self.subTest(name=name):
                 self.assertTrue(bs.generated(bs.MAPS+name))
-        for name in ('Unexpected.cs', 'OverheadBattle-NullDock.bytes.meta', 'overhead-stamp.txt.backup'):
+        for name in ('Unexpected.cs', 'Minimap-NullDock.bytes', 'TacticalMinimap-NullDock.bytes',
+                     'OverheadBattle-NullDock.bytes.meta', 'overhead-stamp.txt.backup'):
             with self.subTest(name=name):
                 self.assertFalse(bs.generated(bs.MAPS+name))
 

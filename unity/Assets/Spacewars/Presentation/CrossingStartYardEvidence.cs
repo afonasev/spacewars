@@ -13,11 +13,12 @@ namespace Spacewars.Presentation
 {
     // Explicit development-only native review. Normal lobby, runtime and threaded
     // route service remain authoritative; this driver submits one human move.
-    public sealed class CrossingStartYardEvidence : MonoBehaviour
+    public sealed partial class CrossingStartYardEvidence : MonoBehaviour
     {
         const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
         PlayableBootstrap app;PlayableRuntime runtime;string output;StreamWriter log;
         double started,lastLog;bool finished,reveal;
+        static bool CityReview => Array.IndexOf(Environment.GetCommandLineArgs(), "-novaCityAtmosphereReview") >= 0;
         bool VisualOnly=>Environment.GetCommandLineArgs().Contains("-crossingYardVisualOnly");
         void LateUpdate(){if(reveal&&app)Get<PlayableWorld>("world")?.InspectionReveal();}
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)] static void Install()
@@ -29,7 +30,8 @@ namespace Spacewars.Presentation
         void Set(string name,object value)=>typeof(PlayableBootstrap).GetField(name,Flags).SetValue(app,value);
         void Call(string name)=>typeof(PlayableBootstrap).GetMethod(name,Flags).Invoke(app,null);
         static void Require(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
-        PlayableSnapshot View=>runtime.ParticipantView("player-1");
+        static bool FarSpectator => Array.IndexOf(Environment.GetCommandLineArgs(), "-crossingsFarSpectator") >= 0;
+        PlayableSnapshot View => FarSpectator ? Get<PlayableSnapshot>("view") : runtime.ParticipantView("player-1");
         IEnumerator Start()
         {
             Directory.CreateDirectory(output);log=new StreamWriter(Path.Combine(output,"ordinary.txt")){AutoFlush=true};started=Time.realtimeSinceStartupAsDouble;
@@ -42,7 +44,7 @@ namespace Spacewars.Presentation
                 if(!next){stack.Pop();continue;}
                 if(value is IEnumerator nested)stack.Push(nested);else yield return value;
             }
-            Finish("PASS",VisualOnly?"Visual capture only: ordinary lobby and real HUD; gameplay witness is not rerun.":"Native lobby, live HUD, moved mine arrival and AI displacement; no full/device/FPS acceptance.");
+            Finish("PASS",Environment.GetCommandLineArgs().Contains("-constructionPadReview")?"Captured vacant pads and building previews in a live match.":Environment.GetCommandLineArgs().Contains("-crossingsRainTiming")?"Paired rain timing complete.":MovieStartMinute.HasValue?"Native atmosphere recording complete.":Environment.GetCommandLineArgs().Contains("-crossingsAtmosphereReview")?"Three Crossings atmosphere visual samples at specified match times.":VisualOnly?"Visual capture only: ordinary lobby and real HUD; gameplay witness is not rerun.":"Native lobby, live HUD, moved mine arrival and AI displacement; no full/device/FPS acceptance.");
         }
         void Finish(string result,string message)
         {
@@ -63,6 +65,43 @@ namespace Spacewars.Presentation
             yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(output,name+".png"));yield return null;
             log.WriteLine("FRAME "+name+" tick="+View.Tick+" camera="+size);
         }
+        IEnumerator CaptureConstructionPads()
+        {
+            var view=Get<PlayableSnapshot>("view");
+            var home=view.Sites.First(s=>s.Ready && s.Owner==view.Owner && s.Site.Kind==PlayableBuildingKind.Headquarters).Site;
+            var world=Get<PlayableWorld>("world");var p=Get<PlayableProfile>("profile");var camera=Get<Camera>("cameraView");
+            var controls=Get<Spacewars.Input.PlayableInput>("input");
+            var mouse=UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+            var originalMouse=controls.AssignedMouse;controls.AssignedMouse=mouse;controls.SetFocus(true);
+            try{
+                IEnumerator Capture(string name,NavPoint position,float zoom){
+                    var centre=world.Point(position);
+                    camera.transform.position=centre+new Vector3((float)p.CameraOffsetX,(float)p.CameraHeight,(float)p.CameraOffsetZ);
+                    camera.transform.LookAt(centre);camera.orthographicSize=zoom;
+                    for(int i=0;i<3;i++)yield return null;
+                    foreach(bool hover in new[]{false,true}){
+                        var at=hover?(Vector2)camera.WorldToScreenPoint(centre):new Vector2(-50,-50);
+                        UnityEngine.InputSystem.InputSystem.QueueStateEvent(mouse,new UnityEngine.InputSystem.LowLevel.MouseState{position=at});
+                        for(int i=0;i<4;i++)yield return null;
+                        var preview=app.GetComponentsInChildren<Transform>().FirstOrDefault(t=>t.name.StartsWith("Construction preview ",StringComparison.Ordinal));
+                        Require(hover==(preview!=null),name+" hover="+hover+" cursor="+at+" model="+preview?.name);
+                        if(hover && name=="ordinary")Require(preview.name=="Construction preview Refinery","Ordinary slot previews the refinery");
+                        yield return new WaitForEndOfFrame();
+                        ScreenCapture.CaptureScreenshot(Path.Combine(output,name+(hover?"-hover":"-empty")+".png"));
+                        yield return null;
+                    }
+                }
+                foreach(var kind in new[]{PlayableBuildingKind.Outpost,PlayableBuildingKind.Mine}){
+                    var target=view.PublicSites.Where(s=>s.Kind==kind).OrderBy(s=>(world.Point(s.Position)-world.Point(home.Position)).sqrMagnitude).First();
+                    yield return Capture(kind.ToString(),target.Position,kind==PlayableBuildingKind.Outpost?6:4);
+                }
+                var ordinary=home.Slots.First(s=>!view.Buildings.Any(b=>b.SiteId==home.Id&&b.SlotId==s.Id));
+                var defense=home.DefenseSlots(p).First(s=>!view.Buildings.Any(b=>b.SiteId==home.Id&&b.SlotId==s.Id));
+                yield return Capture("ordinary",ordinary.Position,4);
+                yield return Capture("defense",defense.Position,4);
+                log.WriteLine("Construction review profile "+p.ProfileId+"@"+p.Revision);
+            }finally{controls.AssignedMouse=originalMouse;UnityEngine.InputSystem.InputSystem.RemoveDevice(mouse);}
+        }
         IEnumerator Run()
         {
             Require(Environment.GetCommandLineArgs().Contains("-noaudio")&&Environment.GetCommandLineArgs().Contains("-muted"),"quiet startup");
@@ -70,13 +109,60 @@ namespace Spacewars.Presentation
             yield return Wait(()=>Get<NativeMainMenu>("nativeMainMenu")?.ScreenRoot!=null,10,"native main menu ready");
             Get<NativeMainMenu>("nativeMainMenu").ScreenRoot.Q<Button>("main-play").Focus();Get<NativeMenuNavigation>("menuNavigation").Activate();
             yield return Wait(()=>Get<VisualElement>("lobbyScreen").style.display.value==DisplayStyle.Flex,10,"play button enters lobby");
-            var lobby=Get<VisualElement>("lobbyScreen");lobby.Q<DropdownField>("lobby-map-choice").value="Переправа (2)";
-            var setup=Get<NativeLobbyConfiguration>("lobbySetup");setup.HasExplicitSeed=true;setup.ExplicitSeed=7;
+            var lobby=Get<VisualElement>("lobbyScreen");lobby.Q<DropdownField>("lobby-map-choice").value=CityReview ? AntennaCityMap.DisplayName : "Переправа (2)";
+            var setup=Get<NativeLobbyConfiguration>("lobbySetup");setup.HasExplicitSeed=true;// Keep the render comparison on the same match when weather scheduling changes.
+            setup.ExplicitSeed=FarSpectator ? 22 : MovieStartMinute.HasValue ? FindMovieSeed(MovieStartMinute.Value) : 7;
+            if (FarSpectator)
+            {
+                setup.InitializeParticipants();
+                foreach (var participant in setup.Participants) { participant.Human=false; participant.ScreenSlot=-1; }
+            }
             Set("battleHudUnattended",true);Call("LaunchLobbyMatch");
             yield return Wait(()=>!Get<bool>("inLobby")&&!Get<bool>("preparing"),120,"ordinary match launched");
-            runtime=Get<PlayableRuntime>("runtime");Require(runtime!=null,"runtime");var profile=Get<PlayableProfile>("profile");Require(profile.AuthoredMap is ThreeCrossingsMap,"Crossing map");
+            runtime=Get<PlayableRuntime>("runtime");Require(runtime!=null,"runtime");var profile=Get<PlayableProfile>("profile");Require(CityReview ? profile.AuthoredMap is AntennaCityMap : profile.AuthoredMap is ThreeCrossingsMap,"requested map");
             yield return Wait(()=>View.Tick>=5,10,"live simulation");
+            if(Environment.GetCommandLineArgs().Contains("-constructionPadReview")){
+                yield return CaptureConstructionPads();yield break;
+            }
+            if (FarSpectator)
+            {
+                Require(Get<bool>("spectatorMode") && View.Participants.All(p=>p.Control==OfflineControl.Ai), "global spectator with AI opponents");
+                yield return MeasureRainFrameCost(new NavPoint(0,0));
+                yield break;
+            }
             var home=View.Buildings.Single(b=>b.Owner==View.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+            if (Environment.GetCommandLineArgs().Contains("-crossingsRainTiming"))
+            {
+                yield return MeasureRainFrameCost(home.Position);
+                yield break;
+            }
+            if (MovieStartMinute.HasValue)
+            {
+                yield return RecordAtmosphereMovies(profile, home.Position, MovieStartMinute.Value);
+                yield break;
+            }
+            if (Environment.GetCommandLineArgs().Contains("-crossingsAtmosphereReview"))
+            {
+                var atmosphere = Get<CrossingsAtmosphere>("atmosphere");
+                Require(atmosphere != null, "ordinary atmosphere initialized");
+                var center = new Vector3((float)home.Position.X,0,(float)home.Position.Z);
+                log.WriteLine($"profile={Get<NativeBalanceStore>("balanceStore")?.ActiveIdentity} atmosphere={atmosphere.Profile.id}@{atmosphere.Profile.revision} startMinute={atmosphere.StartMinute}");
+                IEnumerator Frame(string name, double seconds)
+                {
+                    app.ReviewAtmosphereSeconds = seconds;
+                    yield return Shot(name, center, 19);
+                    var light = Get<Light>("atmosphereSun");
+                    log.WriteLine($"sample={name} seconds={seconds} euler={light.transform.eulerAngles} intensity={light.intensity} weather={atmosphere.Weather(seconds)}");
+                }
+                yield return Frame("start", 0);
+                yield return Frame("five-minutes", 300);
+                yield return Frame("night", (atmosphere.Profile.cycleMinutes * .78 - atmosphere.StartMinute) * 60);
+                double rainy = 0;
+                while (rainy < 18000 && atmosphere.Weather(rainy).x < .5f) rainy += 5;
+                Require(rainy < 18000, "rain spell found");
+                yield return Frame("rain", rainy);
+                yield break;
+            }
             var scout=View.Entities.Single(e=>e.Owner==View.Owner);var mine=View.Sites.Where(s=>s.Site.Kind==PlayableBuildingKind.Mine).OrderBy(s=>Distance(s.Site.Position,home.Position)).First().Site;
             var origins=View.Participants.Where(p=>p.Id!="player-1").Select(p=>new {p.Id,Position=runtime.ParticipantView(p.Id).Entities.First(e=>e.Owner==runtime.ParticipantView(p.Id).Owner).Position}).ToArray();
             log.WriteLine("seed=7 map="+profile.AuthoredMap.Id+"@"+profile.AuthoredMap.Revision+" home="+home.SiteId+" mine="+mine.Id+" target="+mine.Position.X+","+mine.Position.Z);

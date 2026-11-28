@@ -7,6 +7,96 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class MapLaunchPreparationTests
     {
+        [Test]
+        public void DetachedMapLookupUsesExactObservedSolidsAndCurrentVariant()
+        {
+            var budget = new NavigationRetentionBudget();
+            var otherBudget = new NavigationRetentionBudget();
+            var nativeBytes = RecastNative.sw_recast_allocation_bytes();
+            var profile = PlayableProfile.Default.Navigation;
+            var obstacle = new NavObstacle(0d, -3, 2, 3);
+            var polygon = new NavObstacle(new NavObstacle(-8, 4, -6, 7).Footprint);
+            var source = new NavGeometry(24, new[] { obstacle, polygon }, 7);
+            Assert.True(budget.TryOpenScope(NavigationPreparationKind.Admission, 1, 0, out var scope));
+            Assert.True(otherBudget.TryOpenScope(NavigationPreparationKind.Admission, 1, 0, out var foreignScope));
+            using (scope)
+            using (foreignScope)
+            using (var cache = new RecastMapCache())
+            {
+                var reservation = scope.OwnedReservation();
+                using var foundation = cache.Acquire(null, new NavGeometry(24, null, 1), profile, null, reservation);
+                var first = NavGeometry.CopyOwned(source, reservation);
+                var copy = NavGeometry.CopyOwned(source, reservation);
+                var foreign = NavGeometry.CopyOwned(source, foreignScope.OwnedReservation());
+                try
+                {
+                    using var original = cache.Acquire(null, first, profile, "held", reservation);
+                    using var repeated = cache.Acquire(null, copy, profile, "held", reservation);
+                    Assert.AreSame(original.Map, repeated.Map);
+                    Assert.AreEqual(2, cache.ColdBuilds);
+                    Assert.Throws<ArgumentException>(() => cache.Acquire(null, foreign, profile, "held", reservation));
+                    void Miss(NavGeometry input, NavigationProfile terms, string hold)
+                    {
+                        using var result = cache.Acquire(null, input, terms, hold, reservation);
+                        Assert.AreNotSame(original.Map, result.Map);
+                    }
+                    var negativeZero = BitConverter.Int64BitsToDouble(long.MinValue);
+                    Miss(new NavGeometry(24, new[] { new NavObstacle(negativeZero, -3, 2, 3), polygon }, 7), profile, "held");
+                    Miss(new NavGeometry(24, new[] { polygon, obstacle }, 7), profile, "held");
+                    Miss(new NavGeometry(24, new[] { obstacle }, 7), profile, "held");
+                    Miss(new NavGeometry(24, new[] { obstacle, new NavObstacle(polygon.Polygon, 0, 2) }, 7), profile, "held");
+                    Miss(new NavGeometry(24, new[] { obstacle, polygon }, 8), profile, "held");
+                    Miss(copy, profile, "other holder");
+                    Miss(copy, profile.ForUnit(profile.Radius + .1, 4, 4.5), "held");
+                }
+                finally
+                {
+                    first.StorageRoot.ReleaseOwner();
+                    copy.StorageRoot.ReleaseOwner();
+                    foreign.StorageRoot.ReleaseOwner();
+                }
+            }
+            Assert.AreEqual(nativeBytes, RecastNative.sw_recast_allocation_bytes());
+            foreach (var ledger in new[] { budget, otherBudget })
+            {
+                Assert.Zero(ledger.PhysicalBytes);
+                Assert.Zero(ledger.HeldBytes);
+                Assert.Zero(ledger.ActiveScopes);
+            }
+        }
+
+        [Test]
+        public void PublicMapBindingPrecedesDetachedLookupForSavedGeometry()
+        {
+            var budget = new NavigationRetentionBudget();
+            var other = new NavigationRetentionBudget();
+            Assert.True(budget.TryOpenScope(NavigationPreparationKind.Admission, 1, 0, out var localScope));
+            Assert.True(other.TryOpenScope(NavigationPreparationKind.Admission, 1, 0, out var foreignScope));
+            using (localScope)
+            using (foreignScope)
+            using (var cache = new RecastMapCache())
+            {
+                var profile = PlayableProfile.Default.Navigation;
+                var source = new NavGeometry(24, new[] { new NavObstacle(0, -3, 2, 3) }, 1);
+                var reservation = localScope.OwnedReservation();
+                using var original = cache.Acquire(null, source, profile, null, reservation);
+                var negativeZero = BitConverter.Int64BitsToDouble(long.MinValue);
+                var saved = new NavGeometry(24, new[] { new NavObstacle(negativeZero, -3, 2, 3) }, 1);
+                var detached = NavGeometry.CopyOwned(saved, foreignScope.OwnedReservation());
+                try
+                {
+                    // Existing public-map checkpoints use the canonical source binding.
+                    // The public lookup does not retain the request's geometry.
+                    using var restored = cache.Acquire(null, detached, profile, "held", reservation);
+                    Assert.AreSame(original.Map, restored.Map);
+                    Assert.AreEqual(1, cache.ColdBuilds);
+                }
+                finally { detached.StorageRoot.ReleaseOwner(); }
+            }
+            Assert.Zero(budget.PhysicalBytes);
+            Assert.Zero(other.PhysicalBytes);
+        }
+
         [TestCase(.00001)][TestCase(.000005)]
         public void ThinCliffFootprintIsValidInBothPolygonConstructionPaths(double halfWidth)
         {

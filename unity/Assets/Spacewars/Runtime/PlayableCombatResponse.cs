@@ -10,7 +10,7 @@ namespace Spacewars.Runtime
                 Distance(self.Position,point)<=PlayableUnitRules.Vision(profile,unit.Kind)&&VisibleTarget(unit.Owner,target);
 
         private bool ResponseWeaponCompatible(Unit unit,int target)
-            =>!AirTarget(target)||unit.Kind==PlayableEntityKind.Explorer||unit.Kind==PlayableEntityKind.Hawk;
+            =>!AirTarget(target)||PlayableUnitRules.CanDamage(unit.Kind,DamageTarget.Air);
 
         private void ObserveCombatHit(int victim,PlayableOwner owner,NavPoint position,int attacker,PlayableOwner? source,NavPoint incoming)
         {
@@ -20,7 +20,7 @@ namespace Spacewars.Runtime
             foreach(var unit in units.Values)
             {
                 bool direct=unit.Id==victim;
-                if(Frozen(unit)||unit.Health<=0||eliminated.Contains(unit.Owner)||Hostile(unit.Owner,owner)||
+                if(unit.Kind==PlayableEntityKind.Cerberus||Frozen(unit)||unit.Health<=0||eliminated.Contains(unit.Owner)||Hostile(unit.Owner,owner)||
                     !TryActor(unit.Id,out var self)||self.Held||HasExplicitCombatWork(unit))continue;
                 if(!direct&&(!liveAttacker||profile.CombatResponseHelpRadius<=0||Distance(self.Position,position)>profile.CombatResponseHelpRadius))continue;
 

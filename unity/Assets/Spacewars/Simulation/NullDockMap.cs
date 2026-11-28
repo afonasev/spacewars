@@ -18,7 +18,7 @@ namespace Spacewars.Simulation
         public void Write(NullDockProfileData p,double value){if(double.IsNaN(value)||double.IsInfinity(value)||value<Minimum||value>Maximum)throw new ArgumentOutOfRangeException(Path);field.SetValue(p,value);}
     }
     /// <summary>Approved A–04 station. Authored horizontal coordinates are content, not tunable balance.</summary>
-    public sealed class NullDockMap:IPlayableTerrain,INavArrivalPointTerrain
+    public sealed class NullDockMap:IBoundedSupportTerrain,INavArrivalPointTerrain
     {
         public const string DisplayName="Нулевой док (2)";
         public static readonly IReadOnlyList<NullDockField> Fields=Array.AsReadOnly(new[]{
@@ -72,7 +72,7 @@ namespace Spacewars.Simulation
             var links=new List<NavSurfaceTransition>();
             for(int i=0;i<supports.Count;i++)for(int j=i+1;j<supports.Count;j++)links.Add(new NavSurfaceTransition(supports[i].SurfaceId+"~"+supports[j].SurfaceId,supports[i].SurfaceId,supports[j].SurfaceId));
             var partition=new TerrainLocations(new NavGeometry(HalfExtent,solids,Revision),Supports,links);
-            var blockers=solids.ToList();const double epsilon=.0001; // Numeric seam thickness, greater than squared-edge tolerance.
+            var blockers=TerrainObstacleClearance.MovementSolids(solids,HalfExtent);const double epsilon=.0001; // Numeric seam thickness, greater than squared-edge tolerance.
             foreach(var seam in partition.Seams.Where(seam=>!seam.Allowed)){
                 var a=seam.From;var b=seam.To;double dx=b.X-a.X,dz=b.Z-a.Z,len=Math.Sqrt(dx*dx+dz*dz);if(len<epsilon)continue;
                 double nx=-dz/len*epsilon,nz=dx/len*epsilon;

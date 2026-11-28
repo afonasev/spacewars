@@ -292,7 +292,7 @@ namespace Spacewars.Presentation
                     double reserve=gameplay.MineFootprintRadius+p.mineAccessWidth/2;
                     if(d<=reserve||d>=best)continue;
                     var entry=new NavPoint(mine.Position.X+x/d*reserve,mine.Position.Z+z/d*reserve);
-                    if(!map.SupportsSweep(connection,entry,p.mineAccessWidth/2))continue;
+                    if(!map.SurfaceGeometry.SegmentFree(connection,entry,p.mineAccessWidth/2))continue;
                     selected=new MineAccess(mine,connection,entry);best=d;
                 }
                 if(double.IsPositiveInfinity(best)||best==double.MaxValue)throw new ArgumentException("No supported industrial access to mine "+mine.Id);
@@ -315,7 +315,7 @@ namespace Spacewars.Presentation
                     float distance=(float)Math.Sqrt(platform.Bounds.BoundaryDistanceSquared(point));
                     frame=Mathf.Max(frame,1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(Profile.platformFrameWidth*.7f,Profile.platformFrameWidth,distance)));
                 }
-                if(map.SupportsFootprint(point,0))foreach(var access in MineAccesses)
+                if(map.SurfaceGeometry.IsFree(point,0))foreach(var access in MineAccesses)
                 {
                     // Rectangular work apron follows the supported access; soft mineral edges blend into the quarry floor.
                     float distance=access.YardDepth(point,Profile,out float along,out float across);
@@ -333,7 +333,7 @@ namespace Spacewars.Presentation
         {
             p.Validate();
             foreach(var s in Segments(p))
-                if(!map.SupportsSweep(s.A,s.B,p.roadWidth/2))throw new ArgumentException("Road corridor hits unsupported terrain: "+s.A.X+","+s.A.Z+" -> "+s.B.X+","+s.B.Z);
+                if(!map.SurfaceGeometry.SegmentFree(s.A,s.B,p.roadWidth/2))throw new ArgumentException("Road corridor hits unsupported terrain: "+s.A.X+","+s.A.Z+" -> "+s.B.X+","+s.B.Z);
         }
         public ThreeCrossingsMaterials(ThreeCrossingsSurfaceProfile p,ThreeCrossingsMap map,Material material,PlayableProfile gameplay,bool staged=false)
         {
@@ -399,7 +399,7 @@ namespace Spacewars.Presentation
                     value=Mathf.Max(value,spur);
                 }
                 var point=new NavPoint(wx,wz);
-                if(!map.SupportsFootprint(point,0))value=0;
+                if(!map.SurfaceGeometry.IsFree(point,0))value=0;
                 foreach(var mine in mineReserves)
                 {
                     double dx=wx-mine.Position.X,dz=wz-mine.Position.Z;

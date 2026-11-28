@@ -337,7 +337,7 @@ namespace Spacewars.Runtime
             if(!samples.TryGetValue(u.Id,out var sample)||sample.Loss<=0||sample.DamageTick<0||o.Tick-sample.DamageTick>T(ai,d,"safeSeconds"))return true;
             return RepairEscapeAllowed(p,u,sample.Loss,Attackers(o,u,p),path);
         }
-        static bool RepairEscapeAllowed(PlayableProfile p,PlayableEntitySnapshot u,double loss,System.Collections.Generic.IEnumerable<PlayableEntitySnapshot> attackers,System.Collections.Generic.IEnumerable<NavPoint> path)
+        internal static bool RepairEscapeAllowed(PlayableProfile p,PlayableEntitySnapshot u,double loss,System.Collections.Generic.IEnumerable<PlayableEntitySnapshot> attackers,System.Collections.Generic.IEnumerable<NavPoint> path,double committedDamage=0)
         {
             double danger=0;
             foreach(var enemy in attackers)
@@ -360,7 +360,7 @@ namespace Spacewars.Runtime
             }
             // Only time still inside current factual attackers' envelopes counts.
             // Safe travel/healing is not compared with the old incoming-loss rate.
-            return Health(u)/loss>danger/Math.Max(double.Epsilon,PlayableUnitRules.Speed(p,u.Kind));
+            return (Health(u)-committedDamage)/loss>danger/Math.Max(double.Epsilon,PlayableUnitRules.Speed(p,u.Kind));
         }
         AiCombatMicroPlan Repair(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiDifficulty d,PlayableEntitySnapshot u,AiArmyState army)
         {

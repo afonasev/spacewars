@@ -198,8 +198,9 @@ namespace Spacewars.Runtime
                 endHeight = OrbitalRepairNanobots.Height(profile.AuthoredMap,nav.Location) + 1.34*CerberusScale;
             var end = new BallisticPoint(point.X,endHeight,point.Z);
             if (!FlameClear(location,start,end)) return false;
+            var segment=new BuildingCombatSegment(start,end,0);
             foreach (var obstacle in buildings.Values)
-                if (obstacle.Id != id && obstacle.Phase!=ConstructionPhase.Pending && BuildingCombat(obstacle).Segment(start,end,0,out _,out _)) return false;
+                if (obstacle.Id != id && obstacle.Phase!=ConstructionPhase.Pending && BuildingSegment(obstacle,segment,out _)) return false;
             return true;
         }
 
@@ -265,8 +266,9 @@ namespace Spacewars.Runtime
             var a = AlongSlope(muzzle);
             var b = AlongSlope(end);
             double clearRange = range;
+            var segment=new BuildingCombatSegment(a,b,0);
             foreach (var fort in buildings.Values)
-                if (fort.Phase!=ConstructionPhase.Pending && BuildingCombat(fort).Segment(a,b,0,out var fraction,out _))
+                if (fort.Phase!=ConstructionPhase.Pending && BuildingSegment(fort,segment,out var fraction))
                     clearRange = Math.Min(clearRange, range * fraction);
             bool ClearLength(double length)
             {
@@ -307,7 +309,7 @@ namespace Spacewars.Runtime
                 var nozzle=Offset(mount,aim,.785*CerberusScale);
                 // Use the same aim point as acquisition. A cone grazing the hull
                 // outside that range cannot serve as a dual-weapon firing stance.
-                if(!FlameContact(unit,location,id,nozzle,out var aimPoint) ||
+                if(!FlameContact(unit,location,id,nozzle,out var aimPoint,aimLimit:profile.CerberusEngagementRange) ||
                     Distance(nozzle,aimPoint)>profile.CerberusEngagementRange ||
                     !FlameContact(unit,location,id,nozzle,out _,aim))return false;
             }
@@ -333,10 +335,11 @@ namespace Spacewars.Runtime
             if(unit.FlameLeft.Heat==0 && unit.FlameRight.Heat==0)unit.FlameSync=false;
             if(primary!=0 && (unit.FlameLeft.Length>0||unit.FlameRight.Length>0))unit.LastCombatShotTarget=primary;
             bool combatOrder=unit.HasAttackMove||unit.ExplicitTarget;
+            bool canConverge=false;
             if(unit.Target!=0 && Target(unit.Target,out var target,out _))
             {
                 bool twoSectors=unit.FlameLeft.Target!=0&&unit.FlameRight.Target!=0;
-                bool canConverge=twoSectors||DualFlameStance(unit,body,body.Position,unit.Target,target);
+                canConverge=twoSectors||DualFlameStance(unit,body,body.Position,unit.Target,target);
                 if(combatOrder && primary!=0 && canConverge && body.Moving)CombatStop(unit.Id);
                 if(!body.Moving && unit.CurrentOrder?.Kind!=PlayableTacticalOrderKind.Move && (!twoSectors || common))
                     body.Heading=Turn(body.Heading,Bearing(body.Position,target),PlayableUnitRules.Turn(profile,unit.Kind)*dt);
@@ -351,6 +354,63 @@ namespace Spacewars.Runtime
                 }
             }
             if(primary==0 && unit.HasAttackMove && !body.Held)ContinueAttackMove(unit,body);
+            AdvanceCerberusPursuit(unit,body,primary,canConverge,dt);
+        }
+
+        private void AdvanceCerberusPursuit(Unit unit,NavUnit body,int primary,bool canConverge,double dt)
+        {
+            if(body.Held||HasExplicitCombatWork(unit))
+            {
+                ResetDefaultCombat(unit);
+                return;
+            }
+
+            var pursuit=unit.DefaultCombat;
+            bool pursuing=pursuit?.Phase==DefaultCombatPhase.Pursuit;
+            bool pending=navigation.IsPending(unit.Id);
+            if(!pursuing&&(body.Moving||pending))return;
+
+            if(pursuing&&(canConverge||CerberusRetaliationPriority(unit,pursuit.Engaged)==int.MaxValue||
+                !PersonallyVisible(unit,body,pursuit.Engaged,out _)))
+            {
+                DefaultStop(unit,body);
+                ResetDefaultCombat(unit);
+                pursuing=false;
+                pending=false;
+            }
+            if(canConverge||pending||unit.Repath>0)return;
+
+            if(!TryCombatApproach(unit,body,true,out var goal,out int target))
+            {
+                unit.Repath=profile.AttackRepathSeconds;
+                if(pursuing)DefaultStop(unit,body);
+                ResetDefaultCombat(unit);
+                return;
+            }
+            if(goal.Equals(body.Position))
+            {
+                if(pursuing)DefaultStop(unit,body);
+                ResetDefaultCombat(unit);
+                if(primary==0&&Target(target,out var point,out _))
+                    body.Heading=Turn(body.Heading,Bearing(body.Position,point),PlayableUnitRules.Turn(profile,unit.Kind)*dt);
+                return;
+            }
+            unit.Repath=profile.AttackRepathSeconds;
+            if((body.Moving&&Distance(body.Goal,goal)<=profile.Navigation.ArrivalTolerance)||DefaultMove(unit,body,goal))
+            {
+                if(!pursuing)unit.DefaultCombat=new DefaultCombatState {Phase=DefaultCombatPhase.Pursuit};
+                unit.DefaultCombat.Engaged=target;
+            }
+        }
+
+        private int CerberusRetaliationPriority(Unit unit,int attacker)
+        {
+            if(!activeAttackerTargets.TryGetValue(attacker,out int victim))return int.MaxValue;
+            if(victim==unit.Id)return 1;
+            if(units.TryGetValue(victim,out var ally)&&!Hostile(unit.Owner,ally.Owner)||
+                buildings.TryGetValue(victim,out var structure)&&!Hostile(unit.Owner,structure.Owner))
+                return 2;
+            return int.MaxValue;
         }
 
         private const int FlameHitMarker=0x43455248;

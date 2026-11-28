@@ -7,7 +7,7 @@ namespace Spacewars.Presentation
     // Shared artwork and typography for building cards, auxiliary cards and signals.
     public sealed class RadialControlHint : VisualElement
     {
-        public RadialControlHint(string button,string caption,bool controller,Gamepad pad,bool hold=false,bool bold=false)
+        public RadialControlHint(string button,string caption,bool controller,Gamepad pad,bool hold=false,bool bold=false,Color? holdColor=null)
         {
             var profile=RadialCardProfile.Load();pickingMode=PickingMode.Ignore;
             name=hold?"radial-hold-action":null;style.flexDirection=FlexDirection.Row;style.alignItems=Align.Center;style.minHeight=profile.actionHeight;style.flexShrink=1;
@@ -17,7 +17,7 @@ namespace Spacewars.Presentation
             if(controller&&button!="LS")
             {
                 var glyph=new NativeControllerGlyph(button,()=>pad,false);glyph.style.position=Position.Absolute;glyph.style.left=glyph.style.top=3;glyph.style.marginRight=0;badge.Add(glyph);
-                if(hold)badge.generateVisualContent+=ctx=>{var p=ctx.painter2D;p.strokeColor=OrbitalTheme.Amber;p.lineWidth=1.5f;p.BeginPath();p.Arc(new Vector2(17,17),16,-70,230);p.Stroke();};
+                if(hold)badge.generateVisualContent+=ctx=>{var p=ctx.painter2D;p.strokeColor=holdColor??OrbitalTheme.Amber;p.lineWidth=1.5f;p.BeginPath();p.Arc(new Vector2(17,17),16,-70,230);p.Stroke();};
             }
             else
             {

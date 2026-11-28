@@ -204,6 +204,7 @@ func githubCandidate(platform string) ([]byte, Manifest, error) {
 			}
 			if best.Sequence == 0 || m.Sequence > best.Sequence && newerVersion(m.Version, best.Version) {
 				best = m
+				best.releaseHighlight = launcherReleaseHighlight(r.Body)
 				bestRaw = raw
 			}
 		}
@@ -264,6 +265,40 @@ type ReleaseNote struct {
 	English  string         `json:"en"`
 	BlocksRu []HistoryBlock `json:"blocks_ru"`
 	BlocksEn []HistoryBlock `json:"blocks_en"`
+}
+
+// Read the first featured Russian item from the release notes already fetched for discovery.
+func launcherReleaseHighlight(body string) string {
+	featured := false
+	for _, raw := range strings.Split(body, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "### Главное для игроков" {
+			featured = true
+			continue
+		}
+		if !featured {
+			continue
+		}
+		if strings.HasPrefix(line, "### ") || strings.HasPrefix(line, "## ") {
+			return ""
+		}
+		if item, ok := strings.CutPrefix(line, "- "); ok {
+			// A balance item can have a long before/after explanation following the title.
+			item, _, _ = strings.Cut(item, " — ")
+			if title, _, found := strings.Cut(item, ". "); found {
+				item = title + "."
+			}
+			item = strings.Join(strings.Fields(item), " ")
+			if item == "" || strings.ContainsAny(item, "[]<>`*") {
+				continue
+			}
+			if runes := []rune(item); len(runes) > 116 {
+				item = strings.TrimSpace(string(runes[:115])) + "…"
+			}
+			return item
+		}
+	}
+	return ""
 }
 
 func releaseNote(r githubRelease) ReleaseNote {

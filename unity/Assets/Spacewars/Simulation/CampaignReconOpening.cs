@@ -69,11 +69,11 @@ namespace Spacewars.Simulation
     public enum CampaignTutorialControlKind { Show, Dismiss, Complete, SuspendForDevice, ResumeForDevice }
     public sealed class CampaignTutorialControl
     { public CampaignTutorialControl(CampaignTutorialControlKind kind,int topic=-1){Kind=kind;Topic=topic;} public CampaignTutorialControlKind Kind{get;} public int Topic{get;} }
-    public sealed class CampaignOpeningMap:IPlayableTerrain,INavArrivalPointTerrain
+    public sealed class CampaignOpeningMap:IBoundedSupportTerrain,INavArrivalPointTerrain
     {
         public string Id=>"disputed-territory-canyon-opening-v1";public int Revision=>3;
         public double HalfExtent=>240;public double DirectFireHeight=>1;public int SurfaceSemanticsVersion=>1;
-        public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers=>Solids;
+        public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers{get;}
         public IReadOnlyList<NavSurfaceTransition> SurfaceTransitions=>Array.Empty<NavSurfaceTransition>();
         private readonly NavGeometry geometry;private readonly TerrainLocations locations;
         TerrainLocations INavArrivalPointTerrain.ArrivalLocations=>locations;
@@ -82,7 +82,8 @@ namespace Spacewars.Simulation
             Supports=Array.AsReadOnly(new[]{new MapSupport("desert-floor",new NavObstacle(-240,-240,240,240),false,surfaceId:"desert-floor")});
             // B is approved immutable authored polygon content; no solver or quota change.
             Solids=Array.AsReadOnly(CampaignCanyonB.Rocks());
-            geometry=new NavGeometry(HalfExtent,Solids.ToArray(),Revision);locations=new TerrainLocations(geometry,Supports,SurfaceTransitions);
+            MovementBlockers=TerrainObstacleClearance.MovementSolids(Solids,HalfExtent,implicitSolidHeight:true).AsReadOnly();
+            geometry=new NavGeometry(HalfExtent,MovementBlockers.ToArray(),Revision);locations=new TerrainLocations(geometry,Supports,SurfaceTransitions);
         }
         public TerritorySite[] Sites(PlayableProfile p)=>new[]{new TerritorySite(1,PlayableBuildingKind.Mine,CampaignReconOpening.Mine,p),
             new TerritorySite(2,PlayableBuildingKind.Mine,new NavPoint(-39,-174),p),new TerritorySite(3,PlayableBuildingKind.Mine,new NavPoint(-39,-142),p),

@@ -5,7 +5,7 @@ using System.Linq;
 namespace Spacewars.Simulation
 {
     // Layout coordinates follow the approved overhead plan, with north at the top.
-    public sealed class DeafMirrorMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed class DeafMirrorMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public const string DisplayName = "Море Молчания (8)";
         public string Id => "deaf-mirror-v1";
@@ -67,7 +67,7 @@ namespace Spacewars.Simulation
             Supports=supports.AsReadOnly();
             Solids=rocks.Concat(facilities).ToArray();
             var limit=outer.MaxZ;
-            MovementBlockers=Solids.Concat(cuts).Concat(new[]{
+            MovementBlockers=TerrainObstacleClearance.MovementSolids(Solids,HalfExtent).Concat(cuts).Concat(new[]{
                 new NavObstacle(-HalfExtent,limit,HalfExtent,HalfExtent),
                 new NavObstacle(-HalfExtent,-HalfExtent,HalfExtent,-limit)}).ToArray();
             locations=new TerrainLocations(new NavGeometry(HalfExtent,MovementBlockers.ToArray(),Revision),Supports,transitions);

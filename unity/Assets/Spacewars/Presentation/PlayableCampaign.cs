@@ -45,7 +45,7 @@ namespace Spacewars.Presentation
 #endif
             var next=PlayableRuntime.CreateLobbyMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:balanceStore.ActiveAiProfile);
             // Restart repeats this match's resolved corner layout; a new lobby launch may draw a new seed.
-            if(profile.AuthoredMap is ThreeCrossingsMap)matchSetup=next.LobbyConfiguration;
+            if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is NereidaMap)matchSetup=next.LobbyConfiguration;
             return next;
         }
         private void LaunchCampaign()

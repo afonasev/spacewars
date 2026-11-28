@@ -91,26 +91,10 @@ namespace Spacewars.Runtime
                     enemies.Add(new PlayableEntitySnapshot(c.Id,c.Owner,(PlayableEntityKind)c.Kind,c.Position,c.HealthAtLastSeen,false,0,0,0,upgraded:true,weaponSystemsLevel:3,defensiveSystemsLevel:3,rocketLauncher:(PlayableEntityKind)c.Kind==PlayableEntityKind.Explorer));
             return enemies;
         }
-        static double Modifier(PlayableProfile p,int level)=>level<=0?1:1+PlayableResearchRules.Bonus(p,level>=3?PlayableResearchKind.UltimateWeaponSystems:level==2?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.ImprovedWeaponSystems)/100;
-        static (double Dps,double Volley) Weapon(PlayableProfile p,PlayableEntitySnapshot u,bool hostile=false)
-        {
-            double modifier=Modifier(p,u.WeaponSystemsLevel);
-            int burst=u.Kind==PlayableEntityKind.Explorer?(u.Upgraded?p.ExplorerAssaultBurstSize:p.ExplorerBurstSize):u.Kind==PlayableEntityKind.Hawk?2:1;
-            double raw=u.Kind==PlayableEntityKind.Tank?p.TankWeaponDamage:u.Kind==PlayableEntityKind.Explorer?p.ExplorerDamage:u.Kind==PlayableEntityKind.Hawk?p.HawkDamage:u.Kind==PlayableEntityKind.Shkval?(hostile?Math.Max(p.ShkvalDirectHitDamage,p.ShkvalDamage):p.ShkvalDirectHitDamage):0;
-            double cycle=u.Kind==PlayableEntityKind.Tank?p.TankWeaponReloadSeconds:u.Kind==PlayableEntityKind.Explorer?(p.ExplorerBurstPauseMs+(burst-1)*p.ExplorerBurstShotIntervalMs)/1000d:u.Kind==PlayableEntityKind.Hawk?PlayableUnitRules.HawkSalvoCycle(p,u.Upgraded):u.Kind==PlayableEntityKind.Shkval?PlayableUnitRules.ShkvalFireInterval(p,u.Upgraded):1;
-            double volley=burst*PlayableStatRounding.Damage(p,raw*modifier),dps=volley/cycle;
-            if(u.RocketLauncher&&p.ExplorerRocketDamage>0)
-            {
-                double shot=PlayableStatRounding.Damage(p,p.ExplorerRocketDamage*modifier);
-                double ground=PlayableUnitRules.ExplorerRocketDamagePerSecond(p,false),air=PlayableUnitRules.ExplorerRocketDamagePerSecond(p,true);
-                dps+=(hostile?Math.Max(ground,air):Math.Min(ground,air))*shot/p.ExplorerRocketDamage;volley+=2*shot;
-            }
-            return (dps,volley);
-        }
-        static double Power(PlayableProfile p,PlayableEntitySnapshot u,double health,bool hostile=false)=>Weapon(p,u,hostile).Dps*Math.Min(1,health/Math.Max(1,PlayableUnitRules.MaximumHealth(p,u)));
         internal static bool UsefulShot(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot u,PlayableBuildingSnapshot b,NavPoint at)
         {
-            if(!AiRosterCatalog.Initial.Targets(u.Kind,"ground")||AiOpponentSelector.Distance(at,b.Position)>PlayableUnitRules.Range(p,u.Kind,u.Upgraded))return false;
+            var weapon=PlayableUnitRules.Weapon(p,u,DamageTarget.Building);
+            if(weapon.Dps<=0||AiOpponentSelector.Distance(at,b.Position)>weapon.Range)return false;
             var target=new PlayableEntitySnapshot(b.Id,b.Owner,PlayableEntityKind.Tank,b.Position,b.Health,false,0,0,0);
             return AiCombatMicroSafety.FireClear(o,p,u,target,at);
         }
@@ -158,16 +142,19 @@ namespace Spacewars.Runtime
             }
             var shooters=units.Where(u=>UsefulShot(o,p,u,target,paths[u.Id].Last())).ToArray();
             if(shooters.Length<Math.Min(units.Length,(int)ai.Value("armies.minimumUnits")))return Reject(o.Tick,$"insufficient shooters {shooters.Length}/{units.Length}; target={target.Position.X},{target.Position.Z}; goals="+string.Join(";",units.Select(u=>$"{u.Id}:{paths[u.Id].Last().X},{paths[u.Id].Last().Z}")));
-            void Incoming(double dps,double volley,Func<PlayableEntitySnapshot,NavPoint,double,bool> exposed,bool penetrates=false)
+            void Incoming(Func<PlayableEntitySnapshot,DamageEstimate> estimate,Func<PlayableEntitySnapshot,NavPoint,double,bool> exposed,bool penetrates=false)
             {
-                double group=0,first=double.PositiveInfinity,last=0;
+                double group=0,first=double.PositiveInfinity,last=0,dps=0,volley=0;
                 foreach(var u in units)
                 {
+                    var weapon=estimate(u);
+                    if(weapon.Dps<=0)continue;
                     var hit=samples[u.Id].Where(s=>exposed(u,s.Point,s.Time+s.Duration)).ToArray();
                     if(hit.Length==0)continue;
                     // Retain gaps inside the envelope: a ready weapon may reacquire.
                     double seconds=hit.Last().Time+hit.Last().Duration-hit.First().Time;
-                    double loss=volley+dps*seconds;worst[u.Id]+=loss;
+                    double loss=weapon.Volley+weapon.Dps*seconds;worst[u.Id]+=loss;
+                    dps=Math.Max(dps,weapon.Dps);volley=Math.Max(volley,weapon.Volley);
                     group+=loss;first=Math.Min(first,hit.First().Time);last=Math.Max(last,hit.Last().Time+hit.Last().Duration);
                 }
                 forecast+=penetrates?group:double.IsPositiveInfinity(first)?0:volley+dps*(last-first);
@@ -175,14 +162,19 @@ namespace Spacewars.Runtime
             foreach(var tower in towers)
             {
                 bool gauss=tower.Kind==PlayableBuildingKind.GaussTower;
-                double cycle=gauss?p.GaussReloadSeconds:(p.TurretBurstPauseMs+(p.TurretBurstSize-1)*p.TurretBurstShotIntervalMs)/1000d;
-                double volley=PlayableStatRounding.Damage(p,(gauss?p.GaussDamage:p.TurretDamage)*Modifier(p,3))*(gauss?1:p.TurretBurstSize);
-                Incoming(volley/cycle,volley,(u,at,time)=>AiPositionDevelopmentPlanner.Covers(o,p,tower.Position,tower.Kind,at,PlayableUnitRules.Aircraft(u.Kind),tower.Id,u.Id),gauss);
+                Incoming(u=>PlayableUnitRules.DefenseWeapon(p,tower.Kind,PlayableUnitRules.TargetFor(u.Kind),
+                        o.Buildings.Any(b=>b.Id==tower.Id)?tower.WeaponSystemsLevel:3),
+                    (u,at,time)=>AiPositionDevelopmentPlanner.Covers(o,p,tower.Position,tower.Kind,at,
+                        PlayableUnitRules.Aircraft(u.Kind),tower.Id,u.Id),gauss);
             }
-            foreach(var enemy in enemies.Where(e=>units.Any(u=>AiRosterCatalog.Initial.Targets(e.Kind,PlayableUnitRules.Aircraft(u.Kind)?"air":"ground"))))
+            foreach(var enemy in enemies)
             {
-                var weapon=Weapon(p,enemy,true);
-                Incoming(weapon.Dps,weapon.Volley,(u,at,time)=>AiRosterCatalog.Initial.Targets(enemy.Kind,PlayableUnitRules.Aircraft(u.Kind)?"air":"ground")&&AiOpponentSelector.Distance(enemy.Position,at)<=PlayableUnitRules.Range(p,enemy.Kind,enemy.Upgraded)+PlayableUnitRules.Speed(p,enemy.Kind,enemy.Upgraded)*time+PlayableUnitRules.Radius(p,u.Kind),enemy.Kind==PlayableEntityKind.Shkval);
+                DamageEstimate Weapon(PlayableEntitySnapshot targetUnit)=>PlayableUnitRules.Weapon(p,enemy,
+                    PlayableUnitRules.TargetFor(targetUnit.Kind),splash:enemy.Kind==PlayableEntityKind.Shkval&&
+                        p.ShkvalDamage>p.ShkvalDirectHitDamage);
+                Incoming(Weapon,(u,at,time)=>AiOpponentSelector.Distance(enemy.Position,at)<=Weapon(u).Range+
+                    PlayableUnitRules.Speed(p,enemy.Kind,enemy.Upgraded)*time+PlayableUnitRules.Radius(p,u.Kind),
+                    enemy.Kind==PlayableEntityKind.Shkval);
             }
             damage=forecast;dangerous=damage>0;
             double original=departure==null?units.Sum(Health):departure.Health.Values.Sum();
@@ -191,8 +183,13 @@ namespace Spacewars.Runtime
             if(spent+damage>original*ai.Value("turretBypass.maximumHealthLossShare")||units.Any(u=>worst[u.Id]>=Health(u)))return Reject(o.Tick,$"health spent={spent} forecast={damage} original={original}; worst="+string.Join(",",units.Select(u=>$"{u.Id}:{worst[u.Id]}/{Health(u)}")));
             var defenders=enemies.Where(e=>units.Any(u=>AiOpponentSelector.Distance(e.Position,paths[u.Id].Last())<=p.TankVisionRange+PlayableUnitRules.Speed(p,e.Kind,e.Upgraded)*totalSeconds)).ToArray();
             if(defenders.Any(e=>units.Any(u=>AiRosterCatalog.Initial.Targets(e.Kind,PlayableUnitRules.Aircraft(u.Kind)?"air":"ground"))&&!shooters.Any(u=>AiRosterCatalog.Initial.Targets(u.Kind,PlayableUnitRules.Aircraft(e.Kind)?"air":"ground"))))return false;
-            double ours=shooters.Where(u=>defenders.Length==0||defenders.Any(e=>AiRosterCatalog.Initial.Targets(u.Kind,PlayableUnitRules.Aircraft(e.Kind)?"air":"ground"))).Sum(u=>Power(p,u,Math.Max(0,Health(u)-worst[u.Id])));
-            double theirs=defenders.Where(e=>units.Any(u=>AiRosterCatalog.Initial.Targets(e.Kind,PlayableUnitRules.Aircraft(u.Kind)?"air":"ground"))).Sum(e=>Power(p,e,Health(e),true));
+            double Power(PlayableEntitySnapshot unit,IEnumerable<DamageTarget> targets,double health)=>
+                targets.Select(t=>PlayableUnitRules.Weapon(p,unit,t).Dps).DefaultIfEmpty().Max()*
+                PlayableUnitRules.CombatEndurance(p,unit.Kind,health);
+            var defenderTargets=defenders.Select(e=>PlayableUnitRules.TargetFor(e.Kind)).Distinct().DefaultIfEmpty(DamageTarget.Building).ToArray();
+            var attackerTargets=units.Select(u=>PlayableUnitRules.TargetFor(u.Kind)).Distinct().ToArray();
+            double ours=shooters.Sum(u=>Power(u,defenderTargets,Math.Max(0,Health(u)-worst[u.Id])));
+            double theirs=defenders.Sum(e=>Power(e,attackerTargets,Health(e)));
             return ours>=theirs*ai.Value("turretBypass.minimumForceRatio")||Reject(o.Tick,$"force ours={ours} defenders={theirs}");
         }
         internal PlayableAiAction Propose(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiArmyState army,long actionId,AiKnowledgeState knowledge,IReadOnlyDictionary<string,long> memo)

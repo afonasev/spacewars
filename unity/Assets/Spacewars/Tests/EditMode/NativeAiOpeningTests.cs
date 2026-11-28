@@ -343,11 +343,15 @@ namespace Spacewars.Tests.EditMode
             Assert.False(e.AllowsPressure);Assert.True(e.InitialAttackPending);Assert.AreEqual(3,e.InitialMembers(View(3601,3),ai).Length);
             var ready=View(3602,4);e.Observe(ready,null,null,ai);
             Assert.True(e.AllowsPressure);Assert.True(e.InitialAttackPending);Assert.AreEqual(4,e.InitialMembers(ready,ai).Length);
+            Assert.False(e.AllowsSecondMission(AiDifficulty.Veteran));
             e.Observe(ready,null,new AiArmyDeployment(ready,1,3602),ai);
             Assert.False(e.InitialAttackPending);Assert.IsNull(e.InitialMembers(ready,ai));
             var bytes=Bytes(e);var restored=new AiOpeningExecutor(opening,71);
             using(var stream=new System.IO.MemoryStream(bytes))using(var reader=new System.IO.BinaryReader(stream))restored.ReadState(reader,3602);
             CollectionAssert.AreEqual(bytes,Bytes(restored));Assert.False(restored.InitialAttackPending);
+            Assert.True(restored.AllowsSecondMission(AiDifficulty.Veteran));
+            Assert.True(restored.AllowsSecondMission(AiDifficulty.Expert));
+            Assert.False(restored.AllowsSecondMission(AiDifficulty.Recruit));
         }
         [TestCase(PlayableAiOpening.GreedyMine)][TestCase(PlayableAiOpening.DoubleMineExplorerRush)]
         public void RetiredAliasesSelectTheCurrentGreedyPlan(PlayableAiOpening alias)

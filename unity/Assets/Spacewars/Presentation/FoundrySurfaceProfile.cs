@@ -102,7 +102,6 @@ namespace Spacewars.Presentation
         [SurfaceSetting("Foundry steel","Steel saturation","Restrained cool color in structural plates.","ratio",0,.4f,.01f)] public float steelSaturation=.18f;
         [SurfaceSetting("Foundry steel","Wear texture scale","Resolved rolling wear from the original crisp steel siblings.","m",4,18,.5f)] public float steelTextureTile=12;
         [SurfaceSetting("Foundry steel","Joint edge highlight","Narrow worn steel edge alongside recessed welds.","ratio",0,.3f,.01f)] public float steelJointEdge=.12f;
-        [SurfaceSetting("Foundry mine yards","Working margin","Additional hard yard around each mine; clipped to its supported plane, no authority change.","m",1,3,.25f)] public float mineYardMargin=2.5f;
         [SurfaceSetting("Foundry steel","Irregular patina","Crisp pitting from the existing aggregate siblings replaces dominant directional rolling lines.","ratio",0,1,.05f)] public float steelPatina=.85f;
         public System.Collections.Generic.IEnumerable<SurfaceParameter> Parameters()
         {

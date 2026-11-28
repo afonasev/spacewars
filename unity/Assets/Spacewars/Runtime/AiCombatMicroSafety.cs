@@ -49,7 +49,7 @@ namespace Spacewars.Runtime
             double pitch=Math.Atan2(targetHeight-pivot,Distance(tower.Position,at));if(pitch < -p.TurretDepression*Math.PI/180)return false;
             var muzzle=tower.Kind==PlayableBuildingKind.GaussTower?GaussTowerGeometry.Muzzle(tower.Position,Height(p,tower.Position)+BuildingCombatGeometry.ApronLift,p.TurretModelScale,heading,pitch):SentryTurretGeometry.Muzzle(tower.Position,Height(p,tower.Position)+BuildingCombatGeometry.ApronLift,p.TurretModelScale,heading,pitch,0);
             double radius=tower.Kind==PlayableBuildingKind.GaussTower?p.GaussBeamRadius:0;
-            return PlayableBallistics.TerrainLineClear(muzzle,target,radius,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,q=>Height(p,q))&&
+            return PlayableBallistics.SupportLineClear(muzzle,target,radius,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,p.AuthoredMap)&&
                 !o.Buildings.Where(b=>b.Id!=tower.Id&&b.Id!=u.Id&&b.Phase!=ConstructionPhase.Pending&&b.Health>0).Any(b=>BuildingCombatGeometry.Pose(p,b.Kind,b.ModelUpgraded,b.Position,Height(p,b.Position),b.Heading,constructionProgress:b.Progress).Segment(muzzle,target,radius,out _,out _));
         }
         internal static bool FireClear(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot unit,PlayableEntitySnapshot target,NavPoint? firingPoint=null)
@@ -62,7 +62,7 @@ namespace Spacewars.Runtime
             double ToHeight()=>target.Kind==PlayableEntityKind.Hawk?target.Altitude+1.8145018368959427*p.HawkModelScale/2:Height(p,target.Position)+direct;
             var from=new BallisticPoint(origin.X,FromHeight(),origin.Z);var to=new BallisticPoint(target.Position.X,ToHeight(),target.Position.Z);
             double radius=unit.Kind==PlayableEntityKind.Tank?p.TankProjectileCollisionRadius:0;
-            return PlayableBallistics.TerrainLineClear(from,to,radius,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,q=>Height(p,q))&&
+            return PlayableBallistics.SupportLineClear(from,to,radius,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,p.AuthoredMap)&&
                 !o.Buildings.Where(b=>b.Id!=unit.Id&&b.Id!=target.Id&&b.Health>0&&b.Phase!=ConstructionPhase.Pending).Any(b=>BuildingCombatGeometry.Pose(p,b.Kind,b.ModelUpgraded,b.Position,Height(p,b.Position),b.Heading,constructionProgress:b.Progress).Segment(from,to,radius,out _,out _));
         }
         internal static bool Path(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot u,IEnumerable<NavPoint> path,bool withdrawal,AiKnowledgeState knowledge=null)

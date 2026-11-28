@@ -50,7 +50,7 @@ public sealed class NativeMaxThresholdLabTests
             var store=Store();var view=new NativeBalanceView(root,navigation,store,()=>{});yield return null;
             navigation.ActivateElement(view.Page.Q<Button>("lab-section-Эскалация"));navigation.ActivateElement(view.Page.Q<Button>("lab-object-Пороги-уровней"));
             for(int i=0;i<5;i++)yield return null;
-            var max=view.Page.Q<TextField>("lab-field-orbitalThresholdMax");Assert.NotNull(max);Assert.AreEqual("8000",max.value);Assert.AreEqual("Урон от IV до MAX",max.label);Assert.IsNull(view.Page.Q("lab-field-orbitalThreshold5"));Assert.IsNull(view.Page.Q("lab-field-orbitalMaxThresholdMultiplier"));
+            var max=view.Page.Q<TextField>("lab-field-orbitalThresholdMax");Assert.NotNull(max);Assert.AreEqual("7200",max.value);Assert.AreEqual("Урон от IV до MAX",max.label);Assert.IsNull(view.Page.Q("lab-field-orbitalThreshold5"));Assert.IsNull(view.Page.Q("lab-field-orbitalMaxThresholdMultiplier"));
             Assert.Greater(max.worldBound.width,100);Assert.LessOrEqual(max.worldBound.xMax,1280);Assert.LessOrEqual(max.worldBound.yMax,800);Capture(texture,"max-threshold-hp.png");
             max.value="12345.6";view.Page.Q<TextField>("lab-field-orbitalThreshold4").value="4321";
             navigation.ActivateElement(view.Page.Q<Button>("lab-save"));yield return null;

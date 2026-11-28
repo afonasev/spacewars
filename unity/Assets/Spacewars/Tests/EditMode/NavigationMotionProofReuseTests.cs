@@ -9,7 +9,7 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class NavigationMotionProofReuseTests
     {
-        static NavigationSession Ready(bool independent=false,bool third=false,bool crimson=false,IPlayableTerrain terrain=null)
+        static NavigationSession Ready(bool independent=false,bool third=false,bool crimson=false,IPlayableTerrain terrain=null,bool heldBystander=false)
         {
             var p=terrain!=null?PlayableProfile.Create(PlayableProfile.RecastGroupCorridorDefault.CopyData(),terrain):
                 crimson?PlayableProfile.Create(PlayableProfile.Default.CopyData(),new CrimsonGroveMap()):PlayableProfile.RecastGroupCorridorDefault;
@@ -23,6 +23,10 @@ namespace Spacewars.Tests.EditMode
                 crimson?new[]{grove.Polar(22.5,116),grove.Polar(24,116)}:new[]{new NavPoint(-27.25,42),new NavPoint(-27.25,48)};
             s.Crowd.Add(1,starts[0],.72,4,4.5,canYield:true);
             s.Crowd.Add(2,starts[1],.72,4,4.5,canYield:true);
+            if (heldBystander) {
+                s.Crowd.Add(3,grove.Polar(67.5,116),.72,4,4.5);
+                s.Stop(3,true);
+            }
             if(third)s.Crowd.Add(3,new NavPoint(-27.25,54),.72,4,4.5,canYield:true);
             if(independent){
                 Assert.True(s.MoveGroup(new[]{1},new[]{new NavPoint(-46,46)}));
@@ -236,6 +240,66 @@ namespace Spacewars.Tests.EditMode
                 Assert.Zero(budget.HeldBytes);
             }
         }
+        [TestCase("stable")]
+        [TestCase("release")]
+        [TestCase("position")]
+        [TestCase("team")]
+        [TestCase("receiver-team")]
+        [TestCase("retention-refused")]
+        public void HeldFootprintsGuardTheFixedSuffix(string change)
+        {
+            var session = Ready(crimson:true);
+            var budget = session.PhysicalHostBudget;
+            try {
+                Assert.True(budget.TryOpenScope(NavigationPreparationKind.Admission,801,1,out var scope));
+                using (scope) {
+                    var reservation = scope.OwnedReservation();
+                    var first = Frame(session,reservation);
+                    var second = Frame(session,reservation);
+                    NavMotionTranscript original = null, fresh = null, reused = null;
+                    NavMotionProofMemo proof = null;
+                    try {
+                        first.After[0].Held = true;
+                        second.After[0].Held = true;
+                        original = NavMotionTranscript.Create(first,801,1,reservation,shareEmptyTraces:true);
+                        if (change == "retention-refused") {
+                            int refusals = 0;
+                            var denied = scope.OwnedReservation(bytes => { refusals++; return false; });
+                            proof = NavMotionProofMemo.TryCreate(first,original,denied,compareHeld:true);
+                            Assert.IsNull(proof);
+                            Assert.AreEqual(1,refusals);
+                        } else {
+                            proof = NavMotionProofMemo.TryCreate(first,original,reservation,compareHeld:true);
+                            Assert.NotNull(proof);
+                        }
+                        var blocker = second.After[0];
+                        switch (change) {
+                            case "release": blocker.Held = false; break;
+                            case "position": blocker.Position = second.After[1].Position; break;
+                            case "team": blocker.Team++; break;
+                            case "receiver-team": second.After[1].Team++; break;
+                        }
+                        fresh = NavMotionTranscript.Create(second,801,2,reservation,shareEmptyTraces:true);
+                        reused = NavMotionTranscript.Create(second,801,2,reservation,proof,shareEmptyTraces:true);
+                        Same(fresh,reused);
+                        if (change == "stable") Assert.Greater(reused.ReusedTails,0);
+                        else if (change == "receiver-team") Assert.False(reused[1].ReusedTail);
+                        else Assert.Zero(reused.ReusedTails);
+                    } finally {
+                        reused?.Release(); fresh?.Release(); proof?.Release(); original?.Release();
+                        second.Release(); first.Release();
+                    }
+                    scope.Discard();
+                }
+            } finally {
+                session.ReleaseCommittedHostRoot();
+                session.DestroyNavigationAuthority();
+                Assert.Zero(budget.PhysicalBytes);
+                Assert.Zero(budget.HeldBytes);
+                Assert.Zero(budget.ActiveScopes);
+            }
+        }
+
         [TestCase("none"),TestCase("move"),TestCase("local"),TestCase("held"),TestCase("order"),TestCase("mobility"),TestCase("geometry"),TestCase("global"),TestCase("request"),TestCase("incarnation"),TestCase("endpoint"),TestCase("typed"),TestCase("bad-chord"),TestCase("bad-local")]
         [TestCase("none",true),TestCase("move",true),TestCase("local",true),TestCase("held",true),TestCase("order",true),TestCase("mobility",true),TestCase("geometry",true),TestCase("global",true),TestCase("request",true),TestCase("incarnation",true),TestCase("endpoint",true),TestCase("typed",true),TestCase("bad-chord",true),TestCase("bad-local",true)]
         public void RetainedTailMatchesFreshAndRejectsInvalidation(string mutation,bool crimson=false)
@@ -500,9 +564,9 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
-        [Test] public void CrimsonCurrentSaveRestoresAndContinuesWithWarmProofsExactly()
+        [TestCase(false),TestCase(true)] public void CrimsonCurrentSaveRestoresAndContinuesWithWarmProofsExactly(bool heldPeer)
         {
-            var hot=Ready(crimson:true);NavigationSession cold=null;
+            var hot=Ready(crimson:true,heldBystander:heldPeer);NavigationSession cold=null;
             byte[] Bytes(NavigationSession value){using var state=value.CaptureState();return WorldWire.Pack(w=>WorldWire.Write(w,state));}
             try{
                 new AuditAuthority(hot);for(int i=0;i<5;i++)hot.Step(1d/30);

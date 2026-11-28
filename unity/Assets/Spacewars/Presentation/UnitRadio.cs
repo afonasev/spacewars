@@ -133,6 +133,7 @@ namespace Spacewars.Presentation
         }
         string lastOwner, lastKey;
         double until;
+        internal bool Busy => clock()<until;
         public UnitRadio(AudioSource channel, Func<double> clock = null, System.Random random = null)
         {
             source = channel;

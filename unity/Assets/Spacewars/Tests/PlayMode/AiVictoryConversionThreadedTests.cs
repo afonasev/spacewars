@@ -38,6 +38,102 @@ namespace Spacewars.Tests.PlayMode
             public NavPoint Origin;
         }
 
+        [UnityTest, Timeout(120000)]
+        public IEnumerator ExpertFinishesHeadquartersWhileOwnHeadquartersTakesFire()=>HeadquartersRace(AiDifficulty.Expert);
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator CadetRecallsTheAssaultToDefendHeadquarters()=>HeadquartersRace(AiDifficulty.Recruit);
+
+        private static IEnumerator HeadquartersRace(AiDifficulty difficulty)
+        {
+            const long generation=81;
+            var data=PlayableProfile.Default.CopyData();
+            data.arenaHalfExtent=64;
+            data.tankVisionRange=32;
+            data.headquartersHealth=1000;
+            var p=PlayableProfile.Create(data,displayName:"Headquarters race witness");
+            var home=new NavPoint(-35,-19);
+            var enemy=new NavPoint(20,0);
+            var starts=new[]{new OfflineStart("west",1,home,new NavPoint(-31,-16),pin:1),
+                new OfflineStart("east",2,enemy,new NavPoint(24,3),pin:2)};
+            var sites=starts.Select(s=>new TerritorySite(s.SiteId,PlayableBuildingKind.Headquarters,
+                s.Position,Array.Empty<TerritorySlot>())).ToArray();
+            var units=Enumerable.Range(0,6).Select(i=>new OfflineScenarioUnit(1,PlayableEntityKind.Tank,
+                new NavPoint(-(i/3)*2,-6+(i%3)*2))).Append(new OfflineScenarioUnit(2,PlayableEntityKind.Tank,
+                    new NavPoint(-35,7))).ToArray();
+            var config=new OfflineMatchConfiguration(p,"hq-race","flat-duel","authored-flat",DuelSeed,
+                new[]{new OfflineParticipant("ai-1",1,1,OfflineControl.Ai),new OfflineParticipant("human-2",2,2,OfflineControl.Human)},
+                starts,sites,Array.Empty<NavObstacle>(),new double[2,2],new[]{PlayableRuntime.LocalSpectatorId},units);
+            using var runtime=new PlayableRuntime(config,generation,startPaused:true,aiDifficulty:difficulty);
+            using var routes=new UnityHostRouteService();
+            runtime.SetSpectatorSpeed(PlayableRuntime.LocalSpectatorId,4);
+            runtime.RequestPause(false);
+            long attackTick=-1, homeHit=-1, enemyHitAfterThreat=-1, recallTick=-1, returnTick=-1;
+            var strike=new HashSet<int>();
+            var returning=new Dictionary<int,double>();
+            int raiderId=0;
+            var deadline=Time.realtimeSinceStartupAsDouble+100;
+            while(runtime.Result==null && runtime.Latest.Tick<3000 && Time.realtimeSinceStartupAsDouble<deadline)
+            {
+                routes.Service(runtime,p.NavigationRequestsPerFrame);
+                Assert.IsNull(runtime.Latest.Failure);
+                var frame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+                if(frame!=null)
+                {
+                    var own=frame.Players.First(v=>v.Owner==PlayableOwner.Player);
+                    var other=frame.Players.First(v=>v.Owner==PlayableOwner.Enemy);
+                    var hq=own.Buildings.FirstOrDefault(b=>b.Owner==own.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+                    var target=other.Buildings.FirstOrDefault(b=>b.Owner==other.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+                    if(target!=null && hq!=null)
+                    {
+                        strike.UnionWith(own.Entities.Where(u=>u.Owner==own.Owner && u.OrderStamp?.Origin==PlayableOrderOrigin.Ai &&
+                            u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Attack && u.CurrentOrder.TargetId==target.Id).Select(u=>u.Id));
+                        if(attackTick<0 && strike.Count>0)
+                        {
+                            var raider=other.Entities.Single(u=>u.Owner==other.Owner&&u.Kind==PlayableEntityKind.Tank);
+                            raiderId=raider.Id;
+                            Assert.True(runtime.TrySubmit(new PlayableCommand(generation,1,"human-2",PlayableCommandKind.Attack,
+                                new[]{raider.Id},targetId:hq.Id)).Accepted);
+                            attackTick=own.Tick;
+                        }
+                        if(homeHit<0 && own.OwnCenterDamage.Any(h=>h.CenterId==hq.Id && h.Tick>=attackTick) && attackTick>=0)
+                            homeHit=own.Tick;
+                        if(difficulty==AiDifficulty.Recruit && attackTick>=0)
+                        {
+                            foreach(var u in own.Entities.Where(u=>strike.Contains(u.Id) && u.CurrentOrder!=null))
+                            {
+                                var order=u.CurrentOrder;
+                                bool protectsHome=order.Kind==PlayableTacticalOrderKind.Attack && order.TargetId==raiderId ||
+                                    order.Kind==PlayableTacticalOrderKind.AttackMove && AiOpponentSelector.Distance(order.Destination,home)<p.HeadquartersVisionRange;
+                                if(!protectsHome)continue;
+                                if(recallTick<0)recallTick=own.Tick;
+                                double distance=AiOpponentSelector.Distance(u.Position,home);
+                                if(!returning.TryGetValue(u.Id,out double start))returning[u.Id]=distance;
+                                else if(distance<start-p.TankCollisionRadius)returnTick=own.Tick;
+                            }
+                            if(returnTick>=0)break;
+                        }
+                        if(homeHit>=0 && other.OwnCenterDamage.Any(h=>h.CenterId==target.Id && h.Tick>homeHit &&
+                            own.Entities.Any(u=>u.Id==h.AttackerId&&u.CurrentOrder?.TargetId==target.Id)))
+                            enemyHitAfterThreat=own.Tick;
+                    }
+                }
+                yield return null;
+            }
+            TestContext.WriteLine($"HQ race {p.ProfileId}@{p.Revision}, AI {runtime.NativeAiProfile.Id}@{runtime.NativeAiProfile.Revision} ({runtime.NativeAiProfile.Hash}), difficulty={difficulty} recall={recallTick} returned={returnTick} attack={attackTick} homeHit={homeHit} continuedHit={enemyHitAfterThreat} result={runtime.Result?.Tick}");
+            Assert.GreaterOrEqual(attackTick,0);
+            if(difficulty==AiDifficulty.Recruit)
+            {
+                Assert.Greater(recallTick,attackTick);
+                Assert.Greater(returnTick,recallTick);
+                yield break;
+            }
+            Assert.GreaterOrEqual(homeHit,attackTick);
+            Assert.Greater(enemyHitAfterThreat,homeHit);
+            Assert.AreEqual(1,runtime.Result?.WinnerTeam);
+            Assert.False(runtime.Result.Manual);
+        }
+
         private static IEnumerator Run(bool team,bool captureOnly=false)
         {
             int seed=team?TeamSeed:DuelSeed;

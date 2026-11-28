@@ -38,7 +38,7 @@ namespace Spacewars.Runtime
         public bool ViableCover(PlayableAiObservation o,PlayableProfile p,AiProfile ai)
         {
             var fighters=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&roster.For(u.Kind).lineWeight>0&&string.IsNullOrWhiteSpace(roster.For(u.Kind).exclusionReason)).ToArray();
-            double reference=p.TankWeaponDamage/p.TankWeaponReloadSeconds*ai.Value("utility.forceHorizonSeconds")*ai.Value("armies.minimumUnits");
+            double reference=PlayableUnitRules.Weapon(p,PlayableEntityKind.Tank,DamageTarget.Ground).Dps*ai.Value("utility.forceHorizonSeconds")*ai.Value("armies.minimumUnits");
             return AiDefensePlanner.Force(fighters,p,ai,roster)>=reference;
         }
         public void Observe(PlayableAiObservation o,PlayableProfile p,AiProfile ai)
@@ -81,7 +81,21 @@ namespace Spacewars.Runtime
                     if(d.supportWeight>0&&!cover||d.reconWeight>0&&(recon>=reconCap||d.lineWeight+d.supportWeight==0&&!usefulScoutDemand)||roster.CreditCost(d.kind,p)>available)continue;
                     normal.Add(Tuple.Create(d,a));
                 }
-            bool Combat(AiRosterDescriptorData d)=>d.lineWeight+d.supportWeight>0&&d.targetTags.Any(t=>t=="ground"||t=="building")&&PlayableUnitRules.DamagePerSecond(p,d.kind,o.OwnerResearch.Any(r=>r.Kind==PlayableResearchKind.ExplorerAssaultGuns&&r.Complete))>0;
+            bool Researched(PlayableResearchKind research)=>o.OwnerResearch.Any(r=>r.Kind==research&&r.Complete);
+            int weaponLevel=o.OwnerResearch.Where(r=>r.Complete&&PlayableResearchRules.Weapon(r.Kind))
+                .Select(r=>PlayableResearchRules.Level(r.Kind)).DefaultIfEmpty().Max();
+            bool Upgraded(PlayableEntityKind kind)=>kind switch
+            {
+                PlayableEntityKind.Explorer=>Researched(PlayableResearchKind.ExplorerAssaultGuns),
+                PlayableEntityKind.Shkval=>Researched(PlayableResearchKind.ShkvalGuidance),
+                PlayableEntityKind.Hawk=>Researched(PlayableResearchKind.HawkSalvoSystems),
+                _=>false
+            };
+            double Dps(PlayableEntityKind kind,DamageTarget target)=>PlayableUnitRules.Weapon(p,kind,target,
+                Upgraded(kind),kind==PlayableEntityKind.Explorer&&Researched(PlayableResearchKind.ExplorerRocketLauncher),weaponLevel).Dps;
+            bool Combat(AiRosterDescriptorData d)=>d.lineWeight+d.supportWeight>0&&
+                (d.targetTags.Contains("ground")&&Dps(d.kind,DamageTarget.Ground)>0||
+                 d.targetTags.Contains("building")&&Dps(d.kind,DamageTarget.Building)>0);
             string prefix="composition."+phase.ToString().ToLowerInvariant()+".";
             var shares=new[]{ai.Value(prefix+"reconBudgetShare"),ai.Value(prefix+"lineBudgetShare"),ai.Value(prefix+"supportBudgetShare")};Normalize(shares);
             var availableRoles=new bool[3];foreach(var d in normal.Select(x=>x.Item1)){var w=Weights(d);for(int i=0;i<3;i++)availableRoles[i]|=w[i]>0;}
@@ -114,18 +128,21 @@ namespace Spacewars.Runtime
                 }
             }
             var response=new double[3];bool targets=false;
-            foreach(var tag in new[]{"ground","building"})
+            var contacts=o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0)
+                .Select(u=>(Target:PlayableUnitRules.TargetFor(u.Kind),Health:u.ExactHealth??u.Health))
+                .Concat(o.Buildings.Where(b=>o.IsHostile(b.Owner)&&b.Health>0&&b.Phase!=ConstructionPhase.Pending)
+                    .Select(b=>(Target:DamageTarget.Building,Health:b.ExactHealth??b.Health)));
+            var candidates=normal.Select(x=>x.Item1).GroupBy(d=>d.kind).Select(g=>g.First()).Where(Combat).ToArray();
+            foreach(var contact in contacts)
             {
-                var health=tag=="ground"?o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0).OrderBy(u=>u.Id).Select(u=>(double)u.Health):o.Buildings.Where(b=>o.IsHostile(b.Owner)&&b.Health>0).OrderBy(b=>b.Id).Select(b=>(double)b.Health);
-                foreach(var hp in health)
+                targets=true;
+                foreach(var d in candidates)
                 {
-                    targets=true;
-                    foreach(var d in normal.Select(x=>x.Item1).GroupBy(d=>d.kind).Select(g=>g.First()).Where(d=>Combat(d)&&d.targetTags.Contains(tag)))
-                    {
-                        var research=d.kind==PlayableEntityKind.Shkval?PlayableResearchKind.ShkvalGuidance:PlayableResearchKind.ExplorerAssaultGuns;
-                        double effectiveness=Math.Min(hp,PlayableUnitRules.DamagePerSecond(p,d.kind,o.OwnerResearch.Any(r=>r.Kind==research&&r.Complete))*ai.Value("utility.forceHorizonSeconds"))/Math.Max(1,roster.CreditCost(d.kind,p));
-                        var weights=Weights(d);for(int i=0;i<3;i++)response[i]+=effectiveness*weights[i];
-                    }
+                    string tag=contact.Target switch {DamageTarget.Air=>"air",DamageTarget.Building=>"building",_=>"ground"};
+                    if(!d.targetTags.Contains(tag))continue;
+                    double effectiveness=Math.Min(contact.Health,Dps(d.kind,contact.Target)*ai.Value("utility.forceHorizonSeconds"))/
+                        Math.Max(1,roster.CreditCost(d.kind,p));
+                    var weights=Weights(d);for(int i=0;i<3;i++)response[i]+=effectiveness*weights[i];
                 }
             }
             if(targets&&response.Sum()>0)

@@ -542,6 +542,67 @@ namespace Spacewars.Input.Tests
                 Assert.AreEqual(1,hostile.Q("tactical-opponent-team").resolvedStyle.opacity);
             });
         }
+        [UnityTest] public IEnumerator TacticalRtSwitchesMatchColorsForOneSeatAndRepaintsExistingChat()
+        {
+            yield return StartOrdinary(2,allied:true,configureRoster:roster=>
+            {
+                for(int i=2;i<roster.Participants.Count;i++)roster.Participants[i].Team=2;
+            });
+            var first=Seats[0];
+            var second=Seats[1];
+            var pad=pads[0];
+            var firstMap=Get<PlayableMapSurface>(first,"tacticalMap");
+            var secondMap=Get<PlayableMapSurface>(second,"tacticalMap");
+            var sharedMap=Get<PlayableMapSurface>(app,"sharedLocalMap");
+            var world=Get<PlayableWorld>(first,"world");
+            var originalOwn=firstMap.OwnerPaint(PlayableOwner.Player);
+            var originalAlly=firstMap.OwnerPaint(PlayableOwner.Enemy);
+            var secondOwn=secondMap.OwnerPaint(PlayableOwner.Enemy);
+            var sharedOwn=sharedMap.OwnerPaint(PlayableOwner.Player);
+
+            var chat=Get<NativeMatchChat>(app,"matchChat");
+            Assert.True(chat.Send(1,NativeMatchChat.Public,"Проверка цвета",Time.unscaledTimeAsDouble));
+            Call(app,"UpdateFrame");
+            var chatLine=(Label)HumanChatRows(first).Single();
+            var originalChat=chatLine.text;
+
+            Tap(pad,pad.selectButton);
+            Assert.True(Get<bool>(first,"mapOpen"));
+            bool collapsed=Get<bool>(first,"tacticalTeamCollapsed");
+            ButtonFrame(pad,pad.rightTrigger,true);
+            Assert.AreEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"),"RT must wait for the short/long decision");
+            yield return new WaitForSecondsRealtime(.45f);
+            InputSystem.Update();Call(app,"UpdateFrame");
+
+            Color blue=new Color32(0x69,0xB6,0xFF,255);
+            Color yellow=new Color32(0xFF,0xF1,0x8B,255);
+            Color red=new Color32(0xFF,0x87,0x93,255);
+            Assert.AreEqual(blue,firstMap.OwnerPaint(PlayableOwner.Player));
+            Assert.AreEqual(yellow,firstMap.OwnerPaint(PlayableOwner.Enemy));
+            Assert.AreEqual(red,firstMap.OwnerPaint(PlayableOwner.Third));
+            Assert.AreNotEqual(red,firstMap.OwnerPaint(PlayableOwner.Fourth));
+            Assert.AreEqual(yellow,world.OwnerPaint(PlayableOwner.Enemy),"World and Cerberus use the same owner paint");
+            Assert.AreEqual(secondOwn,secondMap.OwnerPaint(PlayableOwner.Enemy));
+            Assert.AreEqual(sharedOwn,sharedMap.OwnerPaint(PlayableOwner.Player));
+            Assert.That(chatLine.text,Does.Contain("#FFF18B"));
+            Assert.AreEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"));
+
+            ButtonFrame(pad,pad.rightTrigger,false);
+            Assert.AreEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"),"Releasing a hold must not open the roster");
+            Tap(pad,pad.rightTrigger);
+            Assert.AreNotEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"));
+            Assert.AreEqual(blue,firstMap.OwnerPaint(PlayableOwner.Player));
+
+            ButtonFrame(pad,pad.rightTrigger,true);
+            yield return new WaitForSecondsRealtime(.45f);
+            InputSystem.Update();Call(app,"UpdateFrame");
+            ButtonFrame(pad,pad.rightTrigger,false);
+            Assert.AreEqual(originalOwn,firstMap.OwnerPaint(PlayableOwner.Player));
+            Assert.AreEqual(originalAlly,firstMap.OwnerPaint(PlayableOwner.Enemy));
+            Assert.AreEqual(originalChat,chatLine.text);
+            Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
+        }
+
         [UnityTest] public IEnumerator TacticalTeamRosterFiltersSortsAndTogglesPerSeat()
         {
             yield return StartOrdinary(2,allied:true,configureRoster:roster=>{for(int i=2;i<roster.Participants.Count;i++)roster.Participants[i].Team=2+i%2;});
@@ -550,7 +611,8 @@ namespace Spacewars.Input.Tests
             var secondOwner=Get<PlayableSnapshot>(second,"view");
             var hostile=Runtime.OfflineFrame.Views.Values.First(p=>p.Team!=secondOwner.Team);
             var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);
-            domain.GetType().GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)secondOwner.Owner,hostile.Owner,250d});
+            var firstThreshold=OrbitalAbilities.Threshold(0,Get<PlayableProfile>(second,"profile").CopyData());
+            domain.GetType().GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)secondOwner.Owner,hostile.Owner,firstThreshold});
             Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(second,"view").Orbital.PendingLevel==1,"unlock ally ability");
             Assert.True((bool)Call(second,"OpenOrbital",true));
             Call(second,"SubmitOrbital",true,1);yield return Wait(()=>Get<PlayableSnapshot>(second,"view").Orbital.Abilities.Count==1,"choose ally scan");

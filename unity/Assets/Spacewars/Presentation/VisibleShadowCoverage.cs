@@ -18,6 +18,8 @@ namespace Spacewars.Presentation
         private readonly Plane[] planes=new Plane[6];
         private UniversalRenderPipelineAsset activePipeline;
         private float previousDistance;
+        private float stableDistance;
+        internal bool StabilizeDistance { get; set; }
         public int LastRendererCount{get;private set;}
         public double LastCoverageMilliseconds{get;private set;}
         public float LastRequiredDistance{get;private set;}
@@ -110,7 +112,17 @@ namespace Spacewars.Presentation
                 ? RequiredDistanceGathered(camera, renderers, profile.shadowDistance, profile.shadowCoveragePadding, planes)
                 : RequiredDistance(camera, renderers, profile.shadowDistance, profile.shadowCoveragePadding, planes);
             if(stamp!=0)LastCoverageMilliseconds=(System.Diagnostics.Stopwatch.GetTimestamp()-stamp)*1000d/System.Diagnostics.Stopwatch.Frequency;
-            activePipeline=pipeline;previousDistance=pipeline.shadowDistance;pipeline.shadowDistance=LastRequiredDistance;
+            float distance = LastRequiredDistance;
+            if (StabilizeDistance)
+            {
+                // A slight change in caster depth can otherwise rescale the entire
+                // shadow atlas every frame. Keep coverage until a full band is spare.
+                const float band = 4;
+                if (distance > stableDistance || distance < stableDistance - 2*band)
+                    stableDistance = Mathf.Min(camera.farClipPlane, Mathf.Ceil(distance / band)*band);
+                distance = stableDistance;
+            }
+            activePipeline=pipeline;previousDistance=pipeline.shadowDistance;pipeline.shadowDistance=distance;
         }
         private void End(ScriptableRenderContext context,Camera camera){if(camera==view)Restore();}
         private void Restore(){if(activePipeline){activePipeline.shadowDistance=previousDistance;activePipeline=null;}}

@@ -116,7 +116,31 @@ namespace Spacewars.Runtime
                     if(!c.EntityIds.Contains(u.Id)||OwnerFor(c.PlayerId)!=u.Owner||e.Stamp.Sequence!=c.Sequence||e.Stamp.Tick!=i.Tick||e.Stamp.Kind!=c.Kind||e.Stamp.Origin!=c.Origin||e.Stamp.Source!=c.Source||e.Stamp.JobId!=c.JobId||e.Stamp.ActionId!=c.ActionId||e.Incarnation!=actor.Incarnation||i.GroupId<1||i.GroupId>nav.GroupSequence||e.Stamp.Revision<i.Revision||
                         (c.Kind==PlayableCommandKind.Attack?e.Assigned.HasValue:!e.Assigned.HasValue||!navigation.Crowd.ValidLocation(e.Assigned.Value,actor.Radius)))throw new ArgumentException("Invalid execution identity/surface.");
                     if(e.TerminalFailure!=null&&!TerminalProofMatches(e,actor))throw new ArgumentException("Invalid terminal route failure proof.");
-                    if(waiting){var group=navigation.GroupFor(u.Id);var member=group?.Members.Single(m=>m.Entity==u.Id);bool terminal=e.Failed&&TerminalProofMatches(e,actor);bool activeChase=q.Active?.Issuance.Command.Kind==PlayableCommandKind.Attack&&group?.GroupId==q.Active.Issuance.GroupId&&member?.OrderRevision==q.Active.Stamp.Revision;if(c.Kind==PlayableCommandKind.Attack||group==null||(!terminal&&(group.GroupId!=i.GroupId||group.OrderRevision!=i.Revision||group.CommandSequence!=c.Sequence||member.OrderRevision!=e.Stamp.Revision||!member.GoalLocation.Equals(e.Interrupted?e.OverrideLocation:e.Assigned)))||terminal&&!activeChase&&group.GroupId!=i.GroupId||e.AttemptRequest<1||e.AttemptRequest>nav.RequestSequence||e.AttemptOrder<1||!orders.TryGetValue(u.Id,out var watermark)||e.AttemptOrder>watermark)throw new ArgumentException("Invalid pending attempt binding.");bool invalidWait=e.ActivationTick!=-1||e.RouteRequest!=0||e.RouteOrder!=0||e.Arrived||e.Suspended;bool invalidLast=!SameSpatialOrder(u.LastOrder,e.Stamp);bool invalidFailure=e.Failed&&(pending.ContainsKey(u.Id)&&!(terminal&&activeChase)||!(e.Interrupted&&actor.InstalledRequest==e.AttemptRequest)&&!FailureMatches(actor,e)&&!terminal);bool invalidRequest=!e.Failed&&(!pending.TryGetValue(u.Id,out var r)||r.Request!=e.AttemptRequest||r.Order!=e.AttemptOrder||r.MemberIdentity==null||r.MemberIdentity.GroupId!=i.GroupId||r.MemberIdentity.OrderRevision!=e.Stamp.Revision||!r.GoalLocation.Equals(e.Interrupted?e.OverrideLocation:e.Assigned)||!r.GoalLocation.Equals(e.AttemptLocation));if(invalidWait||invalidLast||invalidFailure||invalidRequest)throw new ArgumentException("Invalid pending queue execution.");}
+                    if(waiting)
+                    {
+                        var group=navigation.GroupFor(u.Id);
+                        var member=group?.Members.Single(m=>m.Entity==u.Id);
+                        bool terminal=e.Failed&&TerminalProofMatches(e,actor);
+                        bool retainedAttack=terminal&&RetainedAttackGroupAfterFailedReplacement(u,group,member,actor,q);
+                        if(c.Kind==PlayableCommandKind.Attack||group==null||
+                            !terminal&&(group.GroupId!=i.GroupId||group.OrderRevision!=i.Revision||
+                                group.CommandSequence!=c.Sequence||member.OrderRevision!=e.Stamp.Revision||
+                                !member.GoalLocation.Equals(e.Interrupted?e.OverrideLocation:e.Assigned))||
+                            terminal&&!retainedAttack&&group.GroupId!=i.GroupId||
+                            e.AttemptRequest<1||e.AttemptRequest>nav.RequestSequence||e.AttemptOrder<1||
+                            !orders.TryGetValue(u.Id,out var watermark)||e.AttemptOrder>watermark)
+                            throw new ArgumentException("Invalid pending attempt binding.");
+
+                        bool invalidWait=e.ActivationTick!=-1||e.RouteRequest!=0||e.RouteOrder!=0||e.Arrived||e.Suspended;
+                        bool invalidLast=!SameSpatialOrder(u.LastOrder,e.Stamp);
+                        bool invalidFailure=e.Failed&&(pending.ContainsKey(u.Id)&&!retainedAttack||
+                            !(e.Interrupted&&actor.InstalledRequest==e.AttemptRequest)&&!FailureMatches(actor,e)&&!terminal);
+                        bool invalidRequest=!e.Failed&&(!pending.TryGetValue(u.Id,out var r)||r.Request!=e.AttemptRequest||
+                            r.Order!=e.AttemptOrder||r.MemberIdentity==null||r.MemberIdentity.GroupId!=i.GroupId||
+                            r.MemberIdentity.OrderRevision!=e.Stamp.Revision||!r.GoalLocation.Equals(e.Interrupted?e.OverrideLocation:e.Assigned)||
+                            !r.GoalLocation.Equals(e.AttemptLocation));
+                        if(invalidWait||invalidLast||invalidFailure||invalidRequest)throw new ArgumentException("Invalid pending queue execution.");
+                    }
                     else if(u.WreckWaiting&&u.CurrentOrder?.CommandSequence==c.Sequence&&!waiting){
                         if(c.Kind!=PlayableCommandKind.Move&&c.Kind!=PlayableCommandKind.AttackMove||e.Failed||e.Arrived||e.Interrupted||e.ActivationTick<i.Tick||e.ActivationTick>Tick||e.RouteRequest!=0||e.RouteOrder!=0||!e.Assigned.HasValue||!(SameSpatialOrder(e.Stamp,u.LastOrder)||q.Pending!=null&&SameSpatialOrder(q.Pending.Stamp,u.LastOrder))||u.CurrentOrder==null||u.CurrentOrder.CommandSequence!=c.Sequence||u.CurrentOrder.Kind!=Order(u,i).Kind||!u.CurrentOrder.Destination.Equals(c.Target)||!u.CurrentOrder.DestinationLocation.Equals(c.TargetLocation))throw new ArgumentException("Invalid temporary wreck waiting order.");
                     }

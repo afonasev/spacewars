@@ -88,6 +88,114 @@
       "key": "defeat-save",
       "text": "Ничего. У меня ещё есть сохранение.",
       "sha256": "5d6d5fcbd42fc335521820023f1845166b262e7b79369022e759521923d87ea8"
+    },
+    {
+      "key": "defeat-dom-towers",
+      "text": "Вышки решили дело. Хорошая игра.",
+      "sha256": "f98ac2b642e290e5436c630b958361641fcb7f58336ad44079511c3ea14d8913",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-time",
+      "text": "Время вышло. Ладно, этот раунд за вами.",
+      "sha256": "9223d6892c730560240dc6002f48257fb4d0450fb36cff8b22a147464b7c30e8",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-next",
+      "text": "В следующий раз начну с вышек.",
+      "sha256": "a5feb3c4bc6a8d479640b900ee44a06e96fa751e6ccc3ee6d1cc3ee9af95ebe7",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "0% opening, -8% ending",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter; joined two takes for a clearer final consonant; joined two takes for a clearer final consonant"
+      }
+    },
+    {
+      "key": "defeat-dom-duel",
+      "text": "Красиво сыграно. Ты меня по вышкам обошёл.",
+      "sha256": "b3df446ca13f9764875cd745fc0bf588bd18e8c997de6a4c94dcf37431d9849c",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-all",
+      "text": "Ни одной вышки нам не оставили. Чистая работа.",
+      "sha256": "efe078caa7fa33c375b487ed0e3e573cf6ed1d402fc9d0d7c77b13093b4800c5",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-led",
+      "text": "А ведь мы вели. Зря я тогда за вышки не уцепился.",
+      "sha256": "189f2006eaec8f7b71efcd06d8c2f8c7eaef3f701bcde808d30e9fe778668ff7",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-close",
+      "text": "Эх, ещё бы немного. Мы ведь уже на вышке были.",
+      "sha256": "113e58f7ed13bdad1026ea867c6149f8bf1a41a3b2d1de053e39cebe0db46e0a",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-clock",
+      "text": "Кто у нас следил за временем?.. А, ну да. Я.",
+      "sha256": "37b4b582966b4fa9255754d2e3e64ec5ba5ba0037c3d6e6e03eef93c6b0e0ef4",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
+    },
+    {
+      "key": "defeat-dom-hq",
+      "text": "Штаб на месте. Армия на месте. А победа где?",
+      "sha256": "8424a7ea094949bca9ba3d6d161798955b1c0c009d0408370d5813c25e406713",
+      "source": {
+        "provider": "TTSFree",
+        "voice": "ru-RU-DmitryNeural",
+        "rate": "+0%",
+        "source_pitch": "default",
+        "mastering": "Praat pitch tier -6 Hz before the existing allied radio filter"
+      }
     }
   ]
 }

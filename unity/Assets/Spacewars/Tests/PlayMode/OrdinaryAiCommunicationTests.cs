@@ -13,6 +13,37 @@ namespace Spacewars.Input.Tests
 {
     public sealed partial class OrdinaryLocalPadTests
     {
+        [UnityTest] public IEnumerator PublicBotRemarksRespectTheSharedPauseBetweenLocalSeats()
+        {
+            yield return StartOrdinary(2);
+            yield return Wait(() =>
+            {
+                var current = Get<PlayableSnapshot>(app,"view");
+                return current != null && !current.Paused && !Get<bool>(app,"paused") &&
+                    current.Outcome == PlayableMatchOutcome.Playing &&
+                    Get<GameplayAudioPlayer>(app,"gameplayAudio")?.VoiceChannelBusy != true &&
+                    Time.unscaledTimeAsDouble >= Get<double>(app,"defeatReadUntil");
+            }, "active match with idle voice channel");
+            var view=Runtime.Latest;
+            var setup=Get<NativeLobbyConfiguration>(app,"matchSetup");
+            int bot=setup.Participants.FindIndex(p=>!p.Human);
+            Assert.GreaterOrEqual(bot,0);
+            var chat=Get<NativeMatchChat>(app,"matchChat");
+            void Offer() => Call(app,"PresentFreshRemark",new BotRemark((PlayableOwner)bot,Runtime.Latest.Tick,BotRemarkKind.Attack));
+            string[] Lines(int seat)=>chat.Visible(seat,false,Time.unscaledTimeAsDouble)
+                .Where(m=>m.Team==NativeMatchChat.Public && BotBanterLines.All.Any(l=>l.Text==m.Text)).Select(m=>m.Text).ToArray();
+            Call(app,"ResetBotRemarks");
+            Offer();
+            Assert.IsEmpty(Lines(0));
+            Put(app,"remarkElapsed",21d); Offer();
+            Assert.AreEqual(1,Lines(0).Length, $"elapsed={Get<double>(app,"remarkElapsed")} next={Get<double>(app,"nextRemarkAt")} inLobby={Get<bool>(app,"inLobby")} speaker={bot}");
+            CollectionAssert.AreEqual(Lines(0),Lines(1));
+            Offer();
+            Assert.AreEqual(1,Lines(0).Length);
+            Assert.Greater(Get<double>(app,"nextRemarkAt"),41d);
+            TestContext.WriteLine($"Public chat: {Lines(0)[0]}, profile {view.ActiveProfile.ProfileId}@{view.ActiveProfile.Revision}");
+        }
+
         // Controlled presentation evidence, deliberately separate from the failed natural-action witness.
         [UnityTest] public IEnumerator ControlledAiSignalsAndPointerClickKeepSpectatorRole()
         {

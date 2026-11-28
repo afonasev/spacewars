@@ -1,6 +1,10 @@
 using System.Collections.Generic;
 namespace Spacewars.Simulation
 {
+    // SupportAt is a total query returning null or a declared support whose bounds contain the point.
+    // Providers requiring an explicit layer keep their original per-sample lookup.
+    public interface IBoundedSupportTerrain : IPlayableTerrain { }
+
     // Shared native support contract; geometry and ownership remain simulation authority.
     public interface IPlayableTerrain
     {

@@ -12,17 +12,17 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'unity/Assets/Spacewars/Content/Resources/Environment/MirrorDistricts.png'
-WIDTH, HEIGHT = 2048, 1024
+WIDTH, HEIGHT = 4096, 2048
 SCALE = WIDTH / 448
 rng = np.random.default_rng(21112026)
 placement = random.Random(21112026)
-x, z = np.meshgrid((np.arange(WIDTH) + .5) / SCALE - 224,
-                   112 - (np.arange(HEIGHT) + .5) / SCALE)
+x, z = np.meshgrid((np.arange(WIDTH, dtype=np.float32) + .5) / SCALE - 224,
+                   112 - (np.arange(HEIGHT, dtype=np.float32) + .5) / SCALE)
 
 
 def noise(cells):
     source = Image.fromarray(rng.integers(0, 256, (cells, cells*2), dtype=np.uint8))
-    return np.asarray(source.resize((WIDTH, HEIGHT), Image.Resampling.BICUBIC)) / 255. - .5
+    return np.asarray(source.resize((WIDTH, HEIGHT), Image.Resampling.BICUBIC), dtype=np.float32) / 255. - .5
 
 
 def fade(lo, hi, v):
@@ -40,10 +40,10 @@ side = fade(27, 129, abs(x) + 22*broad + 8*fold)
 north = fade(27, 66, warped_z)
 south = fade(26, 62, -warped_z)
 west = x < 0
-ground = np.zeros((HEIGHT, WIDTH, 3)) + (149, 146, 147)
+ground = np.full((HEIGHT, WIDTH, 3), (149, 146, 147), dtype=np.float32)
 # Warm fan, blue basalt and terracotta dust on the west; graphite, mauve and ochre on the east.
 def banks(left, right):
-    return np.where(west[..., None], left, right).astype(float)
+    return np.where(west[..., None], left, right).astype(np.float32)
 
 
 district = mix(banks((110, 129, 152), (160, 136, 151)),
@@ -71,12 +71,16 @@ ground += (side*detail + broad*19 + fold*10 + grit*5)[..., None]
 # Indexed pavement makes a single footprint for rendering, minimap and vehicle trails.
 materials = [(0,0,0),(131,129,125),(157,151,142),(109,111,116),(89,96,103),
              (151,131,115),(149,143,135),(172,161,139)]
-paint = Image.new('L', (WIDTH, HEIGHT))
+# Subpixel slab edges, grilles and cables share one indexed source for colour and coverage.
+PAINT_SCALE = 2*SCALE
+paint = Image.new('P', (2*WIDTH, 2*HEIGHT))
+paint.putpalette([channel for color in materials for channel in color])
+paint.info['transparency'] = 0
 draw = ImageDraw.Draw(paint)
 
 
 def tile(points, material):
-    draw.polygon([((px+224)*SCALE,(112-pz)*SCALE) for px,pz in points], fill=material)
+    draw.polygon([((px+224)*PAINT_SCALE,(112-pz)*PAINT_SCALE) for px,pz in points], fill=material)
 
 
 def polygon(cx, cz, radius, count, material, rotation=0):
@@ -162,7 +166,7 @@ for ix in range(6):
             return pts
         tile(slab(4.96),3)
         tile(slab(4.71),placement.choice([1,5,6]))
-        yard_draw.polygon([((px+224)*SCALE,(112-pz)*SCALE) for px,pz in slab(4.96)],fill=255)
+        yard_draw.polygon([((px+224)*PAINT_SCALE,(112-pz)*PAINT_SCALE) for px,pz in slab(4.96)],fill=255)
 
 # A flush cable trench and a single maintenance hatch connect each relay to its ground equipment.
 for rz in [81.6,0,-81.6]:
@@ -207,18 +211,18 @@ for center_x in (-211.6,211.6):
         dust = (1-fade(.66,1.42,radius+.23*fold+.10*grit))
         ground += (dust*(6+8*grit))[...,None]
 
-codes = np.asarray(paint)
-hard = codes != 0
-paving = np.array(materials)[codes].astype(float)
+finish = np.asarray(paint.convert('RGBA').resize((WIDTH, HEIGHT), Image.Resampling.BOX))
+coverage = finish[...,3].astype(np.float32)/255
+paving = finish[...,:3].astype(np.float32)
 # Subtle metre-scale slab joints and dust tie the aprons into their surroundings.
 joint = np.minimum(abs(np.remainder(x+2.5,5)-2.5),abs(np.remainder(z+2.5,5)-2.5))
 paving += (fold*15+grit*9-8*(1-fade(.06,.30,joint)))[...,None]
 paving = mix(paving,ground,.12+.18*fade(-.15,.41,fold))
 # Loose soil covers the broken field edge; buried patches take wheel prints.
-outer = (np.asarray(yard_cover)>0)*(1-fade(150,181,x)+.55*fade(9,19,abs(z)))
+outer = (np.asarray(yard_cover.resize((WIDTH,HEIGHT),Image.Resampling.BOX))>127)*(1-fade(150,181,x)+.55*fade(9,19,abs(z)))
 burial = np.clip(outer*(.32+.69*fold+.78*grit),0,1)
 paving = mix(paving,ground,fade(.06,.67,burial))
-hard = hard & (burial < .64)
-rgb = np.where(hard[...,None],paving,ground)
-rgba = np.dstack((np.clip(rgb,0,255).astype('uint8'),hard.astype('uint8')*255))
+coverage *= burial < .64
+rgb = mix(ground,paving,coverage)
+rgba = np.dstack((np.clip(rgb,0,255).astype('uint8'),np.rint(coverage*255).astype('uint8')))
 Image.fromarray(rgba).save(OUTPUT)

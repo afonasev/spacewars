@@ -82,7 +82,9 @@ namespace Spacewars.Tests.EditMode
             solid.Add(Rock(-88,-126,-70,-105,UpperHeight+9));solid.Add(Rock(70,-126,88,-104,UpperHeight+13));
             var flags=BindingFlags.Instance|BindingFlags.NonPublic;
             var type=typeof(FoundryMap);
-            type.GetField("<Solids>k__BackingField",flags).SetValue(map,solid.AsReadOnly());
+            var rawSolids=solid.AsReadOnly();
+            type.GetField("<Solids>k__BackingField",flags).SetValue(map,rawSolids);
+            type.GetField("<MovementBlockers>k__BackingField",flags).SetValue(map,rawSolids);
             type.GetField("<Lava>k__BackingField",flags).SetValue(map,lava.AsReadOnly());
             var geometry=new NavGeometry(map.HalfExtent,map.Solids.ToArray(),map.Revision);
             type.GetField("geometry",flags).SetValue(map,geometry);

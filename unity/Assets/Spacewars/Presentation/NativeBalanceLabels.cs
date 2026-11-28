@@ -85,6 +85,7 @@ namespace Spacewars.Presentation
         internal static string Section(PlayableProfileField f)
         {
             if(f.Path.StartsWith("orbital.",StringComparison.Ordinal))return Escalation;
+            if(f.Path.StartsWith("presentation.aiChat."))return "ИИ";
             if(f.Path.StartsWith("ai.")||(f.FieldName??"")=="enemyAdvanceDelaySeconds")return "ИИ";
             if(f.Path.StartsWith("wrecks.")||f.Path=="presentation.unitWreck.lifetimeSeconds")return Mechanics;
             if(ResearchEntity(f)!=null||f.Path.StartsWith("research."))return Research;
@@ -97,6 +98,7 @@ namespace Spacewars.Presentation
         internal static string Entity(PlayableProfileField f)
         {
             string section=Section(f);
+            if(f.Path.StartsWith("presentation.aiChat."))return "Коммуникация ботов";
             if(section==Escalation){string name=f.FieldName??"";return name.StartsWith("orbitalNuclear",StringComparison.Ordinal)?"Ядерный удар":name.StartsWith("orbitalBoost",StringComparison.Ordinal)?"Ускоренная выработка":name.StartsWith("orbitalNanobots",StringComparison.Ordinal)?"Ремонтные нанороботы":name.StartsWith("orbitalStasis",StringComparison.Ordinal)?"Стазис":name.StartsWith("orbitalReinforcement",StringComparison.Ordinal)?"Призыв подкрепления":name.StartsWith("orbitalSystemFailure",StringComparison.Ordinal)?"Сбой систем":name.StartsWith("orbitalMine",StringComparison.Ordinal)?"Мина-ловушка":name.StartsWith("orbitalHack",StringComparison.Ordinal)?"Взлом управления":name.StartsWith("orbitalScan",StringComparison.Ordinal)?"Сканирование":(name.StartsWith("orbitalThreshold",StringComparison.Ordinal))?"Пороги уровней":name.StartsWith("orbitalUi",StringComparison.Ordinal)||name.StartsWith("orbitalCard",StringComparison.Ordinal)||name=="orbitalPanelWidth"||name=="orbitalIconSize"||name=="orbitalLevelFontSize"?"Панель":"Перезарядка";}
             if(section==Research)return ResearchEntity(f)??"Прочие исследования";
             if(section=="ИИ")return f.Path.StartsWith("ai.research.")?"Исследования":"Боевое поведение";

@@ -24,12 +24,15 @@ namespace Spacewars.Tests.EditMode
         }
         private static AiArmyRegistry Registry(AiDifficulty difficulty=AiDifficulty.Fighter)=>new AiArmyRegistry("player-1",71,AiProfile.Initial,difficulty);
         private static AiIntent Intent(PlayableAiObservation o,string policy,PlayableCommandKind kind,int[] ids,string suffix="")=>new AiIntent(policy+suffix,policy,new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,kind,ids,new NavPoint(10,10)),100,0,0,ids.Select(x=>"recipient:"+x));
-        [TestCase(AiDifficulty.Recruit,2)][TestCase(AiDifficulty.Fighter,3)][TestCase(AiDifficulty.Veteran,4)]
+        [TestCase(AiDifficulty.Recruit,2)][TestCase(AiDifficulty.Fighter,3)][TestCase(AiDifficulty.Veteran,5)][TestCase(AiDifficulty.Expert,7)]
         public void Registry_CapAndStableIdsIncludeDefenseEscortAndAlliedSupport(AiDifficulty difficulty,int cap)
         {
-            var r=Registry(difficulty);var o=Observation();var roles=new[]{AiArmyRole.Attack,AiArmyRole.MobileDefense,AiArmyRole.Escort,AiArmyRole.AlliedSupport,AiArmyRole.Raid};
-            for(int i=0;i<cap;i++){Assert.True(r.TryCreate(o,roles[i],"mission-defense",Enumerable.Range(i*3+1,3),out var id));Assert.AreEqual(i+1,id);}
-            Assert.False(r.TryCreate(o,roles[cap],"mission-defense",Enumerable.Range(cap*3+1,3),out _));
+            var store=new NativeBalanceStore(PlayableProfile.Default,
+                Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(),"..",NativeBalanceStore.ProjectRelativePath)),
+                authoring:true,startOnRelease:true);
+            var r=new AiArmyRegistry("player-1",71,store.ActiveAiProfile,difficulty);var o=Observation();var roles=new[]{AiArmyRole.Attack,AiArmyRole.MobileDefense,AiArmyRole.Escort,AiArmyRole.AlliedSupport,AiArmyRole.Raid};
+            for(int i=0;i<cap;i++){Assert.True(r.TryCreate(o,roles[i%roles.Length],"mission-defense",Enumerable.Range(i*3+1,3),out var id));Assert.AreEqual(i+1,id);}
+            Assert.False(r.TryCreate(o,roles[cap%roles.Length],"mission-defense",Enumerable.Range(cap*3+1,3),out _));
             var before=r.Capture();for(int i=0;i<20;i++)r.Observe(Observation(tick:11+i));CollectionAssert.AreEqual(before.Armies.Select(a=>a.Id),r.Capture().Armies.Select(a=>a.Id));Assert.AreEqual(cap,r.MajorCap);r.AssertInvariants();
         }
         [Test] public void Registry_SmallForceRejectsFragmentationAtomically()

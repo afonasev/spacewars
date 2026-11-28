@@ -136,10 +136,10 @@ namespace Spacewars.Tests.EditMode
             }
             return (p,r,positions);
         }
-        [Test] public void QuietDefenseCoversThreeAssetsWithinExistingCapAndRoundtrips()
+        [Test] public void QuietDefenseCoversThreeAssetsWithoutManeuverSlotsAndRoundtrips()
         {
             var x=DistributedGuards();var active=x.registry.Capture().Armies.Where(a=>a.Phase!=AiArmyPhase.Disbanded).ToArray();
-            Assert.AreEqual(3,active.Length);Assert.AreEqual(x.registry.MajorCap,active.Length);Assert.AreEqual(3,active.Select(a=>a.Objective).Distinct().Count());
+            Assert.AreEqual(3,active.Length);Assert.Zero(x.registry.ManeuverCount);Assert.AreEqual(3,active.Select(a=>a.Objective).Distinct().Count());
             Assert.AreEqual(6,active.SelectMany(a=>a.Members).Distinct().Count());Assert.True(active.All(a=>a.Members.Length==2));x.registry.AssertInvariants();
             var restoredRegistry=AiArmyRegistry.Restore(x.registry.Capture(),AiProfile.Initial,AiDifficulty.Fighter,315);byte[] bytes;
             using(var stream=new MemoryStream()){using(var writer=new BinaryWriter(stream,System.Text.Encoding.UTF8,true))x.planner.WriteState(writer);bytes=stream.ToArray();}

@@ -47,7 +47,7 @@ namespace Spacewars.Presentation
             if(localPresentations.Count==2)sharedMapFrame.style.bottom=0;
             else sharedMapFrame.style.top=Length.Percent(localPresentations.Count==3?(FreeScreenSlot/2==0?25:75):50);
             panelRoot.Add(sharedMapFrame);sharedMapFrame.RegisterCallback<GeometryChangedEvent>(_=>UpdateLocalDividers());
-            sharedLocalMap=new PlayableMapSurface(profile,sharedMapTerrain.Texture){OwnerPaint=owner=>LobbyPaint(owner)};sharedLocalMap.style.flexShrink=0;sharedMapFrame.Add(sharedLocalMap);
+            sharedLocalMap=new PlayableMapSurface(profile,sharedMapTerrain.Texture){OwnerPaint=owner=>spectatorMode?MatchMapPaint(owner):LobbyPaint(owner)};sharedLocalMap.style.flexShrink=0;sharedMapFrame.Add(sharedLocalMap);
             sharedMapClock=new Label();sharedMapClock.style.fontSize=12;sharedMapClock.style.color=Ink;sharedMapClock.style.unityTextAlign=TextAnchor.MiddleCenter;sharedMapClock.style.height=20;sharedMapClock.style.flexShrink=0;sharedMapClock.style.marginTop=sharedMapClock.style.marginBottom=sharedMapClock.style.marginLeft=sharedMapClock.style.marginRight=0;sharedMapFrame.Add(sharedMapClock);
             sharedMapLayoutCallback=_=>LayoutSharedLocalMap();panelRoot.RegisterCallback(sharedMapLayoutCallback);LayoutSharedLocalMap();
             foreach(var seat in localPresentations)seat.root.Q("tactical-minimap-frame").style.display=DisplayStyle.None;
@@ -161,7 +161,7 @@ namespace Spacewars.Presentation
                 }
                 seat.localBinding=humans[index].Participant;seat.localRosterIndex=humans[index].Index;seat.localViewportIndex=humans[index].Participant.ScreenSlot;
                 seat.spectatorMode=matchSetup.Spectator;
-                if(seat.spectatorMode){seat.spectatorPerspective=(PlayableOwner)seat.localRosterIndex;seat.spectatorFrame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);seat.spectatorCollapsed=true;}
+                if(seat.spectatorMode){seat.spectatorPerspective=(PlayableOwner)seat.localRosterIndex;seat.spectatorFrame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);seat.spectatorTableMode=SpectatorTableMode.Collapsed;}
                 seat.view=runtime.ParticipantView(seat.LocalOwnerId);
                 if(index>0){seat.CreateWorldCore(true);yield return seat.world.Preparation;
                     seat.mapTerrain=new PlayableMapTerrain(profile, staged:true, overheadTerrain: tacticalTerrain?.CompactTerrain);yield return seat.mapTerrain.Preparation;
@@ -169,7 +169,15 @@ namespace Spacewars.Presentation
                 seat.input.AssignedKeyboard=seat.SeatUsesKeyboard?Keyboard.current:null;seat.input.AssignedMouse=seat.SeatUsesKeyboard?Mouse.current:null;seat.input.enabled=seat.SeatUsesKeyboard;
                 seat.inLobby=false;seat.root.Q("tactical-minimap-frame").style.display=DisplayStyle.Flex;seat.SetMatchUi(true);seat.ConfigureLocalViewport(seat.localViewportIndex,humans.Length);
                 var own=seat.view.Buildings.FirstOrDefault(b=>b.Owner==seat.LocalOwner&&b.Kind==PlayableBuildingKind.Headquarters);
-                if(own!=null){var center=seat.Ground(seat.SeatScreenCenter);seat.cameraView.transform.position+=new Vector3((float)(own.Position.X-center.X),0,(float)(own.Position.Z-center.Z));seat.RememberKeyboardCamera();}
+                if(own!=null){
+                    if (profile.AuthoredMap is ILayeredPlayableTerrain)
+                        seat.cameraView.transform.position+=seat.world.Point(own.Position);
+                    else{
+                        var center=seat.Ground(seat.SeatScreenCenter);
+                        seat.cameraView.transform.position+=new Vector3((float)(own.Position.X-center.X),0,(float)(own.Position.Z-center.Z));
+                    }
+                    seat.RememberKeyboardCamera();
+                }
                 seat.root.RegisterCallback<PointerDownEvent>(evt=>{if(!seat.SeatUsesKeyboard&&!seat.MenuOwnsInput){evt.StopImmediatePropagation();seat.root.focusController?.IgnoreEvent(evt);}},TrickleDown.TrickleDown);
             }
             if (!matchSetup.Spectator && profile.AuthoredMap is ThreeCrossingsMap &&

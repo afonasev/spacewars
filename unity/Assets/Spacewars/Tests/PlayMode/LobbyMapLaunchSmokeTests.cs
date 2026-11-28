@@ -47,6 +47,60 @@ namespace Spacewars.Tests.PlayMode
                 File.WriteAllBytes(path,pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);
             }finally{panel.targetTexture=null;camera.targetTexture=prior;camera.aspect=aspect;layer.RemoveFromHierarchy();image.Release();scene.Release();UnityEngine.Object.DestroyImmediate(image);UnityEngine.Object.DestroyImmediate(scene);}
         }
+        [UnityTest, Timeout(300000)]
+        public IEnumerator NereidaLobbyShowsItsDescriptionAndOverheadTerrain()
+        {
+            CreateHost();
+            var lobby = Get<VisualElement>("lobbyScreen");
+            lobby.Q<DropdownField>("lobby-map-choice").value = PlayableBootstrap.NereidaLobbyName;
+            var profile = Get<PlayableProfile>("profile");
+            var description = lobby.Q<Label>("lobby-map-description").text;
+            Assert.That(description, Does.Contain("В свой первый рейс").And.Contain("снабжение колонии")
+                .And.Contain("за посадочные вышки начались бои").And.Contain("веточка винограда"));
+            Assert.That(profile.AuthoredMap.Sites(profile).Count(s => s.Kind == PlayableBuildingKind.RelayTower), Is.EqualTo(4));
+
+            var terrain = Get<Texture2D>("lobbyTerrain");
+            int resolution = PlayableTacticalMapTerrain.Resolution(profile);
+            Assert.That(terrain, Is.Not.Null, "The lobby must load the packaged orthographic capture.");
+            Assert.That((terrain.width, terrain.height), Is.EqualTo((resolution, resolution)));
+            var preview = lobby.Q<PlayableMapSurface>("lobby-map-preview");
+            Assert.That(typeof(PlayableMapSurface).GetField("terrain", Hidden).GetValue(preview), Is.SameAs(terrain));
+
+            string output = Environment.GetEnvironmentVariable("SPACEWARS_NEREIDA_LOBBY_EVIDENCE");
+            if (!string.IsNullOrEmpty(output))
+            {
+                Directory.CreateDirectory(output);
+                File.WriteAllBytes(Path.Combine(output, "overhead.png"), terrain.EncodeToPNG());
+                yield return Capture(Path.Combine(output, "lobby.png"));
+                Assert.That(preview.layout.width, Is.Positive);
+                Assert.That(preview.layout.height, Is.EqualTo(preview.layout.width).Within(1f));
+            }
+
+            var draft = Get<NativeLobbyConfiguration>("lobbySetup");
+            draft.HasExplicitSeed = true;
+            draft.ExplicitSeed = Seed;
+            Call("LaunchLobbyMatch");
+            float until = Time.realtimeSinceStartup + 120;
+            while (Get<bool>("preparing") && Time.realtimeSinceStartup < until)
+            {
+                Frame();
+                yield return null;
+            }
+            Assert.That(Get<bool>("inLobby"), Is.False, UiFailure());
+            Assert.That(Get<bool>("preparing"), Is.False, "The match must reach its first playable frame.");
+            Assert.That(Get<PlayableRuntime>("runtime")?.Latest?.Failure, Is.Null.Or.Empty);
+            var detail = Get<PlayableTacticalMapTerrain>("tacticalTerrain");
+            Assert.That(detail.Texture.width, Is.EqualTo(resolution));
+            Assert.That(detail.IsOverhead, Is.True, "The compact map must use a downsample of the overhead terrain.");
+            Assert.That(Get<PlayableTacticalMapFog>("tacticalFog")?.Texture, Is.Not.Null);
+            if (!string.IsNullOrEmpty(output))
+            {
+                yield return Capture(Path.Combine(output, "compact.png"));
+                Call("ToggleMap");
+                yield return Capture(Path.Combine(output, "tactical.png"));
+            }
+        }
+
         [UnityTest] public IEnumerator EveryLobbyMapReachesLiveGameplay()=>RunCatalog(60,15,"launch");
         [UnityTest,Timeout(1800000)] public IEnumerator EveryLobbyMapContinuesWithoutErrors()=>RunCatalog(1800,180,"continuation");
         IEnumerator RunCatalog(int liveTicks,float liveBudget,string packet)
@@ -59,7 +113,7 @@ namespace Spacewars.Tests.PlayMode
             Application.logMessageReceived+=Log;LogAssert.ignoreFailingMessages=true;
             try{
                 CreateHost();var maps=Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice").choices.ToArray();UnityEngine.Object.DestroyImmediate(host);host=null;app=null;yield return null;
-                Assert.AreEqual(10,maps.Length,"Every shipped lobby map must be covered.");var ordered=maps.OrderBy(m=>m==AntennaCityMap.DisplayName?0:1).ToArray();
+                Assert.AreEqual(11,maps.Length,"Every shipped lobby map must be covered.");var ordered=maps.OrderBy(m=>m==AntennaCityMap.DisplayName?0:1).ToArray();
                 for(int index=0;index<ordered.Length;index++){
                     current=new Result{map=ordered[index]};report.maps.Add(current);Save();if(!string.IsNullOrEmpty(folder))File.WriteAllText(Path.Combine(folder,"phase.txt"),(index+1)+"/"+ordered.Length+" "+current.map+" preparation");
                     PlayableRuntime launched=null;Exception setup=null;float started=Time.realtimeSinceStartup;

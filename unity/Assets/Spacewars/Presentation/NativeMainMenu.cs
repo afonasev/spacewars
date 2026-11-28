@@ -29,6 +29,7 @@ namespace Spacewars.Presentation
             VisualElement root=HostRoot;
             if(root==null){panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ScaleWithScreenSize;panel.referenceResolution=new Vector2Int(1280,800);var doc=gameObject.AddComponent<UIDocument>();doc.panelSettings=panel;root=doc.rootVisualElement;OrbitalTheme.ConfigurePanel(panel,root);}
             OrbitalTheme.Install(root);ScreenRoot=OrbitalTheme.Screen(root,"native-main-menu",true);
+            OrbitalTheme.Footer(ScreenRoot);
             if(Navigation==null){Navigation=new NativeMenuNavigation(root);ownsNavigation=true;}
             card=new VisualElement();card.AddToClassList("orbital-main-stack");ScreenRoot.Add(card);
             card.Add(OrbitalTheme.Text("SPACEWARS","orbital-logo"));
@@ -68,7 +69,7 @@ namespace Spacewars.Presentation
         private void OpenSettings()
         {
             ScreenRoot.style.display=DisplayStyle.None;
-            NativeSettingsView.Open(HostRoot??GetComponent<UIDocument>().rootVisualElement,Navigation,()=>RestoreFocus(card.Q<Button>("main-settings")),LocalControls,closed=>StartCoroutine(OpenHistory(closed)));
+            NativeSettingsView.Open(HostRoot??GetComponent<UIDocument>().rootVisualElement,Navigation,()=>RestoreFocus(card.Q<Button>("main-settings")),LocalControls);
         }
         private void Update(){if(ownsNavigation)Navigation?.Tick();}
         private void LateUpdate(){if(ownsNavigation)UnityEngine.Cursor.visible=!Application.isFocused||Navigation?.UsingGamepad!=true;}
@@ -94,26 +95,6 @@ namespace Spacewars.Presentation
             bool allowed=string.IsNullOrEmpty(endpoint);if(!allowed)yield return RequestAdmission("/play",s=>allowed=s);
             if(allowed){var action=route??Play;ScreenRoot.style.display=DisplayStyle.None;Navigation.SetScope(null);action?.Invoke();Destroy(gameObject);}else{busy=false;playButton.SetEnabled(true);launchStatus.text="Не удалось начать игру. Попробуйте ещё раз.";launchStatus.style.display=DisplayStyle.Flex;}
         }
-        private NativeReleaseHistoryView.History historyCache;
-        private NativeReleaseHistoryView historyView;
-        private UnityWebRequest historyRequest;
-        private IEnumerator OpenHistory(Action closed)
-        {
-            var root=HostRoot??GetComponent<UIDocument>().rootVisualElement;
-            ScreenRoot.style.display=DisplayStyle.None;
-            var view=historyView=new NativeReleaseHistoryView(root,Navigation,()=>{historyRequest?.Abort();closed();},routine=>StartCoroutine(routine),endpoint,token);
-            if(historyCache==null&&!string.IsNullOrEmpty(endpoint))
-            {
-                using(var request=UnityWebRequest.Get(endpoint+"/history"))
-                {
-                    historyRequest=request;request.timeout=30;request.SetRequestHeader("Authorization","Bearer "+token);
-                    yield return request.SendWebRequest();historyRequest=null;
-                    if(request.result==UnityWebRequest.Result.Success)
-                    {try{historyCache=JsonUtility.FromJson<NativeReleaseHistoryView.History>(request.downloadHandler.text);}catch(ArgumentException){}}
-                }
-            }
-            if(!view.IsClosed)view.SetHistory(historyCache);
-        }
-        private void OnDestroy(){historyRequest?.Abort();historyView?.Dispose();ScreenRoot?.RemoveFromHierarchy();if(ownsNavigation)Navigation?.Dispose();if(panel)Destroy(panel);}
+        private void OnDestroy(){ScreenRoot?.RemoveFromHierarchy();if(ownsNavigation)Navigation?.Dispose();if(panel)Destroy(panel);}
     }
 }

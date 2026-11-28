@@ -109,7 +109,7 @@ namespace Spacewars.Runtime
         {
             var result=new List<BallisticBody>();
             foreach(var u in units.Values)if(TryActor(u.Id,out var n)&&(observer==null||u.Owner==observer||Vision(observer.Value).IsVisible(n.Position)))
-                result.Add(new BallisticBody(u.Id,u.Owner,n.Position,u.Velocity,PlayableUnitRules.Radius(profile,u.Kind),u.Air!=null?HawkBodyHeight:2*PlayableUnitRules.Radius(profile,u.Kind),u.Health,false,u.Air?.Height??GroundHeight(n.Position)));
+                result.Add(new BallisticBody(u.Id,u.Owner,n.Position,u.Velocity,PlayableUnitRules.Radius(profile,u.Kind),u.Air!=null?HawkBodyHeight:2*PlayableUnitRules.Radius(profile,u.Kind),u.Health,false,u.Air?.Height??GroundHeight(n)));
             foreach(var b in buildings.Values)if(b.Phase!=ConstructionPhase.Pending&&(observer==null||b.Owner==observer||Vision(observer.Value).IsVisible(b.Position)))
                 result.Add(new BallisticBody(b.Id,b.Owner,b.Position,default(NavPoint),BuildingRadius(b.Kind),buildingHeight>0?buildingHeight:profile.ShkvalBuildingCollisionHeight,b.Health,true,GroundHeight(b.Position),BuildingCombat(b)));
             return result.ToArray();

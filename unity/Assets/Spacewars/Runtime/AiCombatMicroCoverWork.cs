@@ -94,6 +94,33 @@ namespace Spacewars.Runtime
         // A refused allocation leaves this step pending and consumes no grant.
         internal int Advance(int grant,Func<bool> admit=null)
         {if(disposed)throw new ObjectDisposedException(nameof(AiCombatMicroCoverWork));if(grant<0)throw new ArgumentOutOfRangeException(nameof(grant));int used=0;while(used<grant&&!complete){if(admit!=null&&!admit()||!Step())break;used++;Consumed++;}return used;}
+        const int CheckSupportBounds=18, CheckSolidBounds=19;
+        bool CanBoundAirLine => unitKind==PlayableEntityKind.Hawk &&
+            (scene.Supports.Selector==AiCombatSupportSelector.FirstDeclared ||
+             scene.Supports.Selector==AiCombatSupportSelector.Flat) &&
+            HeightCount()>0 && Math.Min(muzzle.Y,muzzle.Y+(target.Y-muzzle.Y))-radius>=0;
+
+        // Sample(t) is monotone in each coordinate, including its rounded last endpoint.
+        // HeightAt is affine. Its maximum on the intersection rectangle bounds every
+        // selected support height, even where authored polygons overlap or leave gaps.
+        bool AboveSupport(MapSupport support)
+        {
+            var box=support.Bounds;
+            double lastX=muzzle.X+(target.X-muzzle.X), lastZ=muzzle.Z+(target.Z-muzzle.Z);
+            double minX=Math.Max(box.MinX,Math.Min(muzzle.X,lastX)), maxX=Math.Min(box.MaxX,Math.Max(muzzle.X,lastX));
+            double minZ=Math.Max(box.MinZ,Math.Min(muzzle.Z,lastZ)), maxZ=Math.Min(box.MaxZ,Math.Max(muzzle.Z,lastZ));
+            if(minX>maxX || minZ>maxZ)return true;
+            var corner=new NavPoint(support.Gradient.X>=0?maxX:minX,support.Gradient.Z>=0?maxZ:minZ);
+            return Math.Min(muzzle.Y,muzzle.Y+(target.Y-muzzle.Y))-radius>=support.HeightAt(corner);
+        }
+        bool OutsideSolid(NavObstacle solid)
+        {
+            double lastX=muzzle.X+(target.X-muzzle.X), lastZ=muzzle.Z+(target.Z-muzzle.Z), lastY=muzzle.Y+(target.Y-muzzle.Y);
+            return Math.Max(muzzle.X,lastX)+radius<solid.MinX || Math.Min(muzzle.X,lastX)-radius>solid.MaxX ||
+                Math.Max(muzzle.Z,lastZ)+radius<solid.MinZ || Math.Min(muzzle.Z,lastZ)-radius>solid.MaxZ ||
+                Math.Max(muzzle.Y,lastY)+radius<solid.Bottom ||
+                Math.Min(muzzle.Y,lastY)-radius>(double.IsNaN(solid.Top)?scene.Profile.BallisticWallHeight:solid.Top);
+        }
         bool Step()
         {
             var p=scene.Profile;
@@ -109,7 +136,22 @@ namespace Spacewars.Runtime
                 double pivot=ground+BuildingCombatGeometry.ApronLift+(towerKind==PlayableBuildingKind.GaussTower?GaussTowerGeometry.PitchHeight:SentryTurretGeometry.PitchHeight)*p.TurretModelScale;
                 double pitch=Math.Atan2(targetHeight-pivot,AiCombatMicroSafety.Distance(tower,at));if(pitch < -p.TurretDepression*Math.PI/180){Finish(false);return true;}
                 muzzle=towerKind==PlayableBuildingKind.GaussTower?GaussTowerGeometry.Muzzle(tower,ground+BuildingCombatGeometry.ApronLift,p.TurretModelScale,heading,pitch):SentryTurretGeometry.Muzzle(tower,ground+BuildingCombatGeometry.ApronLift,p.TurretModelScale,heading,pitch,0);
-                radius=towerKind==PlayableBuildingKind.GaussTower?p.GaussBeamRadius:0;phase=5;return true;
+                radius=towerKind==PlayableBuildingKind.GaussTower?p.GaussBeamRadius:0;
+                phase=CanBoundAirLine?CheckSupportBounds:5;return true;
+            }
+            // Each grant pays for at most one detached support or obstacle. If a bound
+            // is inconclusive, run the complete sampled predicate from its initial state.
+            if(phase==CheckSupportBounds){
+                if(preparation==scene.Supports.Count){preparation=0;phase=CheckSolidBounds;}
+                else if(AboveSupport(scene.Supports.At((int)preparation)))preparation++;
+                else{preparation=0;phase=5;}
+                return true;
+            }
+            if(phase==CheckSolidBounds){
+                if(preparation==scene.SolidCount){preparation=0;phase=14;}
+                else if(OutsideSolid(scene.Solid((int)preparation)))preparation++;
+                else{preparation=0;phase=5;}
+                return true;
             }
             if(phase==5){int count=HeightCount();if(count==0){Unsupported();return true;}if(preparation<count){preparation++;return true;}if(!Reserve(checked(32L+8L*count),ref heightMemory))return false;heights=new double[count];preparation=0;phase=6;return true;}
             if(phase==6){if(heightCursor==heights.Length){phase=8;return true;}var q=Sample(heightCursor,heights.Length);if(!BeginSupport(q.Ground))return false;phase=7;return true;}
@@ -118,7 +160,12 @@ namespace Spacewars.Runtime
             if(phase==10){if(solidCursor<scene.SolidCount){input.AppendSolid(scene.Solid(solidCursor++));return true;}input.Seal();phase=11;return true;}
             if(phase==11){if(!Reserve(128,ref lineMemory))return false;TerrainLineWork.TryCreate(input,_=>true,out line);phase=12;return true;}
             if(phase==12){if(line.Status==CombatPredicateStatus.Pending){line.Advance(1);return true;}if(!line.Clear){Finish(false);return true;}line=null;lineMemory.Dispose();lineMemory=null;input=null;inputMemory.Dispose();inputMemory=null;heightMemory.Dispose();heightMemory=null;heights=null;phase=14;return true;}
-            if(phase==14){if(buildingCursor==scene.BuildingCount){Finish(true);return true;}var b=scene.At(buildingCursor);if(b.Id==towerId||b.Id==unitId||b.Phase==ConstructionPhase.Pending||b.Health<=0){buildingCursor++;return true;}if(!BeginSupport(b.Position))return false;phase=15;return true;}
+            if(phase==14){if(buildingCursor==scene.BuildingCount){Finish(true);return true;}var b=scene.At(buildingCursor);if(b.Id==towerId||b.Id==unitId||b.Phase==ConstructionPhase.Pending||b.Health<=0){buildingCursor++;return true;}// The horizontal mesh bound is independent of ground height.
+                if(unitKind==PlayableEntityKind.Hawk && BuildingCombatGeometry.TryPreparedPose(p,b.Kind,b.Upgraded,b.Position,0,out var horizontal,
+                    heading:b.Heading,constructionProgress:b.Progress) && horizontal.OutsideSegmentBounds(muzzle,target,radius)){
+                    buildingCursor++;return true;
+                }
+                if(!BeginSupport(b.Position))return false;phase=15;return true;}
             if(phase==16){var b=scene.At(buildingCursor);if(!BuildingCombatGeometry.TryPreparedPose(p,b.Kind,b.Upgraded,b.Position,buildingGround,out var prepared,heading:b.Heading,constructionProgress:b.Progress)){Unsupported();return true;}if(!prepared.TryCreateSegmentWork(muzzle,target,radius,bytes=>Reserve(bytes,ref poseMemory),out pose))return false;phase=17;return true;}
             if(phase==17){if(pose.Status==CombatPredicateStatus.Pending){pose.Advance(1);return true;}bool hit=pose.Hit;pose=null;poseMemory.Dispose();poseMemory=null;if(hit){Finish(false);return true;}buildingCursor++;phase=14;return true;}
             throw new InvalidOperationException("Invalid coverage phase.");
@@ -156,7 +203,17 @@ namespace Spacewars.Runtime
             if(!Enum.IsDefined(typeof(PlayableEntityKind),unitKind)||!TryCreate(scene,storage,towerId,towerKind,tower,unitId,unitKind,altitude,at,out var work,typedSupport,typedTarget?.SurfaceId))throw new InvalidOperationException("Coverage cursor admission refused.");
             try{
                 work.phase=r.ReadInt32();work.heightCursor=r.ReadInt32();work.fillCursor=r.ReadInt32();work.solidCursor=r.ReadInt32();work.buildingCursor=r.ReadInt32();work.preparation=r.ReadInt64();work.ground=WorldWire.Number(r);work.targetGround=WorldWire.Number(r);work.buildingGround=WorldWire.Number(r);work.radius=WorldWire.Number(r);work.muzzle=ReadPoint(r);work.target=ReadPoint(r);work.complete=WorldWire.Boolean(r);work.covered=WorldWire.Boolean(r);work.unsupported=WorldWire.Boolean(r);work.Consumed=r.ReadInt64();
-                int count=r.ReadInt32();if(count<0||count>WorldWire.MaxItems||work.phase<0||work.phase>17||work.phase==13||work.heightCursor<0||work.fillCursor<0||work.solidCursor<0||work.solidCursor>scene.SolidCount||work.buildingCursor<0||work.buildingCursor>scene.BuildingCount||work.preparation<0||work.Consumed<0||work.radius<0||work.unsupported&&!work.complete||work.covered&&(!work.complete||work.unsupported))throw new ArgumentException("Invalid coverage cursor.");
+                int count=r.ReadInt32();if(count<0||count>WorldWire.MaxItems||work.phase<0||work.phase>CheckSolidBounds||work.phase==13||work.heightCursor<0||work.fillCursor<0||work.solidCursor<0||work.solidCursor>scene.SolidCount||work.buildingCursor<0||work.buildingCursor>scene.BuildingCount||work.preparation<0||work.Consumed<0||work.radius<0||work.unsupported&&!work.complete||work.covered&&(!work.complete||work.unsupported))throw new ArgumentException("Invalid coverage cursor.");
+                if(work.phase==CheckSupportBounds || work.phase==CheckSolidBounds){
+                    if(work.complete || !work.CanBoundAirLine || work.heightCursor!=0 || work.fillCursor!=0 ||
+                        work.solidCursor!=0 || work.buildingCursor!=0 ||
+                        work.preparation>(work.phase==CheckSupportBounds?scene.Supports.Count:scene.SolidCount))
+                        throw new ArgumentException("Invalid Air line bounds cursor.");
+                    int supports=work.phase==CheckSupportBounds?(int)work.preparation:scene.Supports.Count;
+                    for(int i=0;i<supports;i++)if(!work.AboveSupport(scene.Supports.At(i)))throw new ArgumentException("Unproven Air support bound.");
+                    if(work.phase==CheckSolidBounds)
+                        for(int i=0;i<work.preparation;i++)if(!work.OutsideSolid(scene.Solid(i)))throw new ArgumentException("Unproven Air obstacle bound.");
+                }
                 bool needsHeights=!work.complete&&work.phase>=6&&work.phase<=12;
                 if(needsHeights!=(count>0)||count>0&&(count!=work.HeightCount()||work.heightCursor>count||work.fillCursor>count))throw new ArgumentException("Invalid height preparation shape.");
                 if(count>0){if(!work.Reserve(checked(32L+8L*count),ref work.heightMemory))throw new InvalidOperationException("Height cursor admission refused.");work.heights=new double[count];for(int i=0;i<count;i++)work.heights[i]=WorldWire.Number(r);}

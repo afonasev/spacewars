@@ -54,6 +54,7 @@ namespace Spacewars.Runtime
         private string condition;
         public AiExpansionPlanner(string ownerId){this.ownerId=ownerId??throw new ArgumentNullException(nameof(ownerId));}
         internal AiExpansionPlanner Fork(){var copy=(AiExpansionPlanner)MemberwiseClone();copy.failed=new Dictionary<int,string>(failed);return copy;}
+        internal int PreferredMineSite{get;set;}
         public AiExpansionState Capture()=>new AiExpansionState(siteId,actorId,created,expires,progress,phase,reason);
         public bool ClaimsActor(int id)=>siteId!=0&&actorId==id;
         public bool ClaimsSite(int id)=>siteId!=0&&siteId==id;
@@ -214,7 +215,7 @@ namespace Spacewars.Runtime
                     select new{s,u,g};
                 var available=choices.ToArray();
                 var selected=financialSite!=0?available.Select(x=>x.s).FirstOrDefault():
-                    AiIncomeSiteSelection.Select(o,p,ai,Knowledge,available.Select(x=>x.s),!earlyMine&&PreferRemote,earlyMine?0:LocalSiteId);
+                    AiIncomeSiteSelection.Select(o,p,ai,Knowledge,available.Select(x=>x.s),!earlyMine&&PreferRemote,earlyMine?0:LocalSiteId,PreferredMineSite);
                 var best=available.FirstOrDefault(x=>x.s.Site.Id==selected?.Site.Id);if(best==null)return null;
                 site=best.s;actor=best.u;objective=best.g;
                 siteId=site.Site.Id;actorId=actor.Id;pendingActionBuildingKind=site.Site.Kind;created=progress=o.Tick;

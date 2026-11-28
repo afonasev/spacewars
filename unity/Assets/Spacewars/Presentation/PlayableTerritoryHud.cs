@@ -85,6 +85,7 @@ namespace Spacewars.Presentation
             ConfigureBuild(buildCenter,state?.Site.Kind??PlayableBuildingKind.Headquarters,state!=null&&!ordinary&&state.Site.Kind!=PlayableBuildingKind.RelayTower,active&&owned&&request==null);
             var chosen=view.Buildings.FirstOrDefault(b=>selection.Contains(b.Id)&&b.Owner==LocalOwner);
             cancelBuilding.style.display=chosen!=null&&chosen.Phase!=ConstructionPhase.Ready&&chosen.PrivateState?.Lifecycle?.Selling!=true?DisplayStyle.Flex:DisplayStyle.None;
+            cancelBuilding.text=battleController&&active?"X — отменить стройку":"Отменить стройку";
             cancelBuilding.SetEnabled(active);
             if(request!=null&&request.Phase==ConstructionPhase.Pending)notice=request.BlockedReason??"Ожидает свободной площадки";
         }
@@ -101,7 +102,7 @@ namespace Spacewars.Presentation
             if(!show&&!refreshHiddenHud)return;
             double seconds=provingGround!=null?profile.ProvingGroundActionSeconds:TerritoryRules.Duration(profile,kind);
             button.text="⬡ "+BuildingName(kind)+(provingGround!=null?" · бесплатно":" · "+cost);
-            button.tooltip=(provingGround!=null?BuildingName(kind)+" · бесплатно · "+seconds+" с":PlayableMenuDescriptions.Building(profile,kind,maxHealth:TerritoryRules.Health(profile,kind)*(view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.ReinforcedConcrete&&o.Complete)?1+profile.ReinforcedConcreteBonusPercent/100:1)))+(provingGround==null&&view.Credits<cost?" · Недостаточно кредитов":!valid?" · Нужна свободная собственная площадка":"");
+            button.tooltip=(provingGround!=null?BuildingName(kind)+" · бесплатно · "+seconds+" с":PlayableMenuDescriptions.Building(profile,kind,maxHealth:PlayableMenuDescriptions.PlannedBuildingHealth(profile,kind,view)))+(provingGround==null&&view.Credits<cost?" · Недостаточно кредитов":!valid?" · Нужна свободная собственная площадка":"");
         }
     }
 }

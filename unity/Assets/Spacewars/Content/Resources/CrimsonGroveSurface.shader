@@ -29,6 +29,7 @@ Shader "Spacewars/CrimsonGroveSurface" {
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+ #include "MapDetailProjection.hlsl"
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
  TEXTURE2D(_EarthTex);TEXTURE2D(_EarthTexB);TEXTURE2D(_EarthTexC);SAMPLER(sampler_EarthTex);
  TEXTURE2D(_RockTex);TEXTURE2D(_RockTexB);TEXTURE2D(_RockTexC);SAMPLER(sampler_RockTex);
@@ -54,7 +55,7 @@ Shader "Spacewars/CrimsonGroveSurface" {
  float3 n=normalize(v.n);float2 patch=v.p.xz/_Detail.y;
  patch+=float2(noise(patch*.73+17),noise(patch*.81+47))-.5;
  float3 scores=float3(noise(patch+17),noise(patch+53),noise(patch+91));float peak=max(scores.x,max(scores.y,scores.z));float3 w=smoothstep(peak-_Detail.z,peak,scores);w/=max(dot(w,1),.0001);
- float2 plane=abs(n.y)>.5?v.p.xz:abs(n.x)>abs(n.z)?v.p.zy:v.p.xy;float2 uv=plane/_Detail.x;
+ float2 plane=MapDetailPlane(v.p,n);float2 uv=plane/_Detail.x;
  float2 mapUV=v.p.xz/(2*_FogBounds.xy)+.5;float4 mask=SAMPLE_TEXTURE2D(_SurfaceMask,sampler_SurfaceMask,mapUV);
  float3 detail=_Role<.5?FAMILY(Earth,sampler_EarthTex,uv,w):FAMILY(Rock,sampler_RockTex,uv,w);
  float3 albedo=_BaseColor.rgb;float macro=noise(v.p.xz/_GroundFinish.x+13);
@@ -77,14 +78,15 @@ Shader "Spacewars/CrimsonGroveSurface" {
   bedTint*=1-fractures(v.p.xz/(_GroundFinish.x*.24))*.12;
   dry=lerp(dry,bedTint,bed);
   float sheet=smoothstep(.46,.64,noise(broad*.7+113));
-  dry=lerp(dry,lerp(albedo*1.22,_MineralTint.rgb*1.12,upper),sheet*_Geology.y);
+  float depositGrain=lerp(1,mineralGrain,_Detail.w);
+  dry=lerp(dry,lerp(albedo*1.22,_MineralTint.rgb*1.12,upper)*depositGrain,sheet*_Geology.y);
   // Old road fragments emerge through irregular blankets of ground material.
   float3 oldRoad=_RoadTint.rgb*lerp(.7,1.25,noise(v.p.xz/.8+29));
   oldRoad*=lerp(.85,1.1,clamp(soilGrain,.4,1.6));
   oldRoad*=1-fractures(v.p.xz/3)*.26;
   albedo=lerp(dry,oldRoad,mask.a);
   float dust=(1-smoothstep(0,_GroundFinish.w,mask.r*8))*lerp(.25,1,noise(v.p.xz/3+31));
-  albedo=lerp(albedo,_MineralTint.rgb*.72,dust*.42);
+  albedo=lerp(albedo,_MineralTint.rgb*.72*depositGrain,dust*.42);
   // Jittered nearest stones with independent radius and tint avoid a visible grid.
   float2 gp=v.p.xz/_Deposits.z,gc=floor(gp),gf=frac(gp);float stone=0,stoneShade=0;
   for(int gz=-1;gz<=1;gz++)for(int gx=-1;gx<=1;gx++){

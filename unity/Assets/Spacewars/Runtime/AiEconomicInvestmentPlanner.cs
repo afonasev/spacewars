@@ -29,6 +29,10 @@ namespace Spacewars.Runtime
         internal static bool MixAction(PlayableBuildingKind kind)=>Producer(kind)||kind==PlayableBuildingKind.ScientificCenter;
         internal static string ScienceIncomeRejection(PlayableAiObservation o,PlayableProfile p,AiProfile ai,int excluding=0)
         {
+            if(ai.OpeningPlans&&o.Sites.Any(s=>s.Site.Kind==PlayableBuildingKind.Outpost&&s.Owner==o.Owner&&s.Ready)&&
+                (o.Buildings.Count(b=>b.Owner==o.Owner&&Producer(b.Kind)&&Live(b)&&b.Phase==ConstructionPhase.Ready)<2||
+                !CoversSpend(SustainableIncome(o,p,ai),QueueSpend(o,p,PlayableEntityKind.Tank),ai)))
+                return "outpost needs two working production lines";
             if(AiProfile.UsesExpertPolicy(o.Difficulty))
                 return ExpertCoversConstructionSpend(o,p,ai,PlayableEntityKind.Tank,0)?null:"current income below useful queue spend";
             return ReadyIncomeCount(o,excluding)<ai.Value("technology.minimumIncomeBuildings")?"ready refinery or mine prerequisite":null;
@@ -45,6 +49,12 @@ namespace Spacewars.Runtime
             }
             var local=o.Buildings.Where(b=>b.Owner==o.Owner&&b.SiteId==siteId&&Live(b)).ToArray();
             int producers=local.Count(b=>Producer(b.Kind))+(science?0:1);
+            if(ai.OpeningPlans&&!science&&ProducerCount(o)>0&&!(kind==PlayableBuildingKind.Factory&&!o.Entities.Any(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer)))
+            {
+                var added=kind==PlayableBuildingKind.Hangar?PlayableEntityKind.Hawk:groundKind;
+                if(!CoversSpend(SustainableIncome(o,p,ai),QueueSpend(o,p,groundKind)+UnitSpend(p,added),ai))
+                    return "second producer needs sustainable income";
+            }
             bool mixed=producers>=2&&(science||local.Any(b=>b.Kind==PlayableBuildingKind.ScientificCenter));
             if(!mixed)return null;
             if(AiProfile.UsesExpertPolicy(o.Difficulty))

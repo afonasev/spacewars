@@ -125,7 +125,7 @@ namespace Spacewars.Tests.PlayMode
         [Test] public void ShippedRoadCorridorsStayOnAcceptedSupport()
         {
             var map=Map();var p=ThreeCrossingsSurfaceProfile.Load();
-            Assert.AreEqual(3,map.Revision);
+            Assert.AreEqual(8,map.Revision);
             ThreeCrossingsMaterials.ValidateRoads(p,map);
             ThreeCrossingsMaterials.ValidateRoads(new ThreeCrossingsSurfaceProfile(),map);
             var gameplay=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),map);

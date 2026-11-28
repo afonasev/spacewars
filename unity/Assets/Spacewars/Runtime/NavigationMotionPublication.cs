@@ -62,7 +62,7 @@ namespace Spacewars.Runtime
                     shareEmptyTraces:session.physicalHostBudget.AllocationAdmission==null);
                 try{using(var a=new NavStorageAllocation(r.TryReserve)){
                     a.Reserve(Bytes);var result=a.Register(new MotionPublication(results));result.Retain();
-                    try{result.session=session;result.carrier=NavPhysicalMacro.Acquire(result,carrier);result.Transcript=NavPhysicalMacro.Acquire(result,transcript);result.ProofAfter=NavMotionProofMemo.TryCreate(frame,transcript,r);return result;}catch{result.Release();throw;}
+                    try{result.session=session;result.carrier=NavPhysicalMacro.Acquire(result,carrier);result.Transcript=NavPhysicalMacro.Acquire(result,transcript);result.ProofAfter=NavMotionProofMemo.TryCreate(frame,transcript,r,compareHeld:session.physicalHostBudget.AllocationAdmission==null);return result;}catch{result.Release();throw;}
                 }}finally{transcript.Release();}
             }
             internal void MarkCommittedNoThrow(){Committed=true;}

@@ -1,6 +1,6 @@
 {
   "id": "white-meridian-lighting-variants-v1",
-  "revision": 1,
+  "revision": 2,
   "variants": [
     {
       "id": "soft-daylight-v1",
@@ -34,7 +34,7 @@
         "sunHue": 0.07500000298023224,
         "sunSaturation": 0.3799999952316284,
         "sunIntensity": 1.649999976158142,
-        "sunElevation": 24.0,
+        "sunElevation": 52.0,
         "sunAzimuth": -105.0,
         "ambientHue": 0.6000000238418579,
         "ambientSaturation": 0.2800000011920929,
@@ -57,7 +57,7 @@
         "sunHue": 0.5799999833106995,
         "sunSaturation": 0.20000000298023224,
         "sunIntensity": 1.5,
-        "sunElevation": 40.0,
+        "sunElevation": 56.0,
         "sunAzimuth": 48.0,
         "ambientHue": 0.6299999952316284,
         "ambientSaturation": 0.3400000035762787,
@@ -80,7 +80,7 @@
         "sunHue": 0.09000000357627869,
         "sunSaturation": 0.3199999928474426,
         "sunIntensity": 1.600000023841858,
-        "sunElevation": 36.0,
+        "sunElevation": 50.0,
         "sunAzimuth": 140.0,
         "ambientHue": 0.6399999856948853,
         "ambientSaturation": 0.36000001430511475,

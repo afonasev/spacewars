@@ -7,7 +7,15 @@ namespace Spacewars.Simulation
     public sealed class OfflineParticipant
     {
         public string Id{get;} public int LogicalPlayer{get;} public int Team{get;} public OfflineControl Control{get;}
-        public OfflineParticipant(string id,int logicalPlayer,int team,OfflineControl control){Id=id;LogicalPlayer=logicalPlayer;Team=team;Control=control;}
+        public int HealthBonusPercent { get; }
+        public static double HealthMultiplier(IReadOnlyList<OfflineParticipant> roster,PlayableOwner owner) =>
+            roster!=null && (int)owner>=0 && (int)owner<roster.Count ? 1+roster[(int)owner].HealthBonusPercent/100d : 1;
+        public OfflineParticipant(string id,int logicalPlayer,int team,OfflineControl control,int healthBonusPercent=0)
+        {
+            if(Array.IndexOf(NativeLobbyConfiguration.HealthBonusOptions,healthBonusPercent)<0)
+                throw new ArgumentOutOfRangeException(nameof(healthBonusPercent));
+            Id=id; LogicalPlayer=logicalPlayer; Team=team; Control=control; HealthBonusPercent=healthBonusPercent;
+        }
     }
     public sealed class OfflineStart
     {
@@ -53,6 +61,15 @@ namespace Spacewars.Simulation
                     expected=expected.Where(s=>s.Kind!=PlayableBuildingKind.Headquarters||ids.Contains(s.Id)).ToArray();
                     if(starts.Length!=roster.Length||!roster.Select((p,i)=>starts.Any(s=>s.SiteId==ids[i]&&s.PinnedLogicalPlayer==p.LogicalPlayer)).All(valid=>valid))
                         throw new ArgumentException("Invalid lunar observatory start binding.");
+                }
+                if (profile.AuthoredMap is NereidaMap && source == "native-nereida-lobby-v1")
+                {
+                    var assignment = NereidaMap.AssignLobbyStarts(roster, unchecked((uint)seed));
+                    if (starts.Length != roster.Length || !assignment.All(entry =>
+                        starts.Any(start => start.SiteId == entry.Value + 1 && start.PinnedLogicalPlayer == entry.Key)))
+                        throw new ArgumentException("Invalid Nereida seeded start binding.");
+                    expected = expected.Where(site => site.Kind != PlayableBuildingKind.Headquarters ||
+                        assignment.ContainsValue(site.Id - 1)).ToArray();
                 }
                 if(profile.AuthoredMap is ThreeCrossingsMap crossings&&source=="native-crossings-lobby-v1"){
                     if(starts.Length!=4||!starts.Select(s=>s.SiteId).SequenceEqual(new[]{1,2,3,4}))throw new ArgumentException("Invalid Crossings corner identities.");

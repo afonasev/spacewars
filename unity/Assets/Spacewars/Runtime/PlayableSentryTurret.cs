@@ -39,24 +39,31 @@ namespace Spacewars.Runtime
         }
         private void AdvanceTurrets(double dt)
         {
+            // Turrets run after unit combat. Build on the first search and invalidate
+            // across immediate Gauss damage, which may remove a target or its owner.
+            bool searchIndexCurrent = false;
             foreach(var b in buildings.Values.ToArray())
             {
                 if(!buildings.ContainsKey(b.Id)||SystemsDisabled(b.Id)||!TerritoryRules.ArmedDefense(b.Kind)||!b.Ready||b.Health<=0||b.Sale!=null||eliminated.Contains(b.Owner))continue;
-                if(b.Kind==PlayableBuildingKind.GaussTower&&!AdvanceGaussPending(b,dt))continue;
+                if (b.Kind == PlayableBuildingKind.GaussTower)
+                {
+                    if (b.Gauss != null && b.Gauss.Next < b.Gauss.Targets.Length) searchIndexCurrent = false;
+                    if (!AdvanceGaussPending(b,dt)) continue;
+                }
                 var s=b.Weapon=b.Weapon??new SentryTurretState();s.Reload=Math.Max(0,s.Reload-dt);s.Delay=Math.Max(0,s.Delay-dt);
                 if(!TurretLegal(b,s.Target))
                 {
                     bool replacing=s.Target!=0;InterruptTurretBurst(s);s.Target=0;
-                    int chosen=0;double nearest=double.PositiveInfinity;
-                    foreach(var u in units.Values)Consider(u.Id);
-                    foreach(var targetBuilding in buildings.Values)if(targetBuilding.Phase!=ConstructionPhase.Pending)Consider(targetBuilding.Id);
-                    s.Target=chosen;
-                    void Consider(int id)
+                    if (!searchIndexCurrent)
                     {
-                        if(!TurretLegal(b,id)||!Target(id,out var at,out _))return;
-                        double d=Distance(b.Position,at);
-                        if(chosen==0||replacing&&(d<nearest-1e-9||Math.Abs(d-nearest)<1e-9&&id<chosen)||!replacing&&id<chosen){chosen=id;nearest=d;}
+                        RebuildTargetSpatialIndex();
+                        searchIndexCurrent = true;
                     }
+                    int team = TeamOf(b.Owner);
+                    // A first hostile outside range can still initialize this owner's vision.
+                    double range = visions.ContainsKey(team) ? DefenseRange(b) : double.PositiveInfinity;
+                    targetSpatialIndex.Query(b.Position, range, targetSpatialIndex.Candidates, team, ordered:true);
+                    s.Target = SelectTurretTarget(b, replacing);
                 }
                 if(s.Target==0)
                 {
@@ -74,11 +81,39 @@ namespace Spacewars.Runtime
                 s.Turning=Math.Abs(Angle(s.Heading-oldYaw))>1e-9||Math.Abs(s.Pitch-oldPitch)>1e-9;
                 // Gauss cooldown lands on a discrete tick; discard only floating-point subtraction residue.
                 if(s.Reload>(b.Kind==PlayableBuildingKind.GaussTower?1e-9:0)||s.Delay>0)continue;
-                if(b.Kind==PlayableBuildingKind.GaussTower){if(Math.Abs(Angle(s.Heading-desired))<=profile.TankAimToleranceRadians&&Math.Abs(s.Pitch-pitch)<=profile.TankAimToleranceRadians)FireGauss(b,s);continue;}
+                if (b.Kind == PlayableBuildingKind.GaussTower)
+                {
+                    if (Math.Abs(Angle(s.Heading-desired)) <= profile.TankAimToleranceRadians &&
+                        Math.Abs(s.Pitch-pitch) <= profile.TankAimToleranceRadians)
+                    {
+                        FireGauss(b,s);
+                        searchIndexCurrent = false;
+                    }
+                    continue;
+                }
                 if(s.Remaining==0){s.BurstSize=s.Remaining=profile.TurretBurstSize;s.BurstSpread=profile.TurretSpreadDeg;s.BurstSequence++;}
                 FireTurret(b,s);s.Remaining--;s.Delay=profile.TurretBurstShotIntervalMs/1000d;
                 if(s.Remaining==0)s.Reload=profile.TurretBurstPauseMs/1000d;
             }
+        }
+        private int SelectTurretTarget(Building turret, bool replacing)
+        {
+            int chosen = 0;
+            double nearest = double.PositiveInfinity;
+            foreach (var candidate in targetSpatialIndex.Candidates)
+            {
+                int id = candidate.Id;
+                if (!TurretLegal(turret,id)) continue;
+                double distance = Distance(turret.Position,candidate.Position);
+                if (chosen == 0 || (replacing
+                    ? distance < nearest - 1e-9 || Math.Abs(distance-nearest) < 1e-9 && id < chosen
+                    : id < chosen))
+                {
+                    chosen = id;
+                    nearest = distance;
+                }
+            }
+            return chosen;
         }
         private void FireTurret(Building b,SentryTurretState s)
         {

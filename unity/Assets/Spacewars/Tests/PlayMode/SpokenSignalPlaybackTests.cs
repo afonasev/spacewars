@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using Spacewars.Presentation;
+using Spacewars.Runtime;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -15,7 +16,8 @@ namespace Spacewars.Tests.PlayMode
     {
         [Test] public void EveryApprovedVoiceClipLoadsAndDecodesWithHeadroom()
         {
-            foreach(var key in SpokenSignalCatalog.Phrases.Keys)
+            Assert.AreEqual(10,BotBanterLines.All.Length);
+            foreach(var key in SpokenSignalCatalog.Phrases.Keys.Concat(BotBanterLines.All.Select(line=>line.Key)))
             {
                 var clip=Resources.Load<AudioClip>("Sfx/Voice/"+key);Assert.NotNull(clip,key);Assert.AreEqual(1,clip.channels,key);Assert.AreEqual(48000,clip.frequency,key);
                 Assert.That(clip.length,Is.InRange(.2f,4f),key);Assert.True(clip.LoadAudioData(),key);
@@ -31,7 +33,8 @@ namespace Spacewars.Tests.PlayMode
         }
         [Test] public void AiFarewellClipsLoadAndKeepTheArmyThreshold()
         {
-            Assert.AreEqual(17,AiDefeatLines.All.Count);
+            Assert.AreEqual(26,AiDefeatLines.All.Count);
+            Assert.AreEqual(17,AiDefeatLines.All.Count(line=>!line.Key.StartsWith("defeat-dom-")));
             string[] Eligible(int population,int opponents=1,bool headquarters=true)=>
                 AiDefeatLines.Eligible(new Spacewars.Runtime.AiDefeat(1,1,population,opponents,headquarters))
                     .Select(line=>line.Key).ToArray();
@@ -47,13 +50,30 @@ namespace Spacewars.Tests.PlayMode
                 Assert.NotNull(clip,line.Key);
                 Assert.AreEqual(1,clip.channels,line.Key);
                 Assert.AreEqual(48000,clip.frequency,line.Key);
-                Assert.That(clip.length,Is.InRange(.2f,4f),line.Key);
+                Assert.That(clip.length,Is.InRange(.2f,line.Key.StartsWith("defeat-dom-")?6f:4f),line.Key);
                 Assert.True(clip.LoadAudioData(),line.Key);
                 var pcm=new float[clip.samples];
                 Assert.True(clip.GetData(pcm,0),line.Key);
                 Assert.Greater(pcm.Count(v=>Math.Abs(v)>.005),100,line.Key);
                 Assert.Less(pcm.Max(v=>Math.Abs(v)),.75,line.Key);
             }
+        }
+
+        [Test] public void DominationFarewellsUseOnlyMatchingFactsAndKeepTwoRareLines()
+        {
+            string[] Keys(bool duel=false,bool all=false,bool led=false,bool retaking=false,bool hq=false)
+            {
+                var context=new DominationFarewell(duel,all,led,retaking,hq);
+                return AiDefeatLines.Eligible(new AiDefeat(1,1,0,1,false,context)).Select(l=>l.Key).ToArray();
+            }
+            var common=new[]{"defeat-dom-towers","defeat-dom-time","defeat-dom-next","defeat-dom-clock"};
+            CollectionAssert.AreEquivalent(common,Keys());
+            foreach(var test in new[]{(Keys(duel:true),"duel"),(Keys(all:true),"all"),(Keys(led:true),"led"),
+                (Keys(retaking:true),"close"),(Keys(hq:true),"hq")})
+                CollectionAssert.AreEquivalent(common.Append("defeat-dom-"+test.Item2),test.Item1);
+            var defeat=new AiDefeat(1,1,1,1,false,new DominationFarewell(true,true,true,true,true));
+            var rare=AiDefeatLines.Eligible(defeat).Where(l=>l.Rare).Select(l=>l.Key);
+            CollectionAssert.AreEquivalent(new[]{"defeat-dom-clock","defeat-dom-hq"},rare);
         }
 
         [Test] public void AllTenAiGreetingClipsLoadAndDecode()
@@ -121,7 +141,16 @@ namespace Spacewars.Tests.PlayMode
                 speech.Tick(Array.Empty<GameplayAudioScreen>(),false,done);
                 Assert.False(speech.FarewellPlaying(done));
                 Assert.IsNull(source.clip);
-                double greetingAt=done+1;
+                double dominationAt=done+1;
+                speech.PlayFarewell("defeat-dom-clock",dominationAt);
+                Assert.AreEqual("defeat-dom-clock",source.clip.name);
+                double readFor=speech.FarewellReadingSeconds("defeat-dom-clock");
+                Assert.Greater(source.clip.length,AiDefeatLines.ReadingSeconds);
+                Assert.AreEqual(source.clip.length,readFor,1e-5);
+                speech.Tick(Array.Empty<GameplayAudioScreen>(),false,dominationAt+4.01);
+                Assert.True(speech.FarewellPlaying(dominationAt+4.01));
+                speech.Tick(Array.Empty<GameplayAudioScreen>(),false,dominationAt+readFor+.01);
+                double greetingAt=dominationAt+readFor+1;
                 speech.PlayGreeting("greeting-good-luck",greetingAt);
                 Assert.AreEqual("greeting-good-luck",source.clip.name);
                 int played=speech.Played;
@@ -134,6 +163,11 @@ namespace Spacewars.Tests.PlayMode
                 speech.PlayGreeting("greeting-heated",secondAt);
                 Assert.AreEqual("greeting-heated",source.clip.name);
                 Assert.AreEqual(played+1,speech.Played);
+                double banterAt=secondAt+source.clip.length+1;
+                speech.PlayBanter("banter-challenge",banterAt);
+                Assert.AreEqual("banter-challenge",source.clip.name);
+                speech.Tick(new[]{overview},true,banterAt+.05);
+                Assert.True(speech.Busy,"Public speech survives spectator overview");
                 yield return null;
             }
             finally
@@ -156,6 +190,7 @@ namespace Spacewars.Tests.PlayMode
                 var doc=host.AddComponent<UIDocument>();doc.panelSettings=panel;var root=doc.rootVisualElement;OrbitalTheme.ConfigurePanel(panel,root);navigation=new NativeMenuNavigation(root);
                 var page=NativeSettingsView.Open(root,navigation,()=>{});for(int i=0;i<5;i++)yield return null;
                 var gain=page.Q<Slider>("settings-audio-voice");var enabled=page.Q<Toggle>("settings-audio-voice-enabled");
+                Assert.NotNull(page.Q<Toggle>("settings-audio-botVoice-enabled"));
                 Assert.NotNull(gain);Assert.NotNull(enabled);Assert.AreEqual(.45f,gain.value,.001);Assert.False(enabled.value);
                 float effects=NativeAudioSettings.Effects,signals=NativeAudioSettings.Notifications;
                 gain.value=.7f;enabled.value=true;
@@ -164,7 +199,9 @@ namespace Spacewars.Tests.PlayMode
                 Assert.AreEqual(effects,NativeAudioSettings.Effects);Assert.AreEqual(signals,NativeAudioSettings.Notifications);
                 gain.value=.45f;enabled.value=false;
                 page.Q<Button>("settings-tab-Звук").Focus();navigation.Activate();
-                var scroll=page.Q<ScrollView>("settings-scroll");scroll.scrollOffset=Vector2.zero;
+                var scroll=page.Q<ScrollView>("settings-scroll");
+                var botToggle=page.Q<Toggle>("settings-audio-botVoice-enabled");
+                botToggle.Focus();scroll.ScrollTo(botToggle);
                 for(int i=0;i<6;i++)yield return null;
                 string folder=Environment.GetEnvironmentVariable("SPOKEN_SIGNAL_EVIDENCE")??Path.GetFullPath("../.local/spoken-match-signals/captures");Directory.CreateDirectory(folder);
                 var prior=RenderTexture.active;RenderTexture.active=target;var image=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);

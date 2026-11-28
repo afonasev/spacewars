@@ -110,6 +110,13 @@ namespace Spacewars.Presentation
             foreach (var painting in relayGround)
             {
                 var offset = new Vector2((float)(point.X-painting.Site.Position.X), (float)(point.Z-painting.Site.Position.Z));
+                if (profile.AuthoredMap is WhiteMeridianMap)
+                {
+                    // The outer bronze rim and the relay zone describe the same disk.
+                    double dx = point.X - painting.Site.Position.X, dz = point.Z - painting.Site.Position.Z;
+                    if (dx*dx + dz*dz <= profile.RelayCaptureRadius*profile.RelayCaptureRadius) return true;
+                    continue;
+                }
                 // Painted marks on the Crossings dirt road take tracks. Only the tower foot is hard.
                 if (profile.AuthoredMap is ThreeCrossingsMap)
                 {

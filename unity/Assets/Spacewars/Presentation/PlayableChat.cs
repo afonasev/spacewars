@@ -37,6 +37,7 @@ namespace Spacewars.Presentation
                 teamSignals=new NativeTeamSignals(matchSetup);lastAiCommunication=0;
                 ResetAiDefeatLines();
                 ResetAiGreetings();
+                ResetBotRemarks();
                 if(matchSetup?.Spectator==true)matchChat.RegisterSpectator(LocalChatObserverId,"Зритель");
             }
             if(chatPanel!=null)
@@ -141,6 +142,7 @@ namespace Spacewars.Presentation
                 ReadAiCommunications();
                 PresentAiDefeatLines();
                 PresentAiGreetings();
+                PresentBotRemark();
             }
             bool visible=!inLobby&&!preparing&&(!paused||runtime?.Result!=null)&&!ResultsVisible&&view!=null;
             if(!visible){CloseChat();chatPanel.style.display=DisplayStyle.None;return;}
@@ -153,10 +155,7 @@ namespace Spacewars.Presentation
             {
                 if(!chatLines.TryGetValue(message,out var line))
                 {
-                    var paint=Ink;if(message.Color>=0)ColorUtility.TryParseHtmlString(Spacewars.Simulation.NativeLobbyConfiguration.ColorHex[message.Color],out paint);
-                    // Escape every user '<' independently: even a literal </noparse> cannot close our markup.
-                    string Literal(string value)=>value.Replace("<","<noparse><</noparse>");
-                    var text=new Label(NativeMatchChat.AudienceLabel(message.Team)+" <color=#"+ColorUtility.ToHtmlStringRGB(paint)+"><b>"+Literal(message.Name)+":</b></color> "+Literal(message.Text))
+                    var text=new Label(ChatMessageText(message))
                         {name="chat-message",tooltip=message.Name,enableRichText=true,parseEscapeSequences=false,pickingMode=PickingMode.Ignore};
                     StyleChatText(text);text.style.whiteSpace=WhiteSpace.Normal;text.style.unityTextAlign=TextAnchor.UpperLeft;
                     text.style.marginLeft=text.style.marginRight=text.style.marginTop=0;text.style.marginBottom=3;
@@ -171,6 +170,25 @@ namespace Spacewars.Presentation
                 line.style.opacity=(float)SharedChat.Opacity(message,now);
             }
             chatPanel.style.display=chatOpen||messages.Length>0?DisplayStyle.Flex:DisplayStyle.None;
+        }
+
+        private void RefreshChatAuthorColors()
+        {
+            foreach (var line in chatLines)
+                ((Label)line.Value).text = ChatMessageText(line.Key);
+        }
+
+        private string ChatMessageText(NativeMatchChat.Message message)
+        {
+            var paint = Ink;
+            if (message.Author >= 0 && (UsesRelationshipColors || UsesSpectatorTeamColors))
+                paint = MatchPaint((PlayableOwner)message.Author);
+            else if (message.Color >= 0)
+                ColorUtility.TryParseHtmlString(NativeLobbyConfiguration.ColorHex[message.Color], out paint);
+            // Escape every user '<' independently, including literal closing tags.
+            string Literal(string value) => value.Replace("<","<noparse><</noparse>");
+            return NativeMatchChat.AudienceLabel(message.Team)+" <color=#"+ColorUtility.ToHtmlStringRGB(paint)+
+                "><b>"+Literal(message.Name)+":</b></color> "+Literal(message.Text);
         }
 
         private void ReadAiCommunications()

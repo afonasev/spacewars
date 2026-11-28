@@ -76,57 +76,108 @@ public sealed class NativeLobbyUiTests
         Call("ShowLobby");var root=Get<VisualElement>("root");var lobby=Get<VisualElement>("lobbyScreen");
         var choice=lobby.Q<DropdownField>("lobby-map-choice");
         var maps=new[]{
-            ("Переправа (2)",typeof(ThreeCrossingsMap),2,"2 игровых места","crossings",
-                "Переселенцам обещали, что за рекой начнётся безопасная территория. Последний транспорт ушёл туда перед самым прекращением связи."),
-            (NullDockMap.DisplayName,typeof(NullDockMap),2,"2 игровых места","null-dock",
-                "Грузовые палубы Нулевого дока давно отрезаны от торговых маршрутов. Два гарнизона делят оставшиеся запасы, пока за обшивкой безмолвно вращается планета."),
-            (BasaltCrownMap.DisplayName,typeof(BasaltCrownMap),2,"2 игровых места","basalt",
-                "Первые колонисты назвали эти чёрные скалы короной нового мира. Позже здесь возвели крепость, и название осталось уже за ней."),
-            (MossHighlandMap.DisplayName,typeof(MossHighlandMap),4,"4 игровых места","moss",
-                "После ухода гарнизона мох скрыл следы дорог и старые опознавательные знаки. Когда в эфире вновь прозвучал позывной заставы, на него ответили сразу несколько армий."),
-            (WhiteMeridianMap.DisplayName,typeof(WhiteMeridianMap),4,"4 игровых места","meridian",
-                "Белый меридиан появился в навигационных сводках после крушения корабля, чей сигнал стал ориентиром среди соляных бурь. Передатчик всё ещё работает; принадлежность корабля засекречена."),
-            ("Огненный разлом (6)",typeof(FoundryMap),6,"6 игровых мест","foundry",
-                "Заводы у разлома снабжали оружием весь сектор. Их владельцы давно исчезли, но подземный жар до сих пор питает аварийные печи."),
-            (AntennaCityMap.DisplayName,typeof(AntennaCityMap),6,"6 игровых мест","nova-city",
-                "В Нова-Сити никогда не гасли огни. Даже теперь, когда залпы заглушают городской эфир, реклама обещает счастливое завтра, а автоматические поезда прибывают точно по расписанию. Жители уже научились отличать грохот вагонов от приближения бронетехники."),
-            (DeafMirrorMap.DisplayName,typeof(DeafMirrorMap),8,"8 игровых мест","deaf-mirror",
-                "Здесь слушали дальний космос, пока разломы не рассекли дно лунного моря. Уцелели два моста и три вышки связи. Теперь за них сражаются гарнизоны с противоположных берегов."),
-            (CrimsonGroveMap.DisplayName,typeof(CrimsonGroveMap),8,"8 игровых мест","crimson-grove",
-                "Первые экспедиции приняли багряные кроны за цветение нового мира. Теперь под ними проходят границы восьми враждующих гарнизонов."),
-            ("Полигон (8)",typeof(AiTestMap),8,"8 игровых мест","polygon",
+            ("Переправа (2)",typeof(ThreeCrossingsMap),2,"crossings",
+                "После первого пиратского налёта паромщик с сыном условились о сигнале. Два коротких гудка означали «выходи встречать», один долгий — «уводи людей от воды». Через неделю пираты взяли паром и велели хозяину созвать посёлок к причалу. Он потянул за шнур. На берегу сын обернулся лишь однажды — после громкого выстрела одинокий гудок всё ещё надрывно тянулся над рекой."),
+            (NullDockMap.DisplayName,typeof(NullDockMap),2,"null-dock",
+                "Первый пуск опытного магнитного двигателя в Нулевом доке назначили на шесть утра. Без пяти шесть стальная ложка в кружке у механика повернулась ручкой к переборке. Его двигатель стоял обесточенный. По ту сторону переборки, в соседнем ангаре, инженеры конкурирующей корпорации уже испытывали второй — собранный по украденным чертежам его изобретения."),
+            (BasaltCrownMap.DisplayName,typeof(BasaltCrownMap),2,"basalt",
+                "Первую зиму колонисты пережили в кольце чёрных скал. На площади до сих пор лежат плиты с именами семей, деливших тогда одну печь. В короткое затишье молодой наёмник нашёл на камне фамилию деда. Ещё полчаса назад площадь занимал отряд противника. Кто-то из них почему-то смахнул пепел именно с этой фамилии."),
+            (MossHighlandMap.DisplayName,typeof(MossHighlandMap),4,"moss",
+                "Старый землемер дважды провёл границу по нагорью. На карте для посёлка родник остался у пастухов, на карте для рудной компании оказался за её оградой. За вторую работу ему заплатили столько, что он смог улететь на Землю. Следующей весной пастухи подняли стада и увидели у воды чужой караул."),
+            (WhiteMeridianMap.DisplayName,typeof(WhiteMeridianMap),4,"meridian",
+                "Имя корабля на борту давно съела соль. На открытой частоте всё ещё звучит голос женщины, успевшей перед крушением передать координаты и попросить о помощи. Спасатели прилетели много лет назад и никого не нашли. Теперь пилоты, пересекая эту часть сектора, настраиваются на её голос и по нему сверяют курс."),
+            ("Нереида (4)",typeof(NereidaMap),4,"nereida",
+                "У пилотов, летающих на Нереиду, есть обычай. В свой первый рейс новичок везёт для зимовщиков что-нибудь свежее, хоть одно яблоко. Когда за посадочные вышки начались бои, снабжение колонии взяла на себя частная военная компания. Первый её пилот спустился на лёд в бронежилете. Из кармана у него торчала веточка винограда."),
+            ("Огненный разлом (6)",typeof(FoundryMap),6,"foundry",
+                "В ту ночь пол литейного цеха треснул от печи до самых ворот. Мастер вывел смену, пересчитал людей под дождём из пепла и только тогда заметил, что всё ещё держит в руке мелок. Теперь у разлома снова льют металл. На первом ковше рабочие выбили фамилии семей, которые отстроили завод. Покупателю из столицы колонии пришлось трижды повышать цену, прежде чем он понял, что ковш ему не продадут. В следующий раз он прислал охрану."),
+            (AntennaCityMap.DisplayName,typeof(AntennaCityMap),6,"nova-city",
+                "В Нова-Сити можно продать руду, купить буксир и набрать команду, ни разу не перейдя улицу. В сезон дождей это особенно удобно. Под навесом закусочной у биржи капитаны пьют кофе и слушают портовую частоту. За причалы бьются наёмники двух корпораций. С утра плату за разгрузку объявляли уже трижды, и каждый раз у диспетчера был другой голос."),
+            (DeafMirrorMap.DisplayName,typeof(DeafMirrorMap),8,"deaf-mirror",
+                "Раз в год обсерватория отдавала колонистам час связи с Землёй. К антеннам приходили с новорождёнными на руках, чтобы родные когда-нибудь услышали их первый крик. В тот год час выкупила корпорация. Пока на западном берегу её связисты зачитывали приказы флоту, с восточного успели передать короткую запись. На далекой земле маленькая девочка впервые услышала голос отца, который сразу после ее рождения отправился на фронтир, чтобы прокормить семью."),
+            (CrimsonGroveMap.DisplayName,typeof(CrimsonGroveMap),8,"crimson-grove",
+                "Геологи прозвали багряные заросли на склонах котловины певчим лесом. Стоило ударить молотком по одной хрустальной ветви, и соседние тихо отзывались ей до самого дна. В ночь обстрела старый шахтёр долго слушал этот перезвон у входа в штольню. Потом вернулся к своим и велел разбудить смену. Он узнал голос гряды прямо над ними."),
+            ("Полигон (8)",typeof(AiTestMap),8,"polygon",
                 "Здесь испытывали автономные боевые соединения для войны, которая тогда казалась далёкой. Приказ о завершении испытаний так и не поступил.")};
         CollectionAssert.AreEqual(maps.Select(map=>map.Item1).ToArray(),choice.choices);
         var panel=host.GetComponent<UIDocument>().panelSettings;
-        foreach(var size in new[]{new Vector2Int(1280,800),new Vector2Int(1600,1000)})
+        var layoutFailures=new System.Collections.Generic.List<string>();
+        foreach(var size in new[]{new Vector2Int(1280,800),new Vector2Int(1600,1000),new Vector2Int(1280,720),new Vector2Int(800,620),new Vector2Int(760,900)})
         {
-            var image=new RenderTexture(size.x,size.y,24);image.Create();panel.targetTexture=image;root.style.width=1280;root.style.height=800;
+            var image=new RenderTexture(size.x,size.y,24);image.Create();panel.targetTexture=image;
+            bool narrow=size.x<1000;
+            float uiScale=OrbitalTheme.ReadableScale(size.x,size.y);
+            root.style.width=size.x/uiScale;root.style.height=size.y/uiScale;
             try
             {
-                foreach(var (name,terrain,capacity,capacityLabel,slug,story) in maps)
+                foreach(var (name,terrain,capacity,slug,story) in maps)
                 {
                     choice.value=name;for(int frame=0;frame<8;frame++)yield return null;
                     Assert.AreEqual(terrain==typeof(FoundryMap),Get<NativeLobbyConfiguration>("lobbySetup").Foundry);
-                    Assert.AreEqual(terrain,Get<PlayableProfile>("profile").AuthoredMap.GetType());
+                    var profile = Get<PlayableProfile>("profile");
+                    Assert.AreEqual(terrain, profile.AuthoredMap.GetType());
+                    string key = PreparedMapCache.MapKey(profile.AuthoredMap);
+                    var packaged = PreparedMapCache.ReadPackaged(PlayableTacticalMapTerrain.OverheadGroup(key));
+                    Assert.IsNotNull(packaged, key);
+                    Assert.IsNull(Resources.Load<TextAsset>("PreparedMaps/Minimap-" + key), key);
+                    Assert.IsNull(Resources.Load<TextAsset>("PreparedMaps/TacticalMinimap-" + key), key);
+                    var texture = Get<Texture2D>("lobbyTerrain");
+                    Assert.IsNotNull(texture, key);
+                    Assert.AreSame(texture, typeof(PlayableMapSurface).GetField("terrain", Flags).GetValue(Get<PlayableMapSurface>("lobbyPreview")));
+                    var expected = new Texture2D(2, 2, TextureFormat.RGB24, false, true);
+                    try
+                    {
+                        Assert.IsTrue(expected.LoadImage(packaged), key);
+                        Assert.AreEqual(expected.width, texture.width, key);
+                        Assert.AreEqual(PreparedMapCache.Hash(expected.GetRawTextureData()),
+                            PreparedMapCache.Hash(texture.GetRawTextureData()), key + " exact overhead pixels");
+                    }
+                    finally { UnityEngine.Object.Destroy(expected); }
                     Assert.AreEqual(capacity,Get<NativeLobbyConfiguration>("lobbySetup").LobbyCapacity(Get<PlayableProfile>("profile")));
-                    Assert.AreEqual(capacityLabel,lobby.Q<Label>("lobby-map-capacity").text);
+                    StringAssert.EndsWith(" ("+capacity+")",choice.value);
+                    Assert.IsNull(lobby.Q("lobby-map-capacity"));
                     var description=lobby.Q<Label>("lobby-map-description");
                     Assert.AreEqual(story,description.text);
-                    Assert.AreEqual(DisplayStyle.Flex,description.resolvedStyle.display);
-                    Assert.GreaterOrEqual(description.worldBound.yMin,Get<PlayableMapSurface>("lobbyPreview").worldBound.yMax);
-                    Assert.LessOrEqual(description.worldBound.yMax,Get<VisualElement>("mapPanel").worldBound.yMax);
-                    Assert.LessOrEqual(description.worldBound.xMax,Get<VisualElement>("mapPanel").worldBound.xMax);
-                    Assert.LessOrEqual(Get<VisualElement>("mapPanel").worldBound.xMax,root.worldBound.xMax);
+                    bool storyVisible=!narrow||terrain!=typeof(AiTestMap);
+                    Assert.AreEqual(storyVisible?DisplayStyle.Flex:DisplayStyle.None,description.resolvedStyle.display);
+                    var previewBounds=Get<PlayableMapSurface>("lobbyPreview").worldBound;
                     string output=Environment.GetEnvironmentVariable("MAP_COPY_EVIDENCE");
                     if(!string.IsNullOrEmpty(output))
                     {
                         var prior=RenderTexture.active;RenderTexture.active=image;var png=new Texture2D(size.x,size.y,TextureFormat.RGB24,false);png.ReadPixels(new Rect(0,0,size.x,size.y),0,0);png.Apply();
                         System.IO.Directory.CreateDirectory(output);System.IO.File.WriteAllBytes(System.IO.Path.Combine(output,slug+"-"+size.x+"x"+size.y+".png"),png.EncodeToPNG());RenderTexture.active=prior;UnityEngine.Object.Destroy(png);
                     }
+                    try
+                    {
+                        float minPreviewSide=narrow?(size.y<740?(storyVisible?136:100):150):160;
+                        Assert.That(previewBounds.height, Is.GreaterThanOrEqualTo(minPreviewSide-.5f), key);
+                        Assert.That(previewBounds.width, Is.EqualTo(previewBounds.height).Within(1f), key);
+                        var card=Get<VisualElement>("mapPanel").worldBound;
+                        if(narrow)
+                            Assert.GreaterOrEqual(previewBounds.xMin,choice.worldBound.xMax-.5f,key);
+                        else
+                            Assert.GreaterOrEqual(previewBounds.yMin,choice.worldBound.yMax,key);
+                        if(storyVisible)
+                        {
+                            if(narrow)
+                            {
+                                Assert.LessOrEqual(description.worldBound.xMax,previewBounds.xMin,key);
+                                Assert.GreaterOrEqual(description.worldBound.yMin,choice.worldBound.yMax,key);
+                            }
+                            else Assert.GreaterOrEqual(description.worldBound.yMin,previewBounds.yMax,key);
+                            Assert.GreaterOrEqual(description.worldBound.yMin,card.yMin,key);
+                            Assert.LessOrEqual(description.worldBound.yMax,card.yMax,key);
+                            Assert.LessOrEqual(description.worldBound.xMax,card.xMax,key);
+                            float textHeight=description.MeasureTextSize(story,description.contentRect.width,VisualElement.MeasureMode.Exactly,0,VisualElement.MeasureMode.Undefined).y;
+                            Assert.GreaterOrEqual(description.contentRect.height+.5f,textHeight,key);
+                        }
+                        Assert.LessOrEqual(Get<VisualElement>("mapPanel").worldBound.xMax,root.worldBound.xMax);
+                    }
+                    catch(AssertionException error){layoutFailures.Add($"{name} {size.x}×{size.y}: {error.Message}");}
                 }
             }
             finally{panel.targetTexture=null;image.Release();UnityEngine.Object.Destroy(image);}
         }
+        Assert.IsEmpty(layoutFailures,string.Join("\n",layoutFailures));
     }
     [UnityTest] public IEnumerator CaptureCurrentMinimapGallery()
     {
@@ -193,9 +244,9 @@ public sealed class NativeLobbyUiTests
         Assert.True(setup.BasaltCrown);Assert.False(setup.Foundry);Assert.False(setup.AiTestMap);
         Assert.AreEqual(2,setup.Capacity(p));Assert.AreEqual(2,setup.Participants.Count);Assert.IsNull(Get<PlayableRuntime>("runtime"));
         Assert.True(p.AuthoredMap is BasaltCrownMap);Assert.AreEqual(new NavPoint(-40,-32),p.Headquarters(PlayableOwner.Player));
-        Assert.AreEqual("2 игровых места",lobby.Q<Label>("lobby-map-capacity").text);
-        StringAssert.Contains("Первые колонисты",lobby.Q<Label>("lobby-map-description").text);
-        Assert.Greater(Get<PlayableMapTerrain>("lobbyTerrain").Texture.GetPixels32().Distinct().Count(),2);
+        StringAssert.EndsWith(" (2)",lobby.Q<DropdownField>("lobby-map-choice").value);
+        StringAssert.Contains("в кольце чёрных скал",lobby.Q<Label>("lobby-map-description").text);
+        Assert.Greater(Get<Texture2D>("lobbyTerrain").GetPixels32().Distinct().Count(),2);
         Assert.True(Get<Button>("launchButton").enabledSelf);
         Call("LaunchLobbyMatch");
         float deadline=Time.realtimeSinceStartup+12;
@@ -219,9 +270,9 @@ public sealed class NativeLobbyUiTests
         Assert.True(setup.MossHighland);Assert.False(setup.Foundry);Assert.False(setup.AiTestMap);
         Assert.AreEqual(4,setup.Capacity(p));Assert.AreEqual(4,setup.Participants.Count);Assert.IsNull(Get<PlayableRuntime>("runtime"));
         Assert.True(p.AuthoredMap is MossHighlandMap);Assert.AreEqual(new NavPoint(-38,-38),p.Headquarters(PlayableOwner.Player));
-        Assert.AreEqual("4 игровых места",lobby.Q<Label>("lobby-map-capacity").text);
-        StringAssert.Contains("После ухода гарнизона",lobby.Q<Label>("lobby-map-description").text);
-        Assert.Greater(Get<PlayableMapTerrain>("lobbyTerrain").Texture.GetPixels32().Distinct().Count(),2);
+        StringAssert.EndsWith(" (4)",lobby.Q<DropdownField>("lobby-map-choice").value);
+        StringAssert.Contains("Старый землемер",lobby.Q<Label>("lobby-map-description").text);
+        Assert.Greater(Get<Texture2D>("lobbyTerrain").GetPixels32().Distinct().Count(),2);
         Assert.True(Get<Button>("launchButton").enabledSelf);
         Call("LaunchLobbyMatch");
         float deadline=Time.realtimeSinceStartup+12;
@@ -243,12 +294,14 @@ public sealed class NativeLobbyUiTests
         Assert.IsNull(lobby.Q<TextField>("lobby-ai-name"));
         Assert.AreEqual("ИИ",lobby.Q<Label>("lobby-ai-label-1").text);
         CollectionAssert.AreEqual(new[]{"Кадет","Боец","Ветеран","Эксперт","Читер"},lobby.Q<DropdownField>("lobby-ai-difficulty").choices);
-        Assert.AreEqual(5,lobby.Query<DropdownField>().ToList().Count);
+        CollectionAssert.AreEquivalent(new[]{"lobby-map-choice","lobby-team-0","lobby-team-1",
+            "lobby-device-0","lobby-ai-difficulty","lobby-health-bonus-0","lobby-health-bonus-1"},
+            lobby.Query<DropdownField>().ToList().Select(field=>field.name));
         Assert.AreEqual(2,lobby.Query<LobbyColorField>().ToList().Count);
         var launch=lobby.Q<Button>("lobby-launch");Assert.IsNotNull(launch);Assert.AreEqual("Start",launch.Q<Label>("controller-glyph-symbol").text);
         Assert.AreEqual(2,launch.style.borderLeftWidth.value);Assert.AreEqual(FontStyle.Bold,launch.style.unityFontStyleAndWeight.value);
         Assert.Zero(lobby.Query<Label>().ToList().Count(label=>label.text=="Настройки"));
-        Assert.IsNotNull(lobby.Q<Label>("lobby-title"));
+        Assert.IsNull(lobby.Q<Label>("lobby-title"));
         Assert.Zero(lobby.Query<Label>().ToList().Count(label=>label.text=="SPACEWARS\nЛОКАЛЬНАЯ ИГРА"||label.text=="Выберите участников и карту"));
         var remove=lobby.Q<Button>("lobby-remove-0");Assert.AreEqual(Color.clear,remove.style.backgroundColor.value);Assert.AreEqual(0,remove.style.borderLeftWidth.value);
         var difficulty=lobby.Q<DropdownField>("lobby-ai-difficulty");Assert.IsNotNull(difficulty);
@@ -256,18 +309,88 @@ public sealed class NativeLobbyUiTests
         Assert.AreEqual(Spacewars.Simulation.Ai.AiDifficulty.Veteran,Get<NativeLobbyConfiguration>("lobbySetup").Difficulty);
         Assert.AreEqual("ИИ",Get<NativeLobbyConfiguration>("lobbySetup").MatchAiName);
         Call("RebuildRoster");Assert.AreEqual("Ветеран",lobby.Q<DropdownField>("lobby-ai-difficulty").value);
-        Assert.Greater(Get<PlayableMapTerrain>("lobbyTerrain").Texture.GetPixels32().Distinct().Count(),2,"Public terrain must be uploaded before first lobby frame");
+        Assert.Greater(Get<Texture2D>("lobbyTerrain").GetPixels32().Distinct().Count(),2,"Public terrain must be uploaded before first lobby frame");
         lobby.Q<TextField>("lobby-human-name").value=" ";
         Assert.False(lobby.Q<Button>("lobby-launch").enabledSelf);
         StringAssert.Contains("имена",Get<Label>("lobbyStatus").text);
         Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("top").style.display.value);
     }
+    [UnityTest] public IEnumerator MapChangeTrimsBottomBotsBeforeHumansAndClearsFooterWhenReady()
+    {
+        var keyboard=UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+        var mouse=UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
+        var pads=new UnityEngine.InputSystem.Gamepad[3];
+        try
+        {
+            Call("BindLobbyDevices");Call("ShowLobby");
+            var lobby=Get<VisualElement>("lobbyScreen");
+            var map=lobby.Q<DropdownField>("lobby-map-choice");
+            var setup=Get<NativeLobbyConfiguration>("lobbySetup");
+            var status=Get<Label>("lobbyStatus");
+            var launch=Get<Button>("launchButton");
+
+            map.value="Огненный разлом (6)";
+            var defaults=setup.Participants.Take(2).ToArray();
+            map.value="Переправа (2)";
+            CollectionAssert.AreEqual(defaults,setup.Participants);
+            Assert.True(launch.enabledSelf,"The default roster must get the selected map's teams");
+
+            map.value=CrimsonGroveMap.DisplayName;
+            var original=setup.Participants.ToArray();
+            Assert.AreEqual(8,original.Length);
+            var extraHumanSeats=new[]{2,4,7};
+            for(int i=0;i<pads.Length;i++)
+            {
+                pads[i]=UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Gamepad>();
+                var participant=original[extraHumanSeats[i]];
+                participant.Human=true;participant.DeviceId=pads[i].deviceId;participant.Name="Игрок "+(i+2);
+            }
+            Call("RebuildRoster");
+            lobby.Q<TextField>("lobby-human-name").value="Командир";
+            lobby.Q<DropdownField>("lobby-health-bonus-2").index=2;
+            Get<NativeMenuNavigation>("menuNavigation").ActivateElement(lobby.Q<Button>("lobby-add-bot"));
+            StringAssert.Contains("Все места заняты",status.text);
+            bool capture=Environment.GetEnvironmentVariable("SPACEWARS_LOBBY_CAPACITY_EVIDENCE")=="1";
+            if(capture)yield return CaptureViewerFrame("lobby-large-map",false);
+
+            map.value="Огненный разлом (6)";
+            CollectionAssert.AreEqual(new[]{original[0],original[1],original[2],original[3],original[4],original[7]},setup.Participants);
+            Assert.IsEmpty(status.text,"Changing the map must clear the old add error");
+
+            map.value="Переправа (2)";
+            CollectionAssert.AreEqual(new[]{original[0],original[2]},setup.Participants);
+            Assert.AreEqual("Командир",setup.Participants[0].Name);
+            Assert.AreEqual(25,setup.Participants[1].HealthBonusPercent);
+            Assert.AreEqual(pads[0].deviceId,setup.Participants[1].DeviceId);
+            Assert.AreEqual(2,lobby.Query<VisualElement>(className:"premium-participant").ToList().Count);
+            Assert.IsEmpty(status.text);
+            Assert.True(launch.enabledSelf);
+            Assert.False(lobby.Query<Label>().ToList().Any(label=>label.text=="УЧАСТНИКИ"||label.text=="КАРТА МАТЧА"));
+            Assert.IsNull(lobby.Q("lobby-mode-reason"),"Local multiplayer device assignments are already shown in the rows");
+            Assert.IsNull(lobby.Q("lobby-title"));
+            Assert.IsNull(lobby.Q("menu-copyright"));
+            Assert.IsEmpty(map.label??"");
+            if(capture)yield return CaptureViewerFrame("lobby-after-smaller-map",false);
+
+            lobby.Q<TextField>("lobby-human-name").value=" ";
+            StringAssert.Contains("имена",status.text);
+            Assert.False(launch.enabledSelf);
+        }
+        finally
+        {
+            foreach(var pad in pads)if(pad!=null)UnityEngine.InputSystem.InputSystem.RemoveDevice(pad);
+            UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);
+            UnityEngine.InputSystem.InputSystem.RemoveDevice(mouse);
+        }
+    }
+
     [UnityTest] public IEnumerator LobbyRowsAlignWithoutRoleCaptionsAndUseSquareColourSamples()
     {
         Call("ShowLobby");var root=Get<VisualElement>("root");root.style.width=1280;root.style.height=800;
         yield return null;yield return null;
         var lobby=Get<VisualElement>("lobbyScreen");
         Assert.False(lobby.Query<Label>().ToList().Any(l=>l.text=="Человек"||l.text=="Бот"));
+        Assert.IsNull(lobby.Q("lobby-roster-summary"));
         var human=lobby.Q<TextField>("lobby-human-name");var bot=lobby.Q<Label>("lobby-ai-label-1");
         Assert.AreEqual(human.worldBound.height,bot.worldBound.height,.5f);
         foreach(var row in lobby.Query<VisualElement>(className:"premium-participant").ToList())
@@ -277,7 +400,27 @@ public sealed class NativeLobbyUiTests
             Assert.Less(color.worldBound.width,color.worldBound.height*2);
             Assert.AreEqual(row[0].worldBound.center.y,color.worldBound.center.y,.5f);
             Assert.LessOrEqual(row[0].worldBound.yMax,row.worldBound.yMax+.5f);
+            Assert.AreEqual(row.worldBound.center.y,row.Q<Button>("lobby-remove-"+row.name.Substring("lobby-participant-".Length)).worldBound.center.y,.5f);
+            var handicap=row.Q<DropdownField>(className:NativeMenuNavigation.CompactDropdownClass);
+            Assert.AreEqual("+0%",handicap.Q<TextElement>(className:DropdownField.textUssClassName).text);
         }
+        var field=lobby.Q<DropdownField>("lobby-health-bonus-0");
+        var caption=field.Q<TextElement>(className:DropdownField.textUssClassName);
+        float captionWidth=caption.MeasureTextSize("+50%",0,VisualElement.MeasureMode.Undefined,0,VisualElement.MeasureMode.Undefined).x;
+        Assert.GreaterOrEqual(caption.contentRect.width,captionWidth,"The closed field must fit the longest bonus");
+        var navigation=Get<NativeMenuNavigation>("menuNavigation");
+        bool capture=Environment.GetEnvironmentVariable("SPACEWARS_LOBBY_EVIDENCE")=="1";
+        if(capture)yield return CaptureViewerFrame("lobby-roster-closed",false);
+        navigation.ActivateElement(field);
+        yield return null;
+        var popup=root.Q(className:"unity-base-dropdown");
+        var options=popup.Query<Label>(className:"unity-base-dropdown__label").ToList();
+        CollectionAssert.AreEqual(new[]{"HP +0%","HP +10%","HP +25%","HP +50%"},options.Select(option=>option.text).ToArray());
+        Assert.Less(popup.worldBound.width,240);
+        if(capture)yield return CaptureViewerFrame("lobby-handicap-open",false);
+        navigation.ActivateElement(popup.Q<Button>("menu-dropdown-option-2"));
+        Assert.AreEqual("+25%",caption.text);
+        Assert.AreEqual(25,Get<NativeLobbyConfiguration>("lobbySetup").Participants[0].HealthBonusPercent);
     }
     [UnityTest] public IEnumerator LobbyColorSwatchesChooseCancelAndBlockTakenColors()
     {
@@ -397,7 +540,11 @@ public sealed class NativeLobbyUiTests
             Assert.LessOrEqual(Vector2.Distance(label.worldBound.center,glyph.worldBound.center),.5f,glyph.name);
         }
         var navigation=Get<NativeMenuNavigation>("menuNavigation");
-        var name=lobby.Q<TextField>("lobby-human-name");name.Focus();Assert.True(navigation.Start(null));Assert.False(Get<bool>("preparing"),"Start must not launch while a participant name is being edited.");
+        var name=lobby.Q<TextField>("lobby-human-name");
+        name.Focus();
+        DropdownPointer(name,EventType.MouseDown,name.worldBound.center);
+        DropdownPointer(name,EventType.MouseUp,name.worldBound.center);
+        Assert.True(navigation.Start(null));Assert.False(Get<bool>("preparing"),"Start must not launch while a participant name is being edited.");
         name.value=" ";lobby.Q<Button>("lobby-launch").Focus();Assert.True(navigation.Start(null));Assert.False(Get<bool>("preparing"),"Start must not launch an invalid roster.");
         name.value="Игрок 1";
         lobby.Q<Button>("lobby-launch").Focus();Assert.True(navigation.Start(null));Assert.True(Get<bool>("preparing"),"Start launches a ready lobby without requiring button focus state.");
@@ -426,8 +573,8 @@ public sealed class NativeLobbyUiTests
                 }
                 foreach(var field in lobby.Query<DropdownField>().ToList())
                 {
-                    field.Focus();using(var click=PointerDownEvent.GetPooled()){click.target=field;field.SendEvent(click);}
-                    navigation.ActivateElement(field);
+                    field.Focus();
+                    DropdownPointer(field,EventType.MouseDown,field.worldBound.center);
                     for(int i=0;i<5;i++){navigation.Tick();yield return null;}
                     var popup=root.panel.visualTree.Q(className:"unity-base-dropdown");Assert.IsNotNull(popup,field.name);
                     var scroll=popup.Q<ScrollView>();Assert.IsNotNull(scroll);
@@ -450,12 +597,15 @@ public sealed class NativeLobbyUiTests
                     }
                     var item=popup.Query<VisualElement>(className:"unity-base-dropdown__item").ToList().Last();
                     scroll.ScrollTo(item);yield return null;
-                    var pointer=new Event {type=EventType.MouseMove,mousePosition=item.worldBound.center};
-                    using(var move=PointerMoveEvent.GetPooled(pointer)){move.target=item;item.SendEvent(move);}
+                    DropdownPointer(item,EventType.MouseMove,item.worldBound.center);
                     navigation.Tick();yield return null;
                     Assert.IsNotNull(root.panel.visualTree.Q(className:"unity-base-dropdown"),field.name+" survives pointer movement");
-                    pointer.type=EventType.MouseUp;pointer.button=0;
-                    using(var select=PointerUpEvent.GetPooled(pointer)){select.target=item;item.SendEvent(select);}
+                    var before=field.value;
+                    DropdownPointer(item,EventType.MouseUp,item.worldBound.center);
+                    Assert.AreEqual(before,field.value,field.name+" opening press cannot select on release");
+                    Assert.IsNotNull(popup.panel,field.name+" stays open after opening press is released");
+                    DropdownPointer(item,EventType.MouseDown,item.worldBound.center);
+                    DropdownPointer(item,EventType.MouseUp,item.worldBound.center);
                     Assert.AreEqual(field.choices.Last(),field.value,field.name+" selection");
                     yield return null;Assert.IsNull(root.panel.visualTree.Q(className:"unity-base-dropdown"));
                 }
@@ -463,6 +613,71 @@ public sealed class NativeLobbyUiTests
             finally{panel.targetTexture=null;image.Release();UnityEngine.Object.Destroy(image);}
         }
         }finally{UnityEngine.InputSystem.InputSystem.RemoveDevice(idlePad);}
+    }
+    [UnityTest] public IEnumerator SettingsDropdownsKeepAnchorAndOptionsOpenUntilClicked()
+    {
+        var root=Get<VisualElement>("root");
+        root.style.width=1280;root.style.height=800;
+        var panel=host.GetComponent<UIDocument>().panelSettings;
+        var image=new RenderTexture(1280,800,24);
+        image.Create();
+        panel.targetTexture=image;
+        try
+        {
+            var navigation=Get<NativeMenuNavigation>("menuNavigation");
+            var settings=NativeSettingsView.Open(root,navigation,()=>{});
+            for(int i=0;i<5;i++)yield return null;
+            var fields=settings.Query<DropdownField>().ToList();
+            CollectionAssert.AreEquivalent(new[]{"settings-resolution","settings-fps-limit","settings-graphics-aa"},fields.Select(field=>field.name));
+            foreach(var field in fields)
+            {
+                field.GetFirstAncestorOfType<ScrollView>().ScrollTo(field);
+                yield return null;
+                var anchor=field.worldBound.center;
+                DropdownPointer(field,EventType.MouseDown,anchor);
+                yield return null;
+                var overlay=root.Q("menu-dropdown-overlay");
+                Assert.NotNull(overlay,field.name);
+                DropdownPointer(overlay,EventType.MouseUp,anchor);
+                DropdownPointer(overlay,EventType.MouseMove,anchor);
+                DropdownPointer(overlay,EventType.MouseDown,anchor);
+                DropdownPointer(overlay,EventType.MouseUp,anchor);
+                Assert.IsNotNull(overlay.panel,field.name+" stays open over its anchor");
+
+                var option=overlay.Q<Button>("menu-dropdown-option-"+field.index);
+                overlay.Q<ScrollView>().ScrollTo(option);
+                yield return null;
+                var position=option.worldBound.center;
+                Assert.AreSame(option,root.panel.Pick(position),field.name+" option must be clickable at its centre");
+                DropdownPointer(option,EventType.MouseMove,position);
+                navigation.Tick();
+                yield return null;
+                Assert.IsNotNull(overlay.panel,field.name+" stays open over an option");
+                DropdownPointer(option,EventType.MouseDown,position);
+                DropdownPointer(option,EventType.MouseUp,position);
+                Assert.IsNull(overlay.panel,field.name+" closes after a click on an option");
+            }
+        }
+        finally
+        {
+            panel.targetTexture=null;
+            image.Release();
+            UnityEngine.Object.Destroy(image);
+        }
+    }
+    private static void DropdownPointer(VisualElement target,EventType type,Vector2 position)
+    {
+        var mouse=new Event{type=type,mousePosition=position,button=0,clickCount=1};
+        using(EventBase pointer=type switch
+        {
+            EventType.MouseDown=>PointerDownEvent.GetPooled(mouse),
+            EventType.MouseUp=>PointerUpEvent.GetPooled(mouse),
+            _=>PointerMoveEvent.GetPooled(mouse)
+        })
+        {
+            pointer.target=target;
+            target.SendEvent(pointer);
+        }
     }
     [UnityTest] public IEnumerator NarrowLobbyKeepsLaunchAndFieldsInsideViewport()
     {
@@ -526,6 +741,47 @@ public sealed class NativeLobbyUiTests
         }
         finally{if(menu!=null)UnityEngine.Object.DestroyImmediate(menu.gameObject);}
     }
+    [UnityTest] public IEnumerator DominationWinnerHearsOneLosingCommanderBeforeResults()
+    {
+        void Set(string field,object value)=>typeof(PlayableBootstrap).GetField(field,Flags).SetValue(app,value);
+        IEnumerator Until(Func<bool> ready)
+        {
+            double deadline=Time.realtimeSinceStartupAsDouble+12;
+            while(!ready()&&Time.realtimeSinceStartupAsDouble<deadline)yield return null;
+            Assert.IsTrue(ready());
+        }
+        Set("preparing",true);Set("inLobby",true);
+        var draft=Get<NativeLobbyConfiguration>("lobbySetup").Copy();
+        draft.HasExplicitSeed=true;draft.ExplicitSeed=31106;draft.Domination=true;
+        Set("matchSetup",draft);Call("StartSession");
+        var runtime=Get<PlayableRuntime>("runtime");
+        yield return Until(()=>runtime.Latest.Paused);
+        // At the acknowledged pause, give the human one relay and advance to the last tick.
+        var domain=typeof(PlayableRuntime).GetField("domain",Flags).GetValue(runtime);
+        var type=domain.GetType();
+        var profile=(PlayableProfile)type.GetField("profile",Flags).GetValue(domain);
+        var sites=(IDictionary)type.GetField("sites",Flags).GetValue(domain);
+        var config=(OfflineMatchConfiguration)type.GetField("offline",Flags).GetValue(domain);
+        int relay=config.Sites.First(s=>s.Kind==PlayableBuildingKind.RelayTower).Id;
+        type.GetMethod("ChangeTeamRelay",Flags).Invoke(domain,new object[]{sites[relay],config.Roster[0].Team});
+        type.GetMethod("UpdateDominationLead",Flags).Invoke(domain,null);
+        type.GetMethod("AdvanceDomination",Flags).Invoke(domain,new object[]{(profile.DominationTarget-.001)/profile.DominationGain});
+        Set("preparing",false);Set("inLobby",false);runtime.RequestPause(false);
+        yield return Until(()=>runtime.Result!=null);
+        Assert.AreEqual(MatchVictoryReason.Domination,runtime.Result.VictoryReason);
+        Call("UpdateFrame");Call("UpdateFrame");
+        var defeat=runtime.AiDefeats.Single();
+        Assert.AreEqual(1,defeat.Slot);Assert.True(defeat.Domination.Value.Duel);
+        var eligible=AiDefeatLines.Eligible(defeat).Select(line=>line.Text).ToArray();
+        var chat=Get<NativeMatchChat>("matchChat");
+        var message=chat.Visible(0,false,Time.unscaledTimeAsDouble).Single(m=>m.IsAi&&eligible.Contains(m.Text));
+        Assert.AreEqual(NativeMatchChat.Public,message.Team);
+        Assert.AreEqual(runtime.LobbyConfiguration.ParticipantName(1),message.Name);
+        Assert.IsNull(Get<PostMatchResultsView>("postMatch"));
+        yield return Until(()=>{Call("UpdateFrame");return Get<PostMatchResultsView>("postMatch")!=null;});
+        Assert.GreaterOrEqual(Time.unscaledTimeAsDouble-message.Created,AiDefeatLines.ReadingSeconds);
+    }
+
     // Diagnostic terminal trigger is explicit; this tests the real session/result/restart
     // pipeline in PlayMode, not Player combat/visual/device acceptance.
     [UnityTest] public IEnumerator OrdinarySessionBindsDifficultySeedGenesisResultAndRestart()
@@ -688,8 +944,8 @@ public sealed class NativeLobbyUiTests
     [UnityTest] public IEnumerator AllAiLobbyStartsViewerAndResetsOnHumanSession()
     {
         void Set(string name,object value)=>typeof(PlayableBootstrap).GetField(name,Flags).SetValue(app,value);
-        IEnumerator Wait(Func<bool> ready)
-        {float deadline=Time.realtimeSinceStartup+10;while(!ready()&&Time.realtimeSinceStartup<deadline)yield return null;Assert.True(ready(),"viewer runtime deadline");}
+        IEnumerator Wait(Func<bool> ready,string phase)=>
+            WaitForDrivenLobbyState(ready,10,"viewer: "+phase);
         Call("ShowLobby");var lobby=Get<VisualElement>("lobbyScreen");
         SetFirstSeatAi();
         var draft=Get<NativeLobbyConfiguration>("lobbySetup");Assert.True(draft.Spectator);
@@ -697,32 +953,32 @@ public sealed class NativeLobbyUiTests
         Assert.AreEqual("ИИ",draft.ParticipantName(0));Assert.AreEqual("ИИ",draft.ParticipantName(1));
         yield return CaptureViewerFrame("all-ai-lobby",false);
         Set("preparing",true);Set("matchSetup",draft.Copy());Call("StartSession");
-        var runtime=Get<PlayableRuntime>("runtime");yield return Wait(()=>runtime.Latest.Paused);
+        var runtime=Get<PlayableRuntime>("runtime");yield return Wait(()=>runtime.Latest.Paused,"paused");
         Assert.True(Get<bool>("spectatorMode"));Assert.False(Get<Spacewars.Input.PlayableInput>("input").CommandInputEnabled);
         var scheduler=typeof(PlayableRuntime).GetField("aiScheduler",Flags).GetValue(runtime);var owners=(System.Collections.IEnumerable)scheduler.GetType().GetField("owners",Flags).GetValue(scheduler);var first=owners.Cast<object>().Single(o=>(string)o.GetType().GetProperty("OwnerId",Flags).GetValue(o)=="player-1");var checkpoint=(PlayableAiOwnerCheckpoint)first.GetType().GetProperty("Checkpoint",Flags).GetValue(first);Assert.AreEqual(AiDifficulty.Veteran,checkpoint.Difficulty);
         Assert.AreEqual(2,runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Players.Count);
         Call("ReadPresentationFrame");Assert.AreEqual(2,Get<PlayableSnapshot>("view").Buildings.Count(b=>b.Kind==PlayableBuildingKind.Headquarters));
         Set("inLobby",false);Set("preparing",false);lobby.style.display=DisplayStyle.None;typeof(PlayableBootstrap).GetMethod("SetMatchUi",Flags).Invoke(app,new object[]{true});Call("UpdateFrame");
         yield return CaptureViewerFrame("all-ai-authored-match",true);
-        Set("spectatorPerspective",(PlayableOwner?)PlayableOwner.Enemy);Set("spectatorCollapsed",true);
+        Set("spectatorPerspective",(PlayableOwner?)PlayableOwner.Enemy);Set("spectatorTableMode",PlayableBootstrap.SpectatorTableMode.Collapsed);
         Call("ReadPresentationFrame");Assert.AreEqual(PlayableOwner.Enemy,Get<PlayableSnapshot>("view").Owner);
-        runtime.RequestPause(false);yield return Wait(()=>runtime.Latest.Tick>=3);Call("UpdateFrame");
+        runtime.RequestPause(false);yield return Wait(()=>runtime.Latest.Tick>=3,"simulation advances");Call("UpdateFrame");
         Assert.AreEqual(0,runtime.Latest.Metrics.Errors);
-        runtime.RequestPause(true);yield return Wait(()=>runtime.Latest.Paused);
+        runtime.RequestPause(true);yield return Wait(()=>runtime.Latest.Paused,"paused");
         var domain=typeof(PlayableRuntime).GetField("domain",Flags).GetValue(runtime);
         var enemyHq=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Overview.Buildings.Single(b=>b.Owner==PlayableOwner.Enemy&&b.Kind==PlayableBuildingKind.Headquarters);
         domain.GetType().GetMethod("Damage",Flags).Invoke(domain,new object[]{enemyHq.Id,100000});runtime.RequestPause(false);
-        yield return Wait(()=>runtime.Latest.Outcome==PlayableMatchOutcome.TeamWon);Call("UpdateFrame");
+        yield return Wait(()=>runtime.Latest.Outcome==PlayableMatchOutcome.TeamWon,"victory");Call("UpdateFrame");
         Assert.NotNull(runtime.Result);Assert.AreEqual(1,runtime.Result.WinnerTeam);
         Assert.IsNull(Get<PostMatchResultsView>("postMatch"));
         Set("spectatorPerspective",null);Call("UpdateFrame");
         Assert.IsTrue(Get<VisualElement>("chatFeed").Query<Label>("chat-message").ToList().Any(row=>row.text.StartsWith("[All]")));
-        yield return Wait(()=>{Call("UpdateFrame");return Get<PostMatchResultsView>("postMatch")!=null;});
+        yield return Wait(()=>{Call("UpdateFrame");return Get<PostMatchResultsView>("postMatch")!=null;},"results");
         Assert.AreEqual(DisplayStyle.Flex,Get<PostMatchResultsView>("postMatch").Root.style.display.value);
-        Set("preparing",true);Call("Restart");yield return Wait(()=>runtime.IsStopped);Call("UpdateFrame");
-        runtime=Get<PlayableRuntime>("runtime");yield return Wait(()=>runtime.Latest.Paused);
-        Assert.True(Get<bool>("spectatorMode"));Assert.IsNull(Get<PlayableOwner?>("spectatorPerspective"));Assert.False(Get<bool>("spectatorCollapsed"));
-        runtime.RequestStop();yield return Wait(()=>runtime.IsStopped);Set("runtime",null);
+        Set("preparing",true);Call("Restart");yield return Wait(()=>runtime.IsStopped,"runtime stopped");Call("UpdateFrame");
+        runtime=Get<PlayableRuntime>("runtime");yield return Wait(()=>runtime.Latest.Paused,"paused");
+        Assert.True(Get<bool>("spectatorMode"));Assert.IsNull(Get<PlayableOwner?>("spectatorPerspective"));Assert.AreEqual(PlayableBootstrap.SpectatorTableMode.Players,Get<PlayableBootstrap.SpectatorTableMode>("spectatorTableMode"));
+        runtime.RequestStop();yield return Wait(()=>runtime.IsStopped,"runtime stopped");Set("runtime",null);
         var keyboard=UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
         var mouse=UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>();
         try
@@ -734,10 +990,10 @@ public sealed class NativeLobbyUiTests
             Assert.True(Get<Button>("launchButton").enabledSelf);
             Call("LaunchLobbyMatch");
             Assert.True(Get<bool>("preparing"),"Human launch must enter normal preparation");
-            yield return Wait(()=>{Call("UpdateFrame");return !Get<bool>("preparing")&&!Get<bool>("inLobby");});
+            yield return Wait(()=>{Call("UpdateFrame");return !Get<bool>("preparing")&&!Get<bool>("inLobby");},"human lobby launch");
             runtime=Get<PlayableRuntime>("runtime");Call("UpdateFrame");
             Assert.False(Get<bool>("spectatorMode"));Assert.True(Get<Spacewars.Input.PlayableInput>("input").CommandInputEnabled);
-            runtime.RequestStop();yield return Wait(()=>runtime.IsStopped);Set("runtime",null);
+            runtime.RequestStop();yield return Wait(()=>runtime.IsStopped,"runtime stopped");Set("runtime",null);
         }
         finally
         {
@@ -753,9 +1009,9 @@ public sealed class NativeLobbyUiTests
         lobby.Q<DropdownField>("lobby-map-choice").value="Полигон (8)";
         var setup=Get<NativeLobbyConfiguration>("lobbySetup");var profile=Get<PlayableProfile>("profile");
         Assert.True(setup.AiTestMap);Assert.False(setup.Foundry);Assert.True(setup.Spectator);
-        Assert.AreEqual(8,setup.Participants.Count);Assert.AreEqual("8 игровых мест",lobby.Q<Label>("lobby-map-capacity").text);
+        Assert.AreEqual(8,setup.Participants.Count);StringAssert.EndsWith(" (8)",lobby.Q<DropdownField>("lobby-map-choice").value);
         Assert.True(lobby.Q<Button>("lobby-launch").enabledSelf);Assert.True(profile.AuthoredMap is AiTestMap);
-        Assert.AreEqual(1,Get<PlayableMapTerrain>("lobbyTerrain").Texture.GetPixels32().Distinct().Count());
+        Assert.Greater(Get<Texture2D>("lobbyTerrain").GetPixels32().Distinct().Count(),2,"Even an open map uses the textured overhead image");
         setup.HasExplicitSeed=true;setup.ExplicitSeed=7108;
         yield return CaptureViewerFrame("ai-eight-player-lobby",false);
         Set("preparing",true);Set("matchSetup",setup.Copy());
@@ -840,7 +1096,7 @@ public sealed class NativeLobbyUiTests
     }
     [UnityTest] public IEnumerator FoundryStartsThroughLobbyAndRestartsAllSixOwners()
     {
-        IEnumerator Wait(Func<bool> ready){float deadline=Time.realtimeSinceStartup+12;while(!ready()&&Time.realtimeSinceStartup<deadline)yield return null;Assert.True(ready(),"Foundry ordinary lobby deadline");}
+        IEnumerator Wait(Func<bool> ready,string phase)=>WaitForDrivenLobbyState(ready,12,"Foundry: "+phase);
         void Set(string name,object value)=>typeof(PlayableBootstrap).GetField(name,Flags).SetValue(app,value);
         string output=Environment.GetEnvironmentVariable("FOUNDRY_EVIDENCE");
         var panel=host.GetComponent<UIDocument>().panelSettings;var image=new RenderTexture(1600,1000,24);image.Create();panel.targetTexture=image;var backdrop=new RenderTexture(1600,1000,24);backdrop.Create();
@@ -854,9 +1110,9 @@ public sealed class NativeLobbyUiTests
             Assert.True(Get<Button>("launchButton").enabledSelf);Assert.True(Get<PlayableProfile>("profile").AuthoredMap is FoundryMap);
             yield return Shot("lobby-foundry");
             Get<Button>("launchButton").Focus();Get<NativeMenuNavigation>("menuNavigation").Activate();
-            yield return Wait(()=>Get<PlayableRuntime>("runtime")!=null&&!Get<bool>("preparing"));
+            yield return Wait(()=>Get<PlayableRuntime>("runtime")!=null&&!Get<bool>("preparing"),"lobby launch");
             var runtime=Get<PlayableRuntime>("runtime");Assert.AreEqual(6,runtime.Latest.Participants.Count);Assert.True(runtime.Latest.ActiveProfile.AuthoredMap is FoundryMap);
-            yield return Wait(()=>runtime.Latest.Tick>=10);Call("UpdateFrame");yield return Shot("lobby-active-match");
+            yield return Wait(()=>runtime.Latest.Tick>=10,"simulation advances");Call("UpdateFrame");yield return Shot("lobby-active-match");
             var ally=runtime.ParticipantView("foundry-2");Assert.AreEqual(runtime.Latest.Team,ally.Team);
             Assert.False((bool)typeof(PlayableBootstrap).GetMethod("IsOpponent",Flags).Invoke(app,new object[]{(PlayableOwner)1}));Assert.True((bool)typeof(PlayableBootstrap).GetMethod("IsOpponent",Flags).Invoke(app,new object[]{(PlayableOwner)3}));
             // Use normal command ingress through the actual build HUD and production UI.
@@ -864,18 +1120,85 @@ public sealed class NativeLobbyUiTests
             var slot=runtime.Latest.ActiveProfile.AuthoredMap.Sites(runtime.Latest.ActiveProfile).Single(site=>site.Id==home.SiteId).Slots[0];var cursor=(Vector2)Get<Camera>("cameraView").WorldToScreenPoint(Get<PlayableWorld>("world").Point(slot.Position));
             typeof(PlayableBootstrap).GetMethod("Select",Flags).Invoke(app,new object[]{cursor,cursor,false});Assert.AreEqual(home.SiteId,Get<int>("selectedSite"));Assert.AreEqual(slot.Id,Get<int>("selectedSlot"));
             typeof(PlayableBootstrap).GetMethod("BuildSelected",Flags).Invoke(app,new object[]{PlayableBuildingKind.Factory});
-            yield return Wait(()=>runtime.Latest.Buildings.Any(b=>b.Owner==PlayableOwner.Player&&b.Kind==PlayableBuildingKind.Factory));
+            yield return Wait(()=>runtime.Latest.Buildings.Any(b=>b.Owner==PlayableOwner.Player&&b.Kind==PlayableBuildingKind.Factory),"factory command");
             Assert.IsNull(runtime.Latest.Failure);
-            runtime.RequestFinish();yield return Wait(()=>runtime.Result!=null);Call("UpdateFrame");
+            runtime.RequestFinish();yield return Wait(()=>runtime.Result!=null,"results");Call("UpdateFrame");
             Assert.AreEqual(6,runtime.Result.Players.Count);Assert.AreEqual(6,runtime.Result.Players.Select(p=>runtime.LobbyConfiguration.ParticipantName(p.Slot)).Distinct().Count());
-            yield return Shot("foundry-results");var generation=runtime.Generation;Call("Restart");yield return Wait(()=>runtime.IsStopped);Call("UpdateFrame");
+            yield return Shot("foundry-results");var generation=runtime.Generation;Call("Restart");yield return Wait(()=>runtime.IsStopped,"restart stops old runtime");Call("UpdateFrame");
             var next=Get<PlayableRuntime>("runtime");Assert.Greater(next.Generation,generation);Assert.AreEqual(6,next.Latest.Participants.Count);Assert.True(next.Latest.ActiveProfile.AuthoredMap is FoundryMap);
-            Call("ReturnToLobby");yield return Wait(()=>next.IsStopped);Call("UpdateFrame");Assert.True(Get<bool>("inLobby"));
+            Call("ReturnToLobby");yield return Wait(()=>next.IsStopped,"return stops old runtime");Call("UpdateFrame");Assert.True(Get<bool>("inLobby"));
             lobby.Q<DropdownField>("lobby-map-choice").value="Переправа (2)";Assert.AreEqual(2,Get<NativeLobbyConfiguration>("lobbySetup").LobbyCapacity(Get<PlayableProfile>("profile")));
-            Get<Button>("launchButton").Focus();Get<NativeMenuNavigation>("menuNavigation").Activate();yield return Wait(()=>Get<PlayableRuntime>("runtime")!=null&&!Get<bool>("preparing"));
-            var crossings=Get<PlayableRuntime>("runtime");Assert.True(crossings.Latest.ActiveProfile.AuthoredMap is ThreeCrossingsMap);Assert.AreEqual(4,crossings.LobbyConfiguration.Capacity(crossings.Latest.ActiveProfile));Assert.False(crossings.LobbyConfiguration.Foundry);crossings.RequestStop();yield return Wait(()=>crossings.IsStopped);Set("runtime",null);
+            Get<Button>("launchButton").Focus();Get<NativeMenuNavigation>("menuNavigation").Activate();yield return Wait(()=>Get<PlayableRuntime>("runtime")!=null&&!Get<bool>("preparing"),"lobby launch");
+            var crossings=Get<PlayableRuntime>("runtime");Assert.True(crossings.Latest.ActiveProfile.AuthoredMap is ThreeCrossingsMap);Assert.AreEqual(4,crossings.LobbyConfiguration.Capacity(crossings.Latest.ActiveProfile));Assert.False(crossings.LobbyConfiguration.Foundry);crossings.RequestStop();yield return Wait(()=>crossings.IsStopped,"crossings stopped");Set("runtime",null);
         }
         finally{Get<PlayableRuntime>("runtime")?.RequestStop();panel.targetTexture=null;Get<Camera>("cameraView").targetTexture=null;scene.RemoveFromHierarchy();image.Release();backdrop.Release();UnityEngine.Object.Destroy(image);UnityEngine.Object.Destroy(backdrop);UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);UnityEngine.InputSystem.InputSystem.RemoveDevice(mouse);}
+    }
+    private IEnumerator WaitForDrivenLobbyState(Func<bool> ready,float timeout,string message)
+    {
+        // The fixture disables automatic Bootstrap updates. Drive the route
+        // service while the production loading coroutine handles preparation.
+        float deadline=Time.realtimeSinceStartup+timeout;
+        while(!ready()&&Time.realtimeSinceStartup<deadline)
+        {
+            var runtime=Get<PlayableRuntime>("runtime");
+            if(runtime!=null&&!runtime.IsStopRequested)Call("ServiceRoutes");
+            yield return null;
+        }
+        var last=Get<PlayableRuntime>("runtime");
+        var loading=Get<VisualElement>("loadingScreen").Q<Label>("loading-status").text;
+        Assert.True(ready(),$"{message} (tick {last?.Latest.Tick}, prepared={last?.IsPrepared}, loading={loading}, failure={last?.Latest.Failure})");
+    }
+
+    private IEnumerator WaitForLobbyPreparation(float deadline)
+    {
+        // Setup disables the MonoBehaviour, so drive its normal per-frame route service here.
+        while(Get<bool>("preparing")&&Time.realtimeSinceStartup<deadline){
+            if(Get<PlayableRuntime>("runtime")!=null)Call("UpdateFrame");
+            yield return null;
+        }
+    }
+
+    [UnityTest] public IEnumerator SpectatorMatchAppliesLobbyHandicapsAndBotsMove()
+    {
+        Call("ShowLobby");
+        var lobby=Get<VisualElement>("lobbyScreen");
+        lobby.Q<DropdownField>("lobby-map-choice").value="Огненный разлом (6)";
+        var setup=Get<NativeLobbyConfiguration>("lobbySetup");
+        setup.HasExplicitSeed=true;
+        setup.ExplicitSeed=37;
+        foreach(var seat in setup.Participants){seat.Human=false;seat.ScreenSlot=-1;}
+        Call("RebuildRoster");
+        lobby.Q<DropdownField>("lobby-health-bonus-0").index=2;
+        lobby.Q<DropdownField>("lobby-health-bonus-1").index=3;
+        Call("LaunchLobbyMatch");
+        try
+        {
+            // This witness measures health and ordinary AI movement after terrain preparation.
+            float deadline=Time.realtimeSinceStartup+90;
+            yield return WaitForLobbyPreparation(deadline);
+            Assert.False(Get<bool>("preparing"),Get<VisualElement>("loadingScreen").Q<Label>("loading-status").text);
+            var runtime=Get<PlayableRuntime>("runtime");
+            var frame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+            var profile=runtime.Latest.ActiveProfile;
+            CollectionAssert.AreEqual(new[]{25,50,0,0,0,0},frame.Overview.Participants.Select(p=>p.HealthBonusPercent));
+            foreach(var v in frame.Players){
+                var hq=v.Buildings.First(b=>b.Owner==v.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+                Assert.AreEqual(PlayableMenuDescriptions.PlannedBuildingHealth(profile,hq.Kind,v),hq.MaxHealth);
+            }
+            var world=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+            var units=world.Players.SelectMany(v=>v.Entities.Where(u=>u.Owner==v.Owner)).ToDictionary(u=>u.Id,u=>u.Position);
+            deadline=Time.realtimeSinceStartup+20;
+            bool moved=false;
+            while(!moved&&runtime.Latest.Failure==null&&Time.realtimeSinceStartup<deadline){
+                Call("ServiceRoutes");
+                yield return null;
+                world=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+                moved=world.Players.Any(v=>v.Entities.Any(u=>u.Owner==v.Owner&&units.TryGetValue(u.Id,out var start)&&!start.Equals(u.Position)));
+            }
+            Assert.True(moved,runtime.Latest.Failure??"No starting AI unit moved");
+            TestContext.WriteLine("Moving AI with handicaps, profile "+profile.ProfileId+"@"+profile.Revision);
+        }
+        finally{Get<PlayableRuntime>("runtime")?.RequestStop();}
     }
     [UnityTest] public IEnumerator EditableRosterUsesPressedDeviceAndCapturesApprovedStates()
     {
@@ -898,21 +1221,30 @@ public sealed class NativeLobbyUiTests
         {
             Call("BindLobbyDevices");Call("ShowLobby");var lobby=Get<VisualElement>("lobbyScreen");lobby.Q<DropdownField>("lobby-map-choice").value="Огненный разлом (6)";
             var setup=Get<NativeLobbyConfiguration>("lobbySetup");setup.Participants.RemoveRange(3,3);
+            TestContext.WriteLine("Handicap lobby profile "+Get<PlayableProfile>("profile").ProfileId+"@"+Get<PlayableProfile>("profile").Revision);
             otherPad.MakeCurrent();typeof(PlayableBootstrap).GetMethod("AddLobbyParticipant",Flags).Invoke(app,new object[]{true,pressedPad});
             Assert.AreEqual(pressedPad.deviceId,setup.Participants.Last().DeviceId);Assert.AreEqual(4,setup.Participants.Count);
             typeof(PlayableBootstrap).GetMethod("AddLobbyParticipant",Flags).Invoke(app,new object[]{true,pressedPad});Assert.AreEqual(4,setup.Participants.Count,"Duplicate physical device must not create a seat");
             setup.Participants[0].Name="Алексей";setup.Participants[1].Name="Орион";setup.Participants[2].Name="Вега";setup.Participants[2].Team=2;setup.Participants[2].Difficulty=AiDifficulty.Veteran;setup.Participants[3].Name="Мария";
-            typeof(PlayableBootstrap).GetField("lobbyActionError",Flags).SetValue(app,null);Call("RebuildRoster");Call("RefreshLobbyPreview");Get<Button>("launchButton").Focus();yield return Shot("premium-lobby-four");
+            typeof(PlayableBootstrap).GetField("lobbyActionError",Flags).SetValue(app,null);Call("RebuildRoster");Call("RefreshLobbyPreview");var humanBonus=lobby.Q<DropdownField>("lobby-health-bonus-0");
+            var botBonus=lobby.Q<DropdownField>("lobby-health-bonus-2");
+            humanBonus.index=2;
+            botBonus.index=3;
+            Assert.AreEqual(25,setup.Participants[0].HealthBonusPercent);
+            Assert.AreEqual(50,setup.Participants[2].HealthBonusPercent);
+            Assert.AreEqual(AiDifficulty.Veteran,setup.Participants[2].Difficulty);
+            Get<Button>("launchButton").Focus();yield return Shot("premium-lobby-four");
             lobby.Q<DropdownField>("lobby-device-3").Focus();yield return Shot("premium-lobby-device-focus");
             foreach(var participant in setup.Participants){participant.Human=false;participant.ScreenSlot=-1;}
             Call("RebuildRoster");Call("RefreshLobbyValidation");
             Assert.True(setup.Spectator);Assert.True(Get<Button>("launchButton").enabledSelf);StringAssert.Contains("ЗРИТЕЛЯ",lobby.Q<Label>("lobby-mode-reason").text);
             yield return Shot("premium-lobby-spectator");
-            Call("LaunchLobbyMatch");float deadline=Time.realtimeSinceStartup+10;while(Get<bool>("preparing")&&Time.realtimeSinceStartup<deadline)yield return null;
-            Assert.False(Get<bool>("preparing"));Call("UpdateFrame");var input=Get<Spacewars.Input.PlayableInput>("input");Assert.True(input.WorldInputEnabled);Assert.False(input.CommandInputEnabled);
+            Call("LaunchLobbyMatch");float deadline=Time.realtimeSinceStartup+10;yield return WaitForLobbyPreparation(deadline);
+            Assert.False(Get<bool>("preparing"),Get<VisualElement>("loadingScreen").Q<Label>("loading-status").text+" · "+Get<PlayableRuntime>("runtime")?.Latest?.Failure);Call("UpdateFrame");var input=Get<Spacewars.Input.PlayableInput>("input");Assert.True(input.WorldInputEnabled);Assert.False(input.CommandInputEnabled);
             Assert.AreEqual("ЗРИТЕЛЬ",Get<Label>("objective").text);Assert.AreEqual(DisplayStyle.None,Get<Label>("noticeLabel").style.display.value);Assert.AreEqual(DisplayStyle.None,Get<Label>("creditsLabel").style.display.value);Assert.Greater(Get<PlayableMapTerrain>("mapTerrain").Uploads,0);
             var camera=Get<Camera>("cameraView");var before=camera.transform.position;typeof(PlayableBootstrap).GetMethod("Pan",Flags).Invoke(app,new object[]{Vector2.right});Assert.Greater(camera.transform.position.x,before.x);
-            var runtime=Get<PlayableRuntime>("runtime");Assert.True(runtime.Latest.Participants.All(p=>p.Control==OfflineControl.Ai));yield return Shot("premium-spectator-active");runtime.RequestStop();while(!runtime.IsStopped)yield return null;
+            var runtime=Get<PlayableRuntime>("runtime");Assert.True(runtime.Latest.Participants.All(p=>p.Control==OfflineControl.Ai));
+            yield return Shot("premium-spectator-active");runtime.RequestStop();while(!runtime.IsStopped)yield return null;
         }
         finally
         {

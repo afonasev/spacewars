@@ -32,6 +32,9 @@ namespace Spacewars.Runtime
         internal Action<PreparedTacticalCommit> AfterTacticalPreparationForQa;
         internal bool MeasureTacticalCommitForQa;internal long LastTacticalCommitAllocatedBytesForQa;
         private static readonly bool PerformanceReadoutsRequestedForQa=Array.IndexOf(Environment.GetCommandLineArgs(),"-q10Readouts")>=0;
+        internal static bool UsesPreparedTacticalCommand(PlayableCommandKind kind)
+            =>kind is PlayableCommandKind.Move or PlayableCommandKind.AttackMove or PlayableCommandKind.Attack or
+                PlayableCommandKind.Stop or PlayableCommandKind.Hold or PlayableCommandKind.Follow;
         private PlayableCommandStatus ApplyTacticalPrepared(PlayableCommand command,out string message,out bool committed,bool exactMove=false)
         {
             message="Tactical preparation refused.";committed=false;
@@ -43,7 +46,12 @@ namespace Spacewars.Runtime
             try{
                 try{payload=PreparedTacticalCommit.Create(this);}catch(InvalidOperationException e)when(e.Message=="Physical storage exceeds prepared reservation."){navigation.RefuseCommandAdmissionForQa("domain-storage:"+e.Message);message="Tactical preparation refused: "+navigation.LastCommandAdmissionRefusal;return PlayableCommandStatus.Overflow;}
                 if(payload==null){message="Tactical preparation refused: "+(navigation.LastCommandAdmissionRefusal??"domain admission unavailable");return PlayableCommandStatus.Overflow;}
-                navigation.PrepareCommandGroup(command,nextOrderRevision,Tick,TeamOf(OwnerFor(command.PlayerId)));payload.CaptureNavigationInputs();
+                navigation.PrepareCommandGroup(command,nextOrderRevision,Tick,TeamOf(OwnerFor(command.PlayerId)));
+                if (!TryCaptureTacticalNavigationInputs(payload))
+                {
+                    message = "Tactical preparation refused: " + navigation.LastCommandAdmissionRefusal;
+                    return PlayableCommandStatus.Overflow;
+                }
                 HashSet<int> followed=null;PlayableCommandStatus status;
                 try{status=command.Kind==PlayableCommandKind.Follow?Follow(command.CopyEntityIds(),command.TargetId,command.Sequence,OwnerFor(command.PlayerId),out message,out followed,payload):ApplyCore(command,out message,payload,exactMove);}
                 finally{payload.CaptureProposalAndRestore();}
@@ -62,6 +70,17 @@ namespace Spacewars.Runtime
                 if(payload!=null){if(payload.Phase==TacticalCommitPhase.NotCommitted)payload.RejectPreparation();try{payload.Dispose();}catch(Exception cleanup){if(primary!=null)PreserveTacticalSecondary(primary is TacticalCommitFailure f?f.Original:primary,cleanup);else if(payload.Phase!=TacticalCommitPhase.NotCommitted)throw new TacticalCommitFailure(payload.Phase,cleanup);else throw;}}
             }
         }
+        private bool TryCaptureTacticalNavigationInputs(PreparedTacticalCommit payload)
+        {
+            try { payload.CaptureNavigationInputs(); }
+            catch (InvalidOperationException error) when (NavigationCommandRefused.IsStorageCapacity(error))
+            {
+                navigation.AbortTacticalPreparation();
+                navigation.RefuseCommandAdmissionForQa("domain-navigation-readset:" + error.Message);
+                return false;
+            }
+            return true;
+        }
         private enum InternalTacticalKind { Deferred,Skipped,Park,Combat,WreckWait,WreckResume,CancelRepair,RelocateArrival }
         private bool CommitInternalTactical(QueueIssuance original,int[] ids,InternalTacticalKind kind,NavPoint goal=default,long activationRevision=0,NavLocation? wreckSlot=null)
         {
@@ -72,7 +91,8 @@ namespace Spacewars.Runtime
             PreparedTacticalCommit payload=null;Exception primary=null;
             try{
                 try{payload=PreparedTacticalCommit.Create(this);}catch(InvalidOperationException e)when(e.Message=="Physical storage exceeds prepared reservation."){return false;}if(payload==null)return false;
-                navigation.PrepareCommandGroup(command,revision,Tick,TeamOf(units[ids[0]].Owner),original.GroupId,original.Revision,original.Tick);payload.CaptureNavigationInputs();
+                navigation.PrepareCommandGroup(command,revision,Tick,TeamOf(units[ids[0]].Owner),original.GroupId,original.Revision,original.Tick);
+                if (!TryCaptureTacticalNavigationInputs(payload)) return false;
                 bool staged;
                 if(kind==InternalTacticalKind.Skipped){navigation.StageTacticalMetadata(ids,payload.NavigationInputs);staged=payload.BeginProposal();}
                 else if(kind==InternalTacticalKind.Combat||kind==InternalTacticalKind.WreckResume||kind==InternalTacticalKind.RelocateArrival){

@@ -20,7 +20,8 @@ namespace Spacewars.Presentation
         private readonly VisualElement face,centreStack;
         private readonly List<SectorButton> buttons=new List<SectorButton>();
         private string highlighted,heading;
-        private double held;
+        private double held, repeatCancel, groupRemoval;
+        private OfflinePadBuildingX buildingX;
         private float size=280;
         private const float StandardPortraitHeight=70;
         readonly RadialCardProfile cardProfile=RadialCardProfile.Load();
@@ -291,7 +292,7 @@ namespace Spacewars.Presentation
         public void PositionDetail(bool left,float room,float viewportHeight=0,float ringTop=0,float minimumTop=0)
         {
             compact=viewportHeight>0&&viewportHeight<420;
-            detailFrame.Set(actions.FirstOrDefault(a=>a.Sector.Id==highlighted),controller,device,inputMode,compact);
+            detailFrame.Set(actions.FirstOrDefault(a=>a.Sector.Id==highlighted),controller,device,inputMode,compact,buildingX);
             float width=Mathf.Min(detailFrame.PreferredWidth,Mathf.Max(230,room-12));
             detailFrame.style.width=width;
             float height=detailFrame.PreferredHeight;
@@ -308,8 +309,8 @@ namespace Spacewars.Presentation
             compact=viewportHeight-100<420;
             float diameter=Mathf.Min(size,Mathf.Max(cardProfile.minimumWheelSize,viewportWidth-230-gap-edge*2));
             if(inputMode=="baseWheel"&&actions.Length==1)diameter=Mathf.Min(diameter,cardProfile.singleBaseSize);
-            if(diameter!=size){Resize(diameter);Set(actions,heading,highlighted,held,inputMode=="baseWheel"?"headquarters":"army");}
-            detailFrame.Set(actions.FirstOrDefault(a=>a.Sector.Id==highlighted),controller,device,inputMode,compact);
+            if(diameter!=size){Resize(diameter);Set(actions,heading,highlighted,held,inputMode=="baseWheel"?"headquarters":"army",groupRemoval:groupRemoval);}
+            detailFrame.Set(actions.FirstOrDefault(a=>a.Sector.Id==highlighted),controller,device,inputMode,compact,buildingX);
             float width=Mathf.Min(detailFrame.PreferredWidth,viewportWidth-size-gap-edge*2);detailFrame.style.width=width;
             float height=detailFrame.PreferredHeight;
             var desired=new Rect((viewportWidth-size)/2,Mathf.Max(50,(viewportHeight-size)/2),size+gap+width,Mathf.Max(size,height));
@@ -336,9 +337,9 @@ namespace Spacewars.Presentation
             centre=new Label{name="radial-centre-label",pickingMode=PickingMode.Ignore};centre.style.flexShrink=0;centre.style.width=Length.Percent(100);centre.style.marginLeft=centre.style.marginRight=centre.style.marginTop=centre.style.marginBottom=0;centre.style.paddingLeft=centre.style.paddingRight=centre.style.paddingTop=centre.style.paddingBottom=0;centre.style.whiteSpace=WhiteSpace.Normal;centre.style.unityTextAlign=TextAnchor.MiddleCenter;centre.style.color=OrbitalTheme.Ink;centreStack.Add(centre);
             detailFrame=new RadialActionCard();detailFrame.style.position=Position.Absolute;Add(detailFrame);Resize(size);
         }
-        public void Set(OfflinePadAction[] next,string title,string selected=null,double hold=0,string contextGlyph="building")
+        public void Set(OfflinePadAction[] next,string title,string selected=null,double hold=0,string contextGlyph="building",OfflinePadBuildingX buildingX=null,double repeatCancel=0,double groupRemoval=0)
         {
-            bool rebuild=actions.Length!=next.Length||!actions.Select(a=>a.Sector.Id).SequenceEqual(next.Select(a=>a.Sector.Id));actions=next;heading=title;held=hold;
+            bool rebuild=actions.Length!=next.Length||!actions.Select(a=>a.Sector.Id).SequenceEqual(next.Select(a=>a.Sector.Id));actions=next;heading=title;held=hold;this.buildingX=buildingX;this.repeatCancel=repeatCancel;this.groupRemoval=groupRemoval;
             if(rebuild){foreach(var b in buttons)b.RemoveFromHierarchy();buttons.Clear();for(int i=0;i<next.Length;i++){
                 string id=next[i].Sector.Id;var b=new SectorButton{name="radial-"+id};b.style.position=Position.Absolute;b.style.left=0;b.style.top=0;
                 b.clicked+=()=>InvokeAction?.Invoke(id,false);
@@ -495,11 +496,14 @@ namespace Spacewars.Presentation
         }
         private static bool ProductionPortrait(OfflinePadAction action)=>action.Presentation?.Artwork!=null&&action.Sector.Hold=="repeat";
 
+        public Spacewars.Simulation.PlayableBuildingKind? HighlightedBuilding { get; private set; }
+
         void Highlight(string id)
         {
             highlighted=actions.Any(a=>a.Sector.Id==id)?id:null;var a=actions.FirstOrDefault(x=>x.Sector.Id==highlighted);
+            HighlightedBuilding=a?.ConstructionPreview;
             // The small centre keeps building identity; hover detail holds full names/reasons.
-            detailFrame.Set(a,controller,device,inputMode,compact);detailFrame.style.display=DisplayStyle.Flex;
+            detailFrame.Set(a,controller,device,inputMode,compact,buildingX);detailFrame.style.display=DisplayStyle.Flex;
             for(int i=0;i<buttons.Count;i++)
             {
                 var item=actions[i];
@@ -569,13 +573,18 @@ namespace Spacewars.Presentation
                 var a=actions[i];double start=(i-.5)/actions.Length*Math.PI*2-Math.PI/2,end=(i+.5)/actions.Length*Math.PI*2-Math.PI/2;
                 bool active=a.Sector.Id==highlighted;
                 void Petal()=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,size*OuterRatio,cardProfile.sectorGap,cardProfile.petalCorner);
-                OpticalSurface(p,OpticalFill(active,a.Repeat),t=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,Mathf.Lerp(size*InnerRatio,size*OuterRatio,t),cardProfile.sectorGap,cardProfile.petalCorner),a.Repeat);
+                bool reversing=a.Repeat&&a.Sector.Id==buildingX?.RepeatSector&&repeatCancel>0;
+                bool repeatFill=a.Repeat&&!reversing;
+                OpticalSurface(p,OpticalFill(active,repeatFill),t=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,Mathf.Lerp(size*InnerRatio,size*OuterRatio,t),cardProfile.sectorGap,cardProfile.petalCorner),repeatFill);
                 OpticalEdge(p,Petal,active);
                 float rim=size*OuterRatio-cardProfile.opticalEdgeInset;
                 double trim=RadialPetalGeometry.Inset(rim,cardProfile.sectorGap)+cardProfile.petalCorner/rim;
                 OpticalHighlight(p,c,rim,start+trim,end-trim);
                 // Semantic feedback is painted last so surface light cannot wash out hold/repeat or progress.
-                if(active&&a.Sector.Enabled&&held>0)RadialHoldFill.Draw(p,c,start,end,size*InnerRatio,size*OuterRatio,held,cardProfile.sectorGap,cardProfile.petalCorner);
+                if(reversing)RadialHoldFill.Draw(p,c,start,end,size*InnerRatio,size*OuterRatio,1-repeatCancel,cardProfile.sectorGap,cardProfile.petalCorner);
+                else if(active&&groupRemoval>0)RadialHoldFill.Draw(p,c,start,end,size*InnerRatio,size*OuterRatio,
+                    groupRemoval,cardProfile.sectorGap,cardProfile.petalCorner,true);
+                else if(active&&a.Sector.Enabled&&held>0)RadialHoldFill.Draw(p,c,start,end,size*InnerRatio,size*OuterRatio,held,cardProfile.sectorGap,cardProfile.petalCorner);
                 double progress=a.Progress??0;if(progress>0){p.strokeColor=OrbitalTheme.Cyan;p.lineWidth=4;p.BeginPath();p.MoveTo(At(start,.48f));for(int n=1;n<=24;n++)p.LineTo(At(start+(end-start)*Math.Min(1,progress)*n/24,.48f));p.Stroke();}
             }
             float centreRadius=size*InnerRatio-cardProfile.sectorGap/2;
@@ -588,24 +597,25 @@ namespace Spacewars.Presentation
     // Shared presentation geometry; it neither owns gesture timing nor submits actions.
     internal static class RadialHoldFill
     {
-        public static void Draw(Painter2D painter,Vector2 centre,double start,double end,float inner,float outer,double progress,float gap=0,float corner=0)
+        public static void Draw(Painter2D painter,Vector2 centre,double start,double end,float inner,float outer,double progress,float gap=0,float corner=0,bool groupRemoval=false)
         {
+            if(progress<=0)return;
             float radius=Mathf.Lerp(inner,outer,Mathf.Clamp01((float)progress));
             Vector2 At(double angle,float r)=>centre+new Vector2((float)Math.Cos(angle),(float)Math.Sin(angle))*r;
             if(gap>0)
             {
                 if(radius<=inner)return;
-                painter.fillColor=OrbitalTheme.HoldFill;RadialPetalGeometry.Path(painter,centre,start,end,inner,radius,gap,corner);painter.Fill();
-                double inset=RadialPetalGeometry.Inset(radius,gap);painter.strokeColor=OrbitalTheme.Amber;painter.lineWidth=2;painter.BeginPath();painter.Arc(centre,radius,(float)((start+inset)*180/Math.PI),(float)((end-inset)*180/Math.PI));painter.Stroke();return;
+                painter.fillColor=groupRemoval?OrbitalTheme.GroupRemoveFill:OrbitalTheme.HoldFill;RadialPetalGeometry.Path(painter,centre,start,end,inner,radius,gap,corner);painter.Fill();
+                double inset=RadialPetalGeometry.Inset(radius,gap);painter.strokeColor=groupRemoval?OrbitalTheme.GroupRemoveEdge:OrbitalTheme.Amber;painter.lineWidth=2;painter.BeginPath();painter.Arc(centre,radius,(float)((start+inset)*180/Math.PI),(float)((end-inset)*180/Math.PI));painter.Stroke();return;
             }
-            painter.fillColor=OrbitalTheme.HoldFill;
+            painter.fillColor=groupRemoval?OrbitalTheme.GroupRemoveFill:OrbitalTheme.HoldFill;
             painter.BeginPath();painter.MoveTo(At(start,radius));
             // Same tessellation as the petal: a technical packing invariant, not a timing control.
             for(int n=1;n<=24;n++)painter.LineTo(At(start+(end-start)*n/24,radius));
             painter.LineTo(At(end,inner));for(int n=23;n>=0;n--)painter.LineTo(At(start+(end-start)*n/24,inner));
             painter.ClosePath();painter.Fill();
             // A moving amber edge makes partial fill legible without covering labels.
-            painter.strokeColor=OrbitalTheme.Amber;painter.lineWidth=2;
+            painter.strokeColor=groupRemoval?OrbitalTheme.GroupRemoveEdge:OrbitalTheme.Amber;painter.lineWidth=2;
             painter.BeginPath();painter.MoveTo(At(start,radius));for(int n=1;n<=24;n++)painter.LineTo(At(start+(end-start)*n/24,radius));painter.Stroke();
         }
     }

@@ -17,8 +17,16 @@ namespace Spacewars.Presentation
                 return v.Groups.Actions(units,v.Selection,assign,v.GroupSlots.Value).Select(sector=>
                 {
                     sector.Enabled|=sector.CanAssign;
-                    string detail=sector.CanAssign?"Удерживайте A, чтобы назначить":sector.RecallEnabled?"Нажмите A, чтобы выбрать":"Группа пуста";
-                    return new OfflinePadAction(sector.Id,"Группа "+sector.Id,sector.Enabled,detail){Sector=sector};
+                    string detail=sector.RecallEnabled||sector.CanAssign?"":"Группа пуста";
+                    var members=v.Groups.Members(int.Parse(sector.Id),units);
+                    var selected=units.Where(u=>u.Own&&v.Selection.Contains(u.Id)).Select(u=>u.Id);
+                    var presentation=new RadialActionPresentation
+                    {
+                        AddCount=selected.Except(members).Count(),
+                        RemoveCount=selected.Intersect(members).Count()
+                    };
+                    return new OfflinePadAction(sector.Id,"Группа "+sector.Id,sector.Enabled,detail)
+                        {Sector=sector,Presentation=presentation};
                 }).ToArray();
             }
             v.GroupSlots=null;
@@ -33,8 +41,18 @@ namespace Spacewars.Presentation
 
         private bool PadMenuIntent(OfflinePadIntent intent,OfflinePadAction[] actions,Viewport v)
         {
-            if(intent.Kind=="assignGroup"||intent.Kind=="addGroup"){
-                if(actions.Any(a=>a.Sector.Id==intent.Id&&a.Sector.Enabled)&&int.TryParse(intent.Id,out var slot)){v.Groups.Assign(slot,v.Selection,PadUnits(1),intent.Kind=="addGroup");session.RecordHumanAction(session.Seats[1].Id);}return true;
+            if(intent.Kind=="assignGroup"||intent.Kind=="removeGroup")
+            {
+                var sector=actions.FirstOrDefault(a=>a.Sector.Id==intent.Id)?.Sector;
+                bool allowed=sector!=null&&(intent.Kind=="removeGroup"?sector.CanRemove:sector.CanAssign);
+                if(allowed&&int.TryParse(intent.Id,out var slot))
+                {
+                    var units=PadUnits(1);
+                    if(intent.Kind=="removeGroup")v.Groups.Remove(slot,v.Selection,units);
+                    else v.Groups.Assign(slot,v.Selection,units,true);
+                    session.RecordHumanAction(session.Seats[1].Id);
+                }
+                return true;
             }
             if(intent.Kind=="focusCycledGroup")
             {

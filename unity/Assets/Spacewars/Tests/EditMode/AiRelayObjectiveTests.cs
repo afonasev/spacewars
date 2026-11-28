@@ -55,6 +55,64 @@ namespace Spacewars.Tests.EditMode
         static AiKnowledgeState Knowledge(PlayableAiObservation o){var k=new AiKnowledgeTracker(o.OwnerId,o.Generation);k.Observe(o,Ai);return k.Capture();}
         static AiArmyRegistry Registry()=>new AiArmyRegistry("player-1",71,Ai,AiDifficulty.Fighter);
         static PlayableAiAction Plan(PlayableAiObservation o,AiArmyRegistry r)=>new AiScoutPlanner().Plan(o,Knowledge(o),r,P,Ai,1);
+        static PlayableAiObservation RaidView(double remaining, bool returnRoute = true, bool secondCenter = false)
+        {
+            var point = new NavPoint(32, 0);
+            var team = Enumerable.Range(1, 8).Select(id => Unit(id, PlayableOwner.Player, point, PlayableEntityKind.Tank)).ToArray();
+            var units = team.Append(Unit(12, PlayableOwner.Enemy, Site.Position)).ToArray();
+            var buildings = new[] {new PlayableBuildingSnapshot(31, PlayableOwner.Enemy, PlayableBuildingKind.Outpost,
+                point, 30, 1, 0, 0, point, siteId:3)};
+            if (secondCenter)
+                buildings = buildings.Append(new PlayableBuildingSnapshot(32, PlayableOwner.Enemy, PlayableBuildingKind.Headquarters,
+                    point, 100, 1, 0, 0, point, siteId:2)).ToArray();
+            var routes = team.Select(u => new PlayableRouteProof(u.Id, u.Owner, 71, 30, 1, u.Position, P.TankCollisionRadius,
+                PlayableRouteTargetKind.VisibleEnemy, 31, point, point, new[]{point})).ToList();
+            if (returnRoute)
+                routes.AddRange(team.Select(u => new PlayableRouteProof(u.Id, u.Owner, 71, 30, 1, u.Position, P.TankCollisionRadius,
+                    PlayableRouteTargetKind.PublicObjective, Site.Id, Target, Target, new[]{Target})));
+            var vision = new PlayableVision(0, 64, 64, 1, 1);
+            vision.Refresh(new[]{new VisionSource(Site.Position, 60)}, Array.Empty<KnownBuilding>());
+            return PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,7,30,30,RuntimeStatus.Running,false,
+                PlayableMatchOutcome.Playing,0,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),
+                new PlayableRuntimeMetrics(0,0,0,0,0),null,publicSites:new[]{Site},
+                publicScoutObjectives:new[]{new PlayablePublicScoutObjective(Site.Id,Target,PlayablePublicScoutObjectiveRole.Relay,true)},
+                routeProofs:routes.ToArray(),vision:vision.Snapshot(),activeProfile:P,ownerId:"player-1",team:1,
+                participants:new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Ai),new OfflineParticipant("enemy-1",2,2,OfflineControl.Human)},
+                mapRelayControl:new[]{new KnownRelay(Site.Id,PlayableOwner.Enemy)},domination:new PlayableDominationSnapshot(2,2,1,remaining)), AiDifficulty.Veteran);
+        }
+
+        [Test]
+        public void EconomicRaidNeedsTimeAndCertifiedReturn()
+        {
+            var early = RaidView(299);
+            Assert.True(AiRelayObjectives.EnemyHoldsAll(early));
+            Assert.AreEqual(31, AiRelayObjectives.FindCounterRaid(early, P, Ai));
+            var registry = new AiArmyRegistry(early.OwnerId, early.Generation, Ai, early.Difficulty);
+            var army = new AiArmyPlanner(early.OwnerId, early.Generation) {CounterRaidTarget=31, Knowledge=Knowledge(early)};
+            army.Rebind(P);
+            var opening = PlayableAiOpeningComposition.Initialize(early.Seed,early.OwnerId).WithPhase(PlayableAiOpeningPhase.Complete);
+            var selected=army.Propose(early,opening,P,Ai,registry);
+            Assert.AreEqual(31, selected?.TargetId, "ordinary army selects exposed outpost");
+            Assert.AreEqual(PlayableCommandKind.Attack,selected.Kind);
+            var lateView=RaidView(60);
+            Assert.AreEqual(Site.Id,AiRelayObjectives.PlanDomination(lateView,P,registry,recall:true)?.SiteId);
+            Assert.Zero(AiRelayObjectives.FindCounterRaid(RaidView(299, returnRoute:false), P, Ai));
+            Assert.Zero(AiRelayObjectives.FindCounterRaid(RaidView(90), P, Ai));
+        }
+
+        [Test]
+        public void OnlyLastVisibleCenterWithTimeToDestroyQualifies()
+        {
+            var bid = new AiVictoryBid {Target=31, Kind=PlayableRouteTargetKind.VisibleEnemy, Force=1000,
+                Recipients=Enumerable.Range(1,8).ToArray(), Contacts=Array.Empty<(int,double,bool)>()};
+            var view = RaidView(89);
+            Assert.True(bid.CanBeatDominationClock(view,P,Ai,Knowledge(view)));
+            var other = RaidView(89,secondCenter:true);
+            Assert.False(bid.CanBeatDominationClock(other,P,Ai,Knowledge(other)));
+            bid.Eta=89;
+            Assert.False(bid.CanBeatDominationClock(view,P,Ai,Knowledge(view)));
+        }
+
         [TestCase(1,PlayableOwner.Third)]
         [TestCase(2,PlayableOwner.Enemy)]
         public void ImminentDominationUsesPublicControlAndExcludesHeldUnits(int team,PlayableOwner towerOwner)
@@ -257,7 +315,39 @@ namespace Spacewars.Tests.EditMode
             planner.Observe(during,Knowledge(during),r,Ai,1,gameplay:P);Assert.Greater(r.ArmyFor(13),0);Assert.IsNull(Plan(during,r));
             var restored=AiArmyRegistry.Restore(r.Capture(),Ai,AiDifficulty.Fighter,60);Assert.AreEqual(r.ArmyFor(13),restored.ArmyFor(13));
             var done=View(tick:90,owner:PlayableOwner.Player,claimant:PlayableOwner.Player,progress:1,units:new[]{Unit(13,PlayableOwner.Player,Target)});
-            planner.Observe(done,Knowledge(done),r,Ai,1,gameplay:P);Assert.Zero(r.ArmyFor(13));Assert.IsNull(Plan(done,r));
+            planner.Observe(done,Knowledge(done),r,Ai,1,gameplay:P);Assert.True(r.CaptureArmy(r.ArmyFor(13)).Single().RelayPost);Assert.IsNull(Plan(done,r));
+        }
+        [Test] public void CadetKeepsTwoRelayPostsWithOneScoutAssignment()
+        {
+            var second=new TerritorySite(5,PlayableBuildingKind.RelayTower,new NavPoint(20,0),Array.Empty<TerritorySlot>());
+            var sites=new[]{Site,second};
+            var roster=new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Ai),new OfflineParticipant("enemy-1",2,2,OfflineControl.Ai)};
+            PlayableAiObservation ViewAt(int step)
+            {
+                var units=new[]{Unit(13,PlayableOwner.Player,Site.Position),Unit(14,PlayableOwner.Player,step==2?second.Position:new NavPoint(10,0))};
+                var known=sites.Select((site,i)=>new KnownRelay(site.Id,i<step?PlayableOwner.Player:(PlayableOwner?)null)).ToArray();
+                var vision=new PlayableVision(0,64,64,1,1);vision.Refresh(units.Select(u=>new VisionSource(u.Position,60)),Array.Empty<KnownBuilding>());
+                long tick=30+step*30;
+                return PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,7,tick,tick,RuntimeStatus.Running,false,
+                    PlayableMatchOutcome.Playing,0,null,units,Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),
+                    new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:sites.Select((site,i)=>new TerritorySiteSnapshot(site,null,known[i].Owner,i<step?1:0,false,0,i<step)).ToArray(),
+                    publicScoutObjectives:sites.Select(site=>new PlayablePublicScoutObjective(site.Id,site.Position,PlayablePublicScoutObjectiveRole.Relay,true)).ToArray(),
+                    routeProofs:units.SelectMany(u=>sites.Select(site=>new PlayableRouteProof(u.Id,u.Owner,71,tick,1,u.Position,P.ExplorerCollisionRadius,
+                        PlayableRouteTargetKind.PublicObjective,site.Id,site.Position,site.Position,new[]{site.Position}))).ToArray(),
+                    vision:vision.Snapshot(),activeProfile:P,ownerId:"player-1",team:1,participants:roster,publicSites:sites,mapRelayControl:known),AiDifficulty.Recruit);
+            }
+            var registry=new AiArmyRegistry("player-1",71,Ai,AiDifficulty.Recruit);
+            var planner=new AiScoutPlanner();
+            for(int step=0;step<2;step++)
+            {
+                var o=ViewAt(step);planner.Observe(o,Knowledge(o),registry,Ai,1,gameplay:P);
+                var action=planner.Plan(o,Knowledge(o),registry,P,Ai,1);
+                Assert.NotNull(action);Assert.AreEqual(sites[step].Id,action.SiteId);
+                CollectionAssert.AreEqual(new[]{13+step},action.EntityIds);planner.Commit(o,action,registry);
+            }
+            var done=ViewAt(2);planner.Observe(done,Knowledge(done),registry,Ai,1,gameplay:P);
+            var restored=AiArmyRegistry.Restore(registry.Capture(),Ai,AiDifficulty.Recruit,done.Tick);
+            Assert.AreEqual(2,restored.Capture().Armies.Count(a=>a.RelayPost));Assert.Zero(restored.ManeuverCount);
         }
         [Test] public void AlliedSafeControlOrClaimIsNotStolenButThreatGetsHelp()
         {

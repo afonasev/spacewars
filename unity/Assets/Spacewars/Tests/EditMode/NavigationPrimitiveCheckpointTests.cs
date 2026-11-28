@@ -120,8 +120,9 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(fieldA.StableKey,fieldB.StableKey);Assert.AreEqual(0,aliases.FieldId(fieldA));Assert.AreEqual(1,aliases.FieldId(fieldB));Assert.AreEqual(1,aliases.Regions.Count);region.StorageRoot.ReleaseOwner();fieldA.ReleaseStorage();fieldB.ReleaseStorage();compilerA.ReleaseStorage();compilerB.ReleaseStorage();first.StorageRoot.Release();second.StorageRoot.Release();
             var navigation=new NavigationProfile();var member=new NavigationMemberIdentity(1,0,1,1,1);
             var intentGoal=new NavLocation(new NavPoint(1,1),NavLocation.FlatSurface);var endpoint=new NavLocation(new NavPoint(2,1),NavLocation.FlatSurface);
-            var intent=new NavigationRequest(1,1,0,1,navigation,geometry,at.Position,intentGoal.Position,geometry,null,member,at,intentGoal);
-            var assigned=new NavigationRequest(1,1,0,1,navigation,geometry,at.Position,endpoint.Position,geometry,null,member,at,endpoint);
+            var intentOwner=NavigationHostRequest.CopyOwned(new NavigationRequest(1,1,0,1,navigation,geometry,at.Position,intentGoal.Position,geometry,null,member,at,intentGoal),scope.OwnedReservation());
+            var assignedOwner=NavigationHostRequest.CopyOwned(new NavigationRequest(1,1,0,1,navigation,geometry,at.Position,endpoint.Position,geometry,null,member,at,endpoint),scope.OwnedReservation());
+            var intent=intentOwner.Request;var assigned=assignedOwner.Request;
             Assert.AreEqual(0,aliases.Requests.Include(intent,NavigationCheckpointRequestRole.ArrivalIntent));
             Assert.AreEqual(1,aliases.Requests.Include(assigned,NavigationCheckpointRequestRole.Canonical|NavigationCheckpointRequestRole.AssignedEndpoint));
             Assert.AreEqual(1,aliases.Requests.Include(assigned,NavigationCheckpointRequestRole.Canonical));
@@ -131,6 +132,7 @@ namespace Spacewars.Tests.EditMode
             Assert.LessOrEqual(aliases.RetainedMetadataBytes,scope.HeldBytes);
             aliases.Freeze();Assert.Throws<InvalidOperationException>(()=>aliases.Providers.Include(NavigationAdmission.CertifiedFlatProvider(geometry)));
             Assert.Throws<ArgumentException>(()=>aliases.Fields.Resolve(2));Assert.Throws<ArgumentException>(()=>aliases.Providers.Resolve(-1));
+            intentOwner.ReleaseOwner();assignedOwner.ReleaseOwner();
             aliases=null;scope.Discard();Assert.Null(scope.Prepared);Assert.AreEqual(0,budget.HeldBytes);Assert.AreEqual(0,budget.PhysicalBytes);
         }
         [Test] public void AliasRolesRejectDuplicateCanonicalObjectsAndInvalidPhysicalRebind()
@@ -139,12 +141,19 @@ namespace Spacewars.Tests.EditMode
             var table=NavigationRequestAliases.Create(scope);scope.Attach(table);var geometry=new NavGeometry(4,Array.Empty<NavObstacle>(),1);var profile=new NavigationProfile();
             var first=new NavigationRequest(1,1,0,1,profile,geometry,new NavPoint(0,0),new NavPoint(1,0));
             var duplicate=new NavigationRequest(1,1,0,1,profile,geometry,new NavPoint(0,0),new NavPoint(1,0));
-            Assert.AreEqual(0,table.Include(first,NavigationCheckpointRequestRole.Canonical));
-            Assert.Throws<ArgumentException>(()=>table.Include(duplicate,NavigationCheckpointRequestRole.Canonical));
+            var firstOwner=NavigationHostRequest.CopyOwned(first,scope.OwnedReservation());
+            var duplicateOwner=NavigationHostRequest.CopyOwned(duplicate,scope.OwnedReservation());
+            Assert.AreEqual(0,table.Include(firstOwner.Request,NavigationCheckpointRequestRole.Canonical));
+            Assert.Throws<ArgumentException>(()=>table.Include(duplicateOwner.Request,NavigationCheckpointRequestRole.Canonical));
+            firstOwner.ReleaseOwner();duplicateOwner.ReleaseOwner();
             Assert.Throws<ArgumentException>(()=>table.Freeze());table=null;scope.Discard();
             Assert.True(budget.TryOpenScope(NavigationPreparationKind.Reconstruction,1,1,out var coldScope));
-            var cold=NavigationReferenceTable<NavigationRequest>.Create(coldScope);coldScope.Attach(cold);cold.BindRestored(0,first);
-            Assert.Throws<ArgumentException>(()=>cold.BindRestored(1,first));Assert.Throws<ArgumentException>(()=>cold.BindRestored(3,duplicate));
+            var cold=NavigationReferenceTable<NavigationRequest>.Create(coldScope);coldScope.Attach(cold);
+            firstOwner=NavigationHostRequest.CopyOwned(first,coldScope.OwnedReservation());
+            duplicateOwner=NavigationHostRequest.CopyOwned(duplicate,coldScope.OwnedReservation());
+            cold.BindRestored(0,firstOwner.Request);
+            Assert.Throws<ArgumentException>(()=>cold.BindRestored(1,firstOwner.Request));Assert.Throws<ArgumentException>(()=>cold.BindRestored(3,duplicateOwner.Request));
+            firstOwner.ReleaseOwner();duplicateOwner.ReleaseOwner();
             cold=null;coldScope.Discard();Assert.AreEqual(2,budget.ResolvedScopes);
         }
         [Test] public void PrimitiveSchedulerAliasCodecRestoresDistinctProviderInstancesWithoutBindingFallback()
@@ -297,9 +306,8 @@ namespace Spacewars.Tests.EditMode
             var provider=NavigationArrivalTestFactory.Layered(portals:new[]{portal});
             var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
             var nodeCtor=typeof(NavGraphNode).GetConstructor(flags,null,new[]{typeof(int),typeof(NavLocation),typeof(int)},null);
-            var arcCtor=typeof(NavGraphArc).GetConstructors(flags).Single();
             var nodes=new[]{(NavGraphNode)nodeCtor.Invoke(new object[]{0,lower,0}),(NavGraphNode)nodeCtor.Invoke(new object[]{1,upper,0})};
-            var arc=(NavGraphArc)arcCtor.Invoke(new object[]{0,1,1d,NavGraphArcKind.Portal,portal.Id,null});
+            var arc=new NavGraphArc(0,1,1d,NavGraphArcKind.Portal,portal.Id);
             var graphCtor=typeof(LayeredNavigationGraph).GetConstructor(flags,null,new[]{typeof(ILayeredNavigationProvider),typeof(NavGraphBinding),typeof(NavGraphNode[]),typeof(NavGraphArc[]),typeof(NavConnectorResult[])},null);
             var graph=(LayeredNavigationGraph)graphCtor.Invoke(new object[]{provider,typeof(NavGraphBinding).GetConstructor(flags,null,new[]{typeof(string),typeof(NavClearanceProfile),typeof(NavGraphProfile)},null).Invoke(new object[]{provider.Binding,clearance,profile}),nodes,new[]{arc},new[]{provider.QualifyPortal(portal.Id,clearance)}});
             var region=new NavTerminalRegion("charge-goal",1,upper,new[]{upper});var field=new NavSharedTerminalField(graph,region,16);
@@ -393,7 +401,7 @@ namespace Spacewars.Tests.EditMode
             var graph=LayeredNavigationGraphCompiler.Compile(provider,new NavClearanceProfile("ground",1,"ground",1,.25),new NavGraphProfile(new string('a',64),"distance",1,1),new NavGraphCompileLimits(2000,2000,10000));
             var candidates=Enumerable.Range(0,8).Select(n=>new NavLocation(new NavPoint(-2+n%4,-1+n/4),NavLocation.FlatSurface)).ToArray();var region=new NavTerminalRegion("raw-heap-cow",1,candidates[0],candidates);
             var field=new NavSharedTerminalField(graph,region,2048);var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
-            long predicted=(long)typeof(NavSharedTerminalField).GetMethod("InitialStorageBytes",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).Invoke(null,new object[]{graph,region,2048});
+            long predicted=NavSharedTerminalField.InitialStorageBytes(graph,region,2048);
             Assert.AreEqual(predicted,field.EstimatedRetainedBytes,"Initial admission must include directoryOwners before allocating any storage.");
             var heapMember=typeof(NavSharedTerminalField.Checkpoint).GetField("FrontierHeap",flags);var canonicalMember=typeof(NavSharedTerminalField.Checkpoint).GetField("Frontier",flags);bool unsorted=false;
             for(int n=0;n<2000&&field.Status==NavSolveStatus.Pending;n++){

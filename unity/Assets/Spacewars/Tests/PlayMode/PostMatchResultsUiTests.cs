@@ -55,6 +55,52 @@ public sealed class PostMatchResultsUiTests
         Assert.That(openingLabels.Last().text,Does.StartWith("Стартовый план:"));Assert.IsFalse(ui.Root.Q<Toggle>("result-ai-log-0").value);
         right.index=0;Assert.AreEqual(0,ui.Root.Q<DropdownField>("result-log-player-0").index);Assert.AreEqual(0,ui.Root.Q<DropdownField>("result-log-player-1").index);Assert.AreEqual(facts,result.Facts.Count);
     }
+    [UnityTest]public IEnumerator ResearchTotalsShowOnlyTheHighestCompletedLevelPerPlayer()
+    {
+        var completed=new[]{
+            PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.AdvancedWeaponSystems,
+            PlayableResearchKind.UltimateWeaponSystems,PlayableResearchKind.ImprovedDefensiveSystems,
+            PlayableResearchKind.AdvancedDefensiveSystems,PlayableResearchKind.ReinforcedConcrete,
+            PlayableResearchKind.AdvancedReinforcedConcrete,PlayableResearchKind.TankChassis
+        };
+        MatchFact Fact(int index,PlayableOwner owner,MatchFactKind kind,PlayableResearchKind research)=>
+            (MatchFact)Activator.CreateInstance(typeof(MatchFact),F,null,
+                new object[]{(index+1)*30L,index+1L,index+1d,owner,kind,0d,(int)research,""},null);
+        var facts=completed.Select((kind,i)=>Fact(i,PlayableOwner.Player,MatchFactKind.ResearchCompleted,kind))
+            .Append(Fact(8,PlayableOwner.Player,MatchFactKind.ResearchOrdered,PlayableResearchKind.UltimateDefensiveSystems))
+            .Append(Fact(9,PlayableOwner.Enemy,MatchFactKind.ResearchCompleted,PlayableResearchKind.ImprovedWeaponSystems)).ToArray();
+        var players=Enumerable.Range(0,2).Select(i=>(MatchResultPlayer)Activator.CreateInstance(typeof(MatchResultPlayer),F,null,
+            new object[]{i,(PlayableOwner)i,i+1,"slot-"+i,"Игрок "+(i+1),false,"",facts,1d},null)).ToArray();
+        var result=(MatchResult)Activator.CreateInstance(typeof(MatchResult),F,null,
+            new object[]{300L,10d,7,"test",null,true,players,facts,"test"},null);
+        var root=host.GetComponent<UIDocument>().rootVisualElement;
+        ui.Root.RemoveFromHierarchy();
+        ui=new PostMatchResultsView(result,()=>{},()=>{},()=>{});
+        root.Add(ui.Root);
+
+        var target=new RenderTexture(1280,720,24);
+        target.Create();panel.targetTexture=target;
+        try
+        {
+            yield return null;yield return null;
+            var total=ui.Root.Q<Label>("result-cell-0-6");
+            Assert.That(total.text,Does.EndWith("8"));
+            ((Action)total.userData)();
+            yield return null;yield return null;
+            var cloud=ui.Root.Q<ScrollView>("result-popup-scroll");
+            foreach(var icon in cloud.Query<OrbitalGlyph>().ToList())
+                Assert.That(icon.worldBound.width,Is.EqualTo(44.8f).Within(1f));
+            Assert.That(cloud.Query<OrbitalGlyph>().ToList().Select(icon=>icon.Kind),Is.EquivalentTo(new[]{
+                "weapon-systems-3","defensive-systems-2","reinforced-concrete-2","tankHybridUpgraded"}));
+            SaveCapture(target,"research-highest-levels.png");
+            ((Action)ui.Root.Q<Label>("result-cell-1-6").userData)();
+            cloud=ui.Root.Q<ScrollView>("result-popup-scroll");
+            Assert.That(cloud.Query<OrbitalGlyph>().ToList().Select(icon=>icon.Kind),Is.EqualTo(new[]{"weapon-systems-1"}));
+            Assert.AreEqual(8,result.ResearchCount(PlayableOwner.Player,result.Duration));
+        }
+        finally{panel.targetTexture=null;target.Release();UnityEngine.Object.Destroy(target);}
+    }
+
     [UnityTest]public IEnumerator BothAiLogsRenderAirOpeningAfterTogglingAndSwapping()
     {
         var profile=PlayableProfile.Default;var basis=SourceFlatFixture.Load(Resources.Load<TextAsset>("OfflineFlatFixture").text,profile);
@@ -90,7 +136,7 @@ public sealed class PostMatchResultsUiTests
                 Assert.AreEqual(expected.ToString(),ui.Root.Q("result-log-event-"+fact.Sequence).Q<Label>("result-current-count").text);
             }
             Assert.AreEqual("1",ui.Root.Query<Label>("result-current-count").ToList().First().text,"The first construction order includes itself.");
-            for(int i=0;i<8;i++)yield return null;foreach(var glyph in ui.Root.Query<OrbitalGlyph>().ToList())Assert.That(glyph.worldBound.width,Is.EqualTo(52).Within(.5),"Inventory digits must not shrink event miniatures.");SaveCapture(target,"miniature-counts-action-log.png");
+            for(int i=0;i<8;i++)yield return null;foreach(var glyph in ui.Root.Query<OrbitalGlyph>().ToList())Assert.That(glyph.worldBound.width,Is.EqualTo(41.6f).Within(.5f),"Inventory digits must not shrink event miniatures.");SaveCapture(target,"miniature-counts-action-log.png");
             ui.ShowTab(1);for(int i=0;i<8;i++)yield return null;
             var markers=ui.Root.Query<VisualElement>(className:"result-event-marker").ToList()
                 .Where(e=>e.Q<OrbitalGlyph>()!=null).ToArray();
@@ -99,12 +145,14 @@ public sealed class PostMatchResultsUiTests
             {
                 Assert.IsNull(marker.Q("result-current-count"));
                 Assert.IsNull(marker.Q("result-stack-count"));
+                Assert.That(marker.Q<OrbitalGlyph>().worldBound.width,Is.EqualTo(38.4f).Within(1f));
                 Assert.That(marker.Q<OrbitalGlyph>().worldBound.center.x,Is.EqualTo(marker.worldBound.center.x).Within(.5f));
             }
             SaveCapture(target,"building-markers-graphs.png");
             ((Action)markers[0].userData)();for(int i=0;i<4;i++)yield return null;
             Assert.AreEqual("1",ui.Root.Q("result-popup").Q<Label>("result-current-count").text,
                 "Event details include completed objects only, without adding the order twice.");
+            Assert.That(ui.Root.Q("result-popup").Q<OrbitalGlyph>().worldBound.width,Is.EqualTo(41.6f).Within(1f));
             SaveCapture(target,"miniature-counts-event-details.png");
         }finally{panel.targetTexture=null;target.Release();UnityEngine.Object.Destroy(target);}
     }
@@ -113,6 +161,8 @@ public sealed class PostMatchResultsUiTests
         ui.ShowTab(1);ui.InspectTime(20);
         Assert.IsNotNull(ui.Root.Q("result-building-count-0-Headquarters"));typeof(PostMatchResultsView).GetField("activeGraphIndex",F).SetValue(ui,1);ui.InspectTime(20);Assert.IsNotNull(ui.Root.Q("result-building-count-0-Factory"));
         Assert.That(ui.Root.Q("result-building-count-0-Factory").Children().OfType<Label>().Single().text,Does.Contain("Фабрика ×1"));
+        Assert.That(ui.Root.Q("result-building-count-0-Factory").Q<OrbitalGlyph>().style.width.value.value,Is.EqualTo(24f));
+        Assert.That(ui.Root.Q("result-hover-value-0").Q<OrbitalGlyph>().style.width.value.value,Is.EqualTo(12.8f).Within(.001f));
         ui.Root.Q<Toggle>("result-filter-0").value=false;Assert.IsNull(ui.Root.Q("result-building-count-0-Factory"));
     }
     [Test]public void ActionLogUsesOrderTimeAndExcludesCompletionRows()
@@ -141,7 +191,16 @@ public sealed class PostMatchResultsUiTests
         var profile=PlayableProfile.Default;var basis=SourceFlatFixture.Load(Resources.Load<TextAsset>("OfflineFlatFixture").text,profile);var roster=Enumerable.Range(1,8).Select(i=>new OfflineParticipant("slot-"+i,i,i,i<=4?OfflineControl.Human:OfflineControl.Ai)).ToArray();var costs=new double[8,8];for(int a=0;a<8;a++)for(int b=0;b<8;b++)costs[a,b]=basis.RouteCost(a,b);
         var config=new OfflineMatchConfiguration(profile,basis.SourceIdentity,basis.MapIdentity,basis.RouteProvenance,basis.Seed,roster,basis.Starts.ToArray(),basis.Sites.ToArray(),basis.Obstacles.ToArray(),costs);var authority=new OfflineParticipantAuthority(config,1);authority.FinishManually();
         ui.Root.RemoveFromHierarchy();ui=new PostMatchResultsView(authority.Result,()=>{},()=>{},()=>{});host.GetComponent<UIDocument>().rootVisualElement.Add(ui.Root);ui.Root.style.width=640;ui.Root.style.height=480;navigation.SetScope(ui.Root,null,ui.FirstTab);for(int i=0;i<4;i++)yield return null;
-        Assert.AreEqual(8,ui.Root.Query<VisualElement>().ToList().Count(e=>e.name.StartsWith("result-player-")));var scroll=ui.Root.Q<ScrollView>();Assert.Greater(scroll.horizontalScroller.highValue,0);Assert.Greater(scroll.verticalScroller.highValue,0);Assert.AreEqual(ScrollerVisibility.Hidden,scroll.horizontalScrollerVisibility);Assert.AreEqual(ScrollerVisibility.Hidden,scroll.verticalScrollerVisibility);
+        Assert.AreEqual(8,ui.Root.Query<VisualElement>().ToList().Count(e=>e.name.StartsWith("result-player-")));
+        var scroll=ui.Root.Q<ScrollView>("result-table-scroll");
+        Assert.Greater(scroll.horizontalScroller.highValue,0,"All table columns remain reachable at 640px.");
+        // The compact table can fit all eight rows at 480px. Exercise
+        // vertical scrolling with a shorter viewport that clips those rows.
+        ui.Root.style.height=320;
+        for(int i=0;i<4;i++)yield return null;
+        Assert.Greater(scroll.verticalScroller.highValue,0,"All eight rows remain reachable in the shorter viewport.");
+        Assert.AreEqual(ScrollerVisibility.Hidden,scroll.horizontalScrollerVisibility);
+        Assert.AreEqual(ScrollerVisibility.Hidden,scroll.verticalScrollerVisibility);
         using(var wheel=WheelEvent.GetPooled(new Event{type=EventType.ScrollWheel,delta=new Vector2(10,10),mousePosition=scroll.contentViewport.worldBound.center})){wheel.target=scroll.contentViewport;scroll.contentViewport.SendEvent(wheel);}
         yield return null;Assert.Greater(scroll.scrollOffset.x,0);Assert.Greater(scroll.scrollOffset.y,0);
     }

@@ -32,6 +32,22 @@ namespace Spacewars.Tests.EditMode
             Assert.True(Prove(c,At(-.01,0),At(-.01,0),null),"The explicit portal's from-side closure remains distinct.");
             Assert.True(Prove(c,At(-.01,0,"bridge"),At(-.01,0,"bridge"),null));
         }
+        [Test]
+        public void RecordedCrimsonRepairLegUsesNativeIncidentSide()
+        {
+            var map = new CrimsonGroveMap();
+            var seam = At(-58.80688979192254, 92.3083267415185, "grove/terrace/7");
+            var next = At(-56.19999694824219, 94.60000610351562, "grove/terrace/7");
+            var supports = ((INavArrivalPointTerrain)map).ArrivalLocations;
+            Assert.True(supports.CertifyIncidentSurfaceLeg(seam, next, 0.58));
+
+            long grant = 100000;
+            Assert.True(AiCombatSupportCatalog.TryBegin(map, "crimson-repair", ref grant, _ => true, out var builder));
+            builder.Advance(int.MaxValue);
+            var catalog = builder.Finish();
+            Assert.True(Prove(catalog, seam, next, null));
+            Assert.True(Prove(catalog, seam, next, "grove-terrace"));
+        }
         [Test]public void EveryPaidPolygonSortAndPointCursorContinuesExactlyWithoutReplay()
         {
             var p=new NavPolygon(new[]{new NavPoint(-5,-3),new NavPoint(5,-3),new NavPoint(5,3),new NavPoint(-5,3)});

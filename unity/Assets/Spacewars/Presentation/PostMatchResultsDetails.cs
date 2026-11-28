@@ -10,8 +10,8 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PostMatchResultsView
     {
-        private const int DetailIconSize = 52;
-        private const int TotalIconSize = 56;
+        private const float DetailIconSize = 52 * IconScale;
+        private const float TotalIconSize = 56 * IconScale;
         private const int TotalCellWidth = 100;
         private const int TotalCellHeight = 62;
         private VisualElement overlays,popup,popupAnchor,descriptionTip;
@@ -145,14 +145,14 @@ namespace Spacewars.Presentation
             if(descriptionTip!=null){var t=descriptionTip.worldBound;region=Rect.MinMaxRect(Math.Min(region.xMin,t.xMin),Math.Min(region.yMin,t.yMin),Math.Max(region.xMax,t.xMax),Math.Max(region.yMax,t.yMax));}
             return region.Contains(position);
         }
-        private VisualElement MakeEventIcon(MatchFact f,int size,bool currentCount=false,bool includeOrders=false,bool brighten=false)
+        private VisualElement MakeEventIcon(MatchFact f,float size,bool currentCount=false,bool includeOrders=false,bool brighten=false)
         {
             var cell=new VisualElement{focusable=true};cell.AddToClassList("result-focusable");cell.style.width=size;cell.style.height=size;cell.style.minWidth=size;cell.style.flexShrink=0;
             var color=FactColor(f);
             var glyph=new OrbitalGlyph(GlyphOf(f)){Tint=brighten?Color.Lerp(color,Color.white,.45f):color};
             glyph.style.width=size;glyph.style.height=size;
             var portrait=glyph.Q<ModelPortrait>("glyph-model");
-            glyph.FitEventContent(3);
+            glyph.FitEventContent(3 * IconScale);
             if(UnitFact(f))portrait.SetOutlineColor(new Color(OrbitalTheme.Ink.r,OrbitalTheme.Ink.g,OrbitalTheme.Ink.b,.75f));
             else if(brighten)portrait.AddOutlineStroke(1.25f);
             cell.Add(glyph);
@@ -181,7 +181,7 @@ namespace Spacewars.Presentation
             }
             cell.RegisterCallback<FocusInEvent>(_=>cell.style.backgroundColor=new Color(.12f,.27f,.32f));cell.RegisterCallback<FocusOutEvent>(_=>cell.style.backgroundColor=Color.clear);return cell;
         }
-        private static VisualElement RemovalCross(int size)
+        private static VisualElement RemovalCross(float size)
         {
             var cross=new VisualElement{name="result-removal-cross",pickingMode=PickingMode.Ignore};
             cross.style.position=Position.Absolute;cross.style.left=0;cross.style.top=0;
@@ -195,15 +195,15 @@ namespace Spacewars.Presentation
                     painter.BeginPath();painter.MoveTo(new Vector2(start,start));painter.LineTo(new Vector2(end,end));
                     painter.MoveTo(new Vector2(end,start));painter.LineTo(new Vector2(start,end));painter.Stroke();
                 }
-                Stroke(new Color(.09f,.03f,.04f),5);
-                Stroke(new Color(1f,.29f,.32f),2.5f);
+                Stroke(new Color(.09f,.03f,.04f),5 * IconScale);
+                Stroke(new Color(1f,.29f,.32f),2.5f * IconScale);
             };
             return cross;
         }
         private void OpenEvents(VisualElement anchor,IReadOnlyList<MatchFact> facts)
         {
             if(popupAnchor==anchor&&popup!=null)return;
-            const int rowHeight = DetailIconSize+6;
+            const int rowHeight = 58;
             int listHeight = Math.Min(290,facts.Count*rowHeight);
             OpenPopup(anchor,TimeLabel(facts.Min(f=>f.Seconds))+" · События: "+facts.Count,390,listHeight+40);
             popupScroll=OrbitalTheme.Scroll();popupScroll.name="result-popup-scroll";popupScroll.style.maxHeight=listHeight;popup.Add(popupScroll);
@@ -341,8 +341,12 @@ namespace Spacewars.Presentation
         private void OpenTotal(VisualElement anchor,MatchResultPlayer player,int column)
         {
             if(popupAnchor==anchor&&popup!=null)return;
-            var facts=Result.Facts.Where(f=>f.Owner==player.Owner&&(column==1?f.Kind==MatchFactKind.UnitCompleted:column==6?f.Kind==MatchFactKind.ResearchCompleted:f.Kind==MatchFactKind.BuildingCompleted||f.Kind==MatchFactKind.RefineryUpgradeCompleted)).GroupBy(f=>new{f.Kind,f.EntityKind})
-                .OrderBy(g=>column==1&&RadialActionPresentation.UnitDisplaysLast((PlayableEntityKind)g.Key.EntityKind)).ToArray();
+            var groups=Result.Facts.Where(f=>f.Owner==player.Owner&&(column==1?f.Kind==MatchFactKind.UnitCompleted:column==6?f.Kind==MatchFactKind.ResearchCompleted:f.Kind==MatchFactKind.BuildingCompleted||f.Kind==MatchFactKind.RefineryUpgradeCompleted))
+                .GroupBy(f=>new{f.Kind,f.EntityKind});
+            if(column==6)
+                groups=groups.GroupBy(g=>PlayableMenuDescriptions.ResearchFamily((PlayableResearchKind)g.Key.EntityKind))
+                    .Select(family=>family.OrderByDescending(g=>PlayableMenuDescriptions.ResearchDisplayLevel((PlayableResearchKind)g.Key.EntityKind)).First());
+            var facts=groups.OrderBy(g=>column==1&&RadialActionPresentation.UnitDisplaysLast((PlayableEntityKind)g.Key.EntityKind)).ToArray();
             int columns = Math.Clamp(facts.Length,2,4);
             float availableWidth = float.IsNaN(Root.resolvedStyle.width)?1280:Root.resolvedStyle.width;
             float width = Math.Min(columns*TotalCellWidth+28,availableWidth-16);

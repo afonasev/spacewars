@@ -9,7 +9,6 @@ namespace Spacewars.Runtime
     {
         internal int TargetId,SecondaryTargetId; internal bool Helping; internal long WaitUntilTick;
         internal int RelaySite; internal long RelayDeparture;
-        internal HashSet<string> GreedyAllies=new HashSet<string>(StringComparer.Ordinal);
         internal AiVictoryCoordination Victory;
         internal IReadOnlyDictionary<int,(long Since,long Roll)> VictoryDraws;
         internal string Reason; internal HashSet<int> DeniedSites=new HashSet<int>();
@@ -34,7 +33,7 @@ namespace Spacewars.Runtime
     }
     internal sealed class AiTeamPublication
     {
-        internal string Owner; internal PlayableAiOpening Opening; internal int Team; internal long Tick;
+        internal string Owner; internal int Team; internal long Tick;
         internal AiArmyMissionState Mission; internal AiOpponentAssessment[] Targets;
         internal int ExpansionSite; internal long ExpansionExpires;
         internal AiVictoryEpisode Victory; internal double MinimumVictoryForce;
@@ -51,7 +50,6 @@ namespace Spacewars.Runtime
             foreach(var team in all.GroupBy(p=>p.Team))
             {
                 var members=team.ToArray();
-                foreach(var p in members)result[p.Owner].GreedyAllies=new HashSet<string>(members.Where(m=>m.Owner!=p.Owner&&m.Opening==PlayableAiOpening.GreedySafe).Select(m=>m.Owner),StringComparer.Ordinal);
                 if(members.Length<2)continue;
                 ResolveVictory(members,result,profile);
                 ResolveRelays(members,result,profile);
@@ -126,8 +124,9 @@ namespace Spacewars.Runtime
             var bids=safe.SelectMany(p=>p.Victory.Bids.Where(b=>p.Tick-b.Tick<=ttl&&
                 (p.Victory.Team<0||p.Victory.Team==b.Team)).Select(b=>(Owner:p,Bid:b))).ToArray();
             var choice=bids.GroupBy(x=>(x.Bid.Team,x.Bid.Kind,x.Bid.Target))
-                .Where(g=>g.Count()>1&&AiVictoryBid.CoalitionSuperior(g.Select(x=>x.Bid),profile,g.Max(x=>x.Owner.MinimumVictoryForce)))
-                .OrderByDescending(g=>g.Count(x=>x.Owner.Victory.Target==g.Key.Target&&x.Owner.Victory.Kind==g.Key.Kind))
+                .Where(g=>g.Count()>1&&AiVictoryBid.CoalitionAdvantage(g.Select(x=>x.Bid),profile,g.Max(x=>x.Owner.MinimumVictoryForce))>0)
+                .OrderByDescending(g=>g.Count(x=>x.Owner.Victory.Pursuing&&x.Owner.Victory.Target==g.Key.Target&&x.Owner.Victory.Kind==g.Key.Kind))
+                .ThenByDescending(g=>AiVictoryBid.CoalitionAdvantage(g.Select(x=>x.Bid),profile,g.Max(x=>x.Owner.MinimumVictoryForce)))
                 .ThenByDescending(g=>g.Key.Kind==PlayableRouteTargetKind.VisibleEnemy)
                 .ThenByDescending(g=>g.Count()).ThenBy(g=>g.Max(x=>x.Bid.Eta)).ThenBy(g=>g.Key.Target)
                 .Select(g=>g.ToArray()).FirstOrDefault();
@@ -136,7 +135,7 @@ namespace Spacewars.Runtime
             {
                 // Distinct directions count only when each owner can actually
                 // support its own attack. Never credit a distant partner's guns here.
-                choice=bids.Where(x=>x.Bid.Superior(profile,x.Owner.MinimumVictoryForce))
+                choice=bids.Where(x=>x.Bid.LocalAdvantage(profile,x.Owner.MinimumVictoryForce)>0)
                     .GroupBy(x=>x.Bid.Team).Select(g=>g.GroupBy(x=>x.Owner.Owner).Select(front=>front
                         .OrderByDescending(x=>x.Owner.Victory.Target==x.Bid.Target&&x.Owner.Victory.Kind==x.Bid.Kind)
                         .ThenByDescending(x=>x.Bid.Kind==PlayableRouteTargetKind.VisibleEnemy)

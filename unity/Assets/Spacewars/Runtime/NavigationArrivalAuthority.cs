@@ -275,7 +275,7 @@ namespace Spacewars.Runtime
         private ILayeredNavigationProvider ArrivalProvider(NavGeometry value,string hold)
         {
             BeforeArrivalProviderConstruction?.Invoke();
-            if(terrain is StackedRampQualificationMap physical)return physical.ForGeometry(value,hold);
+            if(terrain is IRecastPhysicalTerrain physical)return physical.ForGeometry(value,hold);
             return terrain==null ? NavigationAdmission.CertifiedFlatProvider(value) : new PartitionNavigationProvider(terrain,value,hold);
         }
         private long ProspectiveInputOwnerMetadata(int added)

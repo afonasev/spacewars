@@ -48,8 +48,7 @@ namespace Spacewars.Runtime
         }
         private bool NeedsCommandHostBoundary(PlayableCommand command)
             =>(command.Origin==PlayableOrderOrigin.Human||command.Origin==PlayableOrderOrigin.Ai)&&
-                (command.Kind==PlayableCommandKind.Move||command.Kind==PlayableCommandKind.AttackMove||command.Kind==PlayableCommandKind.Attack||
-                 command.Kind==PlayableCommandKind.Follow||command.Kind==PlayableCommandKind.Stop||command.Kind==PlayableCommandKind.Hold)&&domain.Navigation.HasCertifiedHost;
+                PlayableDomain.UsesPreparedTacticalCommand(command.Kind)&&domain.Navigation.HasCertifiedHost;
         private bool TryPrepareQueuedCommand(PlayableCommand command,bool isPaused,out IDisposable boundary)
         {
             boundary=null;
@@ -223,13 +222,13 @@ namespace Spacewars.Runtime
             if(profile.AuthoredMap is DeafMirrorMap||profile.AuthoredMap is AntennaCityMap||profile.AuthoredMap is CrimsonGroveMap||profile.AuthoredMap is WhiteMeridianMap||profile.AuthoredMap is BasaltCrownMap||profile.AuthoredMap is MossHighlandMap)setup.InitializeParticipants();
             var error=setup.Validate(profile,true,true);
             if(error!=null)throw new ArgumentException(error,nameof(setup));
-            if(profile.AuthoredMap is ThreeCrossingsMap){
+            if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is NereidaMap){
                 setup.InitializeParticipants();
                 int matchSeed=setup.ResolveSeed();setup.HasExplicitSeed=true;setup.ExplicitSeed=matchSeed;
             }
             if (seatOpenings != null && (forcedAiOpening.HasValue || !setup.Spectator ||
                 seatOpenings.Count != setup.Participants.Count ||
-                seatOpenings.Any(opening => !PlayableAiOpeningComposition.Supported.Contains(opening))))
+                seatOpenings.Any(opening => !AiOpeningCatalog.Pool(aiProfile??AiProfile.Initial).Any(plan=>plan.Opening==opening))))
                 throw new ArgumentException("Provide one supported opening per seat in an all-bot lobby.", nameof(seatOpenings));
             setup.PrepareMatchNames();
             PlayableRuntime runtime;

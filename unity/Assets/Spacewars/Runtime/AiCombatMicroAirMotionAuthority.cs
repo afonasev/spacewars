@@ -21,6 +21,94 @@ namespace Spacewars.Runtime
         internal bool HasPending=>pending!=null;
         [NonSerialized] internal Func<int,int> WorkGrantForTests;
         internal AiCombatMicroAirMotionAuthority(PlayableDomain domain,Func<IReadOnlyList<PlayableAiOwnerLoop>> owners){this.domain=domain;this.owners=owners;}
+        internal bool WaitsForRepair(PlayableOwner side,int entity)
+        {
+            foreach(var owner in owners()){
+                if(!domain.Authorizes(owner.OwnerId)||domain.OwnerFor(owner.OwnerId)!=side) continue;
+                return owner.WaitsForAirRepair(domain,entity,storage);
+            }
+            return false;
+        }
+        internal bool OwnsArrivedRepair(PlayableOwner side, PlayableOrderStamp stamp, NavPoint goal)
+        {
+            var current = owners();
+            for (int i = 0; i < current.Count; i++)
+            {
+                var owner = current[i];
+                if (domain.Authorizes(owner.OwnerId) && domain.OwnerFor(owner.OwnerId) == side)
+                    return owner.OwnsArrivedAirRepair(domain, stamp, goal);
+            }
+            return false;
+        }
+
+        internal bool WaitsAtRepairTower(PlayableOwner side, PlayableOrderStamp stamp, NavPoint goal, ref int grant)
+        {
+            foreach (var owner in owners())
+                if (domain.Authorizes(owner.OwnerId) && domain.OwnerFor(owner.OwnerId) == side)
+                    return owner.WaitsAtAirRepairTower(domain, stamp, goal, this, ref grant);
+            return false;
+        }
+        internal bool WaitsForReturn(string ownerId, PlayableOrderStamp stamp,
+            PlayableTacticalOrderSnapshot order, ref int grant)
+        {
+            var current = owners();
+            for (int index = 0; index < current.Count; index++)
+            {
+                var owner = current[index];
+                if (owner.OwnerId == ownerId)
+                    return domain.Authorizes(ownerId) && owner.WaitsForAirReturn(domain, stamp, order, this, ref grant);
+            }
+            return false;
+        }
+
+        internal void OpenWorkGrant(ref int remaining)
+        {
+            if (remaining < 0) remaining = WorkGrantForTests?.Invoke(4096) ?? 4096;
+            if (remaining < 0 || remaining > 4096) throw new InvalidOperationException("Invalid Air work grant.");
+        }
+        // This preparation scope exists only inside one synchronous Native step.
+        // Fresh proposals share its work grant; every resumed or new tick starts
+        // from the current orders, geometry and policy observation.
+        internal struct Step : IDisposable
+        {
+            internal readonly long Tick;
+            internal readonly bool AllowRetry;
+            internal int Remaining;
+            internal bool Retry;
+            internal PlayableOrderStamp[] Denied;
+            internal AiCombatMicroExecutionStorage.Lease Memory;
+            internal Step(long tick,bool allowRetry){Tick=tick;AllowRetry=allowRetry;Remaining=-1;Retry=false;Denied=null;Memory=null;}
+            public void Dispose(){Memory?.Dispose();Memory=null;Denied=null;}
+        }
+        internal bool RetryCurrentStep(ref Step step)
+        {
+            if(!step.Retry || step.Tick!=domain.Tick)return false;
+            step.Retry=false;
+            // Admission to recalculate the complete batch costs one work unit per
+            // receiver, from the same grant as path and actual matching. Native
+            // clones, serialization and pins still need their normal host scopes.
+            if(step.Remaining<step.Denied.Length)return false;
+            Drain();
+            if(cleanup.Count!=0)return false;
+            step.Remaining-=step.Denied.Length;
+            return true;
+        }
+        void NoteDeniedPath(PlayableDomain.AirMotionPublication publication,Row row,ref Step step)
+        {
+            if(!step.AllowRetry || step.Tick!=domain.Tick || row.Submission.DeniedRepair?.Reason!="unsafe-air-step")return;
+            var primitive=row.Input.Proposal.Primitive(row.Submission.Index);
+            int index=checked((int)primitive.PrimitiveId-1);
+            if((uint)index>=(uint)publication.Count)return;
+            var receiver=publication[index];var stamp=receiver.BeforeActor.CommandStamp;
+            if(receiver.Entity!=row.Submission.RefusedReceiver || stamp?.Origin!=PlayableOrderOrigin.Ai ||
+                stamp.Kind!=PlayableCommandKind.Move || stamp.Sequence!=primitive.Binding.Command)return;
+            if(step.Denied==null){
+                if(!storage.TryReserve(NavigationCaptureDtoStorage.ArrayBytes<PlayableOrderStamp>(publication.Count),out step.Memory))return;
+                step.Denied=new PlayableOrderStamp[publication.Count];
+            }
+            if(step.Denied[index]!=null)return;
+            step.Denied[index]=stamp;step.Retry=true;
+        }
         sealed class Refused:InvalidOperationException{internal Refused(string message):base(message){}}
         readonly struct View
         {
@@ -128,6 +216,11 @@ namespace Spacewars.Runtime
         }
         public NavigationMotionAdoption Prepare(PlayableDomain.AirMotionPublication publication)
         {
+            var step=new Step(domain.Tick,false);
+            return Prepare(publication,ref step);
+        }
+        internal NavigationMotionAdoption Prepare(PlayableDomain.AirMotionPublication publication,ref Step step)
+        {
             if(pending!=null&&!publication.Matches(pending.Pin)){pending.KeepPending=false;cleanup.Add(pending);pending=null;LastRefusal="Accepted Air input became stale; retire outside publication before a new submission.";return null;}
             var adoption=pending??new Adoption(this);adoption.Publication=publication;
             try{
@@ -142,11 +235,13 @@ namespace Spacewars.Runtime
                         if(!row.Registry.TryRetainInput(source,input,ref grant,out row.Input)||!row.Registry.TrySubmit(row.Input,ref grant,out row.Submission))throw new Refused("Air micro proposal admission refused.");
                     }
                 }else publication.SelectSource(adoption.Pin);
-                int remaining=WorkGrantForTests?.Invoke(4096)??4096;if(remaining<0||remaining>4096)throw new InvalidOperationException("Invalid Air work grant.");bool ready=true;
+                OpenWorkGrant(ref step.Remaining);
+                ref int remaining=ref step.Remaining;bool ready=true;
                 foreach(var row in adoption.Rows){
                     long grant=long.MaxValue;var registry=row.Registry;var state=registry.Status(row.Submission);
                     if(state==AiCombatMicroExecutionStatus.Pending&&remaining>0){remaining-=registry.Advance(row.Submission,remaining,ref grant);state=registry.Status(row.Submission);}
                     if(state==AiCombatMicroExecutionStatus.Pending){ready=false;continue;}
+                    if(state==AiCombatMicroExecutionStatus.Denied)NoteDeniedPath(publication,row,ref step);
                     if(!registry.TryIssue(row.Submission,ref grant,out var issued))throw new Refused("Air path denied or current authority changed.");
                     if(state==AiCombatMicroExecutionStatus.Allowed){
                         var affected=Affected(row.Owner,new View(publication));var actual=BuildProposal(row.Owner,registry,new View(publication),adoption.Pin.Operation,affected,adoption.Tick,adoption.Resources);var source=Source(row,ref grant);

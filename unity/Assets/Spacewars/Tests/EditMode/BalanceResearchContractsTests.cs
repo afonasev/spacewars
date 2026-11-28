@@ -48,6 +48,25 @@ namespace Spacewars.Tests.EditMode
             Assert.True(Order(PlayableResearchKind.ExplorerAssaultGuns).Active);Assert.AreEqual(10,Order(PlayableResearchKind.ShkvalGuidance).Elapsed);
             Call("AdvanceResearch",20d);Assert.True(Order(PlayableResearchKind.ShkvalGuidance).Complete);Assert.AreEqual(20,Order(PlayableResearchKind.ExplorerAssaultGuns).Elapsed);
         }
+        [Test] public void WaitingResearchCancelsByIdWithoutRefundOrProgressLoss()
+        {
+            Centers(out int a,out int b);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Queue(a,PlayableResearchKind.TankChassis));
+            Assert.AreEqual(PlayableCommandStatus.Applied,Queue(a,PlayableResearchKind.ExplorerAssaultGuns));
+            Call("AdvanceResearch",5d);
+            double before=Balance;
+            var view=View;
+            var actions=OfflinePadWorldActions.Building(view,p,a);
+            var target=OfflinePadWorldActions.BuildingX(view,a,"buildingWheel",actions,null).Tap;
+            Assert.AreEqual(Order(PlayableResearchKind.ExplorerAssaultGuns).Id,target.ProductionOrderId);
+            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,d.Apply(new PlayableCommand(813,++sequence,
+                "player-1",PlayableCommandKind.CancelResearch,new[]{b},productionOrderId:target.ProductionOrderId),out _));
+            Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(813,++sequence,
+                "player-1",target.Kind,target.Entities,productionOrderId:target.ProductionOrderId),out _));
+            Assert.AreEqual(before,Balance);
+            Assert.AreEqual(5,Order(PlayableResearchKind.TankChassis).Elapsed);
+            Assert.False(View.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.ExplorerAssaultGuns));
+        }
         [Test] public void CenterDestructionRefundsPaidJobAndCancelsUnpaidOrdersWithoutStallingOtherCenter()
         {
             Centers(out int a,out int b);Queue(a,PlayableResearchKind.TankChassis);Queue(a,PlayableResearchKind.ExplorerAssaultGuns);Queue(b,PlayableResearchKind.ShkvalGuidance);Call("AdvanceResearch",10d);double before=Balance;

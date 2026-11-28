@@ -130,7 +130,9 @@ namespace Spacewars.Presentation
             for(int attempt=0;attempt<12&&crownPoly==null;attempt++){
                 var points=new List<NavPoint>();
                 foreach(var p in poly.Vertices){
-                    var q=MeridianRockInset(poly,new Vector2((float)p.X,(float)p.Z),inset);
+                    var corner=new Vector2((float)p.X,(float)p.Z);
+                    float weather=Mathf.PerlinNoise(corner.x*.33f+5,corner.y*.27f+11);
+                    var q=MeridianRockInset(poly,corner,inset*(.45f+.75f*weather));
                     points.Add(new NavPoint(q.x,q.y));
                 }
                 try {
@@ -151,8 +153,19 @@ namespace Spacewars.Presentation
                 float weather=Mathf.PerlinNoise(q.x*.17f+13,q.y*.17f+29);
                 float edge=MeridianEdgeDistance(crownPoly,q.x,q.y);
                 float bevel=1-Mathf.SmoothStep(0,1,edge/art.rockShoulder);
-                float height=ceiling-art.rockCrownVariation*(.3f+.7f*weather)-art.rockRimDrop*bevel;
+                // Broad tilted shelves break at different stations along each ridge.
+                float along=q.x*.17f+q.y*.32f+1.15f*Mathf.Sin(q.x*.12f+q.y*.08f);
+                float bedding=Mathf.Repeat(along/(art.rockLayerSpacing*3)+weather*.45f,1);
+                float plate=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.12f,.38f,bedding));
+                float crest=art.rockCrownVariation*(.12f+.78f*weather+.72f*(1-plate));
+                float height=ceiling-crest-art.rockRimDrop*bevel*(.55f+weather)
+                                    -art.rockLayerRelief*(1-plate)*bevel;
                 // A lowered ridge must still emerge above any adjacent raised shelf.
+                // Cut the exposed edge back by different amounts along each face.
+                // The same projection is used by the roof and its adjoining wall.
+                float chips = Mathf.PerlinNoise(q.x*.47f+31,q.y*.39f+5);
+                if (bevel > 0)
+                    q=MeridianRockInset(crownPoly,q,art.rockFaceInset*bevel*chips*chips);
                 float floor=(float)map.SurfaceHeight(new NavPoint(q.x,q.y));
                 return new Vector3(q.x,Mathf.Max(floor+.15f,height),q.y);
             }
@@ -192,15 +205,23 @@ namespace Spacewars.Presentation
                     var q=Vector2.Lerp(a,b,(float)k/count);var r=Vector2.Lerp(a,b,(float)(k+1)/count);
                     var qa=Roof(q);var rb=Roof(r);
                     var footA=Vector2.Lerp(outerA,outerB,(float)k/count);var footB=Vector2.Lerp(outerA,outerB,(float)(k+1)/count);
-                    var lowA=new Vector3(footA.x,baseHeight-.12f,footA.y);var lowB=new Vector3(footB.x,baseHeight-.12f,footB.y);
+                    // The exposed toe meets the basin at grade, including low shelves.
+                    var lowA=new Vector3(footA.x,baseHeight,footA.y);var lowB=new Vector3(footB.x,baseHeight,footB.y);
                     float weatherA=Mathf.PerlinNoise(q.x*.31f+17,q.y*.31f+7);
                     float weatherB=Mathf.PerlinNoise(r.x*.31f+17,r.y*.31f+7);
-                    var faceA=Vector2.Lerp(footA,q,weatherA*.45f);
-                    var faceB=Vector2.Lerp(footB,r,weatherB*.45f);
-                    var midA=new Vector3(faceA.x,Mathf.Lerp(baseHeight,qa.y,.55f+.12f*weatherA),faceA.y);
-                    var midB=new Vector3(faceB.x,Mathf.Lerp(baseHeight,rb.y,.55f+.12f*weatherB),faceB.y);
+                    var faceA=Vector2.Lerp(footA,new Vector2(qa.x,qa.z),.16f+weatherA*.67f);
+                    var faceB=Vector2.Lerp(footB,new Vector2(rb.x,rb.z),.16f+weatherB*.67f);
+                    var midA=new Vector3(faceA.x,Mathf.Lerp(baseHeight,qa.y,.30f+.36f*weatherA),faceA.y);
+                    var midB=new Vector3(faceB.x,Mathf.Lerp(baseHeight,rb.y,.30f+.36f*weatherB),faceB.y);
                     WallTri(lowA,midA,midB);WallTri(lowA,midB,lowB);
-                    WallTri(midA,qa,rb);WallTri(midA,rb,midB);
+                    // A recessed ledge exposes the actual thickness of a gypsum sheet.
+                    // Both rings share their edge samples with the adjacent face.
+                    var ledgeA=Vector3.Lerp(midA,qa,.62f);
+                    var ledgeB=Vector3.Lerp(midB,rb,.62f);
+                    ledgeA.y=midA.y+Mathf.Min(art.rockLayerRelief*.35f,(qa.y-midA.y)*.4f);
+                    ledgeB.y=midB.y+Mathf.Min(art.rockLayerRelief*.35f,(rb.y-midB.y)*.4f);
+                    WallTri(midA,ledgeA,ledgeB);WallTri(midA,ledgeB,midB);
+                    WallTri(ledgeA,qa,rb);WallTri(ledgeA,rb,ledgeB);
                 }
             }
             var mesh=new Mesh{name="Meridian continuous low gypsum",indexFormat=UnityEngine.Rendering.IndexFormat.UInt32};
@@ -300,20 +321,82 @@ namespace Spacewars.Presentation
             for(int z=0;z<nz;z++)for(int x=0;x<nx;x++)for(int k=-radius;k<=radius;k++)scratch[z*nx+x]+=heights[z*nx+Mathf.Clamp(x+k,0,nx-1)]*weights[k+radius];
             Array.Clear(heights,0,heights.Length);
             for(int z=0;z<nz;z++)for(int x=0;x<nx;x++)for(int k=-radius;k<=radius;k++)heights[z*nx+x]+=scratch[Mathf.Clamp(z+k,0,nz-1)*nx+x]*weights[k+radius];
-            var vertices=new List<Vector3>(heights.Length);var normals=new List<Vector3>(heights.Length);var triangles=new List<int>();
-            for(int z=0;z<nz;z++)for(int x=0;x<nx;x++){
-                float h=heights[z*nx+x];
-                // Buried only at zero-height basin overlap; no coplanar double surface.
-                vertices.Add(new Vector3(minX+x*step,h-.012f*Mathf.Clamp01(1-h/.02f),minZ+z*step));
+            return MeridianShelfMesh(heights,nx,nz,minX,minZ,step,side);
+        }
+
+        private static Mesh MeridianShelfMesh(float[] heights,int nx,int nz,float minX,float minZ,float step,int side)
+        {
+            // Flat tiles share the original grid. Their borders retain every sample
+            // against curved terrain, and only the two ends against another flat tile.
+            const int tileSize=8;
+            int columns=(nx-2)/tileSize+1,rows=(nz-2)/tileSize+1;
+            var flat=new bool[columns*rows];
+            for(int tz=0;tz<rows;tz++)for(int tx=0;tx<columns;tx++){
+                int x0=tx*tileSize,z0=tz*tileSize;
+                int x1=Mathf.Min(x0+tileSize,nx-1),z1=Mathf.Min(z0+tileSize,nz-1);
+                float h=heights[z0*nx+x0];
+                // One extra sample on each side also proves that every old normal is up.
+                bool same=true;
+                for(int z=Mathf.Max(0,z0-1);same&&z<=Mathf.Min(nz-1,z1+1);z++)
+                    for(int x=Mathf.Max(0,x0-1);x<=Mathf.Min(nx-1,x1+1);x++)
+                        if(heights[z*nx+x]!=h){same=false;break;}
+                flat[tz*columns+tx]=same && x1-x0>=2 && z1-z0>=2;
+            }
+
+            var vertices=new List<Vector3>();
+            var normals=new List<Vector3>();
+            var triangles=new List<int>();
+            var vertexIds=new int[heights.Length]; // zero is a sample not yet emitted
+            int Vertex(int x,int z){
+                int index=z*nx+x,stored=vertexIds[index];
+                if(stored!=0)return stored-1;
+                float h=heights[index];
                 float dx=heights[z*nx+Mathf.Max(0,x-1)]-heights[z*nx+Mathf.Min(nx-1,x+1)];
                 float dz=heights[Mathf.Max(0,z-1)*nx+x]-heights[Mathf.Min(nz-1,z+1)*nx+x];
+                vertices.Add(new Vector3(minX+x*step,h-.012f*Mathf.Clamp01(1-h/.02f),minZ+z*step));
                 normals.Add(new Vector3(dx,2*step,dz).normalized);
+                vertexIds[index]=vertices.Count;
+                return vertices.Count-1;
             }
-            for(int z=0;z<nz-1;z++)for(int x=0;x<nx-1;x++){
-                int i=z*nx+x;if(Mathf.Max(Mathf.Max(heights[i],heights[i+1]),Mathf.Max(heights[i+nx],heights[i+nx+1]))<.001f)continue;
-                triangles.Add(i);triangles.Add(i+nx);triangles.Add(i+1);triangles.Add(i+1);triangles.Add(i+nx);triangles.Add(i+nx+1);
+            void Triangle(int a,int b,int c){triangles.Add(a);triangles.Add(b);triangles.Add(c);}
+            void Quad(int x0,int z0,int x1,int z1){
+                int a=Vertex(x0,z0),b=Vertex(x0,z1),c=Vertex(x1,z0),d=Vertex(x1,z1);
+                Triangle(a,b,c);Triangle(c,b,d);
             }
-            var mesh=new Mesh{name="Meridian continuous geology "+side,indexFormat=UnityEngine.Rendering.IndexFormat.UInt32};mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetTriangles(triangles,0);mesh.RecalculateBounds();return mesh;
+            for(int tz=0;tz<rows;tz++)for(int tx=0;tx<columns;tx++){
+                int tile=tz*columns+tx,x0=tx*tileSize,z0=tz*tileSize;
+                int x1=Mathf.Min(x0+tileSize,nx-1),z1=Mathf.Min(z0+tileSize,nz-1);
+                if(!flat[tile]){
+                    for(int z=z0;z<z1;z++)for(int x=x0;x<x1;x++){
+                        int i=z*nx+x;
+                        if(Mathf.Max(Mathf.Max(heights[i],heights[i+1]),Mathf.Max(heights[i+nx],heights[i+nx+1]))>=.001f)
+                            Quad(x,z,x+1,z+1);
+                    }
+                    continue;
+                }
+                if(heights[z0*nx+x0]<.001f)continue;
+                bool left=tx>0&&!flat[tile-1],right=tx+1<columns&&!flat[tile+1];
+                bool bottom=tz>0&&!flat[tile-columns],top=tz+1<rows&&!flat[tile+columns];
+                if(!(left||right||bottom||top)){Quad(x0,z0,x1,z1);continue;}
+                int center=Vertex((x0+x1)/2,(z0+z1)/2),last=Vertex(x0,z0);
+                void Edge(int x,int z){int next=Vertex(x,z);Triangle(center,last,next);last=next;}
+                if(left)for(int z=z0+1;z<z1;z++)Edge(x0,z);
+                Edge(x0,z1);
+                if(top)for(int x=x0+1;x<x1;x++)Edge(x,z1);
+                Edge(x1,z1);
+                if(right)for(int z=z1-1;z>z0;z--)Edge(x1,z);
+                Edge(x1,z0);
+                if(bottom)for(int x=x1-1;x>x0;x--)Edge(x,z0);
+                Edge(x0,z0);
+            }
+            var mesh=new Mesh{name="Meridian continuous geology "+side,
+                indexFormat=vertices.Count<65535?UnityEngine.Rendering.IndexFormat.UInt16:UnityEngine.Rendering.IndexFormat.UInt32};
+            mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetTriangles(triangles,0);
+            var bounds=mesh.bounds;
+            bounds.Encapsulate(new Vector3(minX,-.012f,minZ));
+            bounds.Encapsulate(new Vector3(minX+(nx-1)*step,-.012f,minZ+(nz-1)*step));
+            mesh.bounds=bounds;
+            return mesh;
         }
     }
 }

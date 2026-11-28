@@ -78,7 +78,14 @@ namespace Spacewars.Presentation
             var nodes=new PreparedNode[transforms.Length];
             for(int i=0;i<transforms.Length;i++){
                 var t=transforms[i];
-                if(i>0)foreach(var component in t.GetComponents<Component>())if(!(component is Transform||component is MeshFilter||component is MeshRenderer||component is Collider||component is ModelDetailLod||component is CrossingSceneryDetail||component is ModelDetailCameraBinding||component is TextMesh))throw new InvalidDataException("Unsupported prepared component "+component.GetType().Name);
+                if(i>0)foreach(var component in t.GetComponents<Component>())
+                {
+                    // The Nereida builder releases the live scene's meshes and materials.
+                    // A restored scene owns its decoded meshes and materials directly.
+                    if(component is NereidaPreview)continue;
+                    if(!(component is Transform||component is MeshFilter||component is MeshRenderer||component is Collider||component is ModelDetailLod||component is CrossingSceneryDetail||component is ModelDetailCameraBinding||component is TextMesh))
+                        throw new InvalidDataException("Unsupported prepared component "+component.GetType().Name);
+                }
                 var n=new PreparedNode{name=t.name,parent=i==0?-1:ids[t.parent],layer=t.gameObject.layer,position=t.localPosition,rotation=t.localRotation,scale=t.localScale,active=t.gameObject.activeSelf};nodes[i]=n;
                 var filter=t.GetComponent<MeshFilter>();if(filter)n.mesh=MeshId(filter.sharedMesh);
                 var text=t.GetComponent<TextMesh>();if(text){n.hasText=true;n.text=new PreparedText{text=text.text,anchor=(int)text.anchor,alignment=(int)text.alignment,fontSize=text.fontSize,size=text.characterSize,lineSpacing=text.lineSpacing,offset=text.offsetZ,rich=text.richText,color=text.color};}

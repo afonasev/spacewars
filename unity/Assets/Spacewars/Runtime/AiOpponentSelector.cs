@@ -56,12 +56,13 @@ namespace Spacewars.Runtime
                     double cost=g.Average(AiExpansionPlanner.RouteLength);
                     double reach=1d/(1d+cost/range);
                     var unit=o.Entities.FirstOrDefault(e=>e.Id==g.Key&&o.IsHostile(e.Owner));
-                    double opportunity=unit==null?0:Math.Max(0,1d-PlayableUnitRules.HealthRatio(gameplay,unit));
+                    double opportunity=unit!=null?1d-PlayableUnitRules.CombatEndurance(gameplay,unit):
+                        building!=null?1d-building.Health/PlayableStatRounding.MaximumHealth(gameplay,TerritoryRules.Health(gameplay,building.Kind)):0;
                     // A currently observed attack on another hostile team is a public opportunity.
                     if(enemies.Any(e=>e.TargetId>0&&o.Entities.Any(t=>t.Id==e.TargetId&&o.IsHostile(t.Owner)&&Team(o,t.Owner)!=team)))opportunity=1;
                     double front=currentTeam>=0&&currentTeam!=team?1:0;
                     var recipients=own.Where(u=>g.Any(r=>r.UnitId==u.Id)).ToArray();
-                    double fortification=AiActiveStrategyPolicy.FortificationPower(o,gameplay,profile,recipients,g.Key,route.Target,knowledge,memory)/Math.Max(1,AiActiveStrategyPolicy.Force(recipients,gameplay,profile));
+                    double fortification=AiActiveStrategyPolicy.FortificationPower(o,gameplay,profile,recipients,g.Key,route.Target,knowledge,memory)/Math.Max(1,AiActiveStrategyPolicy.Force(recipients,gameplay,profile,AiActiveStrategyPolicy.TargetClass(o,g.Key)));
                     return new AiOpponentAssessment{Team=team,TargetId=g.Key,Kind=route.Kind,Target=route.Target,SourceTick=o.Tick,
                         Threat=threat,EconomicValue=economy,Reachability=reach,Opportunity=opportunity,NewFrontCost=front,FortificationRisk=fortification,
                         ArrivalSeconds=cost/gameplay.TankSpeed,

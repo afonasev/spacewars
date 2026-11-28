@@ -13,7 +13,7 @@ namespace Spacewars.Simulation
         public static IReadOnlyList<AiProfileField> AiFields=>AiProfileMetadata.Fields;
         public static IReadOnlyList<AiProfileField> AiOpeningFields=>AiProfileMetadata.Fields
             .Where(f=>AiProfile.IsDefaultExtensionField(f.Path)||f.Path.StartsWith("openingsMidgame.",StringComparison.Ordinal)||f.Path.StartsWith("positionDevelopment.",StringComparison.Ordinal)||f.Path.StartsWith("activeStrategy.",StringComparison.Ordinal)||f.Path.StartsWith("safeReinforcements.",StringComparison.Ordinal)||
-                f.Path.StartsWith("difficulty.",StringComparison.Ordinal)&&(f.Path.Contains(".control.")||f.Path.Contains(".micro.")||f.Path.EndsWith(".reactionSeconds",StringComparison.Ordinal)))
+                f.Path.StartsWith("difficulty.",StringComparison.Ordinal)&&(f.Path.Contains(".control.")||f.Path.Contains(".micro.")||f.Path.EndsWith(".majorArmies",StringComparison.Ordinal)||f.Path.EndsWith(".reactionSeconds",StringComparison.Ordinal)))
             .ToArray();
         public static AiProfile InitialAiOpeningProfile()
         {var data=AiProfile.Initial.CopyData();data.id="ai-openings-midgame-v1";return new AiProfile(data);}
@@ -69,7 +69,7 @@ namespace Spacewars.Simulation
             if(!Editable(field))return false;
             string path=field.Path;
             if(path.StartsWith("presentation.",StringComparison.Ordinal))
-                return path=="presentation.unitWreck.lifetimeSeconds";
+                return path=="presentation.unitWreck.lifetimeSeconds" || path.StartsWith("presentation.aiChat.",StringComparison.Ordinal);
             if(path.StartsWith("wrecks.",StringComparison.Ordinal))
                 return path is "wrecks.spawnProtectionSeconds" or "wrecks.wreckSinkSeconds" or "wrecks.hawkWreckChancePercent" or "wrecks.skatWreckChancePercent" or "wrecks.hawkWreckFallSeconds";
             if(path.StartsWith("crowdMotion.",StringComparison.Ordinal)||path.StartsWith("navigation.",StringComparison.Ordinal)||
@@ -106,10 +106,12 @@ namespace Spacewars.Simulation
         }
 
         public static IReadOnlyList<AiProfileField> AiLabFields {get;}=AiOpeningFields.Where(field=>
-            field.Unit!="weight"&&!field.Path.EndsWith("Multiplier",StringComparison.Ordinal)&&
+            field.Path!="plans.version"&&field.Unit!="weight"&&!field.Path.EndsWith("Multiplier",StringComparison.Ordinal)&&
             !field.Path.EndsWith("Scale",StringComparison.Ordinal)&&
             field.Path is not ("positionDevelopment.towerValue" or "positionDevelopment.concreteValue")&&
-            field.Path!="difficulty.expert.incomeBonusPercent"&&
+            field.Path is not ("difficulty.expert.incomeBonusPercent" or
+                "orbital.personalityBonus" or "orbital.choiceVariation" or
+                "openingsMidgame.teamAir2" or "openingsMidgame.teamAir3")&&
             !field.Path.EndsWith(".control.fairRun",StringComparison.Ordinal)&&
             !field.Path.EndsWith(".micro.focusAttackers",StringComparison.Ordinal)&&
             !field.Path.EndsWith(".micro.lossPerSecond",StringComparison.Ordinal)).ToArray();

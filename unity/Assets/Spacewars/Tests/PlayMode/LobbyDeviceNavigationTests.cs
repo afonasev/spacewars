@@ -64,9 +64,16 @@ public sealed class LobbyDeviceNavigationTests : InputTestFixture
         yield return null;
         var button=lobby.Q<Button>("lobby-match-mode");
         var caption=button.Q<Label>();
+        var add=lobby.Q<Button>("lobby-add-bot");
+        Assert.AreEqual(add.style.backgroundColor.value,button.style.backgroundColor.value);
+        Assert.AreEqual(add.style.borderLeftColor.value,button.style.borderLeftColor.value);
+        Assert.AreEqual(add.worldBound.height,button.worldBound.height,.5f);
         var hint=lobby.Q<Label>("lobby-match-mode-hint");
         bool initial=SetupRoster.Domination;
+        var indicator=button.Q("lobby-mode-switch");
+        Assert.AreEqual(initial?Justify.FlexEnd:Justify.FlexStart,indicator.resolvedStyle.justifyContent);
         Assert.AreEqual(initial?"Доминирование":"Уничтожение",caption.text);
+        yield return Capture(initial?"domination":"destruction");
         button.Focus();
         yield return null;
         Assert.AreEqual(DisplayStyle.Flex,hint.style.display.value);
@@ -74,6 +81,11 @@ public sealed class LobbyDeviceNavigationTests : InputTestFixture
         Tap(primary,GamepadButton.South);
         Assert.AreNotEqual(initial,SetupRoster.Domination);
         Assert.AreEqual(initial?"Уничтожение":"Доминирование",caption.text);
+        lobby.Q<Button>("lobby-launch").Focus();
+        yield return null;
+        Assert.AreEqual(initial?Justify.FlexStart:Justify.FlexEnd,indicator.resolvedStyle.justifyContent);
+        yield return Capture(initial?"destruction":"domination");
+        button.Focus();
         Tap(primary,GamepadButton.South);
         Assert.AreEqual(initial,SetupRoster.Domination);
     }
@@ -129,6 +141,49 @@ public sealed class LobbyDeviceNavigationTests : InputTestFixture
         Put("nativeMainMenuEnabled",true);Call("ShowMainMenu");yield return null;yield return null;
         var menu=Get<NativeMainMenu>("nativeMainMenu");Assert.NotNull(menu.ScreenRoot);primary.MakeCurrent();nav.UseGamepad();menu.ScreenRoot.Q<Button>("main-play").Focus();nav.Activate();yield return null;
         Assert.True(Get<bool>("lobbyEntryBound"));Assert.AreEqual(primary.deviceId,SetupRoster.Participants.First(p=>p.Human).DeviceId);Assert.AreSame(primary,nav.CurrentGamepad);
+    }
+    [UnityTest] public IEnumerator PadCanEnterAfterMouseEntryAndStartsWithClosedDropdownFocused()
+    {
+        Put("nativeMainMenuEnabled",true);
+        Call("ShowMainMenu");
+        yield return null;
+        var menu=Get<NativeMainMenu>("nativeMainMenu");
+        nav.UseKeyboardMouse();
+        nav.ActivateElement(menu.ScreenRoot.Q<Button>("main-play"));
+        yield return null;
+        Assert.AreEqual(0,SetupRoster.Participants.First(p=>p.Human).DeviceId);
+
+        Call("ShowMainMenu");
+        yield return null;
+        State(secondary,new GamepadState());
+        Tap(secondary,GamepadButton.South);
+        Assert.AreEqual(DisplayStyle.Flex,lobby.style.display.value,"A gamepad can enter after a mouse visit");
+        Assert.AreEqual(secondary.deviceId,SetupRoster.Participants.First(p=>p.Human).DeviceId);
+        Assert.AreSame(secondary,nav.CurrentGamepad);
+        yield return null;
+
+        var map=lobby.Q<DropdownField>("lobby-map-choice");
+        int originalMap=map.index;
+        map.index=map.choices.Count-1;
+        Assert.True(SetupRoster.Spectator,"The test map supplies an all-bot default roster");
+        Assert.AreSame(secondary,nav.CurrentGamepad,"The entering gamepad still controls the lobby");
+        map.index=originalMap;
+        Assert.AreEqual(secondary.deviceId,SetupRoster.Participants.First(p=>p.Human).DeviceId,
+            "Recreating the default roster preserves the first player's device");
+        yield return null;
+
+        var team=lobby.Q<DropdownField>("lobby-team-0");
+        team.Focus();
+        Tap(secondary,GamepadButton.South);
+        Assert.NotNull(root.Q("menu-dropdown-overlay"));
+        Tap(secondary,GamepadButton.East);
+        Assert.IsNull(root.Q("menu-dropdown-overlay"));
+        Assert.False(Get<bool>("preparing"));
+
+        nav.SetScope(lobby,null,team);
+        State(secondary,new GamepadState().WithButton(GamepadButton.Start));
+        Assert.True(Get<bool>("preparing"),"A fresh Start launches even before directional navigation rearms");
+        Assert.AreEqual(secondary.deviceId,Get<NativeLobbyConfiguration>("matchSetup").Participants.First(p=>p.Human).DeviceId);
     }
     [UnityTest] public IEnumerator MouseCanOpenAndCancelListsForPadPrimaryAndKeyboardCombatIgnoresPads()
     {

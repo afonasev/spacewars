@@ -43,7 +43,7 @@ Shader "Spacewars/AntennaCitySurface"
    TEXTURE2D(_LunarPad);TEXTURE2D(_LunarPadB);TEXTURE2D(_LunarPadC);
    TEXTURE2D(_Steel);TEXTURE2D(_SteelB);TEXTURE2D(_SteelC);
    CBUFFER_START(UnityPerMaterial)
-   float4 _FogBounds,_FogColor,_Finish,_CityLights;float _CityWindowBlend;
+   float4 _FogBounds,_FogColor,_Finish,_CityLights;float _CityWindowBlend, _NovaCityWetness;
    CBUFFER_END
    #if defined(SPACEWARS_CITY_WINDOWS)
     #define NOVA_CITY true
@@ -87,7 +87,10 @@ Shader "Spacewars/AntennaCitySurface"
     #else
      float patch=FinishPatch(i.p.xz,_Finish.z);
     #endif
-    float2 tile=uv/_Finish.x;float3 a,b,c;
+    // Facade UVs are measured along the wall. An axis projection stretches
+    // scratches on every diagonal facade relative to its neighbouring roof.
+    float2 finishUV=NOVA_CITY && i.role.x>2.5 && i.role.x<3.5 ? i.uv : uv;
+    float2 tile=finishUV/_Finish.x;float3 a,b,c;
     // Each patch uses one texture except in its narrow transition bands.
     // Explicit gradients keep mip selection stable across material boundaries.
     if(NOVA_CITY){
@@ -109,6 +112,14 @@ Shader "Spacewars/AntennaCitySurface"
     #endif
     float3 emission=0;
     float3 col=base*clamp(1+(tex-.15)*_Finish.y*5,.7,1.3);
+    if(NOVA_CITY){
+     // Linear RGB means of the three painted-steel and concrete sources.
+     // Preserve their evening tint, then modulate it with relative wear.
+     float3 mean=i.role.x>1.5?float3(.0725,.0873,.1007):float3(.4121,.3724,.3228);
+     float3 tint=clamp(1+(mean-.15)*_Finish.y*5,.7,1.3);
+     float3 wear=tex/mean-1;
+     col=base*tint*(1+_Finish.y*2*wear/(1+abs(wear)));
+    }
     if(!NOVA_CITY && i.role.x<-.5 && i.role.x> -1.5){
      // Exposed regolith on the lunar map: broad mineral bands and scattered impact bowls.
      float2 warp=float2(noise(uv/34),noise(uv/29+8));
@@ -135,7 +146,12 @@ Shader "Spacewars/AntennaCitySurface"
       district.rgb=lerp(district.rgb,outerRock,horizon);
       district.a*=1-horizon;
       float uncovered=1-smoothstep(.35,.65,district.a);
-      col=SRGBToLinear(district.rgb)*clamp(.95+(dot(tex,float3(.21,.72,.07))-.15)*.85,.83,1.20);
+      // The district raster supplies broad colour. Keep the metre-scale
+      // photographed rock visible over it, including in darker districts.
+      float rockMean=.13677501;
+      float grain=dot(tex,float3(.2126,.7152,.0722))/rockMean-1;
+      col=SRGBToLinear(district.rgb)*(.95+(rockMean-.15)*.85)
+          *(1+_Finish.y*.5*grain/(1+abs(grain)));
       float cluster=smoothstep(.38,.72,noise(uv/23+warp*.65));
       float quietCenter=lerp(.55,1,smoothstep(8,46,abs(i.p.z)));
       float2 rotated=float2(.8*uv.x+.6*uv.y,-.6*uv.x+.8*uv.y);
@@ -162,12 +178,29 @@ Shader "Spacewars/AntennaCitySurface"
       #if defined(SPACEWARS_CITY_WINDOWS)
        float border=finishMap.g*4-2;
        float tone=finishMap.b;
+       // A bilinear field rounds off corners and smears the joint where
+       // adjacent repair cells meet. Resolve its transition in world metres.
+       if(abs(border)<1.0){
+        float2 exact=RoadRepair(uv);
+        border=exact.x;
+        tone=exact.y;
+       }
       #else
        float2 repairData=RoadRepair(uv);
        float border=repairData.x,tone=repairData.y;
       #endif
       float repair=smoothstep(-.06,.06,border);
       col*=1+repair*tone-.23*repair*CityStroke(border,.07);
+      #if defined(SPACEWARS_CITY_WINDOWS)
+       [branch] if (_NovaCityWetness > .001) {
+        float wet=_NovaCityWetness*(.72+.28*patch);
+        col*=1-.36*wet;
+        float2 activity=SAMPLE_TEXTURE2D(_CityWindowActivity,sampler_CityWindowActivity,i.p.xz/(_FogBounds.xy*2)+.5).rg;
+        float lit=lerp(activity.x,activity.y,_CityWindowBlend);
+        float streak=smoothstep(.25,.68,patch)*saturate(.5+2*(tex.r-tex.b));
+        emission+=wet*(float3(.018,.033,.051)+lit*streak*float3(.19,.09,.034));
+       }
+      #endif
      }
     }else if(i.role.x<1.5){
      // Constructive joints follow the local yard/support frame; albedo stays world-continuous.

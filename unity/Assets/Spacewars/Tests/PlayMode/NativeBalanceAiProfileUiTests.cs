@@ -51,6 +51,14 @@ public sealed class NativeBalanceAiProfileUiTests
                 if(fields.Any(f=>f.Group==group&&f.Path.StartsWith("safeReinforcements.",StringComparison.Ordinal)))Capture(texture,"ai-safe-reinforcements-1280x800");
             }
             CollectionAssert.AreEquivalent(fields.Select(f=>f.Path).ToArray(),seen);
+            nav.ActivateElement(view.Page.Q<Button>(GroupButton("Коммуникация ботов")));
+            var intervalField=view.Page.Q<TextField>("lab-field-banterInterval");
+            Assert.NotNull(intervalField);
+            Assert.AreEqual("20",intervalField.value);
+            intervalField.value="21";
+            view.Page.Q<TextField>("lab-search").value="Пасхалк";
+            Assert.NotNull(view.Page.Q<TextField>("lab-field-banterEaster"));
+            view.Page.Q<TextField>("lab-search").value="";
             var openingGroup=fields.First(f=>f.Path.StartsWith("openingsMidgame.",StringComparison.Ordinal)).Group;
             nav.ActivateElement(view.Page.Q<Button>(GroupButton(openingGroup)));
             var target=fields.Single(f=>f.Path=="openingsMidgame.doubleIncome");var input=view.Page.Q<TextField>("lab-ai-"+target.Path.Replace('.','-'));
@@ -72,6 +80,7 @@ public sealed class NativeBalanceAiProfileUiTests
             Assert.AreEqual(target.Initial+target.Step,reloaded.ActiveAiProfile.Value(target.Path),"Last saved profile selection survives store reload.");
             Assert.AreEqual(position.Initial+position.Step,reloaded.ActiveAiProfile.Value(position.Path));
             Assert.AreEqual(active.Initial+active.Step,reloaded.ActiveAiProfile.Value(active.Path));
+            Assert.AreEqual(21,reloaded.Active.CopyData().banterInterval);
             Assert.AreEqual(PlayableProfile.Default.TankCreditCost,reloaded.Active.TankCreditCost);
             nav.ActivateElement(view.Page.Q<Button>(GroupButton(position.Group)));
             positionInput=view.Page.Q<TextField>("lab-ai-"+position.Path.Replace('.','-'));positionInput.value="не число";

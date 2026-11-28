@@ -23,7 +23,7 @@ namespace Spacewars.Tests.PlayMode
             var config=new OfflineMatchConfiguration(profile,basis.SourceIdentity,basis.MapIdentity,basis.RouteProvenance,7,basis.Roster.ToArray(),basis.Starts.ToArray(),basis.Sites.ToArray(),basis.Obstacles.ToArray(),costs,
                 scenario:new[]{new OfflineScenarioUnit(1,PlayableEntityKind.Tank,new NavPoint(-10,0)),new OfflineScenarioUnit(2,PlayableEntityKind.Explorer,new NavPoint(-3,0))},terrain:map.Id);
             var ad=AiProfile.Initial.CopyData();
-            foreach(var f in ad.fields){if(f.path=="orbital.hackValueScale")f.value=5;if(f.path=="orbital.scanUtility"||f.path=="orbital.mineUtility")f.value=1;if(f.path=="orbital.mineContactBonus"||f.path=="orbital.personalityBonus"||f.path=="orbital.choiceVariation")f.value=0;}
+            foreach(var f in ad.fields){if(f.path=="orbital.hackValueScale")f.value=5;if(f.path=="orbital.scanUtility"||f.path=="orbital.mineUtility")f.value=1;if(f.path=="orbital.mineContactBonus")f.value=0;}
             var ai=new AiProfile(ad);var runtime=new PlayableRuntime(config,906,participantDifficulties:new[]{AiDifficulty.Veteran,AiDifficulty.Fighter},aiProfile:ai,startPaused:true);var routes=new UnityHostRouteService();
             try
             {
@@ -48,6 +48,45 @@ namespace Spacewars.Tests.PlayMode
         }
         [UnityTest,Timeout(90000)] public IEnumerator OrdinaryBotScansAndLearnsPublicEnemyArea()=>Support(1);
         [UnityTest,Timeout(90000)] public IEnumerator OrdinaryBotPlacesMineAndDamagesGroundEnemy()=>Support(2);
+        // Exercise the cast on the real worker with the given unlock already in
+        // place. The random choice itself is covered separately, including restoration.
+        internal static IEnumerator RestoreWithAbility(PlayableRuntime runtime, UnityHostRouteService routes,
+            OfflineMatchConfiguration config, int ability, double deadline, Action<PlayableRuntime> assign)
+        {
+            var capture=runtime.RequestCaptureBytes();
+            while(!capture.IsCompleted&&Time.realtimeSinceStartupAsDouble<deadline)
+            {
+                routes.Service(runtime,config.Profile.NavigationRequestsPerFrame);
+                yield return null;
+            }
+            Assert.True(capture.IsCompletedSuccessfully,capture.Exception?.ToString());
+            runtime.RequestStop();
+            while(!runtime.IsStopped&&Time.realtimeSinceStartupAsDouble<deadline)yield return null;
+            Assert.True(runtime.IsStopped);
+            var restored=PlayableRuntime.RestoreBytesForTests(capture.Result,config,runtime.NativeAiProfile,r=>
+            {
+                var authority=(PlayableAuthorityTick)typeof(PlayableRuntime)
+                    .GetField("authorityTick",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(r);
+                var state=(OrbitalEscalationState)typeof(PlayableDomain)
+                    .GetMethod("Orbital",BindingFlags.Instance|BindingFlags.NonPublic)
+                    .Invoke(authority.Domain,new object[]{PlayableOwner.Player});
+                var data=config.Profile.CopyData();
+                while(state.Level<=OrbitalEscalationState.StoredChoiceCount)
+                {
+                    state.Damage(OrbitalAbilities.Threshold(state.Level,data),data);
+                    var options=state.Options();
+                    if(options.Contains(ability))
+                    {
+                        Assert.True(state.Choose(ability));
+                        return;
+                    }
+                    Assert.True(options.Length>0&&state.Choose(options[0]));
+                }
+                Assert.Fail("Requested ability was never offered by this profile.");
+            });
+            assign(restored);
+        }
+
         private IEnumerator Support(int ability)
         {
             var data=PlayableProfile.Default.CopyData();data.orbitalThreshold1=1;data.tankWeaponDamage=60;data.tankWeaponReloadMilliseconds=10000;data.explorerHealth=100;
@@ -76,13 +115,19 @@ namespace Spacewars.Tests.PlayMode
             var buildings = ability == 2 ? new[] { new OfflineScenarioBuilding(1, outpost.Kind, outpost.Id, 0, outpost.Position) } : null;
             var config=new OfflineMatchConfiguration(profile,basis.SourceIdentity,basis.MapIdentity,basis.RouteProvenance,7,basis.Roster.ToArray(),starts,basis.Sites.ToArray(),basis.Obstacles.ToArray(),costs,
                 scenario:units,terrain:map.Id,scenarioBuildings:buildings);
-            var ad=AiProfile.Initial.CopyData();foreach(var f in ad.fields){if(f.path=="orbital.hackValueScale")f.value=.01;if(f.path=="orbital.scanUtility")f.value=ability==1?1000:1;if(f.path=="orbital.mineUtility")f.value=ability==2?1000:1;if(f.path=="orbital.mineContactBonus")f.value=ability==2?1000:0;if(f.path=="orbital.personalityBonus"||f.path=="orbital.choiceVariation")f.value=0;}
+            var ad=AiProfile.Initial.CopyData();foreach(var f in ad.fields){if(f.path=="orbital.hackValueScale")f.value=.01;if(f.path=="orbital.scanUtility")f.value=ability==1?1000:1;if(f.path=="orbital.mineUtility")f.value=ability==2?1000:1;if(f.path=="orbital.mineContactBonus")f.value=ability==2?1000:0;}
             var runtime=new PlayableRuntime(config,908+ability,participantDifficulties:new[]{AiDifficulty.Veteran,AiDifficulty.Fighter},aiProfile:new AiProfile(ad),startPaused:true);var routes=new UnityHostRouteService();
             try
             {
                 float deadline=Time.realtimeSinceStartup+60;
                 while(!runtime.IsPrepared&&Time.realtimeSinceStartup<deadline){routes.Service(runtime,profile.NavigationRequestsPerFrame);Assert.IsNull(runtime.Latest.Failure);yield return null;}
-                Assert.True(runtime.IsPrepared);var initial=PlayableAiObservation.From(runtime.Latest);var hidden=initial.PublicScoutObjectives.Where(t=>initial.Vision?.IsVisible(t.Approach)!=true).ToArray();
+                Assert.True(runtime.IsPrepared);
+                var initialRuntime=runtime;
+                yield return RestoreWithAbility(initialRuntime,routes,config,ability,deadline,restored=>runtime=restored);
+                initialRuntime.Dispose();
+                routes.Dispose();
+                routes=new UnityHostRouteService();
+                var initial=PlayableAiObservation.From(runtime.Latest);var hidden=initial.PublicScoutObjectives.Where(t=>initial.Vision?.IsVisible(t.Approach)!=true).ToArray();
                 // Roster runtime owns participant loops; legacy AiCheckpoint is intentionally null.
                 var authority=(PlayableAuthorityTick)typeof(PlayableRuntime).GetField("authorityTick",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(runtime);
                 PlayableAiOwnerCheckpoint Checkpoint()=>authority.CaptureDiagnosticCheckpoints().Single(c=>c.OwnerId=="player-1");
@@ -155,7 +200,7 @@ namespace Spacewars.Tests.PlayMode
                 TestContext.WriteLine("ORBITAL_SUPPORT ability="+ability+" tick="+runtime.Latest.Tick+" effect="+effect+" learned="+learned+" mine="+placed?.X+","+placed?.Z+" receipt="+crossingReceipt?.Status+":"+crossingReceipt?.Message+
                     " closest="+closest+" intruder="+crossed?.Position.X+","+crossed?.Position.Z+" hp="+crossed?.Health+
                     " nav="+crossed?.NavigationOutcome+" choices="+string.Join(",", runtime.Latest.Orbital.Abilities.Select(a=>a.Id))+" casts="+string.Join(",",Checkpoint().Records.Where(r=>r.Policy==AiOrbitalPolicy.Policy&&r.Kind==PlayableCommandKind.UseOrbital).Select(r=>r.Status+"@"+r.ApplicationTick)));
-                Assert.True(runtime.Latest.Orbital.Abilities.Any(a=>a.Id==ability),"ordinary bot chose requested opportunity class");Assert.True(effect,"autonomous ability has world effect");Assert.True(learned,ability==1?"scan updates real owner knowledge":"mine contacts ground enemy");
+                Assert.True(runtime.Latest.Orbital.Abilities.Any(a=>a.Id==ability),"ordinary bot has the staged unlock");Assert.True(effect,"autonomous ability has world effect");Assert.True(learned,ability==1?"scan updates real owner knowledge":"mine contacts ground enemy");
                 Assert.True(Checkpoint().Records.Any(r=>r.Policy==AiOrbitalPolicy.Policy&&r.Kind==PlayableCommandKind.UseOrbital&&r.Status==PlayableAiDeliveryStatus.Applied),"ordinary authority applied the ability");
             }
             finally{runtime.RequestStop();routes.Dispose();runtime.Dispose();}
@@ -168,6 +213,13 @@ namespace Spacewars.Tests.PlayMode
             var data = PlayableProfile.Default.CopyData();
             data.orbitalThreshold1 = data.orbitalThreshold2 = data.orbitalThreshold3 = data.orbitalThreshold4 = 1;
             data.tankVisionRange = 26;
+            // This witness requires a genuine crossing of the tower's firing
+            // boundary. Tanks that can stand off never supply that opportunity.
+            data.tankRange = 6;
+            data.tankHealth = 240;
+            // Prior-tier options are unlocked by the staged save. They must
+            // not consume the short approach window via the shared cooldown.
+            data.orbitalCommonSeconds = 0;
             data.startingCredits = 3000;
             data.arenaHalfExtent = 50;
             data.centralObstacleHalfDepth = 2;
@@ -191,55 +243,93 @@ namespace Spacewars.Tests.PlayMode
                 new[] { new OfflineParticipant("player-1", 1, 1, OfflineControl.Ai), new OfflineParticipant("player-2", 2, 2, OfflineControl.Human) },
                 starts, new[] { home, enemy }, PlayableMap.StaticObstacles(profile), new double[,] { { 0, 49 }, { 49, 0 } },
                 scenario: units, scenarioBuildings: buildings);
-            using var runtime = new PlayableRuntime(config, generation, aiDifficulty: AiDifficulty.Veteran, startPaused: true);
-            using var routes = new UnityHostRouteService();
-            var authority = (PlayableAuthorityTick)typeof(PlayableRuntime).GetField("authorityTick", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(runtime);
-            float deadline = Time.realtimeSinceStartup + 65;
-            while (!runtime.IsPrepared && Time.realtimeSinceStartup < deadline)
+            var runtime = new PlayableRuntime(config, generation, aiDifficulty: AiDifficulty.Veteran, startPaused: true);
+            var routes = new UnityHostRouteService();
+            try
             {
-                routes.Service(runtime, profile.NavigationRequestsPerFrame);
-                Assert.IsNull(runtime.Latest.Failure);
-                yield return null;
-            }
-            Assert.True(runtime.IsPrepared);
-            runtime.RequestPause(false);
-            long disabledTick = -1;
-            double range = TerritoryRules.AiDefenseRange(profile, PlayableBuildingKind.SentryTurret);
-            int approaching = 0;
-            int entered = 0;
-            var outsideAtCast = new System.Collections.Generic.HashSet<int>();
-            while (Time.realtimeSinceStartup < deadline && !runtime.IsStopped && entered == 0)
-            {
-                routes.Service(runtime, profile.NavigationRequestsPerFrame);
-                var view = runtime.Latest;
-                Assert.IsNull(view.Failure);
-                Assert.IsNull(routes.LastProjectionFailure);
-                var defense = view.Buildings.FirstOrDefault(b => b.Kind == PlayableBuildingKind.SentryTurret && b.Owner != view.Owner);
-                var advancing = view.Entities.Where(u => u.Owner == view.Owner && u.Kind == PlayableEntityKind.Tank &&
-                    (u.CurrentOrder?.Kind == PlayableTacticalOrderKind.Attack || u.CurrentOrder?.Kind == PlayableTacticalOrderKind.AttackMove)).ToArray();
-                approaching = Math.Max(approaching, advancing.Length);
-                if (defense?.SystemsDisabled == true)
+                float deadline = Time.realtimeSinceStartup + 65;
+                while (!runtime.IsPrepared && Time.realtimeSinceStartup < deadline)
                 {
-                    if (disabledTick < 0)
-                    {
-                        disabledTick = view.Tick;
-                        foreach (var tank in advancing.Where(u => AiOpponentSelector.Distance(u.Position, defense.Position) > range))
-                            outsideAtCast.Add(tank.Id);
-                    }
-                    else entered = advancing.Count(u => outsideAtCast.Contains(u.Id) && AiOpponentSelector.Distance(u.Position, defense.Position) <= range);
+                    routes.Service(runtime, profile.NavigationRequestsPerFrame);
+                    Assert.IsNull(runtime.Latest.Failure);
+                    yield return null;
                 }
-                yield return null;
+                Assert.True(runtime.IsPrepared);
+                var initialRuntime=runtime;
+                yield return RestoreWithAbility(initialRuntime,routes,config,OrbitalAbilities.SystemFailure,deadline,restored=>runtime=restored);
+                initialRuntime.Dispose();
+                routes.Dispose();
+                routes=new UnityHostRouteService();
+                var authority=(PlayableAuthorityTick)typeof(PlayableRuntime).GetField("authorityTick",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(runtime);
+                var scheduledCasts=new System.Collections.Concurrent.ConcurrentDictionary<long,int>();
+                PlayableAiOwnerLoop.CurrentOwnerDecisionOwnerFilterForTests="player-1";
+                PlayableAiOwnerLoop.CurrentOwnerDecisionReadbackForTests=(owner,tick,observation,armies,actions)=>
+                {
+                    foreach(var action in actions.Where(action=>action.Kind==PlayableCommandKind.UseOrbital))
+                        scheduledCasts.TryAdd(action.ActionId,action.TargetId);
+                };
+                runtime.RequestPause(false);
+                var opposingTank=runtime.ParticipantView("player-2").Entities.Single(unit=>
+                    unit.Owner==(PlayableOwner)1&&unit.Kind==PlayableEntityKind.Tank);
+                var fallback=new NavPoint(tower.Position.X-2,tower.Position.Z+2);
+                bool retreatOrdered=false;
+                long disabledTick = -1;
+                double range = TerritoryRules.AiDefenseRange(profile, PlayableBuildingKind.SentryTurret);
+                int approaching = 0;
+                int entered = 0;
+                var outsideAtCast = new System.Collections.Generic.HashSet<int>();
+                while (Time.realtimeSinceStartup < deadline && !runtime.IsStopped && entered == 0)
+                {
+                    routes.Service(runtime, profile.NavigationRequestsPerFrame);
+                    var view = runtime.Latest;
+                    Assert.IsNull(view.Failure);
+                    Assert.IsNull(routes.LastProjectionFailure);
+                    var defense = view.Buildings.FirstOrDefault(b => b.Kind == PlayableBuildingKind.SentryTurret && b.Owner != view.Owner);
+                    var advancing = view.Entities.Where(u => u.Owner == view.Owner && u.Kind == PlayableEntityKind.Tank &&
+                        (u.CurrentOrder?.Kind == PlayableTacticalOrderKind.Attack || u.CurrentOrder?.Kind == PlayableTacticalOrderKind.AttackMove)).ToArray();
+                    approaching = Math.Max(approaching, advancing.Length);
+                    if(!retreatOrdered&&advancing.Any(unit=>unit.CurrentOrder?.TargetId==opposingTank.Id))
+                    {
+                        // The defender pulls back under its tower. The attack
+                        // crosses the actual firing boundary if the pursuing
+                        // tanks keep their target as it retreats.
+                        var order=runtime.TrySubmit(new PlayableCommand(generation,1,"player-2",
+                            PlayableCommandKind.Move,new[]{opposingTank.Id},fallback));
+                        Assert.True(order.Accepted,"defender retreat through normal human ingress");
+                        retreatOrdered=true;
+                    }
+                    if (defense?.SystemsDisabled == true)
+                    {
+                        if (disabledTick < 0)
+                        {
+                            disabledTick = view.Tick;
+                            foreach (var tank in advancing.Where(u => AiOpponentSelector.Distance(u.Position, defense.Position) > range))
+                                outsideAtCast.Add(tank.Id);
+                        }
+                        else entered = advancing.Count(u => outsideAtCast.Contains(u.Id) && AiOpponentSelector.Distance(u.Position, defense.Position) <= range);
+                    }
+                    yield return null;
+                }
+                var result = runtime.Latest;
+                var records = authority.CaptureDiagnosticCheckpoints().Single(c => c.OwnerId == "player-1").Records;
+                TestContext.WriteLine($"SYSTEM_FAILURE tick={result.Tick} level={result.Orbital.Level} abilities={string.Join(",", result.Orbital.Abilities.Select(a => a.Id))} " +
+                    $"approaching={approaching} disabledTick={disabledTick} outsideAtCast={outsideAtCast.Count} entered={entered} retreat={retreatOrdered}; " +
+                    string.Join(", ",records.Where(r=>r.Policy==AiOrbitalPolicy.Policy).Select(r=>$"{r.Kind}/{(scheduledCasts.TryGetValue(r.ActionId,out var ability)?ability:0)}:{r.Status}@{r.ApplicationTick} {r.Message}")));
+                Assert.That(result.Orbital.Abilities.Select(a => a.Id), Does.Contain(OrbitalAbilities.SystemFailure));
+                Assert.Greater(disabledTick, 0, "the bot disabled the enemy tower in the match");
+                Assert.Greater(outsideAtCast.Count, 0, "an attacking tank was outside tower range at application");
+                Assert.Greater(entered, 0, "that tank entered the tower range while the shutdown remained active");
+                Assert.True(records.Any(r => r.Policy == AiOrbitalPolicy.Policy && r.Kind == PlayableCommandKind.UseOrbital &&
+                    r.Status == PlayableAiDeliveryStatus.Applied && r.ApplicationTick <= disabledTick));
             }
-            var result = runtime.Latest;
-            var records = authority.CaptureDiagnosticCheckpoints().Single(c => c.OwnerId == "player-1").Records;
-            TestContext.WriteLine($"SYSTEM_FAILURE tick={result.Tick} level={result.Orbital.Level} abilities={string.Join(",", result.Orbital.Abilities.Select(a => a.Id))} " +
-                $"approaching={approaching} disabledTick={disabledTick} outsideAtCast={outsideAtCast.Count} entered={entered}");
-            Assert.That(result.Orbital.Abilities.Select(a => a.Id), Does.Contain(OrbitalAbilities.SystemFailure));
-            Assert.Greater(disabledTick, 0, "the bot disabled the enemy tower in the match");
-            Assert.Greater(outsideAtCast.Count, 0, "an attacking tank was outside tower range at application");
-            Assert.Greater(entered, 0, "that tank entered the tower range while the shutdown remained active");
-            Assert.True(records.Any(r => r.Policy == AiOrbitalPolicy.Policy && r.Kind == PlayableCommandKind.UseOrbital &&
-                r.Status == PlayableAiDeliveryStatus.Applied && r.ApplicationTick <= disabledTick));
+            finally
+            {
+                PlayableAiOwnerLoop.CurrentOwnerDecisionReadbackForTests=null;
+                PlayableAiOwnerLoop.CurrentOwnerDecisionOwnerFilterForTests=null;
+                runtime.RequestStop();
+                runtime.Dispose();
+                routes.Dispose();
+            }
         }
 
         [UnityTest,Timeout(90000)]
@@ -278,6 +368,11 @@ namespace Spacewars.Tests.PlayMode
                     yield return null;
                 }
                 Assert.True(runtime.IsPrepared);
+                var initialRuntime=runtime;
+                yield return RestoreWithAbility(initialRuntime,routes,config,OrbitalAbilities.Reinforcement,deadline,restored=>runtime=restored);
+                initialRuntime.Dispose();
+                routes.Dispose();
+                routes=new UnityHostRouteService();
                 runtime.RequestPause(false);
                 bool FirstWavePaid() => runtime.Latest.Orbital.ReinforcementQuote.Count==2 &&
                     runtime.Latest.Orbital.ReinforcementQuote.Kind==PlayableEntityKind.Tank;

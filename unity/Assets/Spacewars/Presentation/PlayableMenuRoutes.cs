@@ -36,6 +36,7 @@ namespace Spacewars.Presentation
         private void LateUpdate()
         {
             if(root!=null)SyncSystemCursor();
+            UpdateAtmosphere();
         }
         private void OpenPauseSettings()
         {

@@ -10,7 +10,7 @@ namespace Spacewars.Presentation
     public sealed class RadialActionCard : VisualElement
     {
         readonly RadialCardProfile profile=RadialCardProfile.Load();
-        readonly VisualElement body,stats,actions,footer,cost,composition,noteStrip,noteIcon;
+        readonly VisualElement body,stats,actions,buildingActions,footer,cost,composition,noteStrip,noteIcon;
         readonly Label title,price,description,note;
         Gamepad pad;bool controller;string signature;
         public float PreferredWidth=>profile.width;
@@ -41,6 +41,7 @@ namespace Spacewars.Presentation
             noteStrip.style.borderTopLeftRadius=noteStrip.style.borderTopRightRadius=noteStrip.style.borderBottomLeftRadius=noteStrip.style.borderBottomRightRadius=6;
             noteIcon=Icon("lock",OrbitalTheme.Amber);noteStrip.Add(noteIcon);
             note=Text("radial-note",profile.textSize);note.style.color=OrbitalTheme.Amber;note.style.flexGrow=1;note.style.flexShrink=1;note.style.minWidth=0;noteStrip.Add(note);body.Add(noteStrip);
+            buildingActions=Box("radial-building-actions");Add(buildingActions);
             footer=Box("radial-footer");footer.style.flexDirection=FlexDirection.Row;footer.style.justifyContent=Justify.SpaceBetween;Add(footer);
             // Yoga measures wrapped descriptions, long research names and warnings. Subsequent placement
             // uses that real height instead of assuming every label occupies a fixed number of lines.
@@ -53,9 +54,9 @@ namespace Spacewars.Presentation
             var label=new Label{name=name,pickingMode=PickingMode.Ignore};label.style.fontSize=font;label.style.color=OrbitalTheme.Muted;label.style.whiteSpace=WhiteSpace.Normal;label.style.flexShrink=0;
             label.style.marginLeft=label.style.marginRight=label.style.marginTop=label.style.marginBottom=0;label.style.paddingLeft=label.style.paddingRight=label.style.paddingTop=label.style.paddingBottom=0;return label;
         }
-        void Hint(VisualElement parent,string button,string text,bool hold=false)
+        void Hint(VisualElement parent,string button,string text,bool hold=false,Color? holdColor=null)
         {
-            parent.Add(new RadialControlHint(button,text,controller,pad,hold,parent==actions&&!hold));
+            parent.Add(new RadialControlHint(button,text,controller,pad,hold,parent==actions&&!hold,holdColor));
         }
         void Stat(string raw,int index,bool wide,bool lastRow,bool featured)
         {
@@ -69,16 +70,22 @@ namespace Spacewars.Presentation
             var key=Text("radial-stat-label",profile.textSize);key.text=label;key.style.flexGrow=1;key.style.flexShrink=1;key.style.minWidth=0;key.style.marginRight=6;text.Add(key);
             var number=Text("radial-stat-value",profile.valueSize);number.text=value;number.style.color=value.Contains("→")||(value.StartsWith("+")&&value.EndsWith("%"))?OrbitalTheme.Cyan:OrbitalTheme.Ink;number.style.unityFontStyleAndWeight=FontStyle.Bold;number.style.unityTextAlign=featured?TextAnchor.MiddleLeft:TextAnchor.MiddleRight;text.Add(number);stats.Add(cell);
         }
-        public void Set(OfflinePadAction action,bool gamepad,Gamepad device,string mode="buildingWheel",bool compact=false)
+        public void Set(OfflinePadAction action,bool gamepad,Gamepad device,string mode="buildingWheel",bool compact=false,OfflinePadBuildingX buildingX=null)
         {
             var data=action?.Presentation;
-            string next=data?.Title+"|"+data?.Count+"|"+data?.AssignmentComplete+"|"+data?.ReplaceCount+"|"+data?.AddCount+"|"+data?.ResultCount+"|"+string.Join(";",data?.Composition.Select(v=>v.Signature)??Array.Empty<string>())+"|"+action?.Sector.Enabled+"|"+action?.Sector.Id+"|"+action?.Label+"|"+action?.Price+"|"+action?.Repeat+"|"+(action?.Command!=null)+"|"+action?.Detail+"|"+data?.Note+"|"+string.Join(";",data?.Stats??Array.Empty<string>())+"|"+gamepad+"|"+device?.deviceId+"|"+mode+"|"+compact;
+            string next=data?.Title+"|"+data?.Count+"|"+data?.AssignmentComplete+"|"+data?.AddCount+"|"+data?.RemoveCount+"|"+data?.ResultCount+"|"+string.Join(";",data?.Composition.Select(v=>v.Signature)??Array.Empty<string>())+"|"+action?.Sector.Enabled+"|"+action?.Sector.Id+"|"+action?.Label+"|"+action?.Price+"|"+action?.Repeat+"|"+(action?.Command!=null)+"|"+action?.Detail+"|"+data?.Note+"|"+string.Join(";",data?.Stats??Array.Empty<string>())+"|"+gamepad+"|"+device?.deviceId+"|"+mode+"|"+compact+"|"+buildingX?.Hint+"|"+(buildingX!=null);
             if(next==signature)return;signature=next;
             pad=device;controller=gamepad;HasAction=action!=null;body.style.display=HasAction?DisplayStyle.Flex:DisplayStyle.None;
             style.paddingLeft=style.paddingRight=compact?12:profile.padding;style.paddingTop=style.paddingBottom=HasAction?(compact?8:profile.padding):4;
             actions.Clear();footer.Clear();stats.Clear();composition.Clear();footer.style.borderTopWidth=HasAction?1:0;footer.style.borderTopColor=OrbitalTheme.Line;footer.style.marginTop=HasAction?9:0;footer.style.paddingTop=HasAction?6:0;
             if(data?.AssignmentComplete!=true)Hint(footer,gamepad?"LS":"Мышь","Выбор");Hint(footer,gamepad?"B":"Esc","Закрыть");
-            PreferredHeight=profile.actionHeight+10;if(action==null)return;
+            buildingActions.Clear();
+            if(gamepad&&buildingX?.Tap!=null)Hint(buildingActions,"X","Снять последний заказ");
+            if(gamepad&&buildingX?.Hold!=null)Hint(buildingActions,"X","Удерживать — выключить ∞",true);
+            if(gamepad&&buildingX?.CanEnableRepeat==true)
+                Hint(buildingActions,"A","Удерживать — включить ∞",true);
+            float buildingHeight=buildingActions.childCount*profile.actionHeight;
+            PreferredHeight=profile.actionHeight+10+buildingHeight;if(action==null)return;
             var c=action.Presentation??new RadialActionPresentation{Title=action.Label,Description=action.Detail};title.text=c.Title.Replace("Произвести: ","").Replace("Построить: ","");title.style.fontSize=compact?profile.titleSize-4:profile.titleSize;
             price.text=action.Price.HasValue&&!action.Sector.Id.EndsWith(":sale")?action.Price.Value.ToString("0"):"";cost.style.display=price.text.Length>0?DisplayStyle.Flex:DisplayStyle.None;
             foreach(var item in c.Composition)
@@ -109,8 +116,8 @@ namespace Spacewars.Presentation
                 else
                 {
                     if(action.Sector.RecallEnabled)Hint(actions,"A","Выбрать");
-                    if(action.Sector.CanAssign)Hint(actions,"A","Удержать и отпустить — назначить: "+c.ReplaceCount,true);
-                    if(action.Sector.CanAdd)Hint(actions,"X","Добавить +"+c.AddCount+" → "+c.ResultCount);
+                    if(action.Sector.CanAssign)Hint(actions,"A","Удержать — добавить выбранных ("+c.AddCount+")",true);
+                    if(action.Sector.CanRemove)Hint(actions,"X","Удержать — убрать выбранных ("+c.RemoveCount+")",true,OrbitalTheme.GroupRemoveEdge);
                 }
             }
             else if(mode=="baseWheel"){if(action.Sector.Enabled)Hint(actions,"A","Перейти");}
@@ -120,10 +127,10 @@ namespace Spacewars.Presentation
                 else if(action.Command?.Kind==Spacewars.Simulation.PlayableCommandKind.TransferRelay)
                     Hint(actions,gamepad?"A":"ЛКМ","Передать контроль и доход");
                 else if(action.Command!=null||action.Sector.Id=="rally")Hint(actions,gamepad?"A":"ЛКМ",action.Sector.Id=="rally"?"Указать точку":action.Sector.Hold=="repeat"?"Заказать":action.Sector.Id.EndsWith(":repair")?action.Label:"Подтвердить");
-                if(action.HoldCommand!=null&&action.Sector.Hold=="repeat")Hint(actions,gamepad?"A":"ПКМ",(gamepad?"Удерживать · ":"")+(action.Repeat?"выключить повтор":"автоповтор"),gamepad);
+                if(action.HoldCommand!=null&&action.Sector.Hold=="repeat"&&(!gamepad||buildingX==null))Hint(actions,gamepad?"A":"ПКМ",(gamepad?"Удерживать · ":"")+(action.Repeat?"выключить повтор":"автоповтор"),gamepad);
             }
             actions.style.display=actions.childCount>0?DisplayStyle.Flex:DisplayStyle.None;
-            PreferredHeight=Mathf.Ceil(c.Composition.Length/2f)*profile.compositionSize+profile.padding*2+profile.titleSize+10+(showDescription?50:0)+(featured?profile.featuredStatHeight:(c.Stats.Length<=3?c.Stats.Length:Mathf.Ceil(c.Stats.Length/2f))*profile.statHeight)+(string.IsNullOrEmpty(c.Note)?0:50+profile.notePadding*2)+actions.childCount*profile.actionHeight+profile.actionHeight+35;
+            PreferredHeight=Mathf.Ceil(c.Composition.Length/2f)*profile.compositionSize+profile.padding*2+profile.titleSize+10+(showDescription?50:0)+(featured?profile.featuredStatHeight:(c.Stats.Length<=3?c.Stats.Length:Mathf.Ceil(c.Stats.Length/2f))*profile.statHeight)+(string.IsNullOrEmpty(c.Note)?0:50+profile.notePadding*2)+actions.childCount*profile.actionHeight+profile.actionHeight+buildingHeight+35;
         }
         VisualElement Icon(string kind,Color color)
         {

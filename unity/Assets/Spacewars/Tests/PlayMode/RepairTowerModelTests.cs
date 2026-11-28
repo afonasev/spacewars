@@ -183,6 +183,11 @@ namespace Spacewars.Tests.PlayMode
                 tower.Healing.Drive(building, View(tank), profile, camera, world.Actors);
                 Assert.True(beam.enabled);
                 Assert.AreEqual((float)profile.TurretLaserWidth, beam.startWidth);
+
+                tower.Healing.Drive(building, View(tank), profile, camera, world.Actors, spectator:true);
+                Assert.True(beam.enabled);
+                Assert.GreaterOrEqual(beam.startWidth * camera.scaledPixelHeight / (2 * camera.orthographicSize), 1.99f);
+                Assert.AreEqual(new Vector3(4,1,5),beam.GetPosition(1));
             }
             finally
             {

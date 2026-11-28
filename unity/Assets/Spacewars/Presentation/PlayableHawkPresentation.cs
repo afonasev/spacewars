@@ -11,8 +11,8 @@ namespace Spacewars.Presentation
         private static Quaternion OrientUnitModel(PlayableEntityKind kind,Quaternion pose)=>
             kind==PlayableEntityKind.Skat?pose*SkatModelHalfTurn:pose;
 
-        public Vector3 AirGroundPoint(NavPoint p)=>new Vector3((float)p.X,(float)(profile.AuthoredMap?.SupportAt(p)?.HeightAt(p)??0),(float)p.Z);
-        public Vector3 EntityPoint(PlayableEntitySnapshot e)=>PlayableUnitRules.Aircraft(e.Kind)?new Vector3((float)e.Position.X,(float)e.Altitude,(float)e.Position.Z):Point(e.Position);
+        public Vector3 AirGroundPoint(NavPoint p)=>new Vector3((float)p.X,(float)(profile.AuthoredMap is NereidaMap nereida ? nereida.OverheadSurfaceHeight(p) : profile.AuthoredMap?.SupportAt(p)?.HeightAt(p)??0),(float)p.Z);
+        public Vector3 EntityPoint(PlayableEntitySnapshot e)=>PlayableUnitRules.Aircraft(e.Kind)?new Vector3((float)e.Position.X,(float)e.Altitude,(float)e.Position.Z):profile.AuthoredMap is ILayeredPlayableTerrain && e.Location.HasValue ? PointOnSurface(e.Location.Value) : Point(e.Position);
         internal bool HawkScreenBounds(Camera camera,PlayableEntitySnapshot entity,out Rect bounds)
         {
             var position=EntityPoint(entity);

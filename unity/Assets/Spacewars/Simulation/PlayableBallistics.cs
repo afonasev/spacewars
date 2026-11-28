@@ -89,7 +89,42 @@ namespace Spacewars.Simulation
             }
             return to>=1-Eps?new BallisticContact(1,f.End):(BallisticContact?)null;
         }
+        // The height of each declared support is affine. Its extrema on a rectangle
+        // occur at the corners. Use the same operation order as HeightAt at the
+        // maximizing corner so the bound also covers rounded sample heights.
+        private static double SupportCeiling(IBoundedSupportTerrain map, BallisticPoint from, BallisticPoint to)
+        {
+            double lastX = from.X + (to.X - from.X), lastZ = from.Z + (to.Z - from.Z);
+            double minX = Math.Min(from.X, lastX), maxX = Math.Max(from.X, lastX);
+            double minZ = Math.Min(from.Z, lastZ), maxZ = Math.Max(from.Z, lastZ);
+            double ceiling = 0; // AirSurface uses zero outside support.
+            var supports = map.Supports;
+            for (int i = 0; i < supports.Count; i++)
+            {
+                var support = supports[i];
+                var box = support.Bounds;
+                if (box.MaxX < minX || box.MinX > maxX || box.MaxZ < minZ || box.MinZ > maxZ) continue;
+                double x = support.Gradient.X >= 0 ? Math.Min(box.MaxX, maxX) : Math.Max(box.MinX, minX);
+                double z = support.Gradient.Z >= 0 ? Math.Min(box.MaxZ, maxZ) : Math.Max(box.MinZ, minZ);
+                ceiling = Math.Max(ceiling, support.HeightAt(new NavPoint(x, z)));
+            }
+            return double.IsNaN(ceiling) ? double.PositiveInfinity : ceiling;
+        }
+
+        public static bool SupportLineClear(BallisticPoint from, BallisticPoint to, double radius,
+            IReadOnlyList<NavObstacle> solids, double wallHeight, IPlayableTerrain map)
+        {
+            double ceiling = map is IBoundedSupportTerrain bounded ? SupportCeiling(bounded, from, to) :
+                map == null ? 0 : double.PositiveInfinity;
+            return TerrainLineClear(from, to, radius, solids, wallHeight,
+                p => map is NereidaMap nereida ? nereida.TerrainHeightBelowDecks(p) : map?.SupportAt(p)?.HeightAt(p) ?? 0, ceiling);
+        }
+
         public static bool TerrainLineClear(BallisticPoint from,BallisticPoint to,double radius,IReadOnlyList<NavObstacle> solids,double wallHeight,Func<NavPoint,double> terrain)
+            => TerrainLineClear(from, to, radius, solids, wallHeight, terrain, double.PositiveInfinity);
+
+        private static bool TerrainLineClear(BallisticPoint from, BallisticPoint to, double radius,
+            IReadOnlyList<NavObstacle> solids, double wallHeight, Func<NavPoint,double> terrain, double ceiling)
         {
             double distance=Math.Sqrt(Math.Pow(to.X-from.X,2)+Math.Pow(to.Z-from.Z,2)+Math.Pow(to.Y-from.Y,2));
             // Same geometric sample tolerance as the native ballistic solver, independent of gameplay tuning.
@@ -103,9 +138,13 @@ namespace Spacewars.Simulation
             for(int j=0;j<solids.Count;j++){var solid=solids[j];
                 if(solid.MaxX>=minX&&solid.MinX<=maxX&&solid.MaxZ>=minZ&&solid.MinZ<=maxZ)candidates.Add(solid);
             }
+            // The interpolation used below is monotone, including its rounded last endpoint.
+            double lowest = Math.Min(from.Y, from.Y + (to.Y - from.Y)) - radius;
+            bool checkTerrain = double.IsPositiveInfinity(ceiling) || !(lowest >= ceiling - Eps);
+            if (!checkTerrain && candidates.Count == 0) return true;
             for(int i=0;i<=steps;i++){
                 double t=(double)i/steps;var p=new BallisticPoint(from.X+(to.X-from.X)*t,from.Y+(to.Y-from.Y)*t,from.Z+(to.Z-from.Z)*t);
-                if(p.Y-radius<terrain(p.Ground)-Eps)return false;
+                if(checkTerrain && (double.IsPositiveInfinity(ceiling) || p.Y-radius<ceiling-Eps) && p.Y-radius<terrain(p.Ground)-Eps)return false;
                 for(int j=0;j<candidates.Count;j++){var solid=candidates[j];
                     if(p.Y+radius>=solid.Bottom&&p.Y-radius<=(double.IsNaN(solid.Top)?wallHeight:solid.Top)&&Overlap(solid,p,radius))return false;
                 }

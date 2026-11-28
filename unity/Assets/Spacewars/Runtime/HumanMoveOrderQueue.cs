@@ -56,6 +56,9 @@ namespace Spacewars.Runtime
                 if(!retiredProjection.IsCompleted)return false;
                 retiredProjection=null;
             }
+            // A certified physical map owns its layer-aware route and slot admission.
+            // The legacy XZ flood cannot cross a semantic connector or retain a picked floor.
+            if (head.Profile.AuthoredMap is IRecastPhysicalTerrain && head.RelaySiteId == 0) project=false;
             if(project&&HumanMoveDestination.CanPrepareInBackground(head.Profile,head.RelaySiteId)){
                 if(head.Preparation==null)head.Preparation=HumanMoveDestination.Prepare(head.Profile,head.View,head.Recipients,head.Intent.Target,head.RelaySiteId);
                 if(!head.Preparation.IsCompleted)return false;

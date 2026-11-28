@@ -20,7 +20,7 @@ namespace Spacewars.Simulation
         public void Write(AntennaCityProfileData p,double value){if(double.IsNaN(value)||double.IsInfinity(value)||value<Minimum||value>Maximum)throw new ArgumentOutOfRangeException(Path);field.SetValue(p,value);}
     }
     /// <summary>Approved start anchors with F2 dense city blocks. Bases and outposts are on the street plane; only three mine plazas rise above it.</summary>
-    public sealed partial class AntennaCityMap:IPlayableTerrain,INavArrivalPointTerrain
+    public sealed partial class AntennaCityMap:IBoundedSupportTerrain,INavArrivalPointTerrain
     {
         public const string DisplayName="Нова-Сити (6)";
         public static readonly IReadOnlyList<AntennaCityField> Fields=Array.AsReadOnly(new[]{
@@ -69,7 +69,7 @@ namespace Spacewars.Simulation
             Supports=supports.AsReadOnly();Blocks=blocks.AsReadOnly();Boundary=boundary.AsReadOnly();Solids=Array.AsReadOnly(blocks.Concat(boundary).ToArray());
             var links=new List<NavSurfaceTransition>();for(int i=0;i<supports.Count;i++)for(int j=i+1;j<supports.Count;j++)links.Add(new NavSurfaceTransition(supports[i].SurfaceId+"~"+supports[j].SurfaceId,supports[i].SurfaceId,supports[j].SurfaceId));
             var partition=new TerrainLocations(new NavGeometry(HalfExtent,Solids.ToArray(),Revision),Supports,links);
-            var blockers=Solids.ToList();const double epsilon=.0001; // Numerical seam thickness; no gameplay clearance tuning.
+            var blockers=TerrainObstacleClearance.MovementSolids(Solids,HalfExtent);const double epsilon=.0001; // Numerical seam thickness; no gameplay clearance tuning.
             foreach(var seam in partition.Seams.Where(s=>!s.Allowed)){
                 var a=seam.From;var b=seam.To;double dx=b.X-a.X,dz=b.Z-a.Z,len=Math.Sqrt(dx*dx+dz*dz);if(len<epsilon)continue;
                 double nx=-dz/len*epsilon,nz=dx/len*epsilon;

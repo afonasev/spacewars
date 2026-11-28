@@ -54,7 +54,8 @@ namespace Spacewars.Tests.EditMode
         [Test] public void CommunicationSettingsShareMetadataAndValidation()
         {
             var fields=PlayableProfileMetadata.Fields.Where(f=>f.Path.StartsWith("presentation.aiChat.")).ToArray();
-            Assert.AreEqual(5,fields.Length);
+            Assert.AreEqual(22,fields.Length);
+            CollectionAssert.IsSubsetOf(new[]{"authorSeconds","teamSeconds","criticalSeconds","maxAgeSeconds","observerLimit"},fields.Select(f=>f.Path.Split('.').Last()).ToArray());
             foreach(var field in fields){Assert.True(NativeBalanceFields.Editable(field),field.Path);Assert.IsNotEmpty(field.Description);Assert.Greater(field.Step,0);Assert.Greater(field.Maximum,field.Minimum);}
             var data=PlayableProfile.Default.CopyData();data.aiChatObserverLimit=2.5;Assert.Throws<ArgumentException>(()=>PlayableProfile.Create(data));
             data=PlayableProfile.Default.CopyData();data.aiChatMaxAgeSeconds=0;Assert.Throws<ArgumentException>(()=>PlayableProfile.Create(data));

@@ -30,8 +30,11 @@ namespace Spacewars.Simulation
         }
         public sealed class Group
         {
-            public readonly int[] Entities;public readonly NavPoint Target;
+            public readonly int[] Entities;
+            public readonly NavPoint Target;
+            public readonly NavLocation? Location;
             public Group(IEnumerable<int> ids,NavPoint target){Entities=ids.ToArray();Target=target;}
+            internal Group(IEnumerable<int> ids,NavLocation target) : this(ids,target.Position) { Location=target; }
         }
         private sealed class Region
         {
@@ -131,6 +134,29 @@ namespace Spacewars.Simulation
                 return false;
             }
         }
+        private static Group[] PhysicalRelay(PlayableProfile profile, IRecastPhysicalTerrain terrain,
+            PlayableEntitySnapshot[] units, NavLocation relay, double range, NavGeometry geometry)
+        {
+            var ground = units.Where(unit => !PlayableUnitRules.Aircraft(unit.Kind)).ToArray();
+            if (ground.Length == 0) return Array.Empty<Group>();
+            double radius = ground.Max(unit => PlayableUnitRules.Radius(profile,unit.Kind));
+            double x = ground.Average(unit => unit.Position.X) - relay.Position.X;
+            double z = ground.Average(unit => unit.Position.Z) - relay.Position.Z;
+            double heading = Math.Atan2(z,x);
+            double near = profile.RelayFootprintRadius + radius + profile.Navigation.LocalGridCell;
+            if (near > range) return Array.Empty<Group>();
+            foreach (double distance in new[] { near, range })
+            for (int i = 0; i < 16; i++)
+            {
+                double angle = heading + (i%2==0 ? i/2 : -(i+1)/2)*Math.PI/8;
+                var point = new NavPoint(relay.Position.X+distance*Math.Cos(angle),relay.Position.Z+distance*Math.Sin(angle));
+                var target = new NavLocation(point,relay.SurfaceId);
+                if (geometry.IsFree(point,radius) && terrain.IsValidLocation(target,radius))
+                    return new[] { new Group(units.Select(unit => unit.Id),target) };
+            }
+            return Array.Empty<Group>();
+        }
+
         internal static NavPoint NearestReachable(PlayableProfile profile,NavGeometry movementGeometry,
             NavGeometry destinationGeometry,NavLocation origin,NavPoint requested,double radius)
         {
@@ -172,6 +198,10 @@ namespace Spacewars.Simulation
                 }
                 obstacles.AddRange(temporary);knownMovementGeometry=new NavGeometry(profile.ArenaHalfExtent,obstacles.ToArray(),view.Geometry.Revision);
             }
+            if (relayOrder && profile.AuthoredMap is IRecastPhysicalTerrain physical &&
+                captureDistance.HasValue && physical.TryLocate(relay.Position,0,out var relayLocation))
+                return PhysicalRelay(profile, physical, units, relayLocation, captureDistance.Value, knownMovementGeometry);
+
             var geometry=temporary.Length==0?knownMovementGeometry:new NavGeometry(knownMovementGeometry.HalfExtent,knownMovementGeometry.Obstacles.Where(o=>!temporary.Any(w=>w.GeometryEquals(o))).ToArray(),knownMovementGeometry.Revision);
             var regions=new List<Region>();var targets=new Dictionary<NavPoint,List<int>>();
             double groupRadius=units.Where(e=>e.Kind!=PlayableEntityKind.Hawk).Select(e=>PlayableUnitRules.Radius(profile,e.Kind)).DefaultIfEmpty(0).Max();

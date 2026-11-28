@@ -69,6 +69,7 @@ namespace Spacewars.Presentation
         private void SyncTacticalTeam()
         {
             bool active=TacticalTeamActive;
+            SyncTacticalColorsControl();
             tacticalTeam.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
             if(active)
             {
@@ -106,7 +107,7 @@ namespace Spacewars.Presentation
                 }
                 var item=tacticalRows[row++];
                 item.Root.style.display=DisplayStyle.Flex;
-                item.Set(teammate,matchSetup.ParticipantName((int)teammate.Owner),LobbyPaint(teammate.Owner),teammate.Owner==view.Owner);
+                item.Set(teammate,matchSetup.ParticipantName((int)teammate.Owner),MatchPaint(teammate.Owner),teammate.Owner==view.Owner);
                 height+=TacticalRowHeight+(teammate.Owner==view.Owner?2*TacticalHeadingHeight:0);
             }
             for(int i=row;i<tacticalRows.Count;i++)tacticalRows[i].Root.style.display=DisplayStyle.None;
@@ -122,7 +123,7 @@ namespace Spacewars.Presentation
                         var added=new TacticalOpponentRow();tacticalOpponents.Add(added);tacticalTeamRows.Add(added.Root);
                     }
                     var item=tacticalOpponents[opponent];
-                    item.Set(participant,matchSetup.ParticipantName(participant.LogicalPlayer-1),LobbyPaint((PlayableOwner)(participant.LogicalPlayer-1)),firstInTeam,ownerFrame.EliminatedOwners.Contains(participant.Id));
+                    item.Set(participant,matchSetup.ParticipantName(participant.LogicalPlayer-1),MatchPaint((PlayableOwner)(participant.LogicalPlayer-1)),firstInTeam,ownerFrame.EliminatedOwners.Contains(participant.Id));
                     item.Root.BringToFront();height+=item.Height;opponent++;firstInTeam=false;
                 }
             }

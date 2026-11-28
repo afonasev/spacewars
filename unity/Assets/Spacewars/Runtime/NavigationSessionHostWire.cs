@@ -177,6 +177,8 @@ namespace Spacewars.Runtime
         }
         private NavGeometry[] BodyFirstGeometryCatalog(NavigationHostRoot root,NavigationAuthorityOwners authority,NavigationSessionState state)
         {
+            if(state.HasIndexedRequestGeometry&&authority?.HasCatalog!=true)
+                throw new ArgumentException("Indexed request geometry requires the owned BODY catalog.");
             var catalog=new NavGeometry[state.GeometryTable.Length];
             if(authority?.HasCatalog==true){
                 if(authority.GeometryCatalog.Count!=catalog.Length)throw new ArgumentException("BODY geometry catalog count mismatch.");

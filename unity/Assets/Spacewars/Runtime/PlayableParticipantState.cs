@@ -5,6 +5,25 @@ using System.Threading;
 using Spacewars.Simulation;
 namespace Spacewars.Runtime
 {
+    public readonly struct DominationFarewell
+    {
+        public bool Duel { get; }
+        public bool WinnerOwnsAllRelays { get; }
+        public bool PreviouslyLed { get; }
+        public bool RetakingWinnerRelay { get; }
+        public bool HasHeadquartersAndArmy { get; }
+
+        internal DominationFarewell(bool duel,bool winnerOwnsAllRelays,bool previouslyLed,
+            bool retakingWinnerRelay,bool hasHeadquartersAndArmy)
+        {
+            Duel=duel;
+            WinnerOwnsAllRelays=winnerOwnsAllRelays;
+            PreviouslyLed=previouslyLed;
+            RetakingWinnerRelay=retakingWinnerRelay;
+            HasHeadquartersAndArmy=hasHeadquartersAndArmy;
+        }
+    }
+
     public readonly struct AiDefeat
     {
         public long Tick { get; }
@@ -13,13 +32,17 @@ namespace Spacewars.Runtime
         public int Opponents { get; }
         public bool LostHeadquarters { get; }
 
-        internal AiDefeat(long tick,int slot,int livingPopulation,int opponents,bool lostHeadquarters)
+        public DominationFarewell? Domination { get; }
+
+        internal AiDefeat(long tick,int slot,int livingPopulation,int opponents,bool lostHeadquarters,
+            DominationFarewell? domination=null)
         {
             Tick=tick;
             Slot=slot;
             LivingPopulation=livingPopulation;
             Opponents=opponents;
             LostHeadquarters=lostHeadquarters;
+            Domination=domination;
         }
     }
 
@@ -49,7 +72,24 @@ namespace Spacewars.Runtime
         private int TeamOf(PlayableOwner owner)=>offline==null?(int)owner:offline.Roster[(int)owner].Team;
         private bool Hostile(PlayableOwner a,PlayableOwner b)=>TeamOf(a)!=TeamOf(b);
         private int HomeSite(PlayableOwner owner)=>offline==null?(owner==PlayableOwner.Player?1:2):offline.Starts[offline.Assignments[(int)owner]].SiteId;
-        private PlayablePublicScoutObjective[] StartObjectives(PlayableOwner owner)=>offline==null?TerritoryRules.PublicScoutObjectives(profile,owner):offline.Starts.Where(s=>s.SiteId!=HomeSite(owner)&&!Owners.Any(other=>!Hostile(owner,other)&&HomeSite(other)==s.SiteId)).Select(s=>new PlayablePublicScoutObjective(s.SiteId,TerritoryRules.PublicStartScoutApproach(profile,s,offline.Starts[offline.Assignments[(int)owner]].Position),PlayablePublicScoutObjectiveRole.PossibleEnemyStart,true)).ToArray();
+        private PlayablePublicScoutObjective[] StartObjectives(PlayableOwner owner)
+        {
+            if(offline==null)return TerritoryRules.PublicScoutObjectives(profile,owner);
+            var home=offline.Starts[offline.Assignments[(int)owner]];
+            var alliedSites=Owners.Where(other=>!Hostile(owner,other)).Select(HomeSite).ToHashSet();
+            IEnumerable<OfflineStart> candidates=offline.Starts.Where(start=>!alliedSites.Contains(start.SiteId));
+            if(offline.Profile.AuthoredMap is ThreeCrossingsMap&&offline.SourceIdentity=="native-crossings-lobby-v1")
+            {
+                // The bank and duel diagonal follow from our own start and the public roster.
+                // The opponent's chosen seat is never read here.
+                bool duel=offline.Roster.Count==2;
+                candidates=candidates.Where(start=>OfflineStartAssignment.CrossingsAllowsPair(
+                    home.Position,start.Position,sameTeam:false,duel:duel));
+            }
+            return candidates.Select(start=>new PlayablePublicScoutObjective(start.SiteId,
+                TerritoryRules.PublicStartScoutApproach(profile,start,home.Position),
+                PlayablePublicScoutObjectiveRole.PossibleEnemyStart,true)).ToArray();
+        }
         // Public geometry carries no live occupancy. Expansion requires a separate visible site record.
         // Derived public geography only. Sites/starts are fixed for a domain; live
         // claimant/vision/research never enter this cache. A replacement profile
@@ -120,6 +160,9 @@ namespace Spacewars.Runtime
             return true;
         }
 
+        private void PublishAiDefeat(AiDefeat defeat)=>
+            Volatile.Write(ref aiDefeats,Array.AsReadOnly(aiDefeats.Append(defeat).ToArray()));
+
         private void EliminateOwner(PlayableOwner owner,bool surrendered)
         {
             eliminated.Add(owner);RecordPlayerExit(owner,surrendered);
@@ -129,7 +172,7 @@ namespace Spacewars.Runtime
                 int opponents=offline.Roster.Count(p=>p.Team!=TeamOf(owner));
                 bool lostHeadquarters=lastRemovedCenter.TryGetValue(owner,out var center)&&center==PlayableBuildingKind.Headquarters;
                 var defeat=new AiDefeat(Tick,(int)owner,living,opponents,lostHeadquarters);
-                Volatile.Write(ref aiDefeats,Array.AsReadOnly(aiDefeats.Append(defeat).ToArray()));
+                PublishAiDefeat(defeat);
             }
             foreach(var u in units.Values.Where(u=>u.Owner==owner)){tacticalQueues.Remove(u.Id);InvalidateSpatialCompletion(u.Id);InterruptBurst(u);u.Target=0;u.ExplicitTarget=false;u.HasAttackMove=false;u.CurrentOrder=null;navigation.Stop(u.Id,true);}
             foreach(var b in buildings.Values.Where(b=>b.Owner==owner).ToArray()){b.Repair=null;b.Orders.Clear();b.RepeatTank=false;if(b.Phase==ConstructionPhase.Pending)RemoveBuilding(b,false);}

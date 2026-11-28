@@ -199,6 +199,7 @@ namespace Spacewars.BalanceLab
         }
         sealed class Grammar
         {
+            private static readonly string[] Literals = { "true", "false", "null" };
             readonly string text; int i; readonly StringBuilder safe = new StringBuilder();
             public readonly List<string> Strings = new List<string>();
             public readonly List<string> Numbers = new List<string>();
@@ -251,8 +252,8 @@ namespace Spacewars.BalanceLab
                         Expect(',');
                     }
                 }
-                foreach (var literal in new[] { "true", "false", "null" })
-                    if (text.Substring(i).StartsWith(literal, StringComparison.Ordinal)) { i += literal.Length; safe.Append(literal); return; }
+                foreach (var literal in Literals)
+                    if (text.Length-i >= literal.Length && string.CompareOrdinal(text,i,literal,0,literal.Length)==0) { i += literal.Length; safe.Append(literal); return; }
                 int start = i;
                 if (text[i] == '-') i++;
                 if (i == text.Length) throw new FormatException("Number");

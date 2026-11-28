@@ -25,7 +25,7 @@ namespace Spacewars.Presentation
         public NativeSpeechPlan(GameplayAudioProfile profile){profile.Validate();this.profile=profile;}
         public void Reset(){Epoch++;projectors.Clear();aiIds.Clear();queue.Clear();repeats.Clear();victimCauses.Clear();context=null;tick=-1;}
         public void Discard()=>queue.Clear();
-        public void Observe(IReadOnlyList<GameplayAudioScreen> screens,double now,bool active,bool enabled=true)
+        public void Observe(IReadOnlyList<GameplayAudioScreen> screens,double now,bool active,bool enabled=true,bool? botEnabled=null)
         {
             if(!active||screens.Count==0){Reset();return;}
             var valid=screens.Where(s=>s.View!=null&&(!s.Overview||s.View.Domination.HasValue)).GroupBy(s=>s.View.OwnerId+":"+s.Overview).Select(g=>g.First()).ToArray();
@@ -39,7 +39,7 @@ namespace Spacewars.Presentation
                 var view=screen.View;string owner=view.OwnerId+":"+screen.Overview;
                 if(!projectors.TryGetValue(owner,out var notifications))projectors.Add(owner,notifications=new NativeMatchNotifications());
                 notifications.Update(view,screen.Overview,now,view.ActiveProfile??PlayableProfile.Default);
-                if(!baseline)foreach(var entry in notifications.NewEntries)
+                if(enabled&&!baseline)foreach(var entry in notifications.NewEntries)
                 {
                     if(entry.VoiceKey==null||view.Tick-entry.Tick>profile.speechMaxAgeSeconds*30)continue;
                     string cause=entry.CauseId>0?view.Generation+":"+entry.Tick+":"+entry.CauseId:null;
@@ -50,7 +50,7 @@ namespace Spacewars.Presentation
                 foreach(var message in screen.Communications.OrderBy(e=>e.Id))
                 {
                     if(message.Generation!=view.Generation||message.Id<=last)continue;last=message.Id;
-                    if(baseline||message.Author==view.OwnerId&&!screen.Overview||!screen.Overview&&message.Team!=view.Team||view.Tick-message.Tick>profile.speechMaxAgeSeconds*30||message.Tick>view.Tick||message.VoiceKey==null)continue;
+                    if(!(botEnabled??enabled)||baseline||message.Author==view.OwnerId&&!screen.Overview||!screen.Overview&&message.Team!=view.Team||view.Tick-message.Tick>profile.speechMaxAgeSeconds*30||message.Tick>view.Tick||message.VoiceKey==null)continue;
                     fresh.Add(new SpokenSignalCue(message.VoiceKey,"ai:"+message.Id,now,message.Critical?3:2));
                 }
                 aiIds[owner]=last;
@@ -68,7 +68,7 @@ namespace Spacewars.Presentation
             foreach(var key in repeats.Where(p=>now-p.Value>profile.speechRepeatSeconds+profile.speechMaxAgeSeconds).Select(p=>p.Key).ToArray())repeats.Remove(key);
             foreach(var key in victimCauses.Where(p=>now-p.Value>profile.speechMaxAgeSeconds).Select(p=>p.Key).ToArray())victimCauses.Remove(key);
             // Consume disabled/silent events; enabling voice later cannot replay them.
-            if(!enabled)queue.Clear();
+            queue.RemoveAll(c=>c.Identity.StartsWith("ai:",StringComparison.Ordinal)?!(botEnabled??enabled):!enabled);
         }
         public SpokenSignalCue Next(double now,bool busy)
         {

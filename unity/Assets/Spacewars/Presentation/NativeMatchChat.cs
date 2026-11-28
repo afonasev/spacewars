@@ -16,10 +16,10 @@ namespace Spacewars.Presentation
             public readonly int Color;
             public readonly double Created;
             public readonly bool IsAi;
-            internal readonly bool IsFarewell;
+            internal readonly double MinimumReadableSeconds;
             public readonly NavPoint? Point;
-            internal Message(int author,int team,string name,int color,string text,double now,NavPoint? point,bool farewell=false)
-                :this(author,team,name,color,text,now){IsAi=true;Point=point;IsFarewell=farewell;}
+            internal Message(int author,int team,string name,int color,string text,double now,NavPoint? point,double minimumReadableSeconds=0)
+                :this(author,team,name,color,text,now){IsAi=true;Point=point;MinimumReadableSeconds=minimumReadableSeconds;}
 
             internal double? Evicted;
             internal double EvictionOpacity;
@@ -85,10 +85,10 @@ namespace Spacewars.Presentation
             Add(new Message(author,evt.Team,roster.ParticipantName(author),roster.ParticipantColor(author),text,now,evt.Point),now);
             return true;
         }
-        internal bool SendAiPublicLine(int author,string text,double now,bool farewell=false)
+        internal bool SendAiPublicLine(int author,string text,double now,double minimumReadableSeconds=0)
         {
             if(author<0||author>=roster.Participants.Count||roster.Participants[author].Human)return false;
-            Add(new Message(author,Public,roster.ParticipantName(author),roster.ParticipantColor(author),text,now,null,farewell),now);
+            Add(new Message(author,Public,roster.ParticipantName(author),roster.ParticipantColor(author),text,now,null,minimumReadableSeconds),now);
             return true;
         }
 
@@ -103,9 +103,9 @@ namespace Spacewars.Presentation
         }
         public double Opacity(Message message,double now)=>message.Evicted.HasValue?
             Math.Max(0,message.EvictionOpacity*(1-Math.Max(0,now-message.Evicted.Value)/evictionFade)):
-            Math.Clamp(1-Math.Max(0,now-message.Created-(message.IsFarewell?Math.Max(readable,AiDefeatLines.ReadingSeconds):readable))/fade,0,1);
+            Math.Clamp(1-Math.Max(0,now-message.Created-Math.Max(readable,message.MinimumReadableSeconds))/fade,0,1);
         private static bool InFarewellWindow(Message message,double now)
-            =>message.IsFarewell&&now-message.Created<AiDefeatLines.ReadingSeconds;
+            =>message.MinimumReadableSeconds>0&&now-message.Created<message.MinimumReadableSeconds;
         public void Advance(double now)=>messages.RemoveAll(m=>Opacity(m,now)<=0);
         public Message[] Visible(int viewer,bool spectator,double now)
         {

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
 
@@ -121,6 +122,32 @@ namespace Spacewars.Tests.EditMode
             Send(PlayableCommandKind.ToggleRepeatProduction,f);Advance();
             Assert.True(State(f).Repeat);Assert.IsEmpty(State(f).Orders);
             Assert.AreEqual(before-profile.TankCreditCost,View().Credits,"Repeat intent does not spend while capacity is full.");
+        }
+
+        [Test] public void BuildingXResolvesFocusedTailAndStopsOnlyTheSelectedProducer()
+        {
+            Create();int factory=Factory(),other=Factory(2);Pay();
+            Send(PlayableCommandKind.ToggleRepeatProduction,factory);
+            Send(PlayableCommandKind.ToggleRepeatProduction,other);
+            Send(PlayableCommandKind.QueueTank,factory);
+            Send(PlayableCommandKind.QueueTank,factory);
+            Send(PlayableCommandKind.QueueExplorer,factory);
+            Advance();
+
+            var view=View();
+            var actions=OfflinePadWorldActions.Building(view,profile,factory);
+            var state=State(factory);
+            var tank=actions.Single(a=>a.ProductionUnit==PlayableEntityKind.Tank);
+            var focused=OfflinePadWorldActions.BuildingX(view,factory,"buildingWheel",actions,tank);
+            var neutral=OfflinePadWorldActions.BuildingX(view,factory,"buildingWheel",actions,null);
+            Assert.AreEqual(state.Orders[1].Id,focused.Tap.ProductionOrderId);
+            Assert.AreEqual(state.Orders[2].Id,neutral.Tap.ProductionOrderId);
+            Assert.AreEqual(tank.Sector.Id,neutral.RepeatSector);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Send(neutral.Hold.Kind,factory));
+            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Send(neutral.Hold.Kind,factory));
+            Assert.False(State(factory).Repeat);Assert.True(State(other).Repeat);
+            CollectionAssert.AreEqual(state.Orders.Select(o=>o.Id),State(factory).Orders.Select(o=>o.Id));
+            Assert.AreEqual(state.Orders[0].Remaining,State(factory).Orders[0].Remaining);
         }
 
         [Test] public void PaidManualHeadHasPriorityOverRepeatAndManualClickPreservesRepeat()

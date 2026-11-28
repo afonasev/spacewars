@@ -73,7 +73,12 @@ Shader "Spacewars/NullDockSurface"
                 }
                 float3 baseColor=SRGBToLinear(painted);
                 float surfaceContrast=i.role.x>7.5?_Finish.w*.25:_Finish.w;
-                float3 col=baseColor*clamp(1+(tex-.12)*surfaceContrast*7,.5,1.7);
+                // Linear mean of the painted steel family. Scale scratches relative
+                // to the material value so wear survives on darker deck panels.
+                float3 mean=float3(.0725,.0873,.1007);
+                float3 wear=tex/mean-1;
+                float3 tint=clamp(1+(mean-.12)*surfaceContrast*7,.5,1.7);
+                float3 col=baseColor*tint*(1+surfaceContrast*2*wear/(1+abs(wear)));
                 // Engineered rectangular panels with service subdivisions; no staggered brick bond.
                 float row=floor(uv.y/(_Finish.x*1.1));
                 float rowPattern=hash(float2(row,7));

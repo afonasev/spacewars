@@ -29,15 +29,31 @@ namespace Spacewars.Tests.EditMode
             long id=(long)type.GetField("nextResearchSequence",F).GetValue(domain);type.GetField("nextResearchSequence",F).SetValue(domain,id+1);
             Set(order,"Id",id);Set(order,"Kind",kind);Set(order,"CenterId",View(owner).Buildings.First(b=>b.Owner==owner).Id);Set(order,"Complete",true);Set(order,"Duration",1d);Set(order,"Elapsed",1d);orders.Add(order);
         }
-        [SetUp] public void Setup()
+        [SetUp] public void Setup()=>StartMatch(0);
+        void StartMatch(int healthBonusPercent)
         {
+            sequence=0;
             var map=new AiTestMap();var data=PlayableProfile.Default.CopyData();data.armyCapacity=PlayableUnitRules.Population(PlayableProfile.Default,PlayableEntityKind.Explorer);profile=PlayableProfile.Create(data,map);
-            config=map.Configuration(profile,7,new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("player-2",2,2,OfflineControl.Human),new OfflineParticipant("player-3",3,1,OfflineControl.Human)});
+            config=map.Configuration(profile,7,new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human,healthBonusPercent),new OfflineParticipant("player-2",2,2,OfflineControl.Human),new OfflineParticipant("player-3",3,1,OfflineControl.Human)});
             domain=Activator.CreateInstance(type,F,null,new object[]{profile,1L,config},null);
             Call("CreditOrbital",(PlayableOwner?)PlayableOwner.Player,PlayableOwner.Enemy,250d);
             Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.ChooseOrbital));
         }
         [TearDown] public void Cleanup()=>Call("DestroyOwnedNavigation");
+        [Test] public void HackRescalesDamagedTankAfterHandicapAndDefenseResearch()
+        {
+            Cleanup();
+            StartMatch(25);
+            Research(PlayableOwner.Player,PlayableResearchKind.ImprovedDefensiveSystems);
+            int id=Spawn(PlayableOwner.Enemy,NearHome);
+            Hurt(id,.4);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.UseOrbital,id));
+            var tank=View().Entities.Single(u=>u.Id==id);
+            var expected=PlayableStatRounding.MaximumHealth(profile,profile.TankHealth*1.25*
+                (1+profile.DefensiveSystemsLevel1BonusPercent/100));
+            Assert.AreEqual(expected,tank.MaxHealth);
+            Assert.AreEqual(expected*.4,tank.ExactHealth.Value,1e-9);
+        }
         [Test] public void ThirdBasicChoicePreservesOtherIdsAndRestoresCooldown()
         {
             var state=new OrbitalEscalationState();var data=profile.CopyData();state.Damage(250,data);CollectionAssert.AreEqual(new[]{1,2,8},state.Options());Assert.True(state.Choose(8));Assert.True(state.Use(8,data));

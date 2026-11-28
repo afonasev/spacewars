@@ -294,11 +294,18 @@ namespace Spacewars.Simulation
             units.Remove(id);orderedUnits.Remove(unit);var old=spatial;spatial=next;BuildIndex();old?.Release();unit.StorageOwner?.Release();return true;
         }
         internal bool ValidatePhysicalTypedRoute(NavUnit unit,NavLocation start,NavPoint goal,NavTypedRoute route,NavLocation? assigned){
-            if(!(terrain is StackedRampQualificationMap physical)||route==null||!route.Subscription.Origin.Equals(start)||!unit.Position.Equals(start.Position)||!assigned.HasValue||!route.Subscription.AssignedEndpoint.Equals(assigned.Value)||!assigned.Value.Position.Equals(goal))return false;
+            if(!(terrain is IRecastPhysicalTerrain physical)||route==null||!route.Subscription.Origin.Equals(start)||!unit.Position.Equals(start.Position)||!assigned.HasValue||!route.Subscription.AssignedEndpoint.Equals(assigned.Value)||!assigned.Value.Position.Equals(goal))return false;
             var at=start;foreach(var leg in route.Legs){
-                if(!leg.From.Equals(at)||!physical.IsValidLocation(leg.From,unit.Radius)||!physical.IsValidLocation(leg.To,unit.Radius)||!PhysicalSweep(leg.From,leg.To.Position,unit.Radius))return false;
+                if(!leg.From.Equals(at)||!physical.IsValidLocation(leg.From,unit.Radius)||!physical.IsValidLocation(leg.To,unit.Radius)||
+                    !geometry.SegmentFree(leg.From.Position,leg.To.Position,unit.Radius,PhysicalLayer(leg.From)))return false;
                 if(leg.Kind==NavTypedLegKind.Surface){if(!physical.TryTraverse(leg.From,leg.To,unit.Radius,out var end)||!end.Equals(leg.To))return false;}
-                else if(!leg.From.Position.Equals(leg.To.Position)||Math.Abs(physical.Height(leg.From)-physical.Height(leg.To))>1e-9)return false;
+                else {
+                    var entrance = physical.PhysicalSupportAt(leg.From);
+                    var exit = physical.PhysicalSupportAt(leg.To);
+                    if (!leg.From.Position.Equals(leg.To.Position) || entrance == null || exit == null ||
+                        !geometry.IsFree(leg.To.Position,unit.Radius,PhysicalLayer(leg.To)) ||
+                        Math.Abs(entrance.HeightAt(leg.From.Position)-exit.HeightAt(leg.To.Position))>1e-9) return false;
+                }
                 at=leg.To;
             }
             return at.Equals(assigned.Value);

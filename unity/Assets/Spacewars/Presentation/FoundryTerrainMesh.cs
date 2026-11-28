@@ -31,32 +31,7 @@ namespace Spacewars.Presentation
         public static NavObstacle SitePad(TerritorySite site,PlayableProfile profile,FoundrySurfaceProfile settings)
         {
             double extent=SiteEnvelope(site,profile);var p=site.Position;
-            if(site.Kind==PlayableBuildingKind.Mine)
-            {
-                extent+=settings.mineYardMargin;
-                // Stay on the mine's existing supported plane: in particular the
-                // rear yards must not bridge the adjoining flank ramp.
-                var support=profile.AuthoredMap.SupportAt(p);
-                // Limit paired edges together so the mine remains at the yard center.
-                double halfX=Math.Min(extent,Math.Min(p.X-support.Bounds.MinX,support.Bounds.MaxX-p.X));
-                double halfZ=Math.Min(extent,Math.Min(p.Z-support.Bounds.MinZ,support.Bounds.MaxZ-p.Z));
-                double left=p.X-halfX,right=p.X+halfX,bottom=p.Z-halfZ,top=p.Z+halfZ;
-                double cut=Math.Min(right-left,top-bottom)*.175;
-                return new NavObstacle(new NavPolygon(new[]{new NavPoint(left+cut,bottom),new NavPoint(right-cut,bottom),
-                    new NavPoint(right,bottom+cut),new NavPoint(right,top-cut),new NavPoint(right-cut,top),
-                    new NavPoint(left+cut,top),new NavPoint(left,top-cut),new NavPoint(left,bottom+cut)}));
-            }
             return site.Kind==PlayableBuildingKind.Headquarters?HomePad(p,extent,settings):new NavObstacle(p.X-extent,p.Z-extent,p.X+extent,p.Z+extent);
-        }
-        public static Mesh MineYardSurface(NavObstacle pad,FoundryMap map)
-        {
-            // The supported yard is flush: no hidden bottom or buried walls.
-            // Share each contour vertex across cap triangles instead of a prism.
-            var points=pad.Footprint.Vertices;
-            var vertices=points.Select(p=>new Vector3((float)p.X,(float)map.SurfaceHeight(p)+.006f,(float)p.Z)).ToList();
-            var triangles=new List<int>();var source=pad.Footprint.Triangles;
-            for(int i=0;i<source.Count;i+=3){triangles.Add(source[i]);triangles.Add(source[i+2]);triangles.Add(source[i+1]);}
-            var mesh=new Mesh{name="Shared-vertex mine work yard"};mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();mesh.RecalculateBounds();return mesh;
         }
         public static float RoadCoverage(FoundryMap map,NavPoint point,FoundrySurfaceProfile settings)
         {

@@ -102,17 +102,18 @@ def build_windows_helper(destination, flags, env, bridge=False):
 def build_launcher_view(payload, platform):
  """Place the native view inside the payload BEFORE its signed inventory is made."""
  source=ROOT/'tools/native-release/launcher'
+ cover=ROOT/'landing/hero.png'
  if platform=='windows-x64':
   shutil.copy2(source/'LauncherView.ps1',payload/'LauncherView.ps1')
   shutil.copy2(ROOT/'tools/native-release/icons/Spacewars.ico',payload/'Spacewars.ico')
-  shutil.copy2(ROOT/'unity/Assets/Spacewars/Content/Brand/Icon.png',payload/'LauncherLogo.png')
+  shutil.copy2(cover,payload/'LauncherCover.png')
  else:
   bundle=payload/'LauncherView.app';contents=bundle/'Contents';binary=contents/'MacOS/LauncherView'
   binary.parent.mkdir(parents=True,exist_ok=True)
   (contents/'Info.plist').write_bytes(plistlib.dumps({'CFBundleName':'Spacewars','CFBundleDisplayName':'Spacewars','CFBundleIdentifier':'tech.afonasev.spacewars.launcherview','CFBundleExecutable':'LauncherView','CFBundleIconFile':'Spacewars.icns','CFBundlePackageType':'APPL','LSMinimumSystemVersion':'11.0','NSHighResolutionCapable':True}))
   (contents/'Resources').mkdir(exist_ok=True)
   shutil.copy2(ROOT/'tools/native-release/icons/Spacewars.icns',contents/'Resources/Spacewars.icns')
-  shutil.copy2(ROOT/'unity/Assets/Spacewars/Content/Brand/Icon.png',contents/'Resources/LauncherLogo.png')
+  shutil.copy2(cover,contents/'Resources/LauncherCover.png')
   run(['clang','-fobjc-arc','-framework','Cocoa','-framework','QuartzCore','-mmacosx-version-min=11.0',
        '-arch','arm64','-arch','x86_64',source/'LauncherView.m','-o',binary])
   run(['codesign','--force','--sign','-',bundle])

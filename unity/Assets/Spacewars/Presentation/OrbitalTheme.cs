@@ -14,6 +14,8 @@ namespace Spacewars.Presentation
         public static readonly Color Cyan = new Color(.27f,.85f,.94f);
         public static readonly Color Amber = new Color(.93f,.73f,.38f);
         public static readonly Color RepeatFill = new Color(.235f,.173f,.098f,.98f);
+        public static readonly Color GroupRemoveEdge = new Color(.98f,.48f,.44f);
+        public static readonly Color GroupRemoveFill = new Color(.39f,.14f,.14f,.98f);
         public static readonly Color HoldFill = new Color(.31f,.225f,.115f,.98f);
         public static readonly Color Line = new Color(.23f,.33f,.39f);
         // One scale authority for installed menu routes and HUD, including Retina backing pixels.
@@ -137,14 +139,7 @@ namespace Spacewars.Presentation
                 return;
             }
             var table=root.Q("spectator-summary");if(table==null||table.resolvedStyle.display==DisplayStyle.None||table.parent==null)return;
-            float width=table.parent.resolvedStyle.width;
-            var flagOverlay=root.Q("domination-flag");
-            table.style.left=gutter;
-            table.style.top=flagOverlay!=null&&flagOverlay.style.display.value!=DisplayStyle.None
-                ?flagOverlay.style.height.value.value+gutter:gutter;
             var resources=root.Q("match-header");
-            float reserved=resources!=null&&resources.resolvedStyle.display!=DisplayStyle.None?Mathf.Max(0,resources.resolvedStyle.width)+gutter:0;
-            if(width>0)table.style.maxWidth=Mathf.Max(220,width-2*gutter-reserved);
             var controls=table.Q("spectator-controls");if(controls==null)return;
             float counterLeft=root.WorldToLocal(controls.worldBound.min).x+gutter;
             float centerY=root.WorldToLocal(controls.worldBound.center).y;
@@ -195,7 +190,7 @@ namespace Spacewars.Presentation
         {
             Install(root);var screen=new VisualElement{name=name};screen.AddToClassList("orbital-screen");
             if(artwork){screen.style.backgroundImage=Resources.Load<Texture2D>("OrbitalBackdrop");screen.AddToClassList("orbital-art");}
-            root.Add(screen);Footer(screen);return screen;
+            root.Add(screen);return screen;
         }
         public const string Copyright = "© 2026 Evgeniy Afonasev · afonasev.tech · Made with Codex";
         [Serializable] private sealed class ReleaseInfo { public string date; }

@@ -106,6 +106,58 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(progress,plan.Branches.Single(x=>x.Descriptor.Kind==order.Kind).Progress);Assert.IsNull(plan.Action);Assert.AreEqual(progress==AiResearchProgress.Waiting,plan.Infrastructure!=null);
             var lost=View(p,center:false);Assert.NotNull(new AiTechnologyPlanner().Plan(lost,p,AiProfile.Initial,Budget(lost).Capture()).Infrastructure,"Lost active order can be replanned; completed order cannot.");
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DetachedResearchFundingChecksTheCenterAtAdoption(bool destroyCenter)
+        {
+            var config=Config(readyTechnologyEconomy:true,readyScience:true,startingCredits:127);
+            var ownerId=config.Roster[0].Id;
+            var domain=new PlayableDomain(config.Profile,71,config);
+            var owner=new PlayableAiOwnerLoop(config.Profile,PlayableAiOpeningComposition.Initialize(config.Seed,ownerId),71);
+            var scheduler=new AiAuthorityScheduler(new[]{owner});
+            scheduler.EnableBackgroundReviews();
+            string disposition=null;
+            scheduler.ReviewTelemetry=(_,observation,tick,status,timing)=>disposition=status;
+            try
+            {
+                scheduler.Review(domain,1,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),config.Seed,_=>0);
+                Assert.True(SpinWait.SpinUntil(()=>scheduler.ReviewIdle,5000));
+                var work=Get(scheduler,"reviewWork");
+                var candidate=((System.Threading.Tasks.Task<PlayableAiOwnerLoop>)Get(work,"Task")).Result;
+                var view=PlayableAiObservation.From((PlayableSnapshot)Get(work,"Snapshot"));
+                var center=view.Buildings.Single(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter);
+                // Attach an actual partial research reservation to the detached result.
+                // This isolates adoption from the opening's discretionary spending choices.
+                var funding=(AiTechnologyFunding)Get(candidate,"technologyFunding");
+                var arbiter=(AiDecisionArbiter)Get(candidate,"arbiter");
+                var goal=new InfrastructureRequest(PlayableResearchKind.TankChassis,1);
+                funding.Observe(view,config.Profile,AiProfile.Initial,candidate.Budget,arbiter,
+                    new AiTechnologyPlan(Array.Empty<AiResearchAssessment>(),null,null,"test",goal),true);
+                var held=candidate.Budget.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);
+                Assert.AreEqual(center.Id,held.Action.EntityIds.Single());
+                Assert.Greater(held.Amount,0);
+                candidate.ValidateBudget(domain);
+
+                for(int i=0;i<7;i++)domain.Step(1d/30);
+                if(destroyCenter)typeof(PlayableDomain).GetMethod("Damage",F).Invoke(domain,new object[]{center.Id,center.Health});
+                if(destroyCenter)StringAssert.Contains("technology physical target/receipt binding",
+                    Assert.Throws<ArgumentException>(()=>candidate.ValidateBudget(domain)).Message);
+                scheduler.SettleReviewForCapture(domain,_=>0,false);
+                Assert.AreEqual(destroyCenter?"technology-target-changed":"adopted",disposition);
+                var live=scheduler.Owners.Single();
+                Assert.AreSame(destroyCenter?owner:candidate,live);
+                live.ValidateBudget(domain);
+                Assert.AreEqual(!destroyCenter,live.Budget.HasReservationPurpose(AiTechnologyFunding.Purpose));
+                Assert.Zero(live.Budget.PaidTotal);
+            }
+            finally
+            {
+                scheduler.Stop(domain.Tick);domain.StopObservedPaths();
+                Assert.True(SpinWait.SpinUntil(()=>domain.ObservedPathWorkerStopped,5000));
+                domain.Navigation.DestroyNavigationAuthority();
+            }
+        }
+
         private static OfflineMatchConfiguration Config(bool sustainedOpponent=false,bool readyTechnologyEconomy=false,bool readyScience=false,int startingCredits=20000,bool researchLifecycle=false)
         {
             var data=PlayableProfile.Default.CopyData();data.startingCredits=startingCredits;

@@ -17,6 +17,52 @@ namespace Spacewars.Simulation
         public OrbitalScanTriangle(NavPoint a,NavPoint b,NavPoint c,double opacity,double highlight=0):this(a,b,c,opacity,highlight,opacity,highlight,opacity,highlight){}
         public OrbitalScanTriangle(NavPoint a,NavPoint b,NavPoint c,double opacity,double highlight,double opacityB,double highlightB,double opacityC,double highlightC){A=a;B=b;C=c;Opacity=opacity;Highlight=highlight;OpacityB=opacityB;HighlightB=highlightB;OpacityC=opacityC;HighlightC=highlightC;}
     }
+    // The snapshot holds only this handle and any already-clipped result. An unread
+    // partial view never carries an enemy scan centre or an unfiltered mesh.
+    internal sealed class OrbitalDrawView
+    {
+        internal sealed class Buffers
+        {
+            internal readonly OrbitalScanLine[] Lines;
+            internal readonly OrbitalScanTriangle[] Faces;
+            internal readonly IReadOnlyList<OrbitalScanLine> ReadOnlyLines;
+            internal readonly IReadOnlyList<OrbitalScanTriangle> ReadOnlyFaces;
+            internal Buffers(OrbitalScanLine[] lines, OrbitalScanTriangle[] faces)
+            {
+                Lines = lines;
+                Faces = faces;
+                ReadOnlyLines = Array.AsReadOnly(lines);
+                ReadOnlyFaces = Array.AsReadOnly(faces);
+            }
+        }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<OrbitalDrawView, Lazy<Buffers>> pending = new();
+        private volatile Buffers published;
+        internal static readonly OrbitalDrawView Empty = Ready(Array.Empty<OrbitalScanLine>(), Array.Empty<OrbitalScanTriangle>());
+        private OrbitalDrawView() { }
+
+        internal static OrbitalDrawView Ready(OrbitalScanLine[] lines, OrbitalScanTriangle[] faces)
+            => new OrbitalDrawView { published = new Buffers(lines, faces) };
+
+        internal static OrbitalDrawView Capture(Func<Buffers> render)
+        {
+            var result = new OrbitalDrawView();
+            pending.Add(result, new Lazy<Buffers>(render));
+            return result;
+        }
+
+        internal Buffers Read()
+        {
+            var result = published;
+            if (result != null) return result;
+            if (!pending.TryGetValue(this, out var work)) throw new InvalidOperationException("Missing orbital projection.");
+            // Evaluate outside the table. Only consumers of this particular view wait.
+            result = work.Value;
+            published = result;
+            return result;
+        }
+    }
+
     public static class OrbitalScanVisibility
     {
         // A circle is convex: containment in the SAME source proves the whole face visible.

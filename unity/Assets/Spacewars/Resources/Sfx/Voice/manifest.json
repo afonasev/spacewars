@@ -10,153 +10,190 @@
     {
       "key": "system-building-attacked",
       "text": "Здание атаковано.",
-      "sha256": "260f40854b1da1836fe6ea67b39b1e41c9c0ee606a7f58ac63a093c2dd47804c"
+      "sha256": "260f40854b1da1836fe6ea67b39b1e41c9c0ee606a7f58ac63a093c2dd47804c",
+      "pronunciation": "Зда́ние атако́вано."
     },
     {
       "key": "system-units-attacked",
       "text": "Юниты атакованы.",
-      "sha256": "f244eea1f46b9f4b16b4b1abdf0aebdc713869a015af6f0a5a821cbafa339d1f"
+      "sha256": "457a4945d59cc7c0ddfdefafc79d2a8118a58ca4a395e4f2f4f16f8a118c3b8c",
+      "pronunciation": "Ю́ниты атако́ваны.",
+      "silero_speaker": "kseniya",
+      "generator": "Silero v4_ru, explicit lexical stress"
     },
     {
       "key": "system-building-ready",
       "text": "Здание готово.",
-      "sha256": "e01f48cdf7044335aad07776d8d6ed0b9d499f7e680d0e4eb8605cf89d9ccb38"
+      "sha256": "e01f48cdf7044335aad07776d8d6ed0b9d499f7e680d0e4eb8605cf89d9ccb38",
+      "pronunciation": "Зда́ние гото́во."
     },
     {
       "key": "system-unit-ready",
       "text": "Юнит готов.",
-      "sha256": "98af5afac2c05cb68b9ff1cfa06e2d857fd34cc7755e4a55eca057c825ec1e49"
+      "sha256": "48b47111e00edb10f695716c0f069cad1003b8db92f3e95494592440bf28b80c",
+      "pronunciation": "Ю́нит гото́в.",
+      "silero_speaker": "kseniya",
+      "generator": "Silero v4_ru, explicit lexical stress"
     },
     {
       "key": "system-research-ready",
       "text": "Исследование готово.",
-      "sha256": "2c76370ecce8a91a9552cca8899932f8e70c6e5fda4c9514f1b3806bc91663f6"
+      "sha256": "2c76370ecce8a91a9552cca8899932f8e70c6e5fda4c9514f1b3806bc91663f6",
+      "pronunciation": "Иссле́дование гото́во."
     },
     {
       "key": "system-unit-captured",
       "text": "Юнит захвачен.",
-      "sha256": "a3c61bc0ca061a67ae086dfba525705a7becf0ec1e020985dab683cc50b40363"
+      "sha256": "a3c61bc0ca061a67ae086dfba525705a7becf0ec1e020985dab683cc50b40363",
+      "pronunciation": "Ю́нит захва́чен."
     },
     {
       "key": "system-mine-captured",
       "text": "Шахта захвачена.",
-      "sha256": "9333c00b2cac627064b3817d244bd1e072bc8693f039c5537f9a27d4e97488a7"
+      "sha256": "9333c00b2cac627064b3817d244bd1e072bc8693f039c5537f9a27d4e97488a7",
+      "pronunciation": "Ша́хта захва́чена."
     },
     {
       "key": "system-mine-depleted",
       "text": "Шахта истощена.",
-      "sha256": "71576e71e864e12aa89ce5b282178badb8f4f4260fb6931a1510fae618ca9510"
+      "sha256": "71576e71e864e12aa89ce5b282178badb8f4f4260fb6931a1510fae618ca9510",
+      "pronunciation": "Ша́хта истощена́."
     },
     {
       "key": "system-relay-lost",
       "text": "Вышка потеряна.",
-      "sha256": "d26ca4409a02c9d44ef7f46705cccef13a76244cae203df3b3f4b4b00a775e4a"
+      "sha256": "d26ca4409a02c9d44ef7f46705cccef13a76244cae203df3b3f4b4b00a775e4a",
+      "pronunciation": "Вы́шка поте́ряна."
     },
     {
       "key": "system-mine-hit",
       "text": "Мина!",
-      "sha256": "d973218cc50e4a6f96351ff5b275ecd47e78bc4806c0631073c0a8b8dedc9259"
+      "sha256": "d973218cc50e4a6f96351ff5b275ecd47e78bc4806c0631073c0a8b8dedc9259",
+      "pronunciation": "Ми́на!"
     },
     {
       "key": "system-mine-triggered",
       "text": "Мина сработала.",
-      "sha256": "a4c571236b571622d5ad64e957a51bbb6d99455f31e317586ad8d6fd2e0ae4f9"
+      "sha256": "a4c571236b571622d5ad64e957a51bbb6d99455f31e317586ad8d6fd2e0ae4f9",
+      "pronunciation": "Ми́на срабо́тала."
     },
     {
       "key": "system-upgrade-ready",
       "text": "Улучшение готово.",
-      "sha256": "215a776a0759341db0898dcbfa3422932043484ef38301046d54a334228cc223"
+      "sha256": "215a776a0759341db0898dcbfa3422932043484ef38301046d54a334228cc223",
+      "pronunciation": "Улучше́ние гото́во."
     },
     {
       "key": "system-army-limit",
       "text": "Лимит армии.",
-      "sha256": "53bbe29268b6ee99d7b363416be9398e588e1b67766ec9b46a508dc780d06442"
+      "sha256": "53bbe29268b6ee99d7b363416be9398e588e1b67766ec9b46a508dc780d06442",
+      "pronunciation": "Лими́т а́рмии."
     },
     {
       "key": "system-credits-needed",
       "text": "Нет кредитов.",
-      "sha256": "6faaa60e248b7db99d385e9451ef2daed3757856231c43afc74d6597df2d6cd7"
+      "sha256": "6faaa60e248b7db99d385e9451ef2daed3757856231c43afc74d6597df2d6cd7",
+      "pronunciation": "Нет креди́тов."
     },
     {
       "key": "system-exit-blocked",
       "text": "Выход заблокирован.",
-      "sha256": "c3d456edb7e5062e78a6932b16bbd26ee8dbeb4971d95869f37a56fa3ffbc46e"
+      "sha256": "c3d456edb7e5062e78a6932b16bbd26ee8dbeb4971d95869f37a56fa3ffbc46e",
+      "pronunciation": "Вы́ход заблоки́рован."
     },
     {
       "key": "ally-attack",
       "text": "Атаковать!",
-      "sha256": "ea5fcf28edc30cfba89078841b18b10b7ad2a9019cfc686a5f13a5744b5658b2"
+      "sha256": "ea5fcf28edc30cfba89078841b18b10b7ad2a9019cfc686a5f13a5744b5658b2",
+      "pronunciation": "Атакова́ть!"
     },
     {
       "key": "ally-defend",
       "text": "Защищать!",
-      "sha256": "343fb22601c3d011449b6d3b895614f6b3e181fd7b581d7f2ab89dc98eed7bee"
+      "sha256": "343fb22601c3d011449b6d3b895614f6b3e181fd7b581d7f2ab89dc98eed7bee",
+      "pronunciation": "Защища́ть!"
     },
     {
       "key": "ally-recon",
       "text": "Разведать!",
-      "sha256": "e8753d0bd8cef54256106cfb9ca61927931414e3e4dddd59df884731c6c8494b"
+      "sha256": "e8753d0bd8cef54256106cfb9ca61927931414e3e4dddd59df884731c6c8494b",
+      "pronunciation": "Разве́дать!"
     },
     {
       "key": "ally-advance",
       "text": "Выдвигаюсь.",
-      "sha256": "24c3437a1960a735895942bd26adab716fb0fa99aabafe638d99c9c0f3157947"
+      "sha256": "24c3437a1960a735895942bd26adab716fb0fa99aabafe638d99c9c0f3157947",
+      "pronunciation": "Выдвига́юсь."
     },
     {
       "key": "ally-engage",
       "text": "Вступил в бой с противником!",
-      "sha256": "2c6c4d93a66adda2ff8e0f806d2e9a84bac74471b7e3612e61b57afa5176cf6a"
+      "sha256": "2c6c4d93a66adda2ff8e0f806d2e9a84bac74471b7e3612e61b57afa5176cf6a",
+      "pronunciation": "Вступи́л в бой с проти́вником!"
     },
     {
       "key": "ally-raid",
       "text": "Начинаю рейд.",
-      "sha256": "8473c86911f1b1bc6d57a41e4a4aa29b5a9f88f512fb56b7babdad32050f0e1f"
+      "sha256": "8473c86911f1b1bc6d57a41e4a4aa29b5a9f88f512fb56b7babdad32050f0e1f",
+      "pronunciation": "Начина́ю рейд."
     },
     {
       "key": "ally-retreat",
       "text": "Отступаю.",
-      "sha256": "f7e1ab17f6d1b480350754d209d072949f1db6f4ff67f446850077aa0eac1f2d"
+      "sha256": "f7e1ab17f6d1b480350754d209d072949f1db6f4ff67f446850077aa0eac1f2d",
+      "pronunciation": "Отступа́ю."
     },
     {
       "key": "ally-need-defense",
       "text": "Нужна защита!",
-      "sha256": "076869a7601731d1454d62b10a7cdac7b0b7a50e8ed0ab37ae7c4264c706c463"
+      "sha256": "076869a7601731d1454d62b10a7cdac7b0b7a50e8ed0ab37ae7c4264c706c463",
+      "pronunciation": "Нужна́ защи́та!"
     },
     {
       "key": "system-nuclear-launch",
       "text": "Запущена ядерная ракета.",
       "generator": "macOS Milena, rate 188; system signal EQ/compression/loudness chain",
-      "sha256": "8df0b9d5e7d1707d257f48e0212ad7aefebbc163297c73071e961fe059d31e5b"
+      "sha256": "8df0b9d5e7d1707d257f48e0212ad7aefebbc163297c73071e961fe059d31e5b",
+      "pronunciation": "Запу́щена я́дерная раке́та."
     },
     {
       "key": "system-relay-captured",
       "text": "Вышка захвачена.",
       "generator": "macOS local Milena, 188 wpm",
-      "sha256": "97d3ac4415fdc5abb59b682af34ad183c90558340da61f5dd5f5a1162673e317"
+      "sha256": "97d3ac4415fdc5abb59b682af34ad183c90558340da61f5dd5f5a1162673e317",
+      "pronunciation": "Вы́шка захва́чена."
     },
     {
       "key": "system-domination",
       "text": "Доминирование.",
-      "generator": "macOS local Milena, 188 wpm",
-      "sha256": "a832694fb49a2c19ffd3ec00819f3a77031dddc5b77a4b5bc43753c405bdeae4"
+      "generator": "Silero v4_ru, explicit lexical stress",
+      "sha256": "8f773655491f5c0350a553db63a7688e5550be965c389529cc92fe10dd06e4c4",
+      "pronunciation": "Домини́рование.",
+      "silero_speaker": "kseniya"
     },
     {
       "key": "system-domination-lost",
       "text": "Доминирование прервано.",
-      "generator": "macOS local Milena, 188 wpm",
-      "sha256": "6527876a3f5a1f798914f9d1ea2b44eb774454ef1afdbfbf53e0ad596191d959"
+      "generator": "Silero v4_ru, explicit lexical stress",
+      "sha256": "e1221d76486efc890083465afc78cbab478c92dac80ceab03c2af2c721412767",
+      "pronunciation": "Домини́рование пре́рвано.",
+      "silero_speaker": "kseniya"
     },
     {
       "key": "system-domination-ninety",
-      "text": "Внимание, до полного доминирования девяносто секунд.",
-      "generator": "macOS local Milena, 188 wpm",
-      "sha256": "e0fcc255f7b9e42cf9efd1330668688d05d323b4cff916ff2dc1cc15d85a3287"
+      "text": "Внимание! До полного доминирования девяносто секунд.",
+      "generator": "Silero v4_ru, explicit lexical stress",
+      "sha256": "4e41007e18987d23e896aebb7c7c4b01bf40a8ad27f731cc5d4cd7f26266a4ca",
+      "pronunciation": "Внима́ние! До по́лного домини́рования девяно́сто секу́нд.",
+      "silero_speaker": "kseniya"
     },
     {
       "key": "system-domination-ten",
-      "text": "Внимание, до полного доминирования десять секунд.",
-      "generator": "macOS local Milena, 188 wpm",
-      "sha256": "e5fe0bcfd3e3653aa3c3cdb331d0707907464c3b87bec1188d1a0f9d5d88fca5"
+      "text": "Внимание! До полного доминирования десять секунд.",
+      "generator": "Silero v4_ru, explicit lexical stress",
+      "sha256": "c61d1dab22613176681f3b41a73b1145e89c2f250df070f0cc5ba99ad6e300c6",
+      "pronunciation": "Внима́ние! До по́лного домини́рования де́сять секу́нд.",
+      "silero_speaker": "kseniya"
     }
   ]
 }

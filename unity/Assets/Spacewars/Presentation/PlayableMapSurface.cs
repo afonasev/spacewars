@@ -24,23 +24,34 @@ namespace Spacewars.Presentation
         private readonly Color tint;
         private readonly bool overhead;
         public PlayableMapTerrain(PlayableProfile p,bool staged=false,Color[] overheadTerrain=null)
+            : this(p, staged, overheadTerrain, false) {}
+
+        // Palette fixtures sample the analytical colors independently of the rendered background.
+        public static PlayableMapTerrain CreateDiagnosticRaster(PlayableProfile profile,bool staged=false)
+            => new PlayableMapTerrain(profile, staged, null, true);
+
+        private PlayableMapTerrain(PlayableProfile p,bool staged,Color[] overheadTerrain,bool diagnosticRaster)
         {
-            int size=PlayableVision.RasterResolution;overhead=overheadTerrain!=null;terrain=overheadTerrain??new Color[size*size];pixels=new Color32[terrain.Length];paintedOpacity=new byte[terrain.Length];
+            int size=PlayableVision.RasterResolution;overhead=!diagnosticRaster;terrain=overheadTerrain??new Color[size*size];pixels=new Color32[terrain.Length];paintedOpacity=new byte[terrain.Length];
             Texture=new Texture2D(size,size,TextureFormat.RGBA32,false){name="Shared map terrain",filterMode=FilterMode.Bilinear,wrapMode=TextureWrapMode.Clamp};
             tint=new Color((float)p.FogTintR,(float)p.FogTintG,(float)p.FogTintB);
             PreparationCacheHit=overhead;
-            Preparation=overhead ? ReadyOverhead() : Prepare(p,size);
+            Preparation=diagnosticRaster ? Rasterize(p,size,terrain) :
+                overheadTerrain == null ? Prepare(p) : ReadyOverhead();
             if(!staged)LoadingPreparation.Drain(Preparation);
         }
         private static System.Collections.IEnumerator ReadyOverhead(){yield break;}
         public bool PreparationCacheHit{get;private set;}
         public System.Collections.IEnumerator Preparation{get;}
-        private System.Collections.IEnumerator Prepare(PlayableProfile p,int size)
+        private System.Collections.IEnumerator Prepare(PlayableProfile profile)
         {
-            string group="Minimap-"+PreparedMapCache.MapKey(p.AuthoredMap),key=PreparedMapCache.Key(p.AuthoredMap,p);
-            if(PreparedMapCache.TryColors(group,key,terrain)){PreparationCacheHit=true;yield break;}
-            yield return Rasterize(p,size,terrain);
-            PreparedMapCache.SaveColors(group,key,terrain);
+            using var detailed = new PlayableTacticalMapTerrain(profile);
+            if (detailed.CompactTerrain != null)
+            {
+                Array.Copy(detailed.CompactTerrain, terrain, terrain.Length);
+                PreparationCacheHit = detailed.PreparationCacheHit;
+            }
+            yield break;
         }
         internal static System.Collections.IEnumerator Rasterize(PlayableProfile p,int size,Color[] terrain)
         {
@@ -351,21 +362,25 @@ namespace Spacewars.Presentation
             .OrderBy(m=>m.State==MapMarkState.Unit||m.State==MapMarkState.OrbitalMine?2:IsLandmark(m.Kind)?1:0).ToArray();
         private static bool IsLandmark(PlayableBuildingKind kind)=>kind==PlayableBuildingKind.Headquarters||kind==PlayableBuildingKind.Outpost||kind==PlayableBuildingKind.Mine||kind==PlayableBuildingKind.RelayTower;
         public Func<PlayableOwner?,Color> OwnerPaint;
+        public Func<PlayableOwner,Color?> SignalPaint;
         private Color Owner(PlayableOwner? owner)=>!owner.HasValue?new Color(.66f,.71f,.75f):OwnerPaint!=null?OwnerPaint(owner):owner==PlayableOwner.Player?new Color(.19f,.72f,.77f):new Color(.93f,.34f,.23f);
         private void Draw(MeshGenerationContext ctx)
         {
             float w=contentRect.width,h=contentRect.height;if(w<=0||h<=0||marks==null)return;
-            var mesh=ctx.Allocate(4,6,terrain);
-            void TerrainVertex(double x,double z,Vector2 uv)
+            if (terrain)
             {
-                var point=Point(new NavPoint(x,z));
-                mesh.SetNextVertex(new Vertex{position=new Vector3(point.x,point.y,Vertex.nearZ),tint=Color.white,uv=uv});
+                var mesh=ctx.Allocate(4,6,terrain);
+                void TerrainVertex(double x,double z,Vector2 uv)
+                {
+                    var point=Point(new NavPoint(x,z));
+                    mesh.SetNextVertex(new Vertex{position=new Vector3(point.x,point.y,Vertex.nearZ),tint=Color.white,uv=uv});
+                }
+                TerrainVertex(-transform.HalfWidth,-transform.HalfDepth,new Vector2(0,0));
+                TerrainVertex(-transform.HalfWidth,transform.HalfDepth,new Vector2(0,1));
+                TerrainVertex(transform.HalfWidth,transform.HalfDepth,new Vector2(1,1));
+                TerrainVertex(transform.HalfWidth,-transform.HalfDepth,new Vector2(1,0));
+                mesh.SetNextIndex(0);mesh.SetNextIndex(1);mesh.SetNextIndex(2);mesh.SetNextIndex(2);mesh.SetNextIndex(3);mesh.SetNextIndex(0);
             }
-            TerrainVertex(-transform.HalfWidth,-transform.HalfDepth,new Vector2(0,0));
-            TerrainVertex(-transform.HalfWidth,transform.HalfDepth,new Vector2(0,1));
-            TerrainVertex(transform.HalfWidth,transform.HalfDepth,new Vector2(1,1));
-            TerrainVertex(transform.HalfWidth,-transform.HalfDepth,new Vector2(1,0));
-            mesh.SetNextIndex(0);mesh.SetNextIndex(1);mesh.SetNextIndex(2);mesh.SetNextIndex(2);mesh.SetNextIndex(3);mesh.SetNextIndex(0);
             var painter=ctx.painter2D;
             if(profile.AuthoredMap is ProvingGroundMap){
                 painter.BeginPath();painter.strokeColor=new Color(.97f,.94f,.82f);painter.lineWidth=(float)profile.MinimapCameraStroke;
@@ -404,7 +419,10 @@ namespace Spacewars.Presentation
                 }
                 else if(m.Kind==PlayableBuildingKind.RelayTower){painter.MoveTo(p+new Vector2(0,-radius));painter.LineTo(p+new Vector2(radius*.8f,radius));painter.LineTo(p+new Vector2(-radius*.8f,radius));}
                 else if(m.Kind==PlayableBuildingKind.Outpost){painter.MoveTo(p+new Vector2(-radius,-radius));painter.LineTo(p+new Vector2(radius,-radius));painter.LineTo(p+new Vector2(radius,radius));painter.LineTo(p+new Vector2(-radius,radius));}
-                else{painter.MoveTo(p+new Vector2(-radius,-radius));painter.LineTo(p+new Vector2(radius,-radius));painter.LineTo(p+new Vector2(radius,radius));painter.LineTo(p+new Vector2(-radius,radius));}
+                else{
+                    float halfHeight=TerritoryRules.Defensive(m.Kind)?radius:radius*.70f;
+                    painter.MoveTo(p+new Vector2(-radius,-halfHeight));painter.LineTo(p+new Vector2(radius,-halfHeight));painter.LineTo(p+new Vector2(radius,halfHeight));painter.LineTo(p+new Vector2(-radius,halfHeight));
+                }
                 painter.ClosePath();
                 if(!unit)
                 {
@@ -447,7 +465,7 @@ namespace Spacewars.Presentation
             foreach(var signal in nuclearSignals)
                 if(signal.Center.HasValue)PlayableBootstrap.DrawNuclearGlyph(painter,Point(signal.Center.Value.Position),
                     (float)profile.TeamSignalMapPixels*.55f);
-            foreach(var signal in teamSignals)TeamSignalArtwork.Mark(painter,Point(signal.Point),signal.Kind,(float)profile.TeamSignalMapPixels,(float)signal.Alpha(signalTick,profile),true);
+            foreach(var signal in teamSignals)TeamSignalArtwork.Mark(painter,Point(signal.Point),signal.Kind,(float)profile.TeamSignalMapPixels,(float)signal.Alpha(signalTick,profile),true,SignalPaint?.Invoke(signal.Author));
             if(footprint!=null){painter.BeginPath();painter.strokeColor=Color.white;painter.lineWidth=(float)profile.MinimapCameraStroke;for(int i=0;i<footprint.Length;i++){if(i==0)painter.MoveTo(new Vector2(Mathf.Clamp(Point(footprint[i]).x,0,w),Mathf.Clamp(Point(footprint[i]).y,0,h)));else painter.LineTo(new Vector2(Mathf.Clamp(Point(footprint[i]).x,0,w),Mathf.Clamp(Point(footprint[i]).y,0,h)));}painter.ClosePath();painter.Stroke();}
         }
     }

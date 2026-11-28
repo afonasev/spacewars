@@ -414,7 +414,7 @@ namespace Spacewars.Presentation
         public GroundTrailSurfaceKind TrailSurface(NavPoint p)
         {
             if(!trailAreasInitialized){trailAreasInitialized=true;
-                if(profile.AuthoredMap is FoundryMap foundry){var art=FoundrySurfaceProfile.Load();foreach(var site in foundry.Sites(profile))trailHardAreas.Add(FoundryTerrainMesh.SitePad(site,profile,art));}
+                if(profile.AuthoredMap is FoundryMap foundry){var art=FoundrySurfaceProfile.Load();foreach(var site in foundry.Sites(profile))if(site.Kind!=PlayableBuildingKind.Mine)trailHardAreas.Add(FoundryTerrainMesh.SitePad(site,profile,art));}
                 if(profile.AuthoredMap is MossHighlandMap moss){var art=MossHighlandArtProfile.Load();foreach(var site in moss.Sites(profile))if(TerritoryRules.Center(site.Kind))trailHardAreas.Add(MossApronBounds(site,profile,art));}
                 if(profile.AuthoredMap is CrimsonGroveMap grove)
                 {

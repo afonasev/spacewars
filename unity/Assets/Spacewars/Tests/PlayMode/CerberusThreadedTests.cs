@@ -126,6 +126,88 @@ public sealed class CerberusThreadedTests
         return RunOrder(PlayableCommandKind.AttackMove);
     }
 
+    [UnityTest] public IEnumerator IdleCerberusClosesOnVisibleArtillery() => RunArtilleryEncounter(false);
+
+    [UnityTest] public IEnumerator IdleCerberusClosesWhenArtilleryFiresAtAnAlly() => RunArtilleryEncounter(false, protectAlly:true);
+
+    [UnityTest] public IEnumerator IdleCerberusDoesNotApproachAnEnemyThatHasNotFired() => RunArtilleryEncounter(false, passiveEnemy:true);
+
+    [UnityTest] public IEnumerator HoldInterruptsAutomaticApproachUnderArtilleryFire() => RunArtilleryEncounter(true);
+
+    private static IEnumerator RunArtilleryEncounter(bool hold, bool protectAlly=false, bool passiveEnemy=false)
+    {
+        var setup=new ProvingGroundSetup(ReleaseProfile());
+        Assert.IsNull(setup.PlaceUnit(0,PlayableEntityKind.Cerberus,new NavPoint(-8,-9)));
+        if(protectAlly)
+            Assert.IsNull(setup.PlaceUnit(0,PlayableEntityKind.Tank,new NavPoint(-2,-9)));
+        var enemyKind=passiveEnemy?PlayableEntityKind.Cerberus:PlayableEntityKind.Shkval;
+        Assert.IsNull(setup.PlaceUnit(1,enemyKind,new NavPoint(2,-9)));
+        using var routes=new UnityHostRouteService();
+        using var runtime=new PlayableRuntime(setup.Configuration(),92,startPaused:false);
+        float end=Time.realtimeSinceStartup+45;
+        while(!runtime.IsPrepared&&Time.realtimeSinceStartup<end)
+        {
+            routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
+            yield return null;
+        }
+        Assert.True(runtime.IsPrepared,runtime.Latest.Failure);
+        var defender=runtime.Latest.Entities.Single(u=>u.Owner==PlayableOwner.Player&&u.Kind==PlayableEntityKind.Cerberus);
+        var artillery=runtime.Latest.Entities.Single(u=>u.Owner==PlayableOwner.Enemy&&u.Kind==enemyKind);
+        var ally=runtime.Latest.Entities.FirstOrDefault(u=>u.Owner==PlayableOwner.Player&&u.Kind==PlayableEntityKind.Tank);
+        bool allyUnderFire=false;
+        bool moved=false,hit=false,returnedFire=false,holdSent=false;
+        NavPoint? heldPosition=null;
+        while(Time.realtimeSinceStartup<end)
+        {
+            routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
+            var view=runtime.Latest;
+            Assert.False(runtime.IsStopped,view.Failure);
+            var tank=view.Entities.Single(u=>u.Id==defender.Id);
+            moved|=tank.Position.X>defender.Position.X+.2;
+            var gun=view.Entities.FirstOrDefault(u=>u.Id==artillery.Id);
+            returnedFire|=gun==null||gun.Health<artillery.Health;
+            if(passiveEnemy)
+                Assert.AreEqual(defender.Position,tank.Position,"A visible enemy that has not fired must not trigger a chase.");
+            if(protectAlly)
+            {
+                allyUnderFire|=view.Projectiles.Any(p=>p.OwnerId==artillery.Id&&p.TargetId==ally.Id);
+                if(moved&&allyUnderFire)
+                {
+                    Assert.AreEqual(defender.Health,tank.Health,"The artillery must provoke the chase by firing at the ally.");
+                    yield break;
+                }
+            }
+            if(hold&&moved&&!holdSent)
+            {
+                Assert.True(runtime.TrySubmit(new PlayableCommand(92,1,"player-1",PlayableCommandKind.Hold,new[]{defender.Id})).Accepted);
+                holdSent=true;
+            }
+            if(tank.Held)
+            {
+                heldPosition ??= tank.Position;
+                Assert.AreEqual(heldPosition.Value,tank.Position);
+                hit|=tank.Health<defender.Health;
+            }
+            if((!hold&&!protectAlly&&moved&&returnedFire)||view.Tick>=(passiveEnemy?90:240))break;
+            yield return null;
+        }
+        if(passiveEnemy)
+            Assert.GreaterOrEqual(runtime.Latest.Tick,90);
+        else if(protectAlly)
+            Assert.Fail("The Cerberus must move after observing artillery fire at its ally.");
+        else if(hold)
+        {
+            Assert.True(heldPosition.HasValue,"Hold must interrupt the autonomous route.");
+            Assert.True(hit,"The artillery must land a hit while Hold is active.");
+            Assert.False(returnedFire,"The artillery should stay outside flame range.");
+        }
+        else
+        {
+            Assert.True(moved,"The idle Cerberus must approach through the threaded host.");
+            Assert.True(returnedFire,"The Cerberus must close to flame range and damage the artillery.");
+        }
+    }
+
     [UnityTest] public IEnumerator RangedArtilleryAndAircraftCanHitAHeldCerberus()
     {
         var setup=new ProvingGroundSetup(ReleaseProfile());

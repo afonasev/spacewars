@@ -386,9 +386,12 @@ namespace Spacewars.Runtime
             return m.Phase==Stage.AwaitingScience?AcceptedScience(m,b)&&(Center(m,o)!=null&&PaidScience(m,b)||b.Capture().Unpaid.Any(e=>ScienceEntry(m,e))):Center(m,o)!=null&&(m.BuildReceipt==null||PaidScience(m,b));
         }
         internal void Validate(PlayableAiObservation o,PlayableProfile p,AiBudgetLedger b,AiDecisionArbiter a,IReadOnlyList<AiIntent> pending)
+            =>ValidateAtPublication(o,p,b,a,pending,null);
+
+        internal bool ValidateAtPublication(PlayableAiObservation o,PlayableProfile p,AiBudgetLedger b,AiDecisionArbiter a,IReadOnlyList<AiIntent> pending,PlayableSnapshot reviewed)
         {
             var m=Load(a);var held=b.Capture().Reserved.Where(IsFunding).ToArray();
-            if(m==null){AiStateWire.Require(held.Length==0,"orphan technology reservation");return;}
+            if(m==null){AiStateWire.Require(held.Length==0,"orphan technology reservation");return true;}
             AiStateWire.Require(m.Owner==owner&&m.Generation==generation&&m.Created<=o.Tick&&m.Expires-m.Created<=b.ReservationLifetimeTicks&&m.Income<=o.SettledIncome&&m.ScienceCost==TerritoryRules.Cost(p,PlayableBuildingKind.ScientificCenter)&&m.ResearchCost==(int)Math.Ceiling(AiResearchCatalog.For(m.Branch).Cost(p)),"technology memo owner/terms/clock");
             // Existing current-format saves may contain the former combined quote.
             // Read it exactly; the next ordinary allocation caps it to the current stage.
@@ -397,12 +400,25 @@ namespace Spacewars.Runtime
                 (m.Phase==Stage.Research?Target(m,e.Action):e.Action.Kind==PlayableCommandKind.BuildAt&&e.Action.BuildingKind==PlayableBuildingKind.ScientificCenter&&e.Action.SiteId==m.Site&&e.Action.SlotId==m.Slot&&e.Action.ParentId==m.Parent&&e.Action.EntityIds.Count==0)),"technology reservation binding");
             AiStateWire.Require(!m.Expired||held.Length==0&&m.Amount==0,"expired technology hold");
             AiStateWire.Require(m.Expired||m.Phase!=Stage.AwaitingScience||AcceptedScience(m,b),"awaiting science exact accepted receipt");
-            AiStateWire.Require(m.Expired||m.BuildReceipt==null||m.Phase!=Stage.Research||PaidScience(m,b)&&Center(m,o)!=null,"science paid receipt/center binding");
+            bool needsPaidCenter=!m.Expired&&m.BuildReceipt!=null&&m.Phase==Stage.Research;
+            AiStateWire.Require(!needsPaidCenter||PaidScience(m,b),"science paid receipt/center binding");
             AiStateWire.Require(m.Expired||m.Amount==0||held.Length==1,"missing technology hold");
-            AiStateWire.Require(held.All(e=>Valid(e,o,p,b,a)),"technology physical target/receipt binding");
+            bool centerPresent=!needsPaidCenter||Center(m,o)!=null;
+            bool targetsValid=held.All(e=>Valid(e,o,p,b,a));
+            if((!centerPresent||!targetsValid)&&reviewed!=null&&reviewed.Tick<o.Tick)
+            {
+                // A detached proposal can outlive its center, build site or producer.
+                // Discard it only if the same ledger and receipts pass strict validation
+                // against the exact owner observation on which the worker decided.
+                Validate(PlayableAiObservation.From(reviewed),p,b,a,pending);
+                return false;
+            }
+            AiStateWire.Require(centerPresent,"science paid receipt/center binding");
+            AiStateWire.Require(targetsValid,"technology physical target/receipt binding");
             foreach(var i in pending.Where(i=>i.ReservationId!=null&&i.ReservationId.StartsWith(Purpose+":",StringComparison.Ordinal)))
                 AiStateWire.Require(ParseId(i.ReservationId,out var stage,out var branch,out var site,out var slot,out var parent)&&branch==m.Branch&&site==m.Site&&slot==m.Slot&&parent==m.Parent&&i.Action.PlayerId==owner&&i.Action.Generation==generation&&i.StartupFund==0&&
                     (stage==Stage.Science?i.Policy=="economy"&&i.Action.Kind==PlayableCommandKind.BuildAt&&i.Action.BuildingKind==PlayableBuildingKind.ScientificCenter&&i.Action.SiteId==site&&i.Action.SlotId==slot&&i.Action.ParentId==parent&&i.Credits==m.ScienceCost:i.Policy=="research"&&i.Action.Kind==PlayableCommandKind.QueueResearch&&i.Action.ResearchKind==branch&&i.Action.EntityIds.SequenceEqual(new[]{m.Center})&&i.Credits==m.ResearchCost)&&b.Capture().Unpaid.Any(e=>e.Id==i.Id&&e.Purpose==i.Policy&&e.Amount==i.Credits),"technology pending payment binding");
+            return true;
         }
     }
     internal sealed partial class PlayableDomain

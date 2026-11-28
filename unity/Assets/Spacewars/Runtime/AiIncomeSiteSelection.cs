@@ -21,6 +21,28 @@ namespace Spacewars.Runtime
             o.Sites.FirstOrDefault(s=>s.Site.Id==site)?.Site.Position??fallback;
         internal static NavPoint Home(PlayableAiObservation o)=>Position(o,o.HomeSiteId,
             o.Buildings.FirstOrDefault(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Headquarters)?.Position??default);
+        internal static int LocalMine(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge,
+            Func<int,bool> admissible)
+        {
+            if(TerritoryRules.Income(p,PlayableBuildingKind.Mine)<=0)return 0;
+            var home=Home(o);
+            var allies=o.Buildings.Where(b=>b.Health>0&&b.Owner!=o.Owner&&!o.IsHostile(b.Owner)&&
+                b.Kind==PlayableBuildingKind.Headquarters&&o.Participants.Count>(int)b.Owner&&
+                o.Participants[(int)b.Owner].Control==OfflineControl.Ai).ToArray();
+            var observed=o.Sites.ToDictionary(s=>s.Site.Id);
+            return o.PublicScoutObjectives.Where(g=>g.Reachable&&g.Role==PlayablePublicScoutObjectiveRole.ExpansionIncome&&admissible(g.SiteId))
+                .Select(g=>(g.SiteId,Center:Position(o,g.SiteId,g.Approach)))
+                .Where(g=>!observed.TryGetValue(g.SiteId,out var site)||
+                    site.Site.Kind==PlayableBuildingKind.Mine&&Free(site,o,p)&&SiteSafe(o,p,knowledge,site)&&
+                    TerritoryAllowed(o,p,ai,knowledge,site))
+                .Select(g=>(g.SiteId,g.Center,Distance:Distance(g.Center,home)))
+                .Where(g=>!allies.Any(ally=>
+                {
+                    double distance=Distance(g.Center,ally.Position);
+                    return distance<g.Distance||distance==g.Distance&&(int)ally.Owner<(int)o.Owner;
+                }))
+                .OrderBy(g=>g.Distance).ThenBy(g=>g.SiteId).Select(g=>g.SiteId).FirstOrDefault();
+        }
         internal static AiKnownContact[] Mains(PlayableAiObservation o,AiKnowledgeState knowledge)=>
             (knowledge?.Contacts??Array.Empty<AiKnownContact>()).Where(c=>c.Building&&c.Kind==(int)PlayableBuildingKind.Headquarters&&o.IsHostile(c.Owner))
                 .Concat(o.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Headquarters&&b.Health>0&&o.IsHostile(b.Owner))
@@ -48,10 +70,21 @@ namespace Spacewars.Runtime
             return sites.Length>0&&sites.All(s=>s.Site.Slots.All(slot=>o.Buildings.Any(b=>b.SiteId==s.Site.Id&&b.SlotId==slot.Id)));
         }
         internal static TerritorySiteSnapshot Select(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge,
-            IEnumerable<TerritorySiteSnapshot> candidates,bool remote,int localSite=0)
+            IEnumerable<TerritorySiteSnapshot> candidates,bool remote,int localSite=0,int preferredMine=0)
         {
             var home=Home(o);var ordered=candidates.GroupBy(s=>s.Site.Id).Select(g=>g.First())
                 .OrderBy(s=>Distance(s.Site.Position,home)).ThenBy(s=>s.Site.Id).ToArray();
+            var mine=ordered.FirstOrDefault(s=>s.Site.Id==preferredMine&&s.Site.Kind==PlayableBuildingKind.Mine);
+            if(mine!=null)return mine;
+            if(ai.OpeningPlans&&AiProfile.BehaviorDifficulty(o.Difficulty)==AiDifficulty.Veteran&&!NeedsBuildingTerritory(o))
+            {
+                var own=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0).ToArray();
+                var enemies=o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0).ToArray();
+                bool behind=AiDefensePlanner.Force(enemies,p,ai)>AiDefensePlanner.Force(own,p,ai)*ai.Value("armies.retreatThreatRatio");
+                var viableMine=ordered.FirstOrDefault(s=>s.Site.Kind==PlayableBuildingKind.Mine);
+                if(behind&&viableMine!=null&&AiRandom.Key(o.Seed,o.OwnerId,ai.Id,"recovery-mine",viableMine.Site.Id)%4!=0)
+                    return viableMine;
+            }
             // Keep the same ordering for equally productive or unexplored sites.
             double horizon=ai.Value("economy.earlyMinePaybackSeconds");
             double MineReturn(TerritorySiteSnapshot s)

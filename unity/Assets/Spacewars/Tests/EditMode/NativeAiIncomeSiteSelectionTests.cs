@@ -39,6 +39,30 @@ namespace Spacewars.Tests.EditMode
             Assert.NotNull(action);Assert.AreEqual(4,action.SiteId);
             Assert.AreEqual(4,AiIncomeSiteSelection.Select(o,P,Profile(),null,o.Sites.Reverse(),false).Site.Id);
         }
+        [Test] public void EightBotsPreferTheirOwnNearestPublicMineBeforeObservingIt()
+        {
+            var map=new AiTestMap();
+            var profile=PlayableProfile.Create(P.CopyData(),map);
+            var roster=Enumerable.Range(0,8).Select(i=>new OfflineParticipant("p"+i,i+1,i/4+1,OfflineControl.Ai)).ToArray();
+            var config=map.Configuration(profile,7,roster);
+            var authority=new OfflineParticipantAuthority(config,71);
+            var ai=Profile();
+            for(int i=0;i<roster.Length;i++)
+            {
+                var observation=PlayableAiObservation.From(authority.View(roster[i].Id));
+                int site=observation.HomeSiteId+8;
+                Assert.False(observation.Sites.Any(s=>s.Site.Id==site));
+                Assert.AreEqual(site,AiIncomeSiteSelection.LocalMine(observation,profile,ai,Knowledge(observation),_=>true));
+                Assert.AreNotEqual(site,AiIncomeSiteSelection.LocalMine(observation,profile,ai,Knowledge(observation),id=>id!=site));
+            }
+        }
+        [Test] public void PreferredMineWinsOnlyWhenAdmittedAsAFreeSafeCandidate()
+        {
+            var observation=Observation(new[]{Site(4,10),Site(5,35)});
+            var planner=new AiExpansionPlanner(observation.OwnerId){PreferredMineSite=5};
+            Assert.AreEqual(5,planner.Fork().TryPlan(observation,P,Profile(0)).SiteId);
+            Assert.AreEqual(4,planner.TryPlan(observation,P,Profile(0),0,null,id=>id!=5).SiteId);
+        }
         [Test] public void RemoteExcludesTwoNearestIncludingOccupiedAndNextFreeBeyondThem()
         {
             var sites=new[]{Site(4,10,30),Site(5,90,0,55),Site(6,80,0,56),Site(7,70),Site(8,25,40)};

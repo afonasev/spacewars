@@ -24,9 +24,7 @@ namespace Spacewars.Simulation
     }
     public enum NereidaMode { Duel, Teams, FreeForAll }
 
-    // Authored geometric prototype, intentionally not registered in the match lobby.
-    // Stacked crowd execution, picking and combat must be integrated before promotion.
-    public sealed class NereidaMap : ILayeredPlayableTerrain
+    public sealed class NereidaMap : IRecastPhysicalTerrain
     {
         public static readonly IReadOnlyList<NereidaField> Fields = Array.AsReadOnly(new[] {
             new NereidaField("scale", "Layout scale", "Scales the authored roads, site reserves and distances together.", "ratio", 1, 1.5, .05),
@@ -34,17 +32,20 @@ namespace Spacewars.Simulation
             new NereidaField("homeHeight", "Station elevation", "Upper station terraces; must exceed the road elevation.", "m", 11, 18, .5),
             new NereidaField("waterDepth", "Visible water depth", "Water below the lower ice shelves.", "m", 2, 8, .5),
             new NereidaField("deckThickness", "Bridge thickness", "Structure below the road, preserving at least four metres of underpass clearance.", "m", .5, 2, .25) });
+        public const string DisplayName = "Нереида";
         public string Id => "nereida-greybox-v1";
-        public int Revision { get; } public int SurfaceSemanticsVersion => 2;
+        public int Revision { get; } public int SurfaceSemanticsVersion => 3;
         public double Scale { get; } public double MiddleHeight { get; } public double HomeHeight { get; }
         public double WaterDepth { get; } public double DeckThickness { get; }
         public double HalfExtent => 144 * Scale;
-        public double DirectFireHeight => 1; // Inspection-only terrain; no new combat tuning.
+        public double DirectFireHeight => 1;
         public IReadOnlyList<MapSupport> Supports { get; }
         public IReadOnlyList<MapSupport> Ramps { get; }
-        public IReadOnlyList<NavObstacle> Solids => Array.Empty<NavObstacle>();
+        public IReadOnlyList<MapSupport> VisibleSupports { get; }
+        private readonly RecastPhysicalConnectors physical;
+        public IReadOnlyList<NavObstacle> Solids { get; }
         // Water is the absence of a support, not an XZ blocker through both layers.
-        public IReadOnlyList<NavObstacle> MovementBlockers => Solids;
+        public IReadOnlyList<NavObstacle> MovementBlockers => Array.Empty<NavObstacle>();
         public IReadOnlyList<NavSurfaceTransition> SurfaceTransitions { get; }
         public LayeredNavigationProvider Provider { get; }
         public ILayeredNavigationProvider LayeredNavigation => Provider;
@@ -57,6 +58,8 @@ namespace Spacewars.Simulation
             WaterDepth = p.waterDepth; DeckThickness = p.deckThickness;
             var supports = new List<MapSupport>(); var ramps = new List<MapSupport>();
             var layers = new List<NavLayerSurface>(); var portals = new List<NavLayerPortal>();
+            var landings = new List<MapSupport>();
+            var connectors = new List<RecastPhysicalConnector>();
             // Authored shoreline chains are shared by the lower navigation perimeter and mesh
             // supports. Only the protected route/site cores repeat; shore silhouettes do not.
             var lowerBoundary = new List<NavPoint>();
@@ -76,38 +79,72 @@ namespace Spacewars.Simulation
                 AddLayer("terrace/"+q, TerraceFootprint(q), MiddleHeight, "middle");
                 AddLayer("bridge/"+q, Box(q,-30,30,30,54), MiddleHeight, "middle", true);
                 // Two home exits; independent lower access avoids the bridge choke.
-                Ramp("home-x/"+q, q, Box(q,54,88,72,108), Point(q,48,98), Point(q,78,98),
+                Ramp("home-x/"+q, Box(q,54,88,72,108), Box(q,44,88,82,108), Point(q,48,98), Point(q,78,98),
                     "terrace/"+q, "home/"+q, MiddleHeight, HomeHeight, Point(q,54,98), Point(q,72,98));
-                Ramp("home-z/"+q, q, Box(q,88,54,108,72), Point(q,98,48), Point(q,98,78),
+                Ramp("home-z/"+q, Box(q,88,54,108,72), Box(q,88,44,108,82), Point(q,98,48), Point(q,98,78),
                     "terrace/"+q, "home/"+q, MiddleHeight, HomeHeight, Point(q,98,54), Point(q,98,72));
-                Ramp("ice-access/"+q, q, Box(q,16,86,30,106), Point(q,10,96), Point(q,36,96),
+                Ramp("ice-access/"+q, Box(q,16,86,30,106), Box(q,6,86,40,106), Point(q,10,96), Point(q,36,96),
                     "ice", "terrace/"+q, 0, MiddleHeight, Point(q,16,96), Point(q,30,96));
             }
             for (int q = 0; q < 4; q++) {
-                Link("bridge-east/"+q, Point(q,24,42), "bridge/"+q, Point(q,36,42), "terrace/"+q, Box(q,18,32,42,52));
-                Link("bridge-west/"+q, Point(q,-24,42), "bridge/"+q, Point(q,-36,42), "terrace/"+((q+1)%4), Box(q,-42,32,-18,52));
+                BridgeJoint("bridge-east/"+q, Point(q,24,42), "bridge/"+q, Point(q,36,42), "terrace/"+q, Box(q,18,32,42,52));
+                BridgeJoint("bridge-west/"+q, Point(q,-24,42), "bridge/"+q, Point(q,-36,42), "terrace/"+((q+1)%4), Box(q,-42,32,-18,52));
             }
-            Supports = supports.AsReadOnly(); Ramps = ramps.AsReadOnly();
+            VisibleSupports = supports.AsReadOnly();
+            // A deck is a finite slab for ballistics and is never an XZ movement blocker.
+            Solids = Array.AsReadOnly(supports.Where(piece => piece.IsBridge).Select(piece =>
+                new NavObstacle(piece.Bounds.Footprint, MiddleHeight-DeckThickness, MiddleHeight)).ToArray());
+            Supports = Array.AsReadOnly(supports.Concat(landings).ToArray());
+            Ramps = ramps.AsReadOnly();
             SurfaceTransitions = Array.AsReadOnly(portals.Select(v => new NavSurfaceTransition(v.Id, v.Entry.SurfaceId, v.Exit.SurfaceId)).ToArray());
             string binding = NavContract.Digest(w => { foreach (var l in layers) l.Write(w); foreach (var v in portals) v.Write(w); });
             Provider = new LayeredNavigationProvider(Id, Revision, SurfaceSemanticsVersion, Revision, binding, layers, portals);
+            physical = new RecastPhysicalConnectors(this, Provider, connectors);
 
             void AddSupport(string name, NavObstacle bounds, double height, string surface, bool bridge = false)
                 => supports.Add(new MapSupport(name, bounds, bridge, height, surfaceId:surface));
             void AddLayer(string name, NavObstacle bounds, double height, string family, bool bridge = false)
             { AddSupport(name, bounds, height, name, bridge); layers.Add(new NavLayerSurface(name, family, height, 1, new NavTraversalArea(bounds.Footprint, HalfExtent, Array.Empty<NavObstacle>()))); }
-            void Link(string id, NavPoint a, string from, NavPoint b, string to, NavObstacle corridor)
-                => portals.Add(new NavLayerPortal(id, new NavLocation(a,from), new NavLocation(b,to), NavPortalDirection.Both, true,
-                    LayeredNavigationProvider.Distance(a,b), new NavTraversalArea(corridor.Footprint, HalfExtent, Array.Empty<NavObstacle>()), new[] { "ground" }));
-            void Ramp(string id, int q, NavObstacle bounds, NavPoint entry, NavPoint exit, string from, string to, double low, double high, NavPoint foot, NavPoint crest)
+            void Connector(string id, NavPoint entry, string from, NavPoint exit, string to,
+                NavObstacle bounds, double low, string family)
             {
-                double dx=crest.X-foot.X,dz=crest.Z-foot.Z,d2=dx*dx+dz*dz;
-                var support = new MapSupport(id,bounds,false,low,new NavPoint(dx*(high-low)/d2,dz*(high-low)/d2),foot,id);
-                ramps.Add(support); supports.Add(support);
-                // Corridor includes the full footprint at both in-surface landing anchors.
-                double pad=8*Scale;
-                var corridor = new NavObstacle(Math.Min(entry.X,exit.X)-pad,Math.Min(entry.Z,exit.Z)-pad,Math.Max(entry.X,exit.X)+pad,Math.Max(entry.Z,exit.Z)+pad);
-                Link(id,entry,from,exit,to,corridor);
+                var area = new NavTraversalArea(bounds.Footprint, HalfExtent, Array.Empty<NavObstacle>());
+                var connector = new RecastPhysicalConnector(id, new NavLocation(entry, from),
+                    new NavLocation(exit, to), area);
+                connectors.Add(connector);
+                portals.AddRange(connector.Portals);
+                layers.Add(new NavLayerSurface(id, family, low, 1, area));
+            }
+            void BridgeJoint(string id, NavPoint entry, string from, NavPoint exit, string to, NavObstacle bounds)
+            {
+                Connector(id, entry, from, exit, to, bounds, MiddleHeight, "middle");
+                landings.Add(new MapSupport(id, bounds, true, MiddleHeight, surfaceId:id));
+            }
+            void Ramp(string id, NavObstacle bounds, NavObstacle corridor, NavPoint entry, NavPoint exit,
+                string from, string to, double low, double high, NavPoint foot, NavPoint crest)
+            {
+                double dx = crest.X - foot.X, dz = crest.Z - foot.Z, length2 = dx*dx + dz*dz;
+                var support = new MapSupport(id, bounds, false, low,
+                    new NavPoint(dx*(high-low)/length2, dz*(high-low)/length2), foot, id);
+                ramps.Add(support);
+                supports.Add(support);
+                // The connector includes coplanar landing areas. Its native edge is
+                // only a graph shortcut and is expanded back into this physical run.
+                Connector(id, entry, from, exit, to, corridor, low, id);
+                Landing("low", foot, low, true);
+                Landing("high", crest, high, false);
+
+                void Landing(string side, NavPoint edge, double height, bool before)
+                {
+                    bool alongX = dx != 0;
+                    bool takeMin = before == (alongX ? dx > 0 : dz > 0);
+                    var landing = alongX
+                        ? new NavObstacle(takeMin ? corridor.MinX : edge.X, corridor.MinZ,
+                            takeMin ? edge.X : corridor.MaxX, corridor.MaxZ)
+                        : new NavObstacle(corridor.MinX, takeMin ? corridor.MinZ : edge.Z,
+                            corridor.MaxX, takeMin ? edge.Z : corridor.MaxZ);
+                    landings.Add(new MapSupport(id+"/"+side, landing, false, height, surfaceId:id));
+                }
             }
         }
         public NavPoint Point(int quarter, double x, double z)
@@ -152,13 +189,67 @@ namespace Spacewars.Simulation
         private NavObstacle Polygon(int q, params double[] coordinates)
         { var points=new List<NavPoint>(); for(int i=0;i<coordinates.Length;i+=2)points.Add(Point(q,coordinates[i],coordinates[i+1]));return new NavObstacle(new NavPolygon(points)); }
         private static NavClearanceProfile Clearance(double radius) => new NavClearanceProfile("nereida-query",1,"ground",1,radius);
-        public bool TryLocate(NavPoint p,double radius,out NavLocation location) => Provider.TryLocate(p,Clearance(radius),out location);
+        public bool TryLocate(NavPoint p, double radius, out NavLocation location)
+        {
+            location = default;
+            var support = SupportAt(p);
+            if (support == null) return false;
+            location = new NavLocation(p, support.SurfaceId);
+            return IsValidLocation(location, radius);
+        }
         public bool IsValidLocation(NavLocation p,double radius) => Provider.IsValid(p,Clearance(radius));
         public bool TryTraverse(NavLocation from,NavPoint to,double radius,out NavLocation location)
-        { location=default;var target=new NavLocation(to,from.SurfaceId);if(!Provider.CanSweep(from,target,Clearance(radius)))return false;location=target;return true; }
+            => physical.Traverse(from,to,radius,null,0,null,out location);
+        bool IRecastPhysicalTerrain.TryTraverse(NavLocation from, NavLocation to, double radius, out NavLocation reached)
+            => TryTraverse(from,to.Position,radius,out reached) && reached.Equals(to);
         public bool CompatibleCombatSurface(NavLocation a,NavLocation b) => Provider.CompatibleCombatSurface(a,b);
         public MapSupport SupportAt(NavPoint p)
-        { var hits=Supports.Where(s=>s.Contains(p)).ToArray();return hits.Select(s=>s.SurfaceId).Distinct().Count()==1?hits.FirstOrDefault():null; }
+        {
+            MapSupport found = null;
+            foreach (var support in VisibleSupports)
+            {
+                if (!support.Contains(p)) continue;
+                if (found != null && found.SurfaceId != support.SurfaceId)
+                {
+                    // At a coplanar seam either support supplies the same visual plane.
+                    // A distinct elevation always requires an explicit surface.
+                    if (Math.Abs(found.HeightAt(p)-support.HeightAt(p)) > 1e-9) return null;
+                    if (Ramps.Contains(support)) continue;
+                }
+                found = support;
+            }
+            return found;
+        }
+        LayeredNavigationProvider IRecastPhysicalTerrain.ForGeometry(NavGeometry geometry, string hold)
+            => RecastPhysicalConnectors.WithGeometry(Provider, geometry, hold);
+        MapSupport IRecastPhysicalTerrain.PhysicalSupportAt(NavLocation location) => physical.SupportAt(location);
+        bool IRecastPhysicalTerrain.NativePortal(string id) => physical.NativePortal(id);
+        bool IRecastPhysicalTerrain.NativeSupport(MapSupport support) => !physical.ConnectorSurface(support.SurfaceId);
+        NavLocation IRecastPhysicalTerrain.NativeEndpoint(NavLocation endpoint, NavLocation other)
+            => physical.NativeEndpoint(endpoint, other);
+        IReadOnlyList<NavTypedLeg> IRecastPhysicalTerrain.NativeAttachment(NavLocation from, NavLocation to)
+            => physical.NativeAttachment(from, to);
+        IReadOnlyList<NavTypedLeg> IRecastPhysicalTerrain.ExpandPortal(string id, bool forward)
+            => physical.ExpandPortal(id, forward);
+        bool IRecastPhysicalTerrain.DirectPhysical(NavLocation from, NavLocation to, double radius)
+            => physical.ConnectorSurface(from.SurfaceId) && Provider.CanSweep(from, to, Clearance(radius));
+        bool IRecastPhysicalTerrain.TraverseAccepted(NavLocation from, NavPoint to, double radius,
+            NavTypedRoute route, int cursor, out NavLocation reached)
+            => physical.Traverse(from,to,radius,route,cursor,null,out reached);
+        bool IRecastPhysicalTerrain.TracePhysical(NavLocation from, NavPoint to, double radius,
+            ILayeredNavigationProvider canonical, NavTypedRoute route, int cursor, INavStorageReservation reservation,
+            out NavLocation reached, out IReadOnlyList<NavTypedLeg> trace)
+            => physical.TraceOwned(from,to,radius,canonical,route,cursor,reservation,out reached,out trace);
+        public double TerrainHeightBelowDecks(NavPoint p) => SurfaceEnvelope(p, false);
+        public double OverheadSurfaceHeight(NavPoint p) => SurfaceEnvelope(p, true);
+        private double SurfaceEnvelope(NavPoint p, bool includeDecks)
+        {
+            double height = -WaterDepth;
+            foreach (var support in VisibleSupports)
+                if ((includeDecks || !support.IsBridge) && support.Contains(p))
+                    height = Math.Max(height, support.HeightAt(p));
+            return height;
+        }
         public double SurfaceHeight(NavPoint p) => SupportAt(p)?.HeightAt(p) ?? throw new ArgumentException("Explicit surface required or point is water.");
         public NavPoint SurfaceGradient(NavPoint p) => SupportAt(p)?.Gradient ?? throw new ArgumentException("Explicit surface required or point is water.");
         public bool SupportsFootprint(NavPoint p,double radius) => TryLocate(p,radius,out _);
@@ -171,11 +262,21 @@ namespace Spacewars.Simulation
                 result.Add(new TerritorySite(q+5,PlayableBuildingKind.Outpost,Point(q,48,48),p,q*Math.PI/2));
                 result.Add(new TerritorySite(q+9,PlayableBuildingKind.Mine,Point(q,120,80),p));
                 result.Add(new TerritorySite(q+13,PlayableBuildingKind.Mine,Point(q,110,42),p));
+                result.Add(new TerritorySite(q+21,PlayableBuildingKind.RelayTower,Point(q,0,116),p));
                 result.Add(new TerritorySite(q+17,PlayableBuildingKind.Mine,Point(q,23,23),p));
             }
             return result.OrderBy(s=>s.Id).ToArray();
         }
         public NavPoint Headquarters(PlayableOwner owner) => throw new InvalidOperationException("Prototype: bind a seat explicitly; ordinary match integration pending.");
+        internal static Dictionary<int,int> AssignLobbyStarts(IEnumerable<OfflineParticipant> participants, uint seed)
+        {
+            var teams = participants.GroupBy(player => player.Team).ToArray();
+            var roster = teams.SelectMany(team => team).ToArray();
+            var mode = roster.Length == 2 ? NereidaMode.Duel : teams.Length == 2 ? NereidaMode.Teams : NereidaMode.FreeForAll;
+            var starts = AssignStarts(mode, seed);
+            return roster.Select((player,index) => (player.LogicalPlayer, sector: starts[index]))
+                .ToDictionary(entry => entry.LogicalPlayer, entry => entry.sector);
+        }
         // Returns start indices in participant order. Teams: participants 0/1 allied, 2/3 allied.
         public static int[] AssignStarts(NereidaMode mode,uint seed)
         {

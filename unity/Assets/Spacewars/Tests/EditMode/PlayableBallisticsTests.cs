@@ -34,14 +34,20 @@ namespace Spacewars.Tests.EditMode
                         point.X+radius>=solid.MinX&&point.X-radius<=solid.MaxX&&point.Z+radius>=solid.MinZ&&point.Z-radius<=solid.MaxZ&&solid.DistanceSquared(point.Ground)<=radius*radius)return false;
                 }return true;
             }
+            void Compare(BallisticPoint a, BallisticPoint b, string label)
+            {
+                bool expected = Full(a, b);
+                Assert.AreEqual(expected, PlayableBallistics.TerrainLineClear(a,b,radius,solids,3,map.SurfaceHeight), label);
+                Assert.AreEqual(expected, PlayableBallistics.SupportLineClear(a,b,radius,solids,3,map), label);
+            }
             for(int i=0;i<120;i++){
                 var a=new BallisticPoint(random.NextDouble()*120-60,random.NextDouble()*6,random.NextDouble()*120-60);
                 var b=i%10==0?a:new BallisticPoint(random.NextDouble()*120-60,random.NextDouble()*6,random.NextDouble()*120-60);
-                Assert.AreEqual(Full(a,b),PlayableBallistics.TerrainLineClear(a,b,radius,solids,3,map.SurfaceHeight),"ray "+i);
+                Compare(a,b,"ray "+i);
             }
             foreach(double edge in new[]{-1-radius,-1-radius-1e-10,1+radius,1+radius+1e-10}){
                 var a=new BallisticPoint(edge,2,-3);var b=new BallisticPoint(edge,2,3);
-                Assert.AreEqual(Full(a,b),PlayableBallistics.TerrainLineClear(a,b,radius,solids,3,map.SurfaceHeight),"tangent "+edge);
+                Compare(a,b,"tangent "+edge);
             }
         }
 

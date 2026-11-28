@@ -73,7 +73,7 @@ namespace Spacewars.Presentation
     }
     public static class NativeSettingsView
     {
-        public static VisualElement Open(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls=null,Action<Action> openHistory=null)
-            =>new NativeSettingsPage(root,navigation,closed,controls??new NativeLocalControlSettings(),openHistory).Page;
+        public static VisualElement Open(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls=null)
+            =>new NativeSettingsPage(root,navigation,closed,controls??new NativeLocalControlSettings()).Page;
     }
 }

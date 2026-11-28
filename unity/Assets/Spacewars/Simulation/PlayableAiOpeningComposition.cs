@@ -6,7 +6,8 @@ using Spacewars.Simulation.Ai;
 
 namespace Spacewars.Simulation
 {
-    public enum PlayableAiOpening { Safe, GreedySafe, GreedyMine, BlindRush, ExplorerAllIn, DoubleMineExplorerRush, Air }
+    public enum PlayableAiOpening { Safe, GreedySafe, GreedyMine, BlindRush, ExplorerAllIn, DoubleMineExplorerRush, Air, FastTech }
+    internal enum AiOpeningObjective { Relay, EnemyArmy, EnemyMine, ExposedBuilding }
     public enum PlayableAiOpeningPhase { Active, Complete, Aborted }
 
     [Serializable]
@@ -32,6 +33,21 @@ namespace Spacewars.Simulation
         }
         public string OwnerId{get;} public int MatchSeed{get;} public string ProfileIdentity{get;} public string SourceIdentity{get;} public uint PersonalitySeed{get;}
         public PlayableAiOpening Opening{get;} public PlayableAiOpening InitialOpening{get;} public PlayableAiOpeningPhase Phase{get;} public PlayableAiCompositionIntent Intent{get;}
+        internal AiOpeningObjective FirstObjective
+        {
+            get
+            {
+                bool alternate = (AiRandom.Key(MatchSeed, OwnerId, ProfileIdentity, "opening-first-objective", 0) & 1) != 0;
+                return Opening switch
+                {
+                    PlayableAiOpening.Safe => alternate ? AiOpeningObjective.EnemyArmy : AiOpeningObjective.Relay,
+                    PlayableAiOpening.GreedySafe or PlayableAiOpening.GreedyMine => alternate ? AiOpeningObjective.EnemyMine : AiOpeningObjective.Relay,
+                    PlayableAiOpening.BlindRush => alternate ? AiOpeningObjective.EnemyMine : AiOpeningObjective.EnemyArmy,
+                    PlayableAiOpening.ExplorerAllIn => alternate ? AiOpeningObjective.ExposedBuilding : AiOpeningObjective.EnemyArmy,
+                    _ => alternate ? AiOpeningObjective.ExposedBuilding : AiOpeningObjective.EnemyMine
+                };
+            }
+        }
         public IReadOnlyList<string> Commitments=>Array.AsReadOnly(commitments);
         public PlayableAiOpeningCompositionState WithPhase(PlayableAiOpeningPhase phase)=>new PlayableAiOpeningCompositionState(OwnerId,MatchSeed,ProfileIdentity,SourceIdentity,PersonalitySeed,Opening,phase,Intent,commitments);
         public PlayableAiOpeningCompositionState Restore()=>new PlayableAiOpeningCompositionState(OwnerId,MatchSeed,ProfileIdentity,SourceIdentity,PersonalitySeed,Opening,Phase,new PlayableAiCompositionIntent(Intent.Explorer,Intent.Tank,Intent.ExplorerShare),commitments);
@@ -61,12 +77,13 @@ namespace Spacewars.Simulation
             var ai=aiProfile??AiProfile.Initial;var binding=ProfileBinding(ai);
             if(sourceProfileIdentity!=null&&sourceProfileIdentity!=binding)throw new ArgumentException("Native AI profile identity mismatch.",nameof(sourceProfileIdentity));
             var personalitySeed=AiRandom.Key(matchSeed,ownerId,binding,"personality",0);
-            var weights=AiOpeningCatalog.All.Select(d=>ai.Value(d.WeightPath)).ToArray();
+            var pool=AiOpeningCatalog.Pool(ai);
+            var weights=pool.Select(d=>ai.Value(d.WeightPath)).ToArray();
             var pick=Random(personalitySeed,"opening")*weights.Sum();var cursor=0d;var selected=weights.Length-1;
             for(var i=0;i<weights.Length;i++){cursor+=weights[i];if(pick<cursor){selected=i;break;}}
-            if(!forcedOpening.HasValue&&Random(personalitySeed,"early-ground-opening")<ai.DifficultyValue(difficulty,"opening.earlyGroundShare"))
+            if(!ai.OpeningPlans&&!forcedOpening.HasValue&&Random(personalitySeed,"early-ground-opening")<ai.DifficultyValue(difficulty,"opening.earlyGroundShare"))
                 forcedOpening=PlayableAiOpening.BlindRush;
-            var definition=forcedOpening.HasValue?AiOpeningCatalog.For(forcedOpening.Value):AiOpeningCatalog.All[selected];
+            var definition=forcedOpening.HasValue?AiOpeningCatalog.For(forcedOpening.Value):pool[selected];
             return new PlayableAiOpeningCompositionState(ownerId,matchSeed,binding,SourceIdentity,personalitySeed,definition.Opening,PlayableAiOpeningPhase.Active,new PlayableAiCompositionIntent(1,1,.5),definition.Milestones.Select(m=>m.Id));
         }
         private static uint Hash(string text)

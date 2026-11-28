@@ -17,7 +17,7 @@ namespace Spacewars.Simulation
         public double Read(FoundryProfileData p)=>(double)field.GetValue(p);
         public void Write(FoundryProfileData p,double value){if(double.IsNaN(value)||double.IsInfinity(value)||value<Minimum||value>Maximum)throw new ArgumentOutOfRangeException(Path);field.SetValue(p,value);}
     }
-    public sealed class FoundryMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed class FoundryMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public static readonly IReadOnlyList<FoundryField> Fields=Array.AsReadOnly(new[]{
             new FoundryField("scale","Layout scale","Scales authored clearances, roads and site distances; building/unit sizes remain unchanged.","ratio",1,1.5,.05),
@@ -26,7 +26,7 @@ namespace Spacewars.Simulation
             new FoundryField("directFireHeight","Direct fire height","Launch and target plane above the local support.","m",.5,2,.05)});
         public string Id{get;} public int Revision{get;} public double HalfExtent=>140*Scale;
         public double Scale{get;} public double RearHeight{get;} public double UpperHeight{get;} public double DirectFireHeight{get;}
-        public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers=>Solids;
+        public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers{get;}
         public IReadOnlyList<NavObstacle> Lava{get;} public IReadOnlyList<NavObstacle> Roads{get;}
         private readonly NavGeometry geometry;
         private readonly TerrainLocations locations;
@@ -97,10 +97,10 @@ namespace Spacewars.Simulation
             // Major factory/store volumes in opposite corners, both working and abandoned on both sides.
             solid.Add(Rock(-88,104,-70,126,UpperHeight+13));solid.Add(Rock(70,105,88,126,UpperHeight+9));
             solid.Add(Rock(-88,-126,-70,-105,UpperHeight+9));solid.Add(Rock(70,-126,88,-104,UpperHeight+13));
-            Solids=solid.AsReadOnly();Lava=lava.AsReadOnly();
+            Solids=solid.AsReadOnly();MovementBlockers=TerrainObstacleClearance.MovementSolids(Solids,HalfExtent).AsReadOnly();Lava=lava.AsReadOnly();
             var roads=new List<NavObstacle>{Box(-53,99,53,113),Box(-53,-113,53,-99),Box(-10,-96,10,96),CrossRoad(1),CrossRoad(-1),FlankRoad(-1),FlankRoad(1)};
             foreach(int side in new[]{-1,1})foreach(int end in new[]{-1,1})roads.Add(Box(side<0?-53:35,end<0?-103:44,side<0?-35:53,end<0?-44:103));
-            Roads=roads.AsReadOnly();geometry=new NavGeometry(HalfExtent,Solids.ToArray(),Revision);
+            Roads=roads.AsReadOnly();geometry=new NavGeometry(HalfExtent,MovementBlockers.ToArray(),Revision);
             var transitions=new List<NavSurfaceTransition>();
             void Link(string a,string b)=>transitions.Add(new NavSurfaceTransition(a+"~"+b,a,b));
             foreach(int side in new[]{-1,1})foreach(int end in new[]{-1,1}){
@@ -192,7 +192,7 @@ namespace Spacewars.Simulation
                 }
                 costs[a,b]=costs[b,a]=distance;
             }
-            return new OfflineMatchConfiguration(p,"native-foundry-v2",Id,"native-typed-flow-v1",seed,roster,starts,sites,Solids.ToArray(),costs,terrain:Id);
+            return new OfflineMatchConfiguration(p,"native-foundry-v2",Id,"native-typed-flow-v1",seed,roster,starts,sites,MovementBlockers.ToArray(),costs,terrain:Id);
         }
     }
 }

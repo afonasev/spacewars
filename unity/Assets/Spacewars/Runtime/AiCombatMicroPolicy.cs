@@ -85,10 +85,17 @@ namespace Spacewars.Runtime
             return Matches(c,o,u);
         }
         static bool Matches(Certificate c,PlayableAiObservation o,PlayableEntitySnapshot u)=>Matches(c,o.OwnerId,o.Owner,o.Generation,o.Tick,u);
+        static bool MatchesStamp(Certificate c,string ownerId,PlayableOwner owner,long generation,long tick,
+            int unit,PlayableOrderStamp stamp) =>
+            c.Unit==unit && c.Owner==ownerId && c.Generation==generation && c.Tick<=tick &&
+            c.Source==PlayableAiOpeningComposition.SourceIdentity && c.Sequence>0 && c.ActionId>0 && c.Decision>0 && c.Ordinal>0 &&
+            stamp!=null && stamp.UnitId==unit && stamp.Owner==owner && stamp.Generation==c.Generation &&
+            stamp.Origin==PlayableOrderOrigin.Ai && stamp.Sequence==c.Sequence && stamp.ActionId==c.ActionId &&
+            stamp.JobId==c.ActionId && stamp.Source==c.Source && stamp.Tick==c.Tick && stamp.Kind==c.Kind;
         static bool Matches(Certificate c,string ownerId,PlayableOwner owner,long generation,long tick,PlayableEntitySnapshot u)
         {
             var s=u.OrderStamp;
-            if(c.Unit!=u.Id||c.Owner!=ownerId||c.Generation!=generation||c.Tick>tick||c.Source!=PlayableAiOpeningComposition.SourceIdentity||c.Sequence<=0||c.ActionId<=0||c.Decision<=0||c.Ordinal<=0||s==null||s.UnitId!=u.Id||s.Owner!=owner||s.Generation!=c.Generation||s.Origin!=PlayableOrderOrigin.Ai||s.Sequence!=c.Sequence||s.ActionId!=c.ActionId||s.JobId!=c.ActionId||s.Source!=c.Source||s.Tick!=c.Tick||s.Kind!=c.Kind)return false;
+            if(!MatchesStamp(c,ownerId,owner,generation,tick,u.Id,s))return false;
             var pending=u.Queue?.Pending;
             if(pending!=null&&pending.CommandSequence==c.Sequence&&pending.AiActionId==c.ActionId&&pending.Kind==c.Kind)return true;
             var order=u.CurrentOrder;

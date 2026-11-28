@@ -46,19 +46,130 @@ public sealed class AiPersonalityTests
         foreach(long t in new[]{12701L,12702L,100000L}){d.Observe(At(t),P,ai,executor,AiDifficulty.Fighter);restored.Observe(At(t),P,ai,executor,AiDifficulty.Fighter);CollectionAssert.AreEqual(Save(d),Save(restored));}
         Assert.AreEqual(2,d.Capture().CompositionChanges);Assert.AreEqual(-1,d.Capture().NextCompositionChangeTick);Assert.LessOrEqual(d.Capture().PersonalityChanges,2);
     }
-    [Test] public void TwoMissionChannelsKeepDistinctTargetsOwnershipAndCurrentState()
+    [TestCase(AiDifficulty.Fighter)]
+    [TestCase(AiDifficulty.Veteran)]
+    [TestCase(AiDifficulty.Expert)]
+    public void TwoMissionChannelsKeepDistinctTargetsOwnershipAndCurrentState(AiDifficulty difficulty)
     {
-        var ai=AiProfile.Initial;var units=Enumerable.Range(100,6).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,PlayableEntityKind.Tank,default,P.TankHealth,false,0,0,0)).ToArray();
+        var ai=AiProfile.Initial;var units=Enumerable.Range(100,6).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,PlayableEntityKind.Tank,new NavPoint(difficulty==AiDifficulty.Fighter?0:(id%2==0?-12:12),0),P.TankHealth,false,0,0,0)).ToArray();
         var targets=new[]{new PlayableBuildingSnapshot(500,PlayableOwner.Enemy,PlayableBuildingKind.Refinery,new NavPoint(30,0),100,1,0,0,default),new PlayableBuildingSnapshot(501,PlayableOwner.Enemy,PlayableBuildingKind.Refinery,new NavPoint(-30,0),100,1,0,0,default)};
         var routes=units.SelectMany(u=>targets.Select(t=>new PlayableRouteProof(u.Id,u.Owner,71,100000,1,u.Position,PlayableUnitRules.Radius(P,u.Kind),PlayableRouteTargetKind.VisibleEnemy,t.Id,t.Position,t.Position,new[]{u.Position,t.Position}))).ToArray();
         var vision=new PlayableVision(0,50,50,1,1);vision.Refresh(new[]{new VisionSource(default,50)},Array.Empty<KnownBuilding>());
-        var o=PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,41,1,100000,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,10000,null,units,targets,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes,ownerId:"owner"));
-        var opening=PlayableAiOpeningComposition.Initialize(41,"owner",forcedOpening:PlayableAiOpening.Air).WithPhase(PlayableAiOpeningPhase.Complete);var registry=new AiArmyRegistry("owner",71,ai,AiDifficulty.Fighter);
+        var o=PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,41,1,100000,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,10000,null,units,targets,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes,ownerId:"owner"),difficulty);
+        var opening=PlayableAiOpeningComposition.Initialize(41,"owner",forcedOpening:PlayableAiOpening.Air).WithPhase(PlayableAiOpeningPhase.Complete);var registry=new AiArmyRegistry("owner",71,ai,difficulty);
         var main=new AiArmyPlanner("owner",71){SplitLargeArmies=true,Personality=AiPersonality.Aggressive};main.Rebind(P);var a=main.Propose(o,opening,P,ai,registry);Assert.NotNull(a);Assert.AreEqual(3,a.EntityIds.Count);main.Commit(o,a,registry);
         var flank=new AiArmyPlanner("owner",71,AiArmyPlanner.FlankPolicy){SplitLargeArmies=true,HarassAllowed=true,Personality=AiPersonality.Harassing,OtherTargetId=a.TargetId};flank.Rebind(P);var b=flank.Propose(o,opening,P,ai,registry);Assert.NotNull(b);Assert.AreNotEqual(a.TargetId,b.TargetId);Assert.False(a.EntityIds.Intersect(b.EntityIds).Any());flank.Commit(o,b,registry);
+        if(difficulty!=AiDifficulty.Fighter)
+        {
+            Assert.AreEqual(1,a.EntityIds.Select(id=>id%2).Distinct().Count(),"main core starts together");
+            Assert.AreEqual(1,b.EntityIds.Select(id=>id%2).Distinct().Count(),"flank core starts together");
+        }
         Assert.AreEqual(2,registry.Capture().Armies.Count(x=>x.Major));Assert.AreEqual(AiArmyRole.Raid,registry.Capture().Armies.Single(x=>x.TacticalOwner==AiArmyPlanner.FlankPolicy).Role);Assert.DoesNotThrow(()=>registry.AssertInvariants());
         using var stream=new MemoryStream();using(var writer=new BinaryWriter(stream,System.Text.Encoding.UTF8,true))flank.WriteState(writer);stream.Position=0;var copy=new AiArmyPlanner("owner",71,AiArmyPlanner.FlankPolicy);using(var reader=new BinaryReader(stream,System.Text.Encoding.UTF8,true))copy.ReadState(reader,o.Tick,registry);Assert.AreEqual(flank.Capture().ArmyId,copy.Capture().ArmyId);Assert.AreEqual(flank.PendingId,copy.PendingId);
     }
+    [TestCase(AiDifficulty.Veteran)]
+    [TestCase(AiDifficulty.Expert)]
+    public void AFieldArmyKeepsItsCoreAndLeavesTheNextWaveForAnotherMission(AiDifficulty difficulty)
+    {
+        var ai=AiProfile.Initial;
+        int minimum=(int)ai.Value("armies.minimumUnits");
+        var units=Enumerable.Range(1,minimum*3).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,
+            PlayableEntityKind.Tank,new NavPoint(id<=minimum?0:id,0),P.TankHealth,false,0,0,0)).ToArray();
+        var home=new PlayableBuildingSnapshot(500,PlayableOwner.Player,PlayableBuildingKind.Headquarters,new NavPoint(15,0),100,1,0,0,default);
+        var vision=new PlayableVision(0,50,50,1,1);
+        vision.Refresh(new[]{new VisionSource(default,50)},Array.Empty<KnownBuilding>());
+        var routes=units.Select(u=>new PlayableRouteProof(u.Id,u.Owner,71,100,1,u.Position,PlayableUnitRules.Radius(P,u.Kind),
+            PlayableRouteTargetKind.FriendlyAnchor,home.Id,home.Position,home.Position,new[]{u.Position,home.Position})).ToArray();
+        var snapshot=new PlayableSnapshot(P.ProfileId,P.Revision,71,41,1,100,RuntimeStatus.Running,false,
+            PlayableMatchOutcome.Playing,10000,null,units,new[]{home},Array.Empty<PlayableProjectileSnapshot>(),
+            new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes,ownerId:"owner");
+        var observation=PlayableAiObservation.From(snapshot,difficulty);
+        var registry=new AiArmyRegistry("owner",71,ai,difficulty);
+        var core=units.Take(minimum).Select(u=>u.Id).ToArray();
+        var reserve=units.Skip(minimum*2).Select(u=>u.Id).ToHashSet();
+        var pursuit=new AiArmyPlanner("owner",71);
+        pursuit.Rebind(P);
+        var bid=new AiVictoryBid{Kind=PlayableRouteTargetKind.PublicObjective,Target=99,
+            Destination=new NavPoint(30,0),Recipients=units.Select(u=>u.Id).ToArray()};
+        var dispatch=pursuit.ProposeVictory(observation,ai,registry,bid,reserve);
+        Assert.NotNull(dispatch);
+        CollectionAssert.AreEquivalent(bid.Recipients.Except(reserve),dispatch.EntityIds);
+        Assert.True(registry.TryCreate(observation,AiArmyRole.Attack,AiArmyPlanner.Policy,core,out var armyId));
+        for(int review=0;review<2;review++)
+            AiTacticalExecutor.Observe(observation,registry,armyId,P,ai:ai);
+        var army=registry.CaptureArmy(armyId).Single();
+        CollectionAssert.AreEquivalent(core,army.Members.Except(army.Reinforcements));
+        CollectionAssert.AreEquivalent(units.Skip(minimum).Take(minimum).Select(u=>u.Id),army.Reinforcements);
+        Assert.True(units.Skip(minimum*2).All(u=>registry.ArmyFor(u.Id)==0));
+        Assert.True(registry.UpdateMission(armyId,AiArmyPlanner.Policy,AiArmyPhase.Regrouping,observation.Tick,"1:2"));
+        registry.ReleaseMembers(armyId,AiArmyPlanner.Policy,core.Skip(1));
+        AiTacticalExecutor.Observe(observation,registry,armyId,P,unavailable:core.Skip(1),ai:ai);
+        var recovering=registry.CaptureArmy(armyId).Single();
+        Assert.AreEqual(minimum+(minimum-1),recovering.Reinforcements.Length);
+        CollectionAssert.AreEquivalent(core.Take(1),recovering.Members.Except(recovering.Reinforcements));
+    }
+
+    [Test] public void VeteranCanReassignIdleReinforcementsFromAnExistingPursuit()
+    {
+        var ai=AiProfile.Initial;
+        var roster=Enumerable.Range(100,32).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,
+            PlayableEntityKind.Tank,new NavPoint(id<109?12:-12,0),P.TankHealth,false,0,0,0)).ToArray();
+        var goal=new NavPoint(-30,0);
+        var target=new PlayableBuildingSnapshot(501,PlayableOwner.Enemy,PlayableBuildingKind.Refinery,goal,100,1,0,0,default);
+        var routes=roster.Skip(9).Select(u=>new PlayableRouteProof(u.Id,u.Owner,71,21106,1,u.Position,
+            PlayableUnitRules.Radius(P,u.Kind),PlayableRouteTargetKind.VisibleEnemy,target.Id,goal,goal,new[]{u.Position,goal})).ToArray();
+        var vision=new PlayableVision(0,50,50,1,1);
+        vision.Refresh(new[]{new VisionSource(default,50)},Array.Empty<KnownBuilding>());
+        var snapshot=new PlayableSnapshot(P.ProfileId,P.Revision,71,271,1,21106,RuntimeStatus.Running,false,
+            PlayableMatchOutcome.Playing,10000,null,roster,new[]{target},Array.Empty<PlayableProjectileSnapshot>(),
+            new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes,ownerId:"owner");
+        var observation=PlayableAiObservation.From(snapshot,AiDifficulty.Veteran);
+        var registry=new AiArmyRegistry("owner",71,ai,AiDifficulty.Veteran);
+        var core=roster.Take(9).Select(u=>u.Id).ToArray();
+        Assert.True(registry.TryCreate(observation,AiArmyRole.Attack,AiArmyPlanner.Policy,core,out var main));
+        Assert.True(registry.TryReinforce(observation,main,AiArmyPlanner.Policy,roster.Skip(9).Select(u=>u.Id)));
+        Assert.True(registry.UpdateMission(main,AiArmyPlanner.Policy,AiArmyPhase.Advancing,observation.Tick,"1:2"));
+        var flank=new AiArmyPlanner("owner",71,AiArmyPlanner.FlankPolicy){OtherTargetId=2,SecondMissionSource=main};
+        flank.Rebind(P);
+        flank.SecondMissionReserve=flank.ReserveSecondMission(observation,registry,ai,registry.CaptureArmy(main).Single(),
+            new System.Collections.Generic.HashSet<int>(),2).ToHashSet();
+        var opening=PlayableAiOpeningComposition.Initialize(271,"owner").WithPhase(PlayableAiOpeningPhase.Complete);
+        var order=flank.Propose(observation,opening,P,ai,registry);
+        Assert.NotNull(order);
+        Assert.AreEqual(target.Id,order.TargetId);
+        Assert.GreaterOrEqual(order.EntityIds.Count,(int)ai.Value("armies.minimumUnits"));
+        flank.Commit(observation,order,registry);
+        var retained=registry.CaptureArmy(main).Single();
+        CollectionAssert.AreEquivalent(core,retained.Members.Except(retained.Reinforcements));
+        Assert.True(order.EntityIds.All(id=>registry.ArmyFor(id)==flank.ArmyId));
+    }
+
+    [Test] public void DispersedStrikeRalliesAtOneFriendlyAnchorBeforeAttacking()
+    {
+        var ai=AiProfile.Initial;
+        var positions=new[]{new NavPoint(0,0),new NavPoint(20,0),new NavPoint(-20,0)};
+        var units=positions.Select((pos,i)=>new PlayableEntitySnapshot(100+i,PlayableOwner.Player,PlayableEntityKind.Hawk,pos,(int)P.HawkHealth,false,0,0,0)).ToArray();
+        var home=new PlayableBuildingSnapshot(200,PlayableOwner.Player,PlayableBuildingKind.Headquarters,new NavPoint(0,10),100,1,0,0,default);
+        var enemy=new PlayableBuildingSnapshot(500,PlayableOwner.Enemy,PlayableBuildingKind.Refinery,new NavPoint(30,0),100,1,0,0,default);
+        var rendezvous=new NavPoint(0,6);
+        var routes=units.SelectMany(u=>new[]{
+            new PlayableRouteProof(u.Id,u.Owner,71,100000,1,u.Position,PlayableUnitRules.Radius(P,u.Kind),PlayableRouteTargetKind.FriendlyAnchor,home.Id,home.Position,rendezvous,new[]{u.Position,rendezvous}),
+            new PlayableRouteProof(u.Id,u.Owner,71,100000,1,u.Position,PlayableUnitRules.Radius(P,u.Kind),PlayableRouteTargetKind.VisibleEnemy,enemy.Id,enemy.Position,enemy.Position,new[]{u.Position,enemy.Position})
+        }).ToArray();
+        var vision=new PlayableVision(0,50,50,1,1);vision.Refresh(new[]{new VisionSource(default,50)},Array.Empty<KnownBuilding>());
+        var view=PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,41,1,100000,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,10000,null,units,new[]{home,enemy},Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes,ownerId:"owner"),AiDifficulty.Expert);
+        var opening=PlayableAiOpeningComposition.Initialize(41,"owner",forcedOpening:PlayableAiOpening.Air).WithPhase(PlayableAiOpeningPhase.Complete);
+        var registry=new AiArmyRegistry("owner",71,ai,AiDifficulty.Expert);
+        var planner=new AiArmyPlanner("owner",71);planner.Rebind(P);
+        var action=planner.Propose(view,opening,P,ai,registry);
+        Assert.NotNull(action);Assert.AreEqual(PlayableCommandKind.Move,action.Kind);
+        Assert.AreEqual(home.Id,action.ParentId);Assert.AreEqual(rendezvous,action.Target);
+        planner.Commit(view,action,registry);
+        var army=registry.Capture().Armies.Single();
+        Assert.AreEqual(AiArmyPhase.Regrouping,army.Phase);Assert.AreEqual(AiArmyRole.Attack,army.Role);
+        Assert.True(army.UsesManeuverSlot);Assert.AreEqual(3,army.Members.Length);
+    }
+
     [Test] public void PendingProducersOccupyTheirIntentWithoutDuplicateBuildOrders()
     {
         var site=TerritoryRules.Sites(P).First(s=>s.Kind==PlayableBuildingKind.Headquarters);

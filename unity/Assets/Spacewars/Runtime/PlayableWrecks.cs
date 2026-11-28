@@ -37,7 +37,7 @@ namespace Spacewars.Runtime
         {
             // A transient death fact still carries the normal kill sound/position and
             // atomic live-actor removal. No landing query, wreck choice or lifecycle.
-            if(!WrecksActive)return new PlayableWreckSnapshot(u.Id,u.Owner,u.Kind,actor.Position,actor.Heading,actor.Radius,u.Air?.Height??GroundHeight(actor.Position),0,1,Tick,-1,Tick,Tick,Tick+1);
+            if(!WrecksActive)return new PlayableWreckSnapshot(u.Id,u.Owner,u.Kind,actor.Position,actor.Heading,actor.Radius,u.Air?.Height??GroundHeight(actor),0,1,Tick,-1,Tick,Tick,Tick+1);
             bool air=u.Air!=null;double radius=PlayableUnitRules.Radius(profile,u.Kind);
             double chance=u.Kind==PlayableEntityKind.Skat?profile.SkatWreckChancePercent:profile.HawkWreckChancePercent;
             long land=air?Tick+WreckTicks(profile.HawkWreckFallSeconds):Tick;
@@ -47,11 +47,23 @@ namespace Spacewars.Runtime
             if(land<0)expire=Tick+Math.Max(WreckTicks(profile.UnitDeathSmokeSeconds),WreckTicks(profile.HawkDebrisSeconds));
             double burial=profile.WreckBurialMin+(profile.WreckBurialMax-profile.WreckBurialMin)*WreckChoice(u.Id,Tick,149^matchSeed);
             int variant=1+(int)(WreckChoice(u.Id,Tick,283^matchSeed)*(u.Kind==PlayableEntityKind.Hawk?4:3));
-            return new PlayableWreckSnapshot(u.Id,u.Owner,u.Kind,actor.Position,actor.Heading,radius,u.Air?.Height??GroundHeight(actor.Position),burial,variant,Tick,land,reveal,sink,expire,upgraded:u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),invulnerableUntilTick:reveal+WreckTicks(profile.WreckSpawnProtectionSeconds),physicalLayer:navigation.Crowd.PhysicalLayer(actor.Location));
+            return new PlayableWreckSnapshot(u.Id,u.Owner,u.Kind,actor.Position,actor.Heading,radius,u.Air?.Height??GroundHeight(actor),burial,variant,Tick,land,reveal,sink,expire,upgraded:u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),invulnerableUntilTick:reveal+WreckTicks(profile.WreckSpawnProtectionSeconds),physicalLayer:navigation.Crowd.PhysicalLayer(actor.Location));
         }
         private bool VisibleWreck(PlayableOwner owner,int id)=>wrecks.TryGetValue(id,out var w)&&w.Blocks(Tick)&&Vision(owner).IsVisible(w.Position);
         private bool WreckObstaclePublished(PlayableWreckSnapshot w)=>Geometry.Obstacles.Any(o=>o.GeometryEquals(new NavObstacle(w.Position,w.Radius,w.PhysicalLayer)));
-        private IEnumerable<NavObstacle> WreckObstacles(int[] removed=null)=>wrecks.Values.Where(w=>w.Blocks(Tick)&&(!w.IsAirborneKind||WreckObstaclePublished(w))&&(removed==null||!removed.Contains(w.Id))).OrderBy(w=>w.Id).Select(w=>new NavObstacle(w.Position,w.Radius,w.PhysicalLayer));
+        private IEnumerable<NavObstacle> WreckObstacles(int[] removed=null,bool includePendingRetirement=false)
+        {
+            bool Published(PlayableWreckSnapshot wreck)
+            {
+                if(wreck.Blocks(Tick))return !wreck.IsAirborneKind||WreckObstaclePublished(wreck);
+                // AdvanceWrecks retains the entry and circle when navigation refuses
+                // retirement. A later geometry publication can already omit the circle.
+                return includePendingRetirement&&wreck.HasGround&&wreck.DestroyedTick<0&&
+                    Tick>=wreck.LandTick&&Tick>=wreck.ExpireTick&&WreckObstaclePublished(wreck);
+            }
+            return wrecks.Values.Where(w=>Published(w)&&(removed==null||!removed.Contains(w.Id)))
+                .OrderBy(w=>w.Id).Select(w=>new NavObstacle(w.Position,w.Radius,w.PhysicalLayer));
+        }
         private PlayableWreckSnapshot[] WreckSnapshots(PlayableOwner? owner=null)=>wrecks.Values.Where(w=>!owner.HasValue||Vision(owner.Value).IsVisible(w.Position)).OrderBy(w=>w.Id).ToArray();
         private bool DestroyWreck(int id,PlayableEntityKind weapon)
         {

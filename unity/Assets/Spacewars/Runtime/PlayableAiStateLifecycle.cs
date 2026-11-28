@@ -25,13 +25,12 @@ namespace Spacewars.Runtime
         internal PlayableWorldState CaptureWorldState(long publication,Func<string,long> human)
         {
             domain.CaptureCombatMotionBoundary();
-            foreach(var owner in scheduler.Owners)owner.ReconcileBudget(domain);
             domain.Navigation.ValidateTickQuantumBoundary(domain.Tick,asynchronousRoutes);
             var state=domain.CaptureWorldState(seed,SourceIdentity);
             try{state.SetAiCapture(w=>{
                 w.Write(0x41495331);bool retry=barrierPhase==RouteBarrierPhase.MaintenancePending;w.Write(retry?PendingBarrierAuthorityVersion:AiStateWire.Version);String(w,EffectiveRouteDeliveryPolicy);w.Write(publication);if(retry)w.Write((byte)barrierPhase);else w.Write(AwaitingRoutes);
                 WorldWire.Array(w,domain.OwnerIds.OrderBy(x=>x,StringComparer.Ordinal).ToArray(),id=>{String(w,id);w.Write(human(id));});
-                scheduler.WriteState(w);
+                scheduler.WriteState(w,domain);
             });return state;}catch{state.Dispose();throw;}
         }
         public static PlayableAuthorityTick RestoreBytes(byte[] bytes,OfflineMatchConfiguration config,AiProfile aiProfile=null)
@@ -68,7 +67,7 @@ namespace Spacewars.Runtime
                 var h=WorldWire.Array(r,()=>new KeyValuePair<string,long>(String(r),r.ReadInt64()));
                 AiStateWire.Require(h.Select(p=>p.Key).SequenceEqual(d.OwnerIds.OrderBy(x=>x,StringComparer.Ordinal))&&h.All(p=>p.Value>=0),"human watermarks");
                 var scheduler=AiAuthorityScheduler.ReadState(r,profile,ai,state.Generation,seed,state.Tick,owners,legacyAiHash);
-                foreach(var owner in scheduler.Owners)owner.ValidateBudget(d);
+                foreach(var owner in scheduler.Owners)owner.RestoreCheckpointBudget(d);
                 var result=new PlayableAuthorityTick(d,scheduler,seed,config,policy==AccruedRouteDeliveryPolicy||policy==AsyncRouteDeliveryPolicy||policy==LegacyAsyncRouteDeliveryPolicy){sequence=publication,barrierPhase=phase,tickQuanta=policy==RouteDeliveryPolicy||policy==AccruedRouteDeliveryPolicy||policy==AsyncRouteDeliveryPolicy};
                 AiStateWire.Require(d.Navigation.AccruedCreditsEnabled==(policy==AccruedRouteDeliveryPolicy),"saved authority mode differs from host/bank");
                 result.SetRouteDeliveryPolicy(policy==AccruedRouteDeliveryPolicy||policy==AsyncRouteDeliveryPolicy||policy==LegacyAsyncRouteDeliveryPolicy);

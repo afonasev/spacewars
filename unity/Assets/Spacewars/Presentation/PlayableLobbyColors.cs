@@ -42,7 +42,7 @@ namespace Spacewars.Presentation
                 var swatch=new VisualElement{name="lobby-color-option-swatch",pickingMode=PickingMode.Ignore};swatch.style.flexGrow=1;swatch.style.height=18;swatch.style.backgroundColor=paint;option.Add(swatch);
                 option.SetEnabled(!taken);option.style.opacity=taken?.3f:1;popup.Add(option);if(i==field.value)selected=option;
             }
-            lobbyColorOverlay.RegisterCallback<PointerDownEvent>(evt=>{if(evt.target==lobbyColorOverlay){CloseLobbyColorPicker();evt.StopPropagation();}});
+            NativeMenuNavigation.DismissPopupOnOutsidePress(lobbyColorOverlay,lobbyColorAnchor,()=>CloseLobbyColorPicker());
             menuNavigation?.SetScope(lobbyColorOverlay,()=>CloseLobbyColorPicker(),selected);
             selected?.Focus();
         }

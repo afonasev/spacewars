@@ -14,7 +14,7 @@ namespace Spacewars.Editor
         {
             // Additive inspection preserves unsaved user scenes. No match or Player launch.
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Additive);
-            var root=new GameObject("Nereida — geometric prototype; match integration pending");
+            var root=new GameObject("Nereida — terrain inspection");
             root.AddComponent<NereidaPreview>().Build(NereidaPreview.LoadProfile());
             var light=new GameObject("Preview sun").AddComponent<Light>();light.transform.SetParent(root.transform);light.type=LightType.Directional;light.intensity=1.4f;light.transform.rotation=Quaternion.Euler(55,-35,0);
             Selection.activeGameObject=root;SceneView.lastActiveSceneView?.Frame(new Bounds(Vector3.zero,new Vector3(290,30,290)),false);
@@ -24,7 +24,7 @@ namespace Spacewars.Editor
         private void OnGUI()
         {
             if(profile==null)profile=NereidaPreview.LoadProfile();
-            EditorGUILayout.HelpBox("Geometric prototype. Saved profiles affect the next inspection. Ordinary match integration is pending.",MessageType.Info);
+            EditorGUILayout.HelpBox("Saved profiles apply when you reopen the inspection scene. Start a match from the lobby.",MessageType.Info);
             foreach(var field in NereidaMap.Fields) {
                 double value=EditorGUILayout.Slider(new GUIContent(field.Label+" ("+field.Unit+")",field.Description),(float)field.Read(profile),(float)field.Minimum,(float)field.Maximum);
                 field.Write(profile,System.Math.Round(value/field.Step)*field.Step);

@@ -1,0 +1,59 @@
+{
+  "generator": "edge-tts 7.3.1; offline game assets, no runtime service",
+  "voice": "ru-RU-DmitryNeural +0% -6Hz",
+  "filter": "silenceremove=start_periods=1:start_duration=0.01:start_threshold=-48dB,areverse,silenceremove=start_periods=1:start_duration=0.01:start_threshold=-48dB,areverse,highpass=f=350,lowpass=f=3100,acompressor=threshold=0.08:ratio=4:attack=3:release=90:makeup=2.2,asoftclip=type=tanh:threshold=0.75:output=0.9,loudnorm=I=-18:TP=-3:LRA=7,aresample=48000,apad=pad_dur=0.08",
+  "long_pause_filter": "silenceremove=stop_periods=-1:stop_duration=0.42:stop_threshold=-43dB:stop_silence=0.26",
+  "samples": [
+    {
+      "key": "banter-played",
+      "text": "Хорошо сыграно",
+      "sha256": "849d4eafd8a3f04724f4367cd7e1d9a900340b4d415171c1f41c2d1eef2b298c"
+    },
+    {
+      "key": "banter-move",
+      "text": "Красивый ход",
+      "sha256": "78b1ff05ef2665d72f877ffb78afe0e1020c33c314010aaa126832bb1547c032"
+    },
+    {
+      "key": "banter-cover",
+      "text": "Спасибо, что прикрыл",
+      "sha256": "1a15015aead0907ec4bbd39cfac9c0d28f0ec4dd87f23833ee920d8b5728dd12"
+    },
+    {
+      "key": "banter-lucky",
+      "text": "Тебе просто повезло",
+      "sha256": "442cc0b66db6fb99323c3abb94f10e74bc859448c85ea61da1e6889b5cd4ed6e"
+    },
+    {
+      "key": "banter-all",
+      "text": "И это всё?",
+      "sha256": "be039d1061bf8cb79a9da8be2b9e8994ea2dcec7ba3c6a5e397420738a70054b",
+      "source": "Выбранный дубль А. Фраза произнесена голосом Дмитрия, на ударном «всё» тон поднимается до 169 Гц. Затем применён общий фильтр рации."
+    },
+    {
+      "key": "banter-retry",
+      "text": "Попробуй ещё раз",
+      "sha256": "40cfa3ad33b296887abe8d35b3fb8822bb722110b771cc248d6f1f294904af58"
+    },
+    {
+      "key": "banter-turn",
+      "text": "Теперь моя очередь",
+      "sha256": "6eff200b4c6cb3e848d663f46070e715cf0bf123dea4526348d15d6a418d8a26"
+    },
+    {
+      "key": "banter-mercy",
+      "text": "Поблажек не жди",
+      "sha256": "09aa1cd7f3fdcf385abf752efebed22dd7b1a58e4ebda3847b4efee39d04ddba"
+    },
+    {
+      "key": "banter-tower",
+      "text": "Эту вышку я верну",
+      "sha256": "e2920dff6bc6a5a2f10b490ef067cc5f9def7df0e17c549f4da53561bf83306e"
+    },
+    {
+      "key": "banter-challenge",
+      "text": "Иду на вы!",
+      "sha256": "17cb40f99686fb8dc57697d6f2b5bfe0a0ddb4114fa9032ebda527afc7551608"
+    }
+  ]
+}

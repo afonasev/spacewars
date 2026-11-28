@@ -134,6 +134,9 @@ public sealed class PlayableScienceHudTests
             Set("profile",profile);
             Show(active:true,reason:"Улучшение уже начато");Assert.True((bool)Get("scienceActionAllowed"));
             Assert.AreEqual(25,root.Q<ProgressBar>("refinery-upgrade-progress").value);
+            var queueIcon=root.Q<OrbitalGlyph>("refinery-upgrade-queue-icon");
+            Assert.AreEqual(DisplayStyle.Flex,queueIcon.style.display.value);
+            Assert.AreEqual(.25,queueIcon.Progress,.00001);
             Assert.AreEqual("Отменить улучшение · +"+profile.RefineryUpgradeCost.ToString("0"),root.Q<Button>("upgrade-refinery").text);
             Set("paused",true);Show(active:true);Assert.False((bool)Get("scienceActionAllowed"));
             Set("paused",false);Show(active:true,selling:true);Assert.False((bool)Get("scienceActionAllowed"));
@@ -168,7 +171,8 @@ public sealed class PlayableScienceHudTests
         Call("UpdateScienceHud",new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,default,250,1,0,0,default,lifecycle:lifecycle,research:research));
         Assert.AreEqual(DisplayStyle.Flex,root.Q<VisualElement>("research-slots").style.display.value);
         Assert.That(root.Q<Button>("research-slot-0").text,Does.Contain("50%"));Assert.That(root.Q<Button>("research-slot-1").text,Does.Contain("ждёт"));Assert.AreEqual("—",root.Q<Button>("research-slot-5").text);
-        Assert.True(root.Q<Button>("research-slot-0").enabledSelf);Assert.False(root.Q<Button>("research-slot-1").enabledSelf);
+        Assert.True(root.Q<Button>("research-slot-0").enabledSelf);Assert.True(root.Q<Button>("research-slot-1").enabledSelf);
+        Assert.False(root.Q<Button>("research-slot-5").enabledSelf);
     }
     [Test] public void SalvoResearchUsesSixthActionAndExplainsProducerRequirement()
     {

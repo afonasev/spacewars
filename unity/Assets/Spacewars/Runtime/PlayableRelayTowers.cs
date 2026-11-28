@@ -137,6 +137,7 @@ namespace Spacewars.Runtime
                 state.Progress=hostile?System.Math.Max(0,state.Progress-delta):System.Math.Min(1,state.Progress+delta);
                 if(state.Progress<=1e-9)
                 {
+                    RelayBanterLost(state,owner);
                     MatchEvent(MatchEventKind.RelayControlLost,owner,state.Site.Position);
                     Fact(owner,MatchFactKind.RelayNeutralized,0,(int)PlayableBuildingKind.RelayTower,"Вышка связи №"+state.Site.Id);
                     AddLingeringVision(owner,state.Site.Position,profile.RelayVisionRange);
@@ -152,6 +153,7 @@ namespace Spacewars.Runtime
                 if(state.Progress>=1)
                 {
                     state.Locked=state.Claimant;
+                    RelayBanterCaptured(state,state.Locked.Value);
                     Fact(state.Locked.Value,MatchFactKind.RelayCaptured,0,(int)PlayableBuildingKind.RelayTower,"Вышка связи №"+state.Site.Id);
                 }
                 return;

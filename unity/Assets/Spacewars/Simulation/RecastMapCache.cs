@@ -96,6 +96,37 @@ namespace Spacewars.Simulation
             EnsureFoundation(terrain,geometry,profile,r,cancelled);
             using var pin=Acquire(terrain,publicGeometry,profile,null,r,cancelled);
         }
+        private static bool SameMapGeometry(NavGeometry left, NavGeometry right)
+        {
+            if (ReferenceEquals(left, right)) return true;
+            if (left.Revision != right.Revision || !SameBits(left.HalfExtent, right.HalfExtent) ||
+                left.Obstacles.Count != right.Obstacles.Count) return false;
+            for (int i = 0; i < left.Obstacles.Count; i++)
+            {
+                var a = left.Obstacles[i];
+                var b = right.Obstacles[i];
+                if (a.PhysicalLayer != b.PhysicalLayer || !SameBits(a.MinX, b.MinX) || !SameBits(a.MinZ, b.MinZ) ||
+                    !SameBits(a.MaxX, b.MaxX) || !SameBits(a.MaxZ, b.MaxZ) || !SameBits(a.CircleRadius, b.CircleRadius) ||
+                    !SameBits(a.Bottom, b.Bottom) || !SameBits(a.Top, b.Top) || !SamePolygon(a.Polygon, b.Polygon)) return false;
+            }
+            return true;
+        }
+
+        private static bool SameBits(double a, double b) =>
+            BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b);
+
+        private static bool SamePolygon(NavPolygon a, NavPolygon b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Vertices.Count != b.Vertices.Count || a.Triangles.Count != b.Triangles.Count ||
+                !SameBits(a.MinX, b.MinX) || !SameBits(a.MinZ, b.MinZ) || !SameBits(a.MaxX, b.MaxX) || !SameBits(a.MaxZ, b.MaxZ)) return false;
+            for (int i = 0; i < a.Vertices.Count; i++)
+                if (!SameBits(a.Vertices[i].X, b.Vertices[i].X) || !SameBits(a.Vertices[i].Z, b.Vertices[i].Z)) return false;
+            for (int i = 0; i < a.Triangles.Count; i++)
+                if (a.Triangles[i] != b.Triangles[i]) return false;
+            return true;
+        }
+
         private bool PublicEquivalent(NavGeometry geometry){
             if(ReferenceEquals(geometry,publicGeometry))return true;
             if(geometry.Revision!=publicGeometry.Revision||geometry.HalfExtent!=publicGeometry.HalfExtent||geometry.Obstacles.Count!=publicGeometry.Obstacles.Count)return false;
@@ -110,6 +141,18 @@ namespace Spacewars.Simulation
             EnsureFoundation(terrain,geometry,profile,r,cancelled);
             if(PublicEquivalent(geometry)){geometry=publicGeometry;held=null;
                 for(var entry=first;entry!=null;entry=entry.Next)if(entry.Matches(terrain,geometry,profile,held)){WarmHits++;return Pin.Acquire(entry);}}
+            else
+            {
+                // Request geometry is copied into paid storage. An existing nonpublic
+                // map can serve another copy with the same ordered compiler inputs.
+                for (var entry = first; entry != null; entry = entry.Next)
+                {
+                    if (!entry.MatchesVariant(terrain, profile, held) || !SameMapGeometry(entry.Geometry, geometry)) continue;
+                    if (geometry.StorageRoot != null) NavStorageAdmission.RequireOwned(r, geometry.StorageRoot);
+                    WarmHits++;
+                    return Pin.Acquire(entry);
+                }
+            }
             Entry next=null;RecastPayload payload=null;
             try{
                 next=Entry.Create(r,terrain,geometry,profile,held);

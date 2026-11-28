@@ -322,9 +322,9 @@ public sealed class PlayableBattleHudTests
     }
     [UnityTest] public IEnumerator RadialHoldFillRendersIndependentlyOfProductionAndClearsOnCancel()
     {
-        var root=Get<VisualElement>("root");root.Clear();root.style.width=1280;root.style.height=760;root.style.backgroundColor=OrbitalTheme.Background;
+        var root=Get<VisualElement>("root");root.Clear();root.style.width=1600;root.style.height=760;root.style.backgroundColor=OrbitalTheme.Background;
         var panel=host.GetComponent<UIDocument>().panelSettings;panel.scale=1;
-        var texture=new RenderTexture(1280,760,24);texture.Create();panel.targetTexture=texture;
+        var texture=new RenderTexture(1600,760,24);texture.Create();panel.targetTexture=texture;
         OfflinePadAction[] Actions(bool repeat=false)=>new[]{
             new OfflinePadAction("7:explorer","Исслед.",true){Price=100},
             new OfflinePadAction("7:tank","Вепрь",true,hold:"repeat"){Price=150,Progress=.4,Repeat=repeat,Command=new OfflinePadActionCommand()},
@@ -338,18 +338,27 @@ public sealed class PlayableBattleHudTests
             var label=new Label(titles[i]);label.style.position=Position.Absolute;label.style.left=left;label.style.top=top;label.style.color=OrbitalTheme.Ink;label.style.fontSize=16;root.Add(label);
             var ring=new OrbitalBattleRing();ring.Resize(280);ring.style.left=left;ring.style.top=top+28;ring.style.display=DisplayStyle.Flex;root.Add(ring);
             var actions=i==5?Enumerable.Range(1,6).Select(n=>new OfflinePadAction(n.ToString(),n.ToString(),true)).ToArray():Actions(i==3||i==7);
-            string selected=i==4?"7:sale":i==5?"2":"7:tank";double hold=i==1?.25:i==2?.75:i==4||i==5||i==7?.6:0;
+            string selected=i==4||i==7?"7:sale":i==5?"2":"7:tank";
+            double hold=i==1?.25:i==2?.75:i==4||i==5?.6:0;
             if(i==6)ring.Set(actions,"Фабрика",selected,.8);
-            ring.Set(actions,i==5?"Группы":"Фабрика",selected,hold,i==5?"army":"factory");
+            var repeatCancel=i==7?new OfflinePadBuildingX
+            {
+                RepeatSector="7:tank",
+                Hold=new OfflinePadActionCommand{Kind=PlayableCommandKind.StopRepeatProduction},
+                Hint="Удерживать X — выключить ∞"
+            }:null;
+            ring.ConfigureInput(i==7);
+            ring.Set(actions,i==5?"Группы":"Фабрика",selected,hold,i==5?"army":"factory",repeatCancel,i==7?.6:0);
+            if(i==7)ring.PositionDetail(false,355,760,top+28);
         }
         try
         {
             yield return null;yield return null;yield return null;
             var previous=RenderTexture.active;RenderTexture.active=texture;
-            var pixels=new Texture2D(1280,760,TextureFormat.RGBA32,false);
+            var pixels=new Texture2D(1600,760,TextureFormat.RGBA32,false);
             try
             {
-                pixels.ReadPixels(new Rect(0,0,1280,760),0,0);pixels.Apply();
+                pixels.ReadPixels(new Rect(0,0,1600,760),0,0);pixels.Apply();
                 Color Sample(int index,float radius)
                 {
                     // Sample off the text/icon at the lower edge of the tank sector.
@@ -361,18 +370,21 @@ public sealed class PlayableBattleHudTests
                 Assert.Greater(Sample(2,100).r,Sample(1,100).r+.08f,"Hold fill must grow outward even while production already has progress.");
                 Assert.Less(Mathf.Abs(Sample(0,100).r-Sample(6,100).r),.02f,"Cancellation clears the old fill on the same petal.");
                 Assert.Greater(Sample(3,100).r,Sample(0,100).r+.08f,"Auto-order retains amber without a hold.");
+                Assert.Greater(Sample(7,70).r,Sample(7,100).r+.08f,"Reverse fill stays on the inner part of the repeat petal.");
+                Assert.Less(Sample(7,100).r,Sample(3,100).r-.08f,"The repeat petal drains even when another petal is selected.");
                 var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/radial-hold"));System.IO.Directory.CreateDirectory(folder);
                 System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"native-hold-states.png"),pixels.EncodeToPNG());
             }
             finally{RenderTexture.active=previous;UnityEngine.Object.DestroyImmediate(pixels);}
             root.Clear();
             var localRing=new OfflinePadRing();root.Add(localRing);
-            localRing.Set(Actions(true),"7:tank","buildingWheel",0,1,false,.6,200);localRing.style.left=0;
+            localRing.Set(Actions(true),"7:sale","buildingWheel",0,1,false,0,200,
+                new OfflinePadBuildingX{RepeatSector="7:tank",Hint="Удерживать X — выключить ∞"},.6);localRing.style.left=0;
             yield return null;yield return null;yield return null;
-            previous=RenderTexture.active;RenderTexture.active=texture;pixels=new Texture2D(1280,760,TextureFormat.RGBA32,false);
+            previous=RenderTexture.active;RenderTexture.active=texture;pixels=new Texture2D(1600,760,TextureFormat.RGBA32,false);
             try
             {
-                pixels.ReadPixels(new Rect(0,0,1280,760),0,0);pixels.Apply();
+                pixels.ReadPixels(new Rect(0,0,1600,760),0,0);pixels.Apply();
                 var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/radial-hold"));
                 System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"native-local-ring.png"),pixels.EncodeToPNG());
             }

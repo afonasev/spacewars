@@ -15,7 +15,9 @@ namespace Spacewars.Runtime
                         throw new System.ArgumentException("Invalid group/domain command binding.");
                     bool bound=u.LastOrder!=null&&u.LastOrder.Revision==member.OrderRevision&&u.LastOrder.Sequence==group.CommandSequence&&u.LastOrder.Kind==group.Kind&&u.LastOrder.Origin==group.Origin&&
                         u.LastOrder.Source==group.Source&&u.LastOrder.JobId==group.JobId&&u.LastOrder.ActionId==group.ActionId;
-                    if(!bound&&!PreservedAttackAfterFailedReplacement(u,group))throw new System.ArgumentException("Invalid group/domain command binding.");
+                    if(!bound&&(!tacticalQueues.TryGetValue(u.Id,out var queue)||!TryActor(u.Id,out var actor)||
+                        !RetainedAttackGroupAfterFailedReplacement(u,group,member,actor,queue)))
+                        throw new System.ArgumentException("Invalid group/domain command binding.");
                     if(u.CurrentOrder!=null&&u.CurrentOrder.CommandSequence==group.CommandSequence&&group.OriginalLocation.HasValue){var o=u.CurrentOrder;if(!o.Destination.Equals(group.OriginalGoal)||o.CommandSequence!=group.CommandSequence||o.Owner!=u.Owner)throw new System.ArgumentException("Invalid tactical surface anchor binding.");u.CurrentOrder=new PlayableTacticalOrderSnapshot(o.UnitId,o.Owner,o.Generation,o.CommandSequence,o.IssuedTick,o.Kind,o.Destination,o.TargetId,DomainLocation(group.OriginalLocation));}
                 }
             }

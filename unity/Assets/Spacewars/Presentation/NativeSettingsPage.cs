@@ -21,7 +21,7 @@ namespace Spacewars.Presentation
         private readonly Label status,help,editHint;
         private readonly Dictionary<string,VisualElement> groups=new Dictionary<string,VisualElement>();
         private static readonly string[] Sections={"Видео","Звук","Управление","Интерфейс"};
-        public NativeSettingsPage(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls,Action<Action> openHistory=null)
+        public NativeSettingsPage(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls)
         {
             this.root=root;nav=navigation;this.closed=closed;this.controls=controls;
             Page=OrbitalTheme.Screen(root,"settings-screen");Page.userData=this;card=OrbitalTheme.Card(Page);card.AddToClassList("orbital-settings-card");
@@ -42,10 +42,6 @@ namespace Spacewars.Presentation
             status=OrbitalTheme.Text("Изменения применяются автоматически.","orbital-muted");status.name="settings-status";status.style.whiteSpace=WhiteSpace.Normal;card.Add(status);
             actions=new VisualElement(){name="settings-actions"};card.Add(actions);
             actions.Add(MenuAction("Сбросить все настройки",Reset,"settings-reset-all"));
-            if(openHistory!=null)actions.Add(MenuAction("Что нового",()=>{
-                Page.style.display=DisplayStyle.None;
-                openHistory(()=>{Page.style.display=DisplayStyle.Flex;nav.SetScope(Page,Back,Page.Q("settings-history"));});
-            },"settings-history"));
             actions.Add(MenuAction("Назад",Back,"settings-back"));
             Action<string> failed=message=>status.text=message;
             Page.RegisterCallback<AttachToPanelEvent>(_=>NativePreferenceWriter.Failed+=failed);
@@ -228,12 +224,16 @@ namespace Spacewars.Presentation
             {"settings-graphics-render-scale","Разрешение только 3D-сцены всех локальных видов. 75% означает примерно на 44% меньше пикселей. Ниже — легче GPU и мягче картинка; интерфейс, окно и скорость матча не меняются."},
             {"settings-graphics-ssao","Затемняет стыки и области под объектами, добавляя объём. Дополнительная обработка каждого вида нагружает GPU; выключение может увеличить FPS."},
             {"settings-graphics-bloom","Добавляет ореолы вокруг ярких огней. Выключение убирает свечение и уменьшает постобработку GPU, не выключая сами огни."},
+            {"settings-weather","Показывает погодные эффекты и включает их звук. Громкость погоды регулируется на вкладке «Звук»."},
+            {"settings-daylight","Солнце движется по ходу матча. Выключите, чтобы сохранить текущее освещение."},
             {"settings-graphics-trails","Показывает отпечатки колёс и гусениц. Выключение скрывает старые и новые следы и пропускает их отрисовку; движение и физические препятствия не меняются."},
             {"settings-graphics-wrecks","Полностью выключает остовы: удаляет существующие модели, дым, обломки и физические препятствия; запрещает новые. Разгружает графику и обработку препятствий, меняет тактику. Действует на весь матч, включая паузу. Включение создаёт остовы только от будущих смертей."},
             {"settings-volume","Общая громкость всех игровых звуков. Не меняет громкость других приложений и параметры производительности."},
             {"settings-audio-music","Громкость фоновой музыки относительно общей громкости."},
+            {"settings-audio-weather","Громкость дождя и ветра. На нуле погодные эффекты остаются видны."},
             {"settings-audio-effects","Громкость оружия, взрывов, движения и других игровых эффектов."},
             {"settings-audio-notifications","Громкость подтверждений приказов и уведомлений об игровых событиях."},
+            {"settings-audio-botVoice-enabled","Озвучивает сообщения командиров ИИ. После отключения реплики остаются в чате."},
             {"settings-audio-voice-enabled","Включает речевые сигналы об игровых событиях. Остальные звуки продолжают работать."},
             {"settings-audio-unitVoice-enabled","Операторы и экипажи отвечают на выбор юнита и приказы игрока."},
             {"settings-audio-unitVoice","Громкость ответов юнитов относительно общей громкости."},
@@ -274,9 +274,9 @@ namespace Spacewars.Presentation
             if(group=="Видео")
             {
                 foreach(var key in NativeGraphicsSettings.PreferenceKeys)PlayerPrefs.DeleteKey(key);
-                keys=new[]{"spacewars.display.width","spacewars.display.height","spacewars.display.fullscreen","spacewars.display.vsync",NativeDevicePreferences.Prefix+"frameLimit","spacewars.display.shadows"};
+                keys=new[]{CrossingsAtmosphere.WeatherKey,CrossingsAtmosphere.DaylightKey,"spacewars.display.width","spacewars.display.height","spacewars.display.fullscreen","spacewars.display.vsync",NativeDevicePreferences.Prefix+"frameLimit","spacewars.display.shadows"};
             }
-            if(group=="Звук")keys=new[]{"spacewars.ui.volume","spacewars.audio.music","spacewars.audio.effects","spacewars.audio.notifications","spacewars.audio.voice","spacewars.audio.voiceEnabled","spacewars.audio.unitVoice","spacewars.audio.unitVoiceEnabled"};
+            if(group=="Звук")keys=new[]{"spacewars.ui.volume","spacewars.audio.weather","spacewars.audio.music","spacewars.audio.effects","spacewars.audio.notifications","spacewars.audio.voice","spacewars.audio.voiceEnabled","spacewars.audio.botVoiceEnabled","spacewars.audio.unitVoice","spacewars.audio.unitVoiceEnabled"};
             if(group=="Управление")keys=new[]{"spacewars.controls.cursorSpeed","spacewars.controls.cameraSpeed","spacewars.controls.cursorRecenterIdleMs",NativeCameraScrollSettings.EdgeKey,NativeCameraScrollSettings.ArrowKey,NativeDevicePreferences.Prefix+"deadzone",NativeDevicePreferences.Prefix+"invertX",NativeDevicePreferences.Prefix+"invertY"};
             if(group=="Интерфейс")keys=new[]{"spacewars.ui.alwaysHealth",NativeUserSettings.HideDistantHealthKey,NativeDevicePreferences.Prefix+"uiScale",NativeDevicePreferences.Prefix+"highContrast",NativeDevicePreferences.Prefix+"showFps",NativeDevicePreferences.Prefix+"showTps"};
             foreach(var key in keys)PlayerPrefs.DeleteKey(key);

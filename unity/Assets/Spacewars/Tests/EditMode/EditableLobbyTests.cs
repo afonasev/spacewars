@@ -10,6 +10,48 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class EditableLobbyTests
     {
+        [TestCase(0)] [TestCase(10)] [TestCase(25)] [TestCase(50)]
+        public void HandicapBindsRosterHealthForceAndSave(int bonus)
+        {
+            var profile=PlayableProfile.ThreeCrossingsDefault;
+            var setup=new NativeLobbyConfiguration{HasExplicitSeed=true,ExplicitSeed=37};
+            setup.InitializeParticipants();
+            setup.Participants[0].HealthBonusPercent=bonus;
+            var config=NativeLobbyMatch.Create(profile,setup.Copy());
+            var authority=new OfflineParticipantAuthority(config,7);
+            OfflineParticipantAuthority restored=null, ordinaryAuthority=null;
+            try
+            {
+                var view=authority.View(config.Roster[0].Id);
+                var unit=view.Entities.First(u=>u.Owner==view.Owner);
+                var hq=view.Buildings.First(b=>b.Owner==view.Owner);
+                double multiplier=1+bonus/100d;
+                Assert.AreEqual(PlayableStatRounding.MaximumHealth(profile,PlayableUnitRules.Health(profile,unit.Kind)*multiplier),unit.Health);
+                Assert.AreEqual(PlayableStatRounding.MaximumHealth(profile,TerritoryRules.Health(profile,hq.Kind)*multiplier),hq.Health);
+                Assert.AreEqual(bonus,view.Participants[0].HealthBonusPercent);
+                Assert.AreEqual(0,view.Participants[1].HealthBonusPercent);
+                var bytes=authority.CaptureBytes();
+                restored=OfflineParticipantAuthority.Restore(bytes,config);
+                CollectionAssert.AreEqual(bytes,restored.CaptureBytes());
+                if(bonus==0)return;
+                setup.Participants[0].HealthBonusPercent=0;
+                var ordinary=NativeLobbyMatch.Create(profile,setup);
+                Assert.Throws<System.ArgumentException>(()=>OfflineParticipantAuthority.Restore(bytes,ordinary));
+                ordinaryAuthority=new OfflineParticipantAuthority(ordinary,7);
+                var baseline=ordinaryAuthority.View(config.Roster[0].Id);
+                var other=baseline.Entities.First(u=>u.Id==unit.Id);
+                Assert.Greater(AiDefensePlanner.Force(new[]{unit},profile,AiProfile.Initial),
+                    AiDefensePlanner.Force(new[]{other},profile,AiProfile.Initial));
+            }
+            finally
+            {
+                foreach(var world in new[]{authority,restored,ordinaryAuthority}.Where(w=>w!=null)){
+                    world.Navigation.ReleaseCommittedHostRoot();
+                    world.Domain.DestroyOwnedNavigation();
+                }
+            }
+        }
+
         [TestCase(false)] [TestCase(true)]
         public void FfaAdditionsUseUnusedTeamsForHumansAndBots(bool human)
         {

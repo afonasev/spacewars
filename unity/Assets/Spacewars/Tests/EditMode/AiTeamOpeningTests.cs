@@ -20,27 +20,25 @@ public sealed class AiTeamOpeningTests
         var unit=new PlayableEntitySnapshot(50,PlayableOwner.Player,PlayableEntityKind.Explorer,site.Position,P.ExplorerHealth,false,0,0,0);
         return PlayableAiObservation.From(new PlayableSnapshot(P.ProfileId,P.Revision,71,seed,1,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,10000,null,new[]{unit},bs.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:new[]{new TerritorySiteSnapshot(site,PlayableOwner.Player,PlayableOwner.Player,1,false,1,true)},population:new PlayablePopulationSnapshot(1,0,100),ownerId:"owner",homeSiteId:site.Id,team:1,participants:participants));
     }
-    private static int Seed(OfflineParticipant[] team)=>Enumerable.Range(0,1000).First(seed=>AiOpeningExecutor.TeamAirOwner(View(seed,0,team,""),AiProfile.Initial)=="owner");
-    [TestCase(PlayableAiOpening.Safe,2)][TestCase(PlayableAiOpening.BlindRush,2)][TestCase(PlayableAiOpening.ExplorerAllIn,2)][TestCase(PlayableAiOpening.Air,2)][TestCase(PlayableAiOpening.GreedySafe,3)]
-    public void EveryTeamWinnerWaitsForItsRequiredReadyIncomeBeforeRealHangarCandidate(PlayableAiOpening opening,int required)
+    [TestCase(PlayableAiOpening.Air,"",PlayableBuildingKind.Hangar)]
+    [TestCase(PlayableAiOpening.Air,"factory-bot-hangar",PlayableBuildingKind.Hangar)]
+    [TestCase(PlayableAiOpening.Air,"all-greedy",PlayableBuildingKind.Hangar)]
+    [TestCase(PlayableAiOpening.Safe,"hangar",PlayableBuildingKind.Factory)]
+    [TestCase(PlayableAiOpening.Safe,"factory",PlayableBuildingKind.Factory)]
+    public void ProducerDependsOnOwnOpeningEvenBesideAnExistingAlliedHangar(
+        PlayableAiOpening opening, string support, PlayableBuildingKind expected)
     {
-        var team=Team();int seed=Seed(team);var ai=AiProfile.Initial;var e=new AiOpeningExecutor(PlayableAiOpeningComposition.Initialize(seed,"owner",forcedOpening:opening),71){PlayableProfileForObservation=P};var o=View(seed,required-1,team,"factory");e.Observe(o,null,null,ai);Assert.False(e.Air);Assert.False(e.ProducerChosen);Assert.False(e.MacroRequests(o,P,ai,Array.Empty<AiEconomyCandidate>()).Any(c=>c.Legal&&c.Action.BuildingKind==PlayableBuildingKind.Hangar));
-        o=View(seed,required,team,"factory");e.Observe(o,null,null,ai);Assert.True(e.Air);Assert.True(e.MacroRequests(o,P,ai,Array.Empty<AiEconomyCandidate>()).Any(c=>c.Legal&&c.Action.BuildingKind==PlayableBuildingKind.Hangar));
-    }
-    [TestCase("all-greedy",true)][TestCase("greedy",false)][TestCase("factory-hangar",true)][TestCase("hangar",false)]
-    public void HumanObservedIncomeAndProductionFollowGroundPriorityAndBoundedWait(string support,bool air)
-    {
-        var team=Team(three:true);int seed=Seed(team);var ai=AiProfile.Initial;var e=new AiOpeningExecutor(PlayableAiOpeningComposition.Initialize(seed,"owner",forcedOpening:PlayableAiOpening.Safe),71){PlayableProfileForObservation=P};var o=View(seed,2,team,support);e.Observe(o,null,null,ai);
-        if(!e.ProducerChosen){o=View(seed,2,team,support,250);e.Observe(o,null,null,ai);}Assert.True(e.ProducerChosen);Assert.AreEqual(air,e.Air);
-        var expected=air?PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory;Assert.True(e.MacroRequests(o,P,ai,Array.Empty<AiEconomyCandidate>()).Any(c=>c.Legal&&c.Action.Kind==PlayableCommandKind.BuildAt&&c.Action.BuildingKind==expected));
-    }
-    [Test] public void AnotherPaidBotHangarPreventsSecondAiAirEvenWithGroundHalf()
-    {
-        var team=Team(three:true,otherBot:true);int seed=Seed(team);var ai=AiProfile.Initial;var e=new AiOpeningExecutor(PlayableAiOpeningComposition.Initialize(seed,"owner",forcedOpening:PlayableAiOpening.Safe),71){PlayableProfileForObservation=P};e.Observe(View(seed,2,team,"factory-bot-hangar"),null,null,ai);Assert.True(e.ProducerChosen);Assert.False(e.Air);
-    }
-    [Test] public void GreedyAiSupportUsesActualDurablePublication()
-    {
-        AiTeamPublication P(string id,PlayableAiOpening opening)=>new AiTeamPublication{Owner=id,Team=1,Opening=opening,Tick=100,Mission=new AiArmyMissionState(),Targets=Array.Empty<AiOpponentAssessment>(),RequestedSites=Array.Empty<int>()};
-        var board=AiTeamCoordinator.Resolve(new[]{P("owner",PlayableAiOpening.Safe),P("ally1",PlayableAiOpening.GreedySafe)},AiProfile.Initial);Assert.True(board["owner"].GreedyAllies.Contains("ally1"));Assert.False(board["ally1"].GreedyAllies.Contains("owner"));
+        const int seed = 7;
+        var team = Team(three:true,otherBot:true);
+        var ai = AiProfile.Initial;
+        var state = PlayableAiOpeningComposition.Initialize(seed,"owner",forcedOpening:opening);
+        var executor = new AiOpeningExecutor(state,71){PlayableProfileForObservation=P};
+        // Greedy air needs three; test with sufficient income and a free fourth slot.
+        var observation = View(seed,3,team,support);
+        executor.Observe(observation,null,null,ai);
+        Assert.True(executor.ProducerChosen);
+        Assert.AreEqual(expected,executor.Producer);
+        Assert.True(executor.MacroRequests(observation,P,ai,Array.Empty<AiEconomyCandidate>()).Any(
+            c=>c.Legal&&c.Action.Kind==PlayableCommandKind.BuildAt&&c.Action.BuildingKind==expected));
     }
 }

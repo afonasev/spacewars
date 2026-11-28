@@ -61,15 +61,14 @@ namespace Spacewars.Runtime
         // Compatible ground damage uses one configured horizon for both sides;
         // reload is DPS, with no fabricated health/stat multiplier.
         public static double Force(PlayableEntitySnapshot[] units,PlayableProfile p,AiProfile ai,AiRosterCatalog catalog=null)
-        {
-            var c=catalog??AiRosterCatalog.Initial;
-            return units.Where(u=>c.For(u.Kind).targetTags.Contains("ground")).Sum(u=>
-                (u.Kind==PlayableEntityKind.Tank?p.TankWeaponDamage*1000d/p.TankWeaponReloadMilliseconds:
-                 u.RocketLauncher?PlayableUnitRules.ExplorerRocketDamagePerSecond(p,false):
-                 u.Kind==PlayableEntityKind.Explorer?p.ExplorerDamage*p.ExplorerBurstSize*1000d/(p.ExplorerBurstPauseMs+p.ExplorerBurstSize*p.ExplorerBurstShotIntervalMs):
-                 u.Kind==PlayableEntityKind.Igla?p.IglaDamage/p.IglaReload:
-                 p.ShkvalDamage/PlayableUnitRules.ShkvalFireInterval(p,u.Kind==PlayableEntityKind.Shkval&&u.Upgraded))*ai.Value("utility.forceHorizonSeconds")*Math.Min(1,PlayableUnitRules.HealthRatio(p,u)));
-        }
+            =>ForceAgainst(units.Where(u=>catalog==null||catalog.Targets(u.Kind,"ground")),p,ai,DamageTarget.Ground);
+
+        internal static double ForceAgainst(IEnumerable<PlayableEntitySnapshot> units,PlayableProfile p,AiProfile ai,
+            params DamageTarget[] targets)=>units.Sum(u=>targets.Select(t=>PlayableUnitRules.Weapon(p,u,t).Dps)
+                .DefaultIfEmpty().Max()*ai.Value("utility.forceHorizonSeconds")*PlayableUnitRules.CombatEndurance(p,u));
+
+        internal static DamageTarget[] TargetClasses(IEnumerable<PlayableEntitySnapshot> units)=>
+            units.Select(u=>PlayableUnitRules.TargetFor(u.Kind)).Distinct().ToArray();
         public bool Observe(PlayableAiObservation o,AiArmyRegistry registry,PlayableProfile p)
         {
             Bind(o);var threats=Threats(o,p);bool entered=threats.Length>0&&!emergencyObserved;
@@ -96,10 +95,18 @@ namespace Spacewars.Runtime
         }
         private sealed class Choice {public long ArmyId;public PlayableEntitySnapshot[] Units;public PlayableEntitySnapshot Target;public double Distance;}
         private static PlayableRouteProof Route(PlayableAiObservation o,PlayableEntitySnapshot u,PlayableEntitySnapshot target)=>
+            !PlayableUnitRules.CanDamage(u.Kind,PlayableUnitRules.TargetFor(target.Kind)) ? null :
             o.RouteProofs.FirstOrDefault(r=>r.UnitId==u.Id&&r.Owner==o.Owner&&r.Generation==o.Generation&&r.Tick==o.Tick&&r.Origin.Equals(u.Position)&&r.Kind==PlayableRouteTargetKind.VisibleEnemy&&r.TargetId==target.Id);
+        private static bool CanReassignOrder(PlayableEntitySnapshot unit,bool airRaid)
+        {
+            if(unit.CurrentOrder!=null && unit.OrderStamp?.Origin==PlayableOrderOrigin.Human)return false;
+            var queue=unit.Queue;
+            return queue==null || airRaid && queue.Pending==null && queue.Deferred.Count==0 &&
+                (queue.Active==null || queue.Active.AiActionId>0);
+        }
         private bool LocalScout(PlayableAiObservation o,PlayableProfile p,AiArmyRegistry registry,PlayableEntitySnapshot u,PlayableEntitySnapshot target)=>
-            u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer&&u.Id!=ProtectedUnit&&!u.Held&&u.Queue==null&&
-            !(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)&&
+            u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer&&u.Id!=ProtectedUnit&&!u.Held&&
+            CanReassignOrder(u,target.Kind==PlayableEntityKind.Hawk)&&
             (registry.ArmyFor(u.Id)==0||registry.CanYieldScoutToDefense(u.Id))&&
             o.Buildings.Any(b=>b.Owner==o.Owner&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&
                 Distance(target.Position,b.Position)<=DefenseRange(b,p)&&Distance(u.Position,b.Position)<=DefenseRange(b,p));
@@ -131,7 +138,7 @@ namespace Spacewars.Runtime
             }
             // Same sufficient-force comparison as ordinary A3 admission, for the union
             // of all threatened fronts (never spend one army's force twice).
-            return Force(members,p,ai)>=Force(threats,p,ai);
+            return ForceAgainst(members,p,ai,TargetClasses(threats))>=ForceAgainst(threats,p,ai,TargetClasses(members));
         }
 #if UNITY_INCLUDE_TESTS
         private bool CoversTechnologyThreatsReadback(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiArmyRegistry registry,IEnumerable<PlayableAiTraceRecord> records,PlayableEntitySnapshot[] threats)
@@ -162,7 +169,7 @@ namespace Spacewars.Runtime
                 double targetDistance=Distance(target.Position,center.Position);bool inRegion=targetDistance<=region;
                 if(!Guard("CenterFrontRegion",inRegion,new{CenterId=center.Id,center.Kind,center.Position,Region=region,TargetId=target.Id,TargetDistance=targetDistance,ThreatId=firstLocalThreat}))return CoverageResult(false,guards,o);
             }
-            double memberForce=Force(members,p,ai),threatForce=Force(threats,p,ai);bool sufficient=memberForce>=threatForce;
+            double memberForce=ForceAgainst(members,p,ai,TargetClasses(threats)),threatForce=ForceAgainst(threats,p,ai,TargetClasses(members));bool sufficient=memberForce>=threatForce;
             Guard("SufficientForce",sufficient,new{MemberForce=memberForce,ThreatForce=threatForce,MemberIds=members.Select(u=>u.Id).ToArray(),ThreatIds=threats.Select(t=>t.Id).ToArray()});
             return CoverageResult(sufficient,guards,o);
         }
@@ -232,7 +239,7 @@ namespace Spacewars.Runtime
             var groups=registry.Capture().Armies;
             var guards=groups.Where(g=>AiArmyRegistry.HeadquartersGuard(g,home.Id)).ToArray();
             var front=own.Where(u=>registry.ArmyFor(u.Id)==armyId).ToArray();
-            if(guards.Length==0||Force(front,p,ai)>=Force(attackers,p,ai))return null;
+            if(guards.Length==0||ForceAgainst(front,p,ai,TargetClasses(attackers))>=ForceAgainst(attackers,p,ai,TargetClasses(own)))return null;
             foreach(var enemy in attackers.OrderByDescending(e=>e.Id==targetId).ThenBy(e=>Distance(e.Position,home.Position)).ThenBy(e=>e.Id))
             {
                 var reachable=own.Where(u=>Route(o,u,enemy)!=null).Select(u=>u.Id).ToHashSet();
@@ -246,18 +253,29 @@ namespace Spacewars.Runtime
             return null;
         }
         public PlayableAiAction Propose(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiArmyRegistry registry)
+            => Propose(o,p,ai,registry,null);
+        internal PlayableAiAction Propose(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiArmyRegistry registry,AiHeadquartersRace race)
         {
+            var protectedUnits=race?.Continue==true ? race.Strike : null;
             Bind(o);if(registry==null||registry.OwnerId!=owner||registry.Generation!=generation)throw new ArgumentException("Defense registry binding");if(pendingId!=0)return null;
             var reserve=ProposeLocalReserve(o,p,ai,registry);
             if(reserve!=null)return reserve;
             var survival=LastHeadquartersAttackers(o);
-            if(survival.Length>0)return ProposeSurvival(o,p,registry,survival);
+            if(survival.Length>0)return ProposeSurvival(o,p,registry,survival,protectedUnits);
             var threats=Threats(o,p);if(threats.Length==0)return null;
+            var airRaid=threats.Where(t=>t.Kind==PlayableEntityKind.Hawk && o.Vision?.IsVisible(t.Position)==true &&
+                o.Buildings.Any(b=>b.Owner==o.Owner && b.Kind==PlayableBuildingKind.Headquarters && b.Health>0 &&
+                    Distance(t.Position,b.Position)<=DefenseRange(b,p))).ToArray();
+            if(airRaid.Length>0)
+            {
+                var intercept=ProposeSurvival(o,p,registry,airRaid,protectedUnits);
+                if(intercept!=null)return intercept;
+            }
             if(AiPositionDevelopmentPlanner.StaticDefenseCovers(o,p,threats))return null;
-            var own=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Id!=ProtectedUnit&&!u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)).ToArray();
-            var groups=registry.Capture().Armies.Where(a=>a.Major&&a.Phase!=AiArmyPhase.Disbanded&&(Active?a.Id==armyId:true)).Select(a=>new
+            var own=o.Entities.Where(u=>protectedUnits?.Contains(u.Id)!=true&&u.Owner==o.Owner&&u.Health>0&&u.Id!=ProtectedUnit&&!u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)).ToArray();
+            var groups=registry.Capture().Armies.Where(a=>protectedUnits?.Overlaps(a.Members)!=true&&a.Major&&a.Phase!=AiArmyPhase.Disbanded&&(Active?a.Id==armyId:true)).Select(a=>new
                 {Id=a.Id,Units=own.Where(u=>a.Members.Contains(u.Id)&&(!Active||!a.Reinforcements.Contains(u.Id))).ToArray()}).ToList();
-            if(!Active&&groups.Count<registry.MajorCap)
+            if(!Active&&registry.ManeuverCount<registry.MajorCap)
             {
                 // Scouts join below through the explicit local defense handoff.
                 var free=own.Where(u=>(registry.ArmyFor(u.Id)==0||registry.CanYieldScoutToDefense(u.Id))&&AiRosterCatalog.Initial.For(u.Kind).lineWeight>0).ToArray();
@@ -266,17 +284,20 @@ namespace Spacewars.Runtime
             var choices=groups.SelectMany(g=>threats.Select(t=>
             {
                 var reachable=g.Units.Where(u=>Route(o,u,t)!=null&&(g.Id!=0||!registry.CanYieldScoutToDefense(u.Id)||LocalScout(o,p,registry,u,t))).OrderBy(u=>RouteDistance(Route(o,u,t))).ThenBy(u=>u.Id).ToArray();
+                var local=LocalThreats(o,p,t);
+                var targetClass=PlayableUnitRules.TargetFor(t.Kind);
                 if(g.Id!=0&&reachable.Length!=g.Units.Length)return null; // Whole-group atomic ownership.
                 if(g.Id==0)
                 {
                     int count=Math.Min(reachable.Length,(int)ai.Value("armies.minimumUnits"));if(count==0)return null; // Small available forces defend when actually sufficient.
-                    while(count<reachable.Length&&Force(reachable.Take(count).ToArray(),p,ai)<Force(LocalThreats(o,p,t),p,ai))count++;
+                    while(count<reachable.Length&&ForceAgainst(reachable.Take(count),p,ai,targetClass)<ForceAgainst(local,p,ai,TargetClasses(reachable.Take(count))))count++;
                     reachable=reachable.Take(count).ToArray();
                 }
                 reachable=reachable.Concat(own.Where(u=>LocalScout(o,p,registry,u,t)&&Route(o,u,t)!=null))
                     .GroupBy(u=>u.Id).Select(g=>g.First()).OrderBy(u=>u.Id).ToArray();
-                if(reachable.Length==0||!registry.CanAdmitDefense(reachable.Select(u=>u.Id))||
-                    Force(reachable,p,ai)<Force(LocalThreats(o,p,t),p,ai))return null;
+                double force=ForceAgainst(reachable,p,ai,targetClass);
+                if(force<=0||!registry.CanAdmitDefense(reachable.Select(u=>u.Id))||
+                    force<ForceAgainst(local,p,ai,TargetClasses(reachable)))return null;
                 return new Choice{ArmyId=g.Id,Units=reachable,Target=t,Distance=reachable.Average(u=>RouteDistance(Route(o,u,t)))};
             })).Where(c=>c!=null).OrderBy(c=>c.Distance).ThenBy(c=>c.ArmyId).ThenBy(c=>c.Target.Id).ToArray();
             var choice=choices.FirstOrDefault();if(choice==null)return null;
@@ -284,13 +305,14 @@ namespace Spacewars.Runtime
             if(Active&&units.All(u=>u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Attack&&u.CurrentOrder.TargetId==choice.Target.Id))return null;
             return new PlayableAiAction(nextId,owner,o.ProfileId,o.ProfileRevision,generation,o.SnapshotSequence,PlayableCommandKind.Attack,units.Select(u=>u.Id).ToArray(),choice.Target.Position,targetId:choice.Target.Id,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
         }
-        private PlayableAiAction ProposeSurvival(PlayableAiObservation o,PlayableProfile p,AiArmyRegistry registry,PlayableEntitySnapshot[] attackers)
+        private PlayableAiAction ProposeSurvival(PlayableAiObservation o,PlayableProfile p,AiArmyRegistry registry,PlayableEntitySnapshot[] attackers,HashSet<int> protectedUnits)
         {
-            var own=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Id!=ProtectedUnit&&!u.Held&&u.Queue==null&&
-                !(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)).ToArray();
+            bool airRaid=attackers.Any(t=>t.Kind==PlayableEntityKind.Hawk);
+            var own=o.Entities.Where(u=>protectedUnits?.Contains(u.Id)!=true&&u.Owner==o.Owner&&u.Health>0&&u.Id!=ProtectedUnit&&!u.Held&&
+                CanReassignOrder(u,airRaid)).ToArray();
             // New production is idle; nearby AI scouts may yield their assignment.
-            var free=own.Where(u=>registry.ArmyFor(u.Id)==0&&u.CurrentOrder==null&&u.Queue==null&&u.NavigationOutcome==NavigationOutcome.Idle&&AiRosterCatalog.Initial.For(u.Kind).lineWeight>0).ToArray();
-            var groups=registry.Capture().Armies.Where(a=>a.Major&&a.Phase!=AiArmyPhase.Disbanded&&(Active?a.Id==armyId:true)).ToArray();
+            var free=own.Where(u=>registry.ArmyFor(u.Id)==0&&(airRaid||u.CurrentOrder==null&&u.Queue==null&&u.NavigationOutcome==NavigationOutcome.Idle)&&AiRosterCatalog.Initial.For(u.Kind).lineWeight>0).ToArray();
+            var groups=registry.Capture().Armies.Where(a=>protectedUnits?.Overlaps(a.Members)!=true&&a.Major&&a.Phase!=AiArmyPhase.Disbanded&&(Active?a.Id==armyId:true)).ToArray();
             var choices=new List<Choice>();
             foreach(var target in attackers)
             {
@@ -303,12 +325,12 @@ namespace Spacewars.Runtime
                     // the group, an unavailable member must not block reachable defenders.
                     var reachable=members.Where(u=>Route(o,u,target)!=null).ToArray();
                     if(!Active&&reachable.Length!=group.Members.Length)continue;
-                    var units=reachable.Concat(Active?available:scouts).GroupBy(u=>u.Id).Select(g=>g.First()).OrderBy(u=>u.Id).ToArray();
+                    var units=reachable.Concat(Active||PlayableUnitRules.Aircraft(target.Kind)?available:scouts).GroupBy(u=>u.Id).Select(g=>g.First()).OrderBy(u=>u.Id).ToArray();
                     if(!units.Any(u=>AiRosterCatalog.Initial.For(u.Kind).lineWeight>0)||
                         !registry.CanAdmitDefense(units.Select(u=>u.Id)))continue;
                     choices.Add(new Choice{ArmyId=group.Id,Units=units,Target=target,Distance=units.Average(u=>RouteDistance(Route(o,u,target)))});
                 }
-                if(!Active&&groups.Length<registry.MajorCap&&available.Length>0)
+                if(!Active&&registry.ManeuverCount<registry.MajorCap&&available.Length>0)
                     choices.Add(new Choice{Units=available,Target=target,Distance=available.Average(u=>RouteDistance(Route(o,u,target)))});
             }
             var choice=choices.OrderBy(c=>c.Distance).ThenBy(c=>c.ArmyId).ThenBy(c=>c.Target.Id).FirstOrDefault();

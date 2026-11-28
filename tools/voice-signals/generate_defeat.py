@@ -45,13 +45,14 @@ async def synthesize(text, raw, voice, rate, pitch):
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--greetings", action="store_true", help="Generate match greetings instead of farewells")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--banter", action="store_true", help="Generate public battle remarks")
+    mode.add_argument("--greetings", action="store_true", help="Generate match greetings instead of farewells")
     parser.add_argument("--replace", action="store_true", help="Regenerate existing clips")
     parser.add_argument("--raw-dir", type=Path, help="Reuse matching source MP3s from a resumable synthesis run")
     args = parser.parse_args()
-    family = "greeting" if args.greetings else "defeat"
-    catalog_file = "AiGreetingLines.cs" if args.greetings else "AiDefeatLines.cs"
-    max_seconds = 5.0 if args.greetings else MAX_SECONDS
+    family = "banter" if args.banter else "greeting" if args.greetings else "defeat"
+    catalog_file = "BotBanterLines.cs" if args.banter else "AiGreetingLines.cs" if args.greetings else "AiDefeatLines.cs"
     catalog = (PRESENTATION / catalog_file).read_text()
     lines = re.findall(r'new Line\("([^"]+)","([^"]+)"', catalog)
     if not lines:
@@ -60,6 +61,10 @@ async def main():
     voice, rate, pitch = approved["male"].split()
     radio_filter = approved["filters"]["ally"]
     importer = (VOICE / "ally-raid.wav.meta").read_text()
+    manifest_path = VOICE / f"{family}-manifest.json"
+    previous_samples = {}
+    if manifest_path.exists():
+        previous_samples = {s["key"]: s for s in json.loads(manifest_path.read_text())["samples"]}
     samples = []
     if args.raw_dir:
         args.raw_dir.mkdir(parents=True, exist_ok=True)
@@ -67,6 +72,7 @@ async def main():
         generated = {}
         for suffix, text in lines:
             key = f"{family}-{suffix}"
+            max_seconds = 5.0 if args.greetings else 6.0 if suffix.startswith("dom-") else MAX_SECONDS
             clip = VOICE / f"{key}.wav"
             if args.replace or not clip.exists():
                 raw = (args.raw_dir or Path(temp)) / f"{suffix}.mp3"
@@ -96,10 +102,14 @@ async def main():
             meta = clip.with_suffix(".wav.meta")
             if not meta.exists():
                 meta.write_text(re.sub(r"(?m)^guid: [a-f0-9]+$", f"guid: {uuid.uuid4().hex}", importer))
-            samples.append({"key": key, "text": text, "sha256": hashlib.sha256(clip.read_bytes()).hexdigest()})
+            sample = {"key": key, "text": text, "sha256": hashlib.sha256(clip.read_bytes()).hexdigest()}
+            previous = previous_samples.get(key, {})
+            if previous.get("sha256") == sample["sha256"] and "source" in previous:
+                sample["source"] = previous["source"]
+            samples.append(sample)
     manifest = {"generator": approved["generator"], "voice": approved["male"], "filter": radio_filter,
                 "long_pause_filter": PAUSE_FILTER, "samples": samples}
-    (VOICE / f"{family}-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 
 
 if __name__ == "__main__":

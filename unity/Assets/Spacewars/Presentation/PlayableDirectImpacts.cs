@@ -74,6 +74,11 @@ namespace Spacewars.Presentation
                 float age=Mathf.Clamp01((float)(seconds/lifetime));
                 projectileVisuals.UpdateDirectImpact(hit.Root,age,(float)profile.DirectImpactRadius*hit.Scale,(float)profile.DirectImpactSparkLength*hit.Scale,(float)profile.DirectImpactSparkWidth,(float)profile.DirectImpactGlow,(float)profile.DirectImpactSmokeOpacity*hit.Scale);
                 if(hit.Trail&&view.Tick>hit.PresentedTick){Destroy(hit.Trail);hit.Trail=null;}
+                if(hit.Trail&&!rocket&&e.Weapon==PlayableEntityKind.Explorer)
+                {
+                    float width=PlayableWorld.VisibleEffectWidth(cameraView,(float)profile.ExplorerTracerThickness);
+                    hit.Trail.transform.localScale=new Vector3(hit.Trail.transform.localScale.x,width,width);
+                }
             }
             foreach(var id in directContacts.Keys.Where(id=>!visible.Contains(id)).ToArray())
             {var hit=directContacts[id];Destroy(hit.Root);if(hit.Trail)Destroy(hit.Trail);directContacts.Remove(id);}

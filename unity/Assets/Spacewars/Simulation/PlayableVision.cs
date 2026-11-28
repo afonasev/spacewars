@@ -154,6 +154,7 @@ namespace Spacewars.Simulation
         }
         private static bool Positive(double n)=>VisionSource.Finite(n)&&n>0;
         public long CoverageUpdates{get;private set;}
+        internal object VisibilitySourceIdentity => sources;
         public bool IsVisible(NavPoint point)=>queryBounds.MayContain(point)&&VisibleArray(sources,point);
         public bool IsDiscovered(NavPoint point)=>VisionSource.Finite(point.X)&&VisionSource.Finite(point.Z)&&Math.Abs(point.X)<=halfWidth&&Math.Abs(point.Z)<=halfDepth&&discovered.Contains(CellKey((int)Math.Floor(point.X/cellSize),(int)Math.Floor(point.Z/cellSize)));
         public static long CellKey(int x,int z)=>((long)x<<32)|(uint)z;

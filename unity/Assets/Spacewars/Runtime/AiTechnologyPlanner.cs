@@ -108,7 +108,8 @@ namespace Spacewars.Runtime
             // still needs saving. Already paid research keeps its queue contract.
             if(branches.Any(b=>!b.Descriptor.Buildings&&b.Utility>0&&b.Progress==AiResearchProgress.Available&&ProductivePrerequisiteReady(o,b.Descriptor,catalog)&&o.ResearchAvailability.Any(r=>r.Kind==b.Descriptor.Kind&&r.Available)))
                 branches=branches.Select(b=>b.Descriptor.Buildings&&b.Progress==AiResearchProgress.Available?new AiResearchAssessment(b.Descriptor,b.Progress,b.AffectedValue,0,b.MissingCost,b.WaitingSeconds):b).ToArray();
-            if(centers.Length==0&&own.Length<ai.Value("technology.minimumUnitsForScienceCenter"))
+            bool fast=ai.OpeningPlans&&doctrine?.FastScienceCover(o,ai)==true;
+            if(centers.Length==0&&!fast&&own.Length<ai.Value("technology.minimumUnitsForScienceCenter"))
                 return new AiTechnologyPlan(branches,null,null,"await own living units before science center");
             if(centers.Length==0&&!TerritoryRules.HasScienceProducer(o.Buildings,o.Owner))
                 return new AiTechnologyPlan(branches,null,null,"ready factory or hangar prerequisite");
@@ -125,7 +126,7 @@ namespace Spacewars.Runtime
                 (center!=null?available+AiTechnologyFunding.CoveredAmount(budget,b.Descriptor.Kind,p)>=b.Descriptor.Cost(p):available+AiTechnologyFunding.CoveredAmount(budget,b.Descriptor.Kind,p)>=Math.Ceiling(missing)))
                 .OrderBy(b=>massAirThreat&&b.Descriptor.Kind==PlayableResearchKind.ExplorerRocketLauncher?-1:doctrine?.ResearchRank(b.Descriptor.Kind)??int.MaxValue).ThenByDescending(b=>b.Utility).ThenBy(b=>b.Descriptor.Cost(p)).ThenBy(b=>b.Descriptor.Kind).FirstOrDefault();
             if(best==null&&fundingGoal==null&&centers.Length==0&&!emergency&&
-                doctrine?.ScienceSupportDemand(o,ai) is PlayableEntityKind support)
+                (doctrine?.ScienceSupportDemand(o,ai)??(fast?doctrine.FirstTechTarget:(PlayableEntityKind?)null)) is PlayableEntityKind support)
             {
                 // The existing descriptor identifies the shared science prerequisite
                 // and funding key only. Guidance is neither an unlock nor an order:

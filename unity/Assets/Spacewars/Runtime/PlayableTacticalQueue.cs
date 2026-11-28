@@ -185,10 +185,45 @@ namespace Spacewars.Runtime
             if(!e.Assigned.Equals(r.GoalLocation)){e.Interrupted=true;e.Arrived=false;e.Suspended=false;e.OverrideLocation=DomainLocation(r.GoalLocation);}
         }
         private static bool Matches(QueueExecution e,NavigationRequest r)=>e!=null&&r.MemberIdentity!=null&&r.MemberIdentity.GroupId==e.Issuance.GroupId&&r.MemberIdentity.OrderRevision==e.Stamp.Revision&&r.MemberIdentity.Incarnation==e.Incarnation;
-        private bool PreservedAttackAfterFailedReplacement(Unit u,GroupOrderState group)
+        private bool RetainedAttackGroupAfterFailedReplacement(Unit unit,GroupOrderState group,GroupMemberState member,NavUnit actor,TacticalQueue queue)
         {
-            if(!tacticalQueues.TryGetValue(u.Id,out var q)||q.Active?.Issuance.Command.Kind!=PlayableCommandKind.Attack||q.Pending==null||!q.Pending.Failed||!TryActor(u.Id,out var actor)||!TerminalProofMatches(q.Pending,actor))return false;
-            var active=q.Active;var member=group.Members.SingleOrDefault(m=>m.Entity==u.Id);return member!=null&&group.GroupId==active.Issuance.GroupId&&group.CommandSequence==active.Issuance.Command.Sequence&&member.OrderRevision==active.Stamp.Revision&&SameSpatialOrder(u.LastOrder,q.Pending.Stamp);
+            var replacement=queue.Pending;
+            if(group?.Kind!=PlayableCommandKind.Attack||member==null||replacement==null||!replacement.Failed||
+                !SameSpatialOrder(unit.LastOrder,replacement.Stamp)||!TerminalProofMatches(replacement,actor))
+                return false;
+
+            var active=queue.Active;
+            if(active!=null)
+                return active.Issuance.Command.Kind==PlayableCommandKind.Attack&&group.GroupId==active.Issuance.GroupId&&
+                    group.CommandSequence==active.Issuance.Command.Sequence&&member.OrderRevision==active.Stamp.Revision;
+
+            // Losing sight retires the AI Attack in the domain. Its chase group
+            // can still own motion while the newer replacement retains its failure.
+            if(group.Origin!=PlayableOrderOrigin.Ai||unit.CurrentOrder!=null||unit.ExplicitTarget||unit.HasAttackMove||
+                group.GroupId>=replacement.Issuance.GroupId||group.IssuedTick>replacement.Stamp.Tick||
+                member.OrderRevision>=replacement.Stamp.Revision||member.Incarnation!=actor.Incarnation||
+                !member.HasGoal||!member.GoalLocation.HasValue)
+                return false;
+
+            var request=navigation.PendingRequestFor(unit.Id);
+            if(request!=null)
+            {
+                var identity=request.MemberIdentity;
+                return identity!=null&&identity.GroupId==group.GroupId&&identity.OrderRevision==member.OrderRevision&&
+                    identity.Incarnation==member.Incarnation&&request.Request!=replacement.AttemptRequest&&
+                    request.GoalLocation.Equals(member.GoalLocation.Value);
+            }
+
+            if(actor.InstalledGroupId!=group.GroupId||actor.InstalledRevision!=member.OrderRevision||
+                actor.InstalledRequest<=0||actor.InstalledRequest==replacement.AttemptRequest||actor.InstalledOrder<=0||
+                !actor.GoalLocation.Equals(member.GoalLocation))
+                return false;
+
+            // Arrival releases the installed corridor. The BODY-authenticated
+            // member and the arrived actor still agree on the chase endpoint.
+            return navigation.HasAttachedInstalledExecution(unit.Id)||
+                member.Phase==GroupMemberPhase.Arrived&&actor.Outcome==NavigationOutcome.Arrived&&!actor.Moving&&
+                navigation.Crowd.CompatibleArrival(actor.Location,member.GoalLocation.Value,actor.Radius);
         }
         private void RecordTacticalRouteFailure(NavigationRequest r,NavigationOutcome outcome)
         {
@@ -338,7 +373,23 @@ namespace Spacewars.Runtime
             foreach(var row in tacticalQueues.ToArray()){
                 if(!units.TryGetValue(row.Key,out var u)||eliminated.Contains(u.Owner)){tacticalQueues.Remove(row.Key);continue;}
                 if(Frozen(u))continue;
-                var q=row.Value;var e=q.Active;if(e==null||!TryActor(u.Id,out var actor))continue;
+                var q = row.Value;
+                if (!TryActor(u.Id, out var actor)) continue;
+                var e = q.Active;
+                if (e == null)
+                {
+                    // Follow is a live order outside the tactical FIFO. A
+                    // terminal replacement must release its pending slot so
+                    // the previous follower can request a path again.
+                    if (IsFollowing(u) && q.Pending is {Failed:true, TerminalFailure:not null} &&
+                        !WaitingForWreck(u.Id) && !navigation.IsPending(u.Id))
+                    {
+                        q.Pending = null;
+                        q.OldMotionSuspended = false;
+                        CancelSpatialExecution(u.Id, false);
+                    }
+                    continue;
+                }
                 var kind=e.Issuance.Command.Kind;
                 if ((kind == PlayableCommandKind.Move || kind == PlayableCommandKind.AttackMove) &&
                     u.Air == null && u.Target == 0 && !actor.Held && !actor.Moving &&

@@ -126,6 +126,23 @@ namespace Spacewars.Simulation
         // native-chat-v3: presentation timing, exposed through normal Balance Lab metadata.
         public double chatOutlineWidth=.2, chatShadowOffset=1, chatShadowBlur=2;
         // native-ai-communications-v1: presentation admission, never AI decision tuning.
+        public double banterInterval = 20;
+        public double banterChance = 25;
+        public double banterEarly = 10;
+        public double banterEaster = 5;
+        public double banterHistory = 1;
+        public double banterBattlePercent = 40;
+        public double banterBattleMinimum = 6;
+        public double banterPlayed = 1;
+        public double banterMove = 1;
+        public double banterCover = 1;
+        public double banterLucky = 1;
+        public double banterAll = 1;
+        public double banterRetry = 1;
+        public double banterTurn = 1;
+        public double banterMercy = 1;
+        public double banterTower = 1;
+        public double banterChallenge = 1;
         public double aiChatAuthorSeconds=12, aiChatTeamSeconds=5, aiChatCriticalSeconds=8, aiChatMaxAgeSeconds=6, aiChatObserverLimit=5;
         public double chatLeftPercent=20, chatVisibleLimit=5, chatReadableSeconds=4, chatFadeSeconds=2, chatEvictionSeconds=.25;
         // hawk-match-v1: all designer values participate in the normal Balance Lab metadata.
@@ -1334,7 +1351,7 @@ HawkMissileRadius=data.hawkMissileRadius;
             if(data.independentLabStatsVersion==0&&data.shkvalMarkerStartRadius<data.shkvalBlastRadius)throw new ArgumentException("Artillery marker must cover blast radius.");
             if(data.wreckBurialMin>data.wreckBurialMax)throw new ArgumentException("Minimum wreck burial exceeds maximum.",nameof(data));
             foreach (PlayableProfileField field in PlayableProfileMetadata.Fields) { double value = field.Read(data); if(field.FieldName==nameof(PlayableProfileData.groupCorridorMaximumExcessPercent)&&value==0)continue; if (Double.IsNaN(value) || Double.IsInfinity(value) || value < field.Minimum || value > field.Maximum) throw new ArgumentException("Invalid playable profile field: " + field.Path, "data"); }
-            foreach(var field in PlayableProfileMetadata.Fields)if(field.Path.StartsWith("system.follow.")||field.Path.StartsWith("combat.default.")||field.Path.StartsWith("combat.response.")||field.Path.StartsWith("research.explorerRocket.")){double steps=(field.Read(data)-field.Minimum)/field.Step;if(Math.Abs(steps-Math.Round(steps))>1e-8)throw new ArgumentException("Value must align to source metadata step: "+field.Path);}
+            foreach(var field in PlayableProfileMetadata.Fields)if(field.Path.StartsWith("presentation.aiChat.banter")||field.Path.StartsWith("system.follow.")||field.Path.StartsWith("combat.default.")||field.Path.StartsWith("combat.response.")||field.Path.StartsWith("research.explorerRocket.")){double steps=(field.Read(data)-field.Minimum)/field.Step;if(Math.Abs(steps-Math.Round(steps))>1e-8)throw new ArgumentException("Value must align to source metadata step: "+field.Path);}
             foreach(var field in PlayableProfileMetadata.Fields)if(field.Path.StartsWith("groupMarch.")){double steps=(field.Read(data)-field.Minimum)/field.Step;if(Math.Abs(steps-Math.Round(steps))>1e-8)throw new ArgumentException("March value must align to metadata step: "+field.Path);}
             foreach(var field in PlayableProfileMetadata.CrowdFields){double steps=(field.Read(data)-field.Minimum)/field.Step;if(Math.Abs(steps-Math.Round(steps))>1e-8||field.Step==1&&field.Read(data)!=Math.Truncate(field.Read(data)))throw new ArgumentException("Crowd value must align to metadata: "+field.Path);}
             if(data.reinforcedConcreteLevel2BonusPercent<data.reinforcedConcreteBonusPercent)throw new ArgumentException("Concrete levels must be cumulative.");
@@ -1524,6 +1541,23 @@ HawkMissileRadius=data.hawkMissileRadius;
             new PlayableProfileField("presentation.notifications.historySeconds","Уведомления · match-events-v1","История переходов","Срок доступности события для перехода по Space, максимум пять секунд.","s",1,5,0.5,p=>p.notificationHistorySeconds,nameof(PlayableProfileData.notificationHistorySeconds)),
             new PlayableProfileField("presentation.notifications.frontRadius","Уведомления · match-events-v1","Радиус боя","Близкие попадания продолжают один бой без новых предупреждений.","m",1,100,1,p=>p.notificationFrontRadius,nameof(PlayableProfileData.notificationFrontRadius)),
             new PlayableProfileField("presentation.notifications.frontIdleSeconds","Уведомления · match-events-v1","Затихание боя","Без урона дольше этого срока следующее попадание считается новым боем.","s",1,60,1,p=>p.notificationFrontIdleSeconds,nameof(PlayableProfileData.notificationFrontIdleSeconds)),
+            new PlayableProfileField("presentation.aiChat.banterInterval","Коммуникация ботов","Интервал публичных реплик","Пауза от конца предыдущей фразы, также действует от начала матча.","с",0,120,1,p=>p.banterInterval,nameof(PlayableProfileData.banterInterval)),
+            new PlayableProfileField("presentation.aiChat.banterChance","Коммуникация ботов","Шанс реплики","Вероятность реплики при подходящем событии.","%",0,100,1,p=>p.banterChance,nameof(PlayableProfileData.banterChance)),
+            new PlayableProfileField("presentation.aiChat.banterEarly","Коммуникация ботов","Раннее объявление атаки","Доля наступлений, где бот может объявить атаку до обнаружения.","%",0,100,1,p=>p.banterEarly,nameof(PlayableProfileData.banterEarly)),
+            new PlayableProfileField("presentation.aiChat.banterEaster","Коммуникация ботов","Шанс пасхалки","Вероятность особой фразы при агрессивной реплике.","%",0,100,1,p=>p.banterEaster,nameof(PlayableProfileData.banterEaster)),
+            new PlayableProfileField("presentation.aiChat.banterHistory","Коммуникация ботов","Защита от повторов","Сколько последних публичных реплик исключается при выборе.","шт.",0,9,1,p=>p.banterHistory,nameof(PlayableProfileData.banterHistory)),
+            new PlayableProfileField("presentation.aiChat.banterBattlePercent","Коммуникация ботов","Доля армии в крупном бою","Доля всех живых юнитов на начало боя.","%",0,100,1,p=>p.banterBattlePercent,nameof(PlayableProfileData.banterBattlePercent)),
+            new PlayableProfileField("presentation.aiChat.banterBattleMinimum","Коммуникация ботов","Участники крупного боя","Минимальное число разных юнитов, участвовавших в одной схватке.","шт.",0,100,1,p=>p.banterBattleMinimum,nameof(PlayableProfileData.banterBattleMinimum)),
+            new PlayableProfileField("presentation.aiChat.banterPlayed","Коммуникация ботов","«Хорошо сыграно»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterPlayed,nameof(PlayableProfileData.banterPlayed)),
+            new PlayableProfileField("presentation.aiChat.banterMove","Коммуникация ботов","«Красивый ход»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterMove,nameof(PlayableProfileData.banterMove)),
+            new PlayableProfileField("presentation.aiChat.banterCover","Коммуникация ботов","«Спасибо, что прикрыл»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterCover,nameof(PlayableProfileData.banterCover)),
+            new PlayableProfileField("presentation.aiChat.banterLucky","Коммуникация ботов","«Тебе просто повезло»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterLucky,nameof(PlayableProfileData.banterLucky)),
+            new PlayableProfileField("presentation.aiChat.banterAll","Коммуникация ботов","«И это всё?»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterAll,nameof(PlayableProfileData.banterAll)),
+            new PlayableProfileField("presentation.aiChat.banterRetry","Коммуникация ботов","«Попробуй ещё раз»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterRetry,nameof(PlayableProfileData.banterRetry)),
+            new PlayableProfileField("presentation.aiChat.banterTurn","Коммуникация ботов","«Теперь моя очередь»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterTurn,nameof(PlayableProfileData.banterTurn)),
+            new PlayableProfileField("presentation.aiChat.banterMercy","Коммуникация ботов","«Поблажек не жди»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterMercy,nameof(PlayableProfileData.banterMercy)),
+            new PlayableProfileField("presentation.aiChat.banterTower","Коммуникация ботов","«Эту вышку я верну»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterTower,nameof(PlayableProfileData.banterTower)),
+            new PlayableProfileField("presentation.aiChat.banterChallenge","Коммуникация ботов","«Иду на вы!»","Относительный вес реплики. Ноль отключает её.","вес",0,100,1,p=>p.banterChallenge,nameof(PlayableProfileData.banterChallenge)),
             new PlayableProfileField("presentation.aiChat.authorSeconds","Сообщения и сигналы ИИ","Интервал автора","Минимальный игровой интервал обычных сообщений одного ИИ.","s",0,120,1,p=>p.aiChatAuthorSeconds,nameof(PlayableProfileData.aiChatAuthorSeconds)),
             new PlayableProfileField("presentation.aiChat.teamSeconds","Сообщения и сигналы ИИ","Интервал команды","Минимальный игровой интервал обычных сообщений одной команды.","s",0,60,1,p=>p.aiChatTeamSeconds,nameof(PlayableProfileData.aiChatTeamSeconds)),
             new PlayableProfileField("presentation.aiChat.criticalSeconds","Сообщения и сигналы ИИ","Срочные сообщения","Минимальный игровой интервал срочных сообщений команды.","s",0,60,1,p=>p.aiChatCriticalSeconds,nameof(PlayableProfileData.aiChatCriticalSeconds)),

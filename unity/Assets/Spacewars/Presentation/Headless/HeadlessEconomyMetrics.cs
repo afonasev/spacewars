@@ -85,7 +85,7 @@ namespace Spacewars.Headless
                 // feed planning or saves, and pause (dt==0 above) contributes no samples.
                 var checkpoint=authority.CaptureDiagnosticCheckpoints().Single(c=>c.OwnerId==ledger.OwnerId);
                 var active=checkpoint.Armies.Armies.Where(a=>a.Phase!=AiArmyPhase.Disbanded).ToArray();
-                r.ActiveMajorArmies=active.Count(a=>a.Major);r.PeakMajorArmies=Math.Max(r.PeakMajorArmies,r.ActiveMajorArmies);r.MajorArmyTicks+=r.ActiveMajorArmies;
+                r.ActiveMajorArmies=active.Count(a=>a.UsesManeuverSlot);r.PeakMajorArmies=Math.Max(r.PeakMajorArmies,r.ActiveMajorArmies);r.MajorArmyTicks+=r.ActiveMajorArmies;
                 foreach(var a in active)
                 {
                     foreach(var id in a.Members)

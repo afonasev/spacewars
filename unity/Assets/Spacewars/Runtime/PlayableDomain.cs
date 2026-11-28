@@ -77,7 +77,7 @@ namespace Spacewars.Runtime
             if(command.Kind!=PlayableCommandKind.UseOrbital&&command.EntityIds.Any(id=>buildings.TryGetValue(id,out var disabled)&&disabled.Owner==OwnerFor(command.PlayerId)&&SystemsDisabled(id))){message="Сбой систем: действия здания недоступны";return PlayableCommandStatus.Rejected;}
             if(command.EntityIds.Count>0&&command.EntityIds.All(id=>buildings.TryGetValue(id,out var turret)&&TerritoryRules.ArmedDefense(turret.Kind))&&(command.Kind==PlayableCommandKind.Attack||command.Kind==PlayableCommandKind.Move||command.Kind==PlayableCommandKind.AttackMove||command.Kind==PlayableCommandKind.Stop||command.Kind==PlayableCommandKind.Hold))
             {if(recordHuman&&command.Origin==PlayableOrderOrigin.Human)RecordHumanAction(command.PlayerId);return TurretOrder(command,OwnerFor(command.PlayerId),out message);}
-            bool tactical=command.Kind==PlayableCommandKind.Move||command.Kind==PlayableCommandKind.AttackMove||command.Kind==PlayableCommandKind.Attack||command.Kind==PlayableCommandKind.Stop||command.Kind==PlayableCommandKind.Hold||command.Kind==PlayableCommandKind.Follow;
+            bool tactical=UsesPreparedTacticalCommand(command.Kind);
             if(tactical&&command.Origin==PlayableOrderOrigin.Ai&&command.Source!=NuclearEvasionSource&&
                 command.EntityIds.Any(id=>nuclearEvacuations.ContainsKey(id)))
             {message="Evacuating nuclear strike area.";return PlayableCommandStatus.Rejected;}
@@ -153,6 +153,7 @@ namespace Spacewars.Runtime
             case PlayableCommandKind.QueueExplorer:return QueueUnit(command.EntityIds.Count>0?command.EntityIds[0]:0,issuer,PlayableEntityKind.Explorer,out message);
             case PlayableCommandKind.QueueTank:return QueueTank(command.EntityIds.Count>0?command.EntityIds[0]:0,issuer,out message);
             case PlayableCommandKind.CancelProductionOrder:return CancelProduction(command.EntityIds.Count>0?command.EntityIds[0]:0,command.ProductionOrderId,issuer,out message);
+            case PlayableCommandKind.StopRepeatProduction:return StopRepeat(command.EntityIds.Count>0?command.EntityIds[0]:0,issuer,command.UnitKind,out message);
             case PlayableCommandKind.ToggleRepeatProduction:return ToggleRepeat(command.EntityIds.Count>0?command.EntityIds[0]:0,issuer,out message,command.UnitKind);
             case PlayableCommandKind.SetRally when command.Origin == PlayableOrderOrigin.Ai && command.SlotId == ClearAiRallySlot:
                 return ClearAiRally(command.EntityIds.Count > 0 ? command.EntityIds[0] : 0, issuer, out message);
@@ -286,7 +287,7 @@ namespace Spacewars.Runtime
             double movementMs=0,visionMs=0,contactsMs=0,combatMs=0,economyMs=0,firingMs=0,projectilesMs=0,queuesMs=0;
             double Phase(){if(!navigationPerformanceTrace)return 0;long now=System.Diagnostics.Stopwatch.GetTimestamp();double ms=(now-phase)*1000d/System.Diagnostics.Stopwatch.Frequency;phase=now;return ms;}
             using(PerformanceProfile.Measure(ProfileStage.DomainPrelude)){ObserveSoundMotion();
-            Tick++;elapsed+=dt;AdvanceLingeringVision(dt);AdvanceOrbital(dt);AdvanceWrecks();ReconcileWreckRoutes();ServiceWreckRoutes();buildingDestructions.RemoveAll(d=>Tick>=d.Snapshot.EndTick);incomeEvents.RemoveAll(e=>(Tick-e.Tick)/30d>=profile.IncomeMarkerDurationSeconds);impacts.RemoveAll(p=>(Tick-p.Tick)/30d>profile.ImpactEffectSec);
+            Tick++;elapsed+=dt;if(encounters.Count!=0 && Tick%30==0)FinishQuietEncounters(Tick);AdvanceLingeringVision(dt);AdvanceOrbital(dt);AdvanceWrecks();ReconcileWreckRoutes();ServiceWreckRoutes();buildingDestructions.RemoveAll(d=>Tick>=d.Snapshot.EndTick);incomeEvents.RemoveAll(e=>(Tick-e.Tick)/30d>=profile.IncomeMarkerDurationSeconds);impacts.RemoveAll(p=>(Tick-p.Tick)/30d>profile.ImpactEffectSec);
             // Pinned web ordering: movement/projectiles precede capture, foundations, construction and settlement.
             foreach(var u in units.Values)if(TryActor(u.Id,out var before)){ObserveWreckConnectorInputs(u,before);u.PreviousPosition=before.Position;if(Frozen(u)){if(u.DefaultCombat?.Deadline>0)u.DefaultCombat.Deadline+=dt;}else{RetireLostTargetOrder(u);EnforceCombatResponseRadius(u,before,dt);}}
             AdvanceCampaignGuards(dt);AdvanceFollow();
@@ -563,7 +564,7 @@ namespace Spacewars.Runtime
                 }
                 if(d>0&&u.Reload<=0&&Math.Abs(Angle(desired-u.Turret))<=profile.TankAimToleranceRadians)
                 {
-                    projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Faction=u.Owner,Target=u.Target,DirectLaunchTick=Tick,Position=self.Position,Height=GroundHeight(self.Position)+DirectFireHeight,VerticalSlope=(GroundHeight(target)-GroundHeight(self.Position))/d,Kind=u.Kind,Speed=profile.TankProjectileSpeed,Radius=profile.TankProjectileCollisionRadius,Damage=WeaponDamage(u.Owner,profile.TankWeaponDamage),Remaining=profile.TankProjectileMaxTravel,DirectionX=dx/d,DirectionZ=dz/d});
+                    projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Faction=u.Owner,Target=u.Target,DirectLaunchTick=Tick,Position=self.Position,Height=GroundHeight(self)+DirectFireHeight,VerticalSlope=(TargetGroundHeight(u.Target,target)-GroundHeight(self))/d,Kind=u.Kind,Speed=profile.TankProjectileSpeed,Radius=profile.TankProjectileCollisionRadius,Damage=WeaponDamage(u.Owner,profile.TankWeaponDamage),Remaining=profile.TankProjectileMaxTravel,DirectionX=dx/d,DirectionZ=dz/d});
                     RememberDefaultShot(u);Sound(PlayableSoundKind.Shot,self.Position,u.Kind,u.Owner,unitId:u.Id);
                     u.Reload=profile.TankWeaponReloadSeconds;
                 }
@@ -588,7 +589,7 @@ namespace Spacewars.Runtime
                 minimumRadius = PlayableUnitRules.Radius(profile, actor.Kind) + defender.Radius
                     + profile.Navigation.ArrivalTolerance;
             }
-            foreach(var point in PlayableUnitRules.AttackApproachCandidates(profile,from,target,range,minimumRadius))
+            foreach(var point in ApproachCandidates())
             {
                 var candidate=point;
                 if(permit?.Invoke(candidate)==false||!CampaignMoveAllowed(id,candidate)||!Geometry.IsFree(candidate,actor==null?profile.TankCollisionRadius:PlayableUnitRules.Radius(profile,actor.Kind))||!FireClearAt(candidate))continue;
@@ -612,15 +613,22 @@ namespace Spacewars.Runtime
             }
             return !double.IsPositiveInfinity(best);
 
+            System.Collections.Generic.IEnumerable<NavPoint> ApproachCandidates()
+            {
+                foreach (var candidate in PlayableUnitRules.AttackApproachCandidates(profile, from, target, range, minimumRadius))
+                    yield return candidate;
+                if (double.IsPositiveInfinity(best) && actor?.Kind == PlayableEntityKind.Explorer && AirTarget(targetId))
+                    foreach (var candidate in PlayableUnitRules.AttackApproachCandidates(profile, from, target, range / 2))
+                        yield return candidate;
+            }
+
             bool FireClearAt(NavPoint candidate)
             {
                 if(actor?.Kind==PlayableEntityKind.Cerberus&&TryActor(id,out var hull))
                     return DualFlameStance(actor,hull,candidate,targetId,target);
                 if(actor?.Kind==PlayableEntityKind.Shkval)return true;
-                if(actor!=null&&targetId!=0&&ExplorerRocketEquipped(actor))
-                    return SpatialFireClear(actor,candidate,GroundHeight(candidate)+DirectFireHeight,targetId,profile.HawkMissileRadius);
-                if(actor!=null&&actor.Kind==PlayableEntityKind.Explorer&&AirTarget(targetId))
-                    return SpatialFireClear(actor,candidate,GroundHeight(candidate)+DirectFireHeight,targetId,0);
+                if(actor?.Kind==PlayableEntityKind.Explorer&&targetId!=0&&(ExplorerRocketEquipped(actor)||AirTarget(targetId)))
+                    return ExplorerSpatialFireClear(actor,candidate,targetId);
                 return actor!=null&&targetId!=0
                     ?GroundTargetFireClear(actor,candidate,target,targetId)
                     :GroundFireClear(candidate,target,actor?.Kind==PlayableEntityKind.Explorer?0:profile.TankProjectileCollisionRadius);
@@ -644,13 +652,16 @@ namespace Spacewars.Runtime
             foreach(var u in units.Values)
             {
                 if(!Hostile(u.Owner,faction)||!TryActor(u.Id,out var n))continue;
-                double t=HitTime(n.Position,PlayableUnitRules.Radius(profile,u.Kind),u.Air!=null?HawkBodyHeight:2*PlayableUnitRules.Radius(profile,u.Kind),u.Air?.Height);
+                double? actorHeight = u.Air?.Height;
+                if (!actorHeight.HasValue && profile.AuthoredMap is IRecastPhysicalTerrain) actorHeight=GroundHeight(n);
+                double t=HitTime(n.Position,PlayableUnitRules.Radius(profile,u.Kind),u.Air!=null?HawkBodyHeight:2*PlayableUnitRules.Radius(profile,u.Kind),actorHeight);
                 if(t<best&&(!observer.HasValue||VisibleTarget(observer.Value,u.Id))){best=t;hit=u.Id;}
             }
+            var segment=new BuildingCombatSegment(new BallisticPoint(a.X,fromHeight,a.Z),new BallisticPoint(b.X,toHeight,b.Z),projectileRadius);
             foreach(var building in buildings.Values)
             {
                 if(!Hostile(building.Owner,faction)||building.Phase==ConstructionPhase.Pending)continue;
-                BuildingCombat(building).Segment(new BallisticPoint(a.X,fromHeight,a.Z),new BallisticPoint(b.X,toHeight,b.Z),projectileRadius,out double t,out _);
+                BuildingSegment(building,segment,out double t);
                 if(t<best&&(!observer.HasValue||VisibleTarget(observer.Value,building.Id))){best=t;hit=building.Id;}
             }
             if(wrecks.TryGetValue(explicitWreck,out var wreck)&&wreck.Blocks(Tick)){double t=HitTime(wreck.Position,wreck.Radius,Math.Max(DirectFireHeight*2,wreck.Radius*2));if(t<best){best=t;hit=wreck.Id;}}
@@ -667,8 +678,16 @@ namespace Spacewars.Runtime
             }
         }
         private double DirectFireHeight=>profile.AuthoredMap?.DirectFireHeight??1; // Preserves the original flat fixture projectile plane.
-        private double GroundHeight(NavPoint p)=>profile.AuthoredMap?.SurfaceHeight(p)??0;
-        private Func<NavPoint,double> TerrainHeight=>profile.AuthoredMap==null?null:(Func<NavPoint,double>)GroundHeight;
+        private double GroundHeight(NavPoint p) => profile.AuthoredMap is NereidaMap nereida
+            ? nereida.SupportAt(p)?.HeightAt(p) ?? nereida.TerrainHeightBelowDecks(p)
+            : profile.AuthoredMap?.SurfaceHeight(p) ?? 0;
+        private double GroundHeight(NavUnit actor) => profile.AuthoredMap is IRecastPhysicalTerrain
+            ? OrbitalRepairNanobots.Height(profile.AuthoredMap,actor.Location) : GroundHeight(actor.Position);
+        private double TargetGroundHeight(int id, NavPoint point)
+            => profile.AuthoredMap is IRecastPhysicalTerrain && units.TryGetValue(id,out var unit) && unit.Air==null && TryActor(id,out var actor) ? GroundHeight(actor) : GroundHeight(point);
+        private double TerrainFloor(NavPoint p) => profile.AuthoredMap is NereidaMap nereida
+            ? nereida.TerrainHeightBelowDecks(p) : GroundHeight(p);
+        private Func<NavPoint,double> TerrainHeight=>profile.AuthoredMap==null?null:(Func<NavPoint,double>)TerrainFloor;
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlayableDomain,PlayableGroundFireCache> groundFireCaches=new System.Runtime.CompilerServices.ConditionalWeakTable<PlayableDomain,PlayableGroundFireCache>();
         private PlayableGroundFireCache GroundFireCache=>groundFireCaches.GetValue(this,_=>new PlayableGroundFireCache());
         private bool GroundFireClear(NavPoint a,NavPoint b,double radius)
@@ -685,6 +704,13 @@ namespace Spacewars.Runtime
         private bool GroundTargetFireClear(Unit unit,NavPoint from,NavPoint to,int target)
         {
             double radius=unit.Kind==PlayableEntityKind.Explorer?0:profile.TankProjectileCollisionRadius;
+            if (profile.AuthoredMap is IRecastPhysicalTerrain && TryActor(unit.Id,out var actor) && actor.Position.Equals(from))
+            {
+                double start = GroundHeight(actor)+DirectFireHeight;
+                double end = TargetGroundHeight(target,to)+DirectFireHeight;
+                return ProjectileClear(from,to,start,end,radius) &&
+                    GroundShotBodyClear(unit,from,to,start,end,radius,target);
+            }
             return GroundFireClear(from,to,radius)&&
                 GroundShotBodyClear(unit,from,to,GroundHeight(from)+DirectFireHeight,GroundHeight(to)+DirectFireHeight,radius,target);
         }
@@ -696,7 +722,7 @@ namespace Spacewars.Runtime
             return hit==0||hit==target;
         }
 
-        private bool ProjectileClear(NavPoint a,NavPoint b,double ah,double bh,double radius)=>profile.AuthoredMap==null?projectileGeometry.SegmentFree(a,b,radius):PlayableBallistics.TerrainLineClear(new BallisticPoint(a.X,ah,a.Z),new BallisticPoint(b.X,bh,b.Z),radius,profile.AuthoredMap.Solids,profile.BallisticWallHeight,GroundHeight);
+        private bool ProjectileClear(NavPoint a,NavPoint b,double ah,double bh,double radius)=>profile.AuthoredMap==null?projectileGeometry.SegmentFree(a,b,radius):PlayableBallistics.TerrainLineClear(new BallisticPoint(a.X,ah,a.Z),new BallisticPoint(b.X,bh,b.Z),radius,profile.AuthoredMap.Solids,profile.BallisticWallHeight,TerrainFloor);
         private static double Intersection(NavPoint a,NavPoint b,NavPoint p,double radius)
         {
             double dx=b.X-a.X,dz=b.Z-a.Z,x=a.X-p.X,z=a.Z-p.Z,c=x*x+z*z-radius*radius;
@@ -730,6 +756,7 @@ namespace Spacewars.Runtime
                     if(preparedWrecks==null&&(u.Air==null||prospective.Blocks(Tick))&&!TryRebuildGeometry(additionalWreck:prospective,removedActors:u.Air!=null?null:new[]{u.Id}))return false;
                 }
                 if(prospective!=null||destroyed!=null||TryActor(id,out destroyed))MatchEvent(MatchEventKind.UnitsAttacked,u.Owner,impact!=null?impactPoint:prospective?.Position??destroyed.Position);
+                if(destroyed!=null || prospective!=null) ObserveRemarkHit(id,u.Owner,prospective?.Position??destroyed.Position,attackerId,creditedOwner);
                 if(impact!=null)DirectImpactSoundAt(impact,id,impactPoint,false,impactContact,damagedUnit:true);CampaignAggression(id,creditedOwner);CreditOrbital(creditedOwner,u.Owner,Math.Min(u.Health,amount));u.Health-=amount;
                 if(destroyed!=null)ObserveCombatHit(id,u.Owner,destroyed.Position,attackerId,creditedOwner,incoming);
                 else if(prospective!=null)ObserveCombatHit(id,u.Owner,prospective.Position,attackerId,creditedOwner,incoming);
@@ -740,6 +767,7 @@ namespace Spacewars.Runtime
                     RecordKill(creditedOwner,u.Owner,id,false,(int)u.Kind,PlayableUnitRules.Cost(profile,u.Kind));InvalidateSpatialCompletion(id);tacticalQueues.Remove(id);
                     if(!Materializing(u)&&(prospective!=null||destroyed!=null))AddLingeringVision(u.Owner,prospective?.Position??destroyed.Position,PlayableUnitRules.Vision(profile,u.Kind));
                     units.Remove(id);
+                    NotifyAiUnitLoss(u.Owner, id);
                     if(preparedWrecks==null&&prospective?.Blocks(Tick)==true)ReconcileWreckRoutes();RecordArmy(u.Owner);
                     foreach(var key in centerDamage.Where(pair=>pair.Value.AttackerId==id).Select(pair=>pair.Key).ToArray())centerDamage.Remove(key);
                 }else SoundUnitDamage(u);
@@ -750,6 +778,7 @@ namespace Spacewars.Runtime
             // intact until the prospective removal can publish; the direct projectile retries.
             double damage=amount*(uniformDamage||b.Ready?1:profile.ConstructionDamageMultiplier);
             if(preparedWrecks==null&&b.Health-damage<=0&&!TryRebuildGeometry(removal:b))return false;
+            ObserveRemarkHit(id,b.Owner,b.Position,attackerId,creditedOwner);
             MatchEvent(MatchEventKind.BuildingAttacked,b.Owner,impact!=null?impactPoint:b.Position);
             if(impact!=null)DirectImpactSoundAt(impact,id,impactPoint,true,impactContact);
             CampaignAggression(id,creditedOwner);

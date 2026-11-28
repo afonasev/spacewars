@@ -52,15 +52,9 @@ namespace Spacewars.Editor
         {
             foreach (string key in Maps)
             {
-                if (key == "Nereida")
-                {
-                    yield return "Preview-" + key;
-                    continue;
-                }
+                if (key == "Nereida") yield return "Preview-" + key;
 
                 yield return "World-" + key;
-                yield return "Minimap-" + key;
-                yield return PlayableTacticalMapTerrain.Group(key);
                 if (includeOverhead) yield return PlayableTacticalMapTerrain.OverheadGroup(key);
             }
         }
@@ -97,19 +91,19 @@ namespace Spacewars.Editor
                     var host = new GameObject("Prepare " + key);
                     try
                     {
-                        if (key == "Nereida") host.AddComponent<NereidaPreview>().Build(NereidaPreview.LoadProfile());
-                        else
+                        if (key == "Nereida")
                         {
-                            var profile = Profile(key);
-                            using var world = new PlayableWorld(host.transform, profile);
-                            using var compact = new PlayableMapTerrain(profile);
-                            using var tactical = new PlayableTacticalMapTerrain(profile);
-                            if (CanCaptureOverhead)
-                            {
-                                if (profile.AuthoredMap == null)
-                                    foreach (var obstacle in PlayableMap.SolidObstacles(profile)) world.Obstacle(obstacle);
-                                using var overhead = new PlayableTacticalMapTerrain(profile, overheadSource: world);
-                            }
+                            var preview = new GameObject("Nereida inspection");
+                            try { preview.AddComponent<NereidaPreview>().Build(NereidaPreview.LoadProfile()); }
+                            finally { Object.DestroyImmediate(preview); }
+                        }
+                        var profile = Profile(key);
+                        using var world = new PlayableWorld(host.transform, profile);
+                        if (CanCaptureOverhead)
+                        {
+                            if (profile.AuthoredMap == null)
+                                foreach (var obstacle in PlayableMap.SolidObstacles(profile)) world.Obstacle(obstacle);
+                            using var overhead = new PlayableTacticalMapTerrain(profile, overheadSource: world);
                         }
                         Debug.Log("PREPARED_MAP_BAKED " + key);
                     }
@@ -125,7 +119,8 @@ namespace Spacewars.Editor
             File.Exists(OverheadStamp) && File.ReadAllText(OverheadStamp) == CurrentStamp() &&
             ExpectedGroups(true).All(group => File.Exists(Folder + "/" + group + ".bytes"));
 
-        public static bool FreshForBuild() => CanCaptureOverhead ? Fresh() : BaseFresh();
+        public static bool FreshForBuild() => CanCaptureOverhead ? Fresh() :
+            BaseFresh() && ExpectedGroups(true).All(group => File.Exists(Folder + "/" + group + ".bytes"));
 
         private static bool BaseFresh() =>
             File.Exists(Folder + "/stamp.txt") &&
@@ -141,6 +136,11 @@ namespace Spacewars.Editor
     public sealed class PreparedMapsBuildPreparation : IPreprocessBuildWithReport
     {
         public int callbackOrder=>-1000;
-        public void OnPreprocessBuild(BuildReport report){if(!PreparedMapsAuthoring.FreshForBuild())PreparedMapsAuthoring.BakeAll();}
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            if (!PreparedMapsAuthoring.FreshForBuild()) PreparedMapsAuthoring.BakeAll();
+            if (!PreparedMapsAuthoring.FreshForBuild())
+                throw new BuildFailedException("Prepared overhead map images are missing. Bake maps with a graphics device.");
+        }
     }
 }

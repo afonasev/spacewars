@@ -28,7 +28,7 @@ namespace Spacewars.Presentation
         {
             mapTerrain=mapTerrain??new PlayableMapTerrain(profile);
             var column=new VisualElement();column.style.width=(float)profile.MinimapCompactSize+30;column.style.flexShrink=0;column.style.marginRight=4;StyleRegion(column);column.name="tactical-minimap-frame";row.Add(column);
-            compactMap=new PlayableMapSurface(profile,mapTerrain.Texture){OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?LobbyPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};compactMap.style.width=(float)profile.MinimapCompactSize;compactMap.style.height=(float)profile.MinimapCompactSize;column.Add(compactMap);
+            compactMap=new PlayableMapSurface(profile,mapTerrain.Texture){SignalPaint=SignalMapAuthorPaint,OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?MatchMapPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};compactMap.style.width=(float)profile.MinimapCompactSize;compactMap.style.height=(float)profile.MinimapCompactSize;column.Add(compactMap);
             mapClock=new Label();mapClock.style.unityTextAlign=TextAnchor.MiddleCenter;column.Add(mapClock);
             // Equal inset pairs center the panel without changing the existing usable map area.
             tacticalOverlay=Panel();tacticalOverlay.name="tactical-screen";StyleRegion(tacticalOverlay);tacticalOverlay.style.left=tacticalOverlay.style.right=tacticalOverlay.style.top=tacticalOverlay.style.bottom=0;tacticalOverlay.style.paddingLeft=tacticalOverlay.style.paddingRight=(24+140)*.5f;tacticalOverlay.style.paddingTop=tacticalOverlay.style.paddingBottom=(74+24)*.5f;tacticalOverlay.style.alignItems=Align.Center;tacticalOverlay.style.justifyContent=Justify.Center;tacticalOverlay.style.display=DisplayStyle.None;root.Add(tacticalOverlay);
@@ -36,7 +36,7 @@ namespace Spacewars.Presentation
             mapFrame.style.backgroundColor=new Color(.025f,.05f,.065f,1);mapFrame.style.paddingLeft=mapFrame.style.paddingRight=mapFrame.style.paddingTop=mapFrame.style.paddingBottom=8;
             mapFrame.style.borderLeftWidth=mapFrame.style.borderRightWidth=mapFrame.style.borderTopWidth=mapFrame.style.borderBottomWidth=2;
             var mapEdge=new Color(Cyan.r,Cyan.g,Cyan.b,1);mapFrame.style.borderLeftColor=mapFrame.style.borderRightColor=mapFrame.style.borderTopColor=mapFrame.style.borderBottomColor=mapEdge;tacticalOverlay.Add(mapFrame);
-            tacticalMap=new PlayableMapSurface(profile,null){OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?LobbyPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};mapFrame.Add(tacticalMap);CreateTacticalTeam();
+            tacticalMap=new PlayableMapSurface(profile,null){SignalPaint=SignalMapAuthorPaint,OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?MatchMapPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};mapFrame.Add(tacticalMap);CreateTacticalTeam();CreateTacticalColorsControl();
             BindTacticalMap();
             tacticalOverlay.RegisterCallback<GeometryChangedEvent>(_=>LayoutTacticalMap());
         }
@@ -61,11 +61,12 @@ namespace Spacewars.Presentation
         private int MapAt(Vector2 screen)
         {
             if(root?.panel==null)return 0;var point=GlobalPanelPoint(screen);
-            if(mapOpen)return tacticalMap.worldBound.Contains(point)?2:3;
+            if(mapOpen)return tacticalMap.worldBound.Contains(point)&&
+                !(TacticalTeamActive&&tacticalColorsToggle.worldBound.Contains(point))?2:3;
             return CompactInputMap.worldBound.Contains(point)?1:0;
         }
         private NavPoint MapGround(int kind,Vector2 screen){var surface=kind==2?tacticalMap:CompactInputMap;return surface.Ground(surface.WorldToLocal(GlobalPanelPoint(screen)));}
-        private void CloseMap(){mapOpen=false;if(tacticalOverlay!=null)tacticalOverlay.style.display=DisplayStyle.None;SyncTacticalMapHud();}
+        private void CloseMap(){CancelTacticalRt();mapOpen=false;if(tacticalOverlay!=null)tacticalOverlay.style.display=DisplayStyle.None;SyncTacticalMapHud();}
         private void ToggleMap(){mapOpen=!mapOpen;if(mapOpen&&view?.Vision!=null)UpdateMaps();if(ProvingPreparation){CloseProvingConstruction();if(mapOpen)tacticalOverlay.BringToFront();}if(battleRally)battleGestures.SetMode(mapOpen?"rallyMap":"rallyTarget");tacticalOverlay.style.display=mapOpen?DisplayStyle.Flex:DisplayStyle.None;root.Focus();SyncTacticalMapHud();Record("tactical="+mapOpen);}
         private void SyncTacticalMapHud()
         {
@@ -90,7 +91,7 @@ namespace Spacewars.Presentation
                 bottom.style.display=!inLobby&&!preparing?DisplayStyle.Flex:DisplayStyle.None;
                 UpdateArmyCompositionCounts();ShowArmyComposition(armyCompositionHovered||root.focusController?.focusedElement==hudFocusButton);
             }
-            if(!mapOpen)SyncTacticalTeam();
+            if(!mapOpen){CancelTacticalRt();SyncTacticalTeam();}
             tacticalHudOpen=mapOpen;
             var coordinator=localCoordinator??this;
             if(coordinator.sharedMapFrame!=null)coordinator.sharedMapFrame.style.display=coordinator.paused||coordinator.ResultsVisible||coordinator.inLobby||coordinator.localPresentations.Any(seat=>seat.mapOpen)?DisplayStyle.None:DisplayStyle.Flex;

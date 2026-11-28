@@ -37,6 +37,21 @@ namespace Spacewars.Tests.EditMode
             CollectionAssert.AreEquivalent(PlayableAiOpeningComposition.Supported,selected);
         }
 
+        [TestCase(PlayableAiOpening.Safe, AiOpeningObjective.Relay, AiOpeningObjective.EnemyArmy)]
+        [TestCase(PlayableAiOpening.GreedySafe, AiOpeningObjective.Relay, AiOpeningObjective.EnemyMine)]
+        [TestCase(PlayableAiOpening.BlindRush, AiOpeningObjective.EnemyArmy, AiOpeningObjective.EnemyMine)]
+        [TestCase(PlayableAiOpening.ExplorerAllIn, AiOpeningObjective.EnemyArmy, AiOpeningObjective.ExposedBuilding)]
+        [TestCase(PlayableAiOpening.Air, AiOpeningObjective.EnemyMine, AiOpeningObjective.ExposedBuilding)]
+        public void EachOpeningDrawsBothOfItsFirstObjectivesAndRetainsTheDraw(
+            PlayableAiOpening opening, object first, object second)
+        {
+            var states = Enumerable.Range(0,32).Select(seed =>
+                PlayableAiOpeningComposition.Initialize(seed,"player-1",forcedOpening:opening)).ToArray();
+            CollectionAssert.AreEquivalent(new[] {first,second}, states.Select(state => (object)state.FirstObjective).Distinct());
+            foreach (var state in states)
+                Assert.AreEqual(state.FirstObjective,state.Restore().FirstObjective);
+        }
+
         [Test] public void TunedExpertAndCheaterChooseTheEarlyFactoryAndForcedOpeningsStillWork()
         {
             var data=AiProfile.Initial.CopyData();

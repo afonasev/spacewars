@@ -137,6 +137,34 @@ namespace Spacewars.Simulation
         }
         public void Add(TKey key,TValue value){if(ContainsKey(key))throw new ArgumentException("Duplicate persistent key.");this[key]=value;}
         internal bool Remove(TKey key){using var measured=PerformanceProfile.Sample(ProfileStage.TreeMutation);if(frozen)throw new InvalidOperationException("Committed map cannot be mutated.");if(!ContainsKey(key))return false;try{using(allocation=new NavStorageAllocation(reserve,true)){var next=Delete(root,key);next?.Retain();var old=root;root=next;old?.Release();}}finally{allocation=null;}return true;}
+        // A retired owning key can keep a much larger payload alive than its
+        // insertion slot. Preserve the live insertion order and leave the old
+        // list intact for any pinned source that still reads it.
+        internal void PruneRetiredInsertionKeys()
+        {
+            int live = Count;
+            if (order == null || order.Count == live || live > 0 && order.Count - live < Math.Max(16, live / 2))
+                return;
+            if (frozen) throw new InvalidOperationException("Committed map cannot be mutated.");
+
+            var kept = NavPagedList<TKey>.Create(reserve, order.PageSize);
+            try
+            {
+                if (live > 0)
+                {
+                    for (int i = 0; i < order.Count; i++)
+                    {
+                        var key = order[i];
+                        if (ContainsKey(key)) kept.Add(key);
+                    }
+                }
+                var previous = order;
+                order = kept;
+                kept = null;
+                previous.Release();
+            }
+            finally { kept?.Release(); }
+        }
         // The extracted key is borrowed; the exact frontier caller uses a pure
         // numeric value. Publish it only after the allocation transaction ends.
         internal bool TryTakeMin(out TKey minimum)

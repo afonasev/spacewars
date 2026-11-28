@@ -266,6 +266,186 @@ namespace Spacewars.Tests.EditMode
         }
         [TestCase(false)]
         [TestCase(true)]
+        public void CrowdedAirRouteKeepsItsGraphAndChecksPeersBeyondTheSampleLimit(bool occupiedGoal)
+        {
+            using var s = new Scene();
+            var start = new NavPoint(-4, 0);
+            var goal = new NavPoint(4, 0);
+            var ids = new System.Collections.Generic.List<int>();
+            int Spawn(NavPoint p)
+            {
+                int id = (int)s.Call("SpawnUnit", p, PlayableOwner.Player, PlayableEntityKind.Hawk);
+                ids.Add(id);
+                return id;
+            }
+            int mover = Spawn(start);
+            Spawn(new NavPoint(0, 0));
+            Assert.AreEqual(PlayableCommandStatus.Applied, s.Send(PlayableCommandKind.Move, new[]{mover}, goal));
+            for (int i = 0; i < 16; i++)
+            {
+                double angle = 2 * Math.PI * i / 16;
+                Spawn(new NavPoint(9 * Math.Cos(angle), 9 * Math.Sin(angle)));
+            }
+            if (occupiedGoal) Spawn(goal);
+
+            var peers = AirRows(s, ids.ToArray());
+            var args = new object[] { peers.GetValue(0), peers, default(NavPoint) };
+            bool found = (bool)s.Call("TryAirTrafficWaypoint", args);
+            Assert.AreEqual(!occupiedGoal, found);
+            if (found)
+            {
+                var waypoint = (NavPoint)args[2];
+                Assert.AreNotEqual(start, waypoint);
+                Assert.AreNotEqual(goal, waypoint);
+            }
+        }
+
+        private static Array AirRows(Scene scene, params int[] ids)
+        {
+            var units = (System.Collections.IDictionary)typeof(PlayableDomain).GetField("units", Hidden).GetValue(scene.Domain);
+            var rows = Array.CreateInstance(units[ids[0]].GetType(), ids.Length);
+            for (int i = 0; i < ids.Length; i++) rows.SetValue(units[ids[i]], i);
+            return rows;
+        }
+
+        [Test]
+        public void AirChordBoundsPreserveExactSeparationAtRoundedEndpoints()
+        {
+            using var s = new Scene();
+            int Spawn(double x) => (int)s.Call("SpawnUnit", new NavPoint(x,0), PlayableOwner.Player, PlayableEntityKind.Hawk);
+            var rows = AirRows(s, Spawn(-18), Spawn(3));
+            var peer = rows.GetValue(1);
+            var air = peer.GetType().GetField("Air").GetValue(peer);
+            var actor = (NavUnit)air.GetType().GetField("Actor").GetValue(air);
+            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+            var clear = typeof(PlayableDomain).GetMethod("AirTrafficChordClear", flags);
+            var exact = (Func<NavPoint,NavPoint,NavPoint,double>)typeof(PlayableDomain)
+                .GetMethod("SegmentDistance", flags).CreateDelegate(typeof(Func<NavPoint,NavPoint,NavPoint,double>));
+            const double spacing = 2.25;
+            const double start = -18.846125654740952, end = 0.57316872687404;
+            long boundary = BitConverter.DoubleToInt64Bits(end + spacing);
+            foreach (bool zAxis in new[]{false,true})
+            foreach (int sign in new[]{-1,1})
+            foreach (bool reverse in new[]{false,true})
+            {
+                NavPoint OnAxis(double x) => zAxis ? new NavPoint(0, sign*x) : new NavPoint(sign*x, 0);
+                var from = OnAxis(reverse ? end : start);
+                var to = OnAxis(reverse ? start : end);
+                for (int ulps = -4; ulps <= 4; ulps++)
+                {
+                    actor.Position = OnAxis(BitConverter.Int64BitsToDouble(boundary+ulps));
+                    bool expected = exact(actor.Position,from,to) >= spacing;
+                    if (!reverse && ulps == 1) Assert.False(expected, "Rounded endpoint reaches beyond the tight box.");
+                    Assert.AreEqual(expected, clear.Invoke(null,new object[]{rows.GetValue(0),from,to,rows,spacing}),
+                        $"zAxis={zAxis} sign={sign} reverse={reverse} ulps={ulps}");
+                }
+            }
+        }
+
+        [TestCase(PlayableOwner.Player, false, false, false)]
+        [TestCase(PlayableOwner.Player, true, false, false)]
+        [TestCase(PlayableOwner.Enemy, false, false, false)]
+        [TestCase(PlayableOwner.Player, false, true, false)]
+        [TestCase(PlayableOwner.Player, false, false, true)]
+        [TestCase(PlayableOwner.Player, true, false, true)]
+        [TestCase(PlayableOwner.Enemy, false, false, true)]
+        [TestCase(PlayableOwner.Player, false, true, true)]
+        public void BoxedAircraftCanClearAnIdleWingmate(PlayableOwner owner, bool held, bool interrupt, bool targetedSkat)
+        {
+            using var s = new Scene();
+            var start = new NavPoint(0, 15);
+            var goal = new NavPoint(15, 15);
+            double spacing = 2 * s.Profile.HawkRadius + s.Profile.HawkSeparation;
+            NavPoint Ring(double angle) => new NavPoint(start.X + (spacing + 0.001) * Math.Cos(angle),
+                start.Z + (spacing + 0.001) * Math.Sin(angle));
+            int Spawn(NavPoint at, PlayableOwner side) =>
+                (int)s.Call("SpawnUnit", at, side, PlayableEntityKind.Hawk);
+            // Three parked bodies enclose the mover. Only the forward one can open its route.
+            var front = Ring(Math.PI / 5);
+            int peer = Spawn(front, owner);
+            int left = Spawn(Ring(5 * Math.PI / 6), PlayableOwner.Player);
+            int right = Spawn(Ring(-Math.PI / 2), PlayableOwner.Player);
+            int mover = targetedSkat
+                ? (int)s.Call("SpawnUnit", start, PlayableOwner.Player, PlayableEntityKind.Skat)
+                : Spawn(start, PlayableOwner.Player);
+            Assert.AreEqual(PlayableCommandStatus.Applied, s.Send(PlayableCommandKind.Hold, new[] { left, right }));
+            if (held)
+                Assert.AreEqual(PlayableCommandStatus.Applied, s.Send(PlayableCommandKind.Hold, new[] { peer }));
+            PlayableSnapshot ForOwner(PlayableOwner side) => s.Domain.PlayerSnapshot(1, RuntimeStatus.Running,
+                false, new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null, 7, side);
+            if (targetedSkat)
+            {
+                int target = (int)s.Call("SpawnUnit", goal, PlayableOwner.Enemy, PlayableEntityKind.Explorer);
+                s.Call("RefreshVision");
+                Assert.AreEqual(PlayableCommandStatus.Applied,
+                    s.Send(PlayableCommandKind.Attack, new[] { mover }, targetId: target));
+                var incoming = ForOwner(PlayableOwner.Player).Entities.Single(e => e.Id == mover);
+                Assert.AreEqual(PlayableTacticalOrderKind.AttackMove, incoming.CurrentOrder.Kind);
+                Assert.AreEqual(goal, incoming.CurrentOrder.Destination);
+                Assert.Zero(incoming.TargetId);
+                Assert.AreEqual(PlayableCommandKind.Attack, incoming.OrderStamp.Kind);
+            }
+            else
+                Assert.AreEqual(PlayableCommandStatus.Applied, s.Send(PlayableCommandKind.Move, new[] { mover }, goal));
+            long sequence = s.Sequence;
+
+            s.Advance();
+            bool canYield = owner == PlayableOwner.Player && !held;
+            Assert.AreEqual(canYield, s.View.Entities.Single(e => e.Id == peer).Moving);
+            if (interrupt)
+                Assert.AreEqual(PlayableCommandStatus.Applied, s.Send(PlayableCommandKind.Hold, new[] { peer }));
+
+            if (targetedSkat && canYield && !interrupt)
+            {
+                const string source = "skat-attack-wingmate-yield";
+                var live = s.Domain;
+                var bytes = live.CaptureWorldBytes(7, source);
+                var restored = PlayableDomain.RestoreWorldBytes(bytes, s.Profile, 7, source);
+                try
+                {
+                    ExactByteAssert.AreEqual(bytes, restored.CaptureWorldBytes(7, source));
+                    s.Advance(30);
+                    s.Domain = restored;
+                    s.Advance(30);
+                    ExactByteAssert.AreEqual(live.CaptureWorldBytes(7, source), restored.CaptureWorldBytes(7, source));
+                }
+                finally
+                {
+                    s.Domain = live;
+                    restored.Navigation.ReleaseCommittedHostRoot();
+                    restored.DestroyOwnedNavigation();
+                }
+                s.Advance(270);
+            }
+            else
+                s.Advance(300);
+            var blocker = ForOwner(owner).Entities.Single(e => e.Id == peer);
+            var aircraft = ForOwner(PlayableOwner.Player).Entities.Single(e => e.Id == mover);
+            if (targetedSkat)
+            {
+                Assert.AreEqual(PlayableCommandKind.Attack, aircraft.OrderStamp.Kind);
+                Assert.AreEqual(sequence, aircraft.OrderStamp.Sequence);
+                Assert.Zero(aircraft.TargetId);
+            }
+            Assert.AreEqual(held || interrupt, blocker.Held);
+            Assert.IsNull(blocker.CurrentOrder);
+            Assert.Zero(blocker.TargetId);
+            if (canYield && !interrupt)
+            {
+                Assert.Greater(Distance(front, blocker.Position), 0);
+                Assert.AreEqual(NavigationOutcome.Arrived, aircraft.NavigationOutcome);
+                Assert.LessOrEqual(Distance(goal, aircraft.Position), s.Profile.Navigation.ArrivalTolerance);
+            }
+            else
+            {
+                Assert.AreEqual(front, blocker.Position);
+                Assert.AreEqual(start, aircraft.Position);
+                Assert.AreEqual(goal, aircraft.CurrentOrder.Destination);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void HawkCanBypassAStoppedPeerOnItsPreferredSide(bool swapParity)
         {
             using var s=new Scene();
@@ -409,6 +589,67 @@ namespace Spacewars.Tests.EditMode
                 Assert.LessOrEqual(Distance(actor.Position,goal),profile.Navigation.ArrivalTolerance+1e-9);
                 var view=domain.Snapshot(1,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7);
                 for(int peer=0;peer<peers.Length;peer++)Assert.AreEqual(parked[peer],view.Entities.Single(e=>e.Id==peers[peer]).Position);
+            }
+            finally
+            {
+                restored?.Navigation.ReleaseCommittedHostRoot();
+                restored?.DestroyOwnedNavigation();
+                domain.Navigation.ReleaseCommittedHostRoot();
+                domain.DestroyOwnedNavigation();
+            }
+        }
+
+        [Test]
+        public void HawkClearsTwoFlankingPeersOnALongAttackMove()
+        {
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), new CrimsonGroveMap());
+            var domain = new PlayableDomain(profile, 1, false);
+            PlayableDomain restored = null;
+            try
+            {
+                // The two parked Hawks leave a gap just wider than two clearance distances.
+                // A lateral correction toward either flank can send the Hawk back into the gap.
+                var start = new NavPoint(59.922767784284986, 3.1641919246248817);
+                var left = new NavPoint(61.46070387752563, 0.5855436019363998);
+                var right = new NavPoint(57.261967812807434, 2.738621774485556);
+                var goal = new NavPoint(45.403170592953693, -47.903541441190946);
+                var spawn = typeof(PlayableDomain).GetMethod("SpawnUnit", Hidden);
+                int Hawk(NavPoint p) => (int)spawn.Invoke(domain,
+                    new object[] { p, PlayableOwner.Player, PlayableEntityKind.Hawk });
+                typeof(PlayableDomain).GetField("nextId", Hidden).SetValue(domain, 339);
+                int mover = Hawk(start), first = Hawk(left), second = Hawk(right);
+                var units = (System.Collections.IDictionary)typeof(PlayableDomain).GetField("units", Hidden).GetValue(domain);
+                var air = units[mover].GetType().GetField("Air").GetValue(units[mover]);
+                var actor = (NavUnit)air.GetType().GetField("Actor").GetValue(air);
+                actor.Heading = -2.394203866484979;
+                Assert.AreEqual(PlayableCommandStatus.Applied, domain.Apply(new PlayableCommand(
+                    1, 1, "player-1", PlayableCommandKind.AttackMove, new[] { mover }, goal), out _));
+                Action<double> Motor(PlayableDomain d) => (Action<double>)typeof(PlayableDomain)
+                    .GetMethod("AdvanceHawks", Hidden).CreateDelegate(typeof(Action<double>), d);
+                var advance = Motor(domain);
+                const string source = "hawk-flanking-peers";
+                for (int i = 0; i < 60; ++i) advance(1d / 30);
+                Assert.IsTrue(actor.Moving);
+                var bytes = domain.CaptureWorldBytes(7, source);
+                restored = PlayableDomain.RestoreWorldBytes(bytes, profile, 7, source);
+                ExactByteAssert.AreEqual(bytes, restored.CaptureWorldBytes(7, source));
+                var resume = Motor(restored);
+                for (int i = 60; i < 480 && actor.Outcome != NavigationOutcome.Arrived; ++i)
+                {
+                    advance(1d / 30);
+                    resume(1d / 30);
+                }
+                ExactByteAssert.AreEqual(domain.CaptureWorldBytes(7, source), restored.CaptureWorldBytes(7, source));
+                var view = domain.PlayerSnapshot(1, RuntimeStatus.Running, false,
+                    new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null, 7, PlayableOwner.Player);
+                var result = view.Entities.Single(e => e.Id == mover);
+                Assert.AreEqual(NavigationOutcome.Arrived, result.NavigationOutcome);
+                Assert.IsNull(result.CurrentOrder);
+                Assert.AreEqual(1L, result.OrderStamp.Sequence);
+                Assert.AreEqual(goal, actor.Goal);
+                Assert.LessOrEqual(Distance(result.Position, goal), profile.Navigation.ArrivalTolerance);
+                Assert.AreEqual(left, view.Entities.Single(e => e.Id == first).Position);
+                Assert.AreEqual(right, view.Entities.Single(e => e.Id == second).Position);
             }
             finally
             {

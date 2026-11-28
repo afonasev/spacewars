@@ -17,9 +17,9 @@ namespace Spacewars.Presentation
             else if(kind==TeamSignalKind.Defend){p.BeginPath();p.MoveTo(at+new Vector2(-r,-r));p.LineTo(at+new Vector2(0,-r*.7f));p.LineTo(at+new Vector2(r,-r));p.LineTo(at+new Vector2(r,r*.2f));p.LineTo(at+new Vector2(0,r*1.1f));p.LineTo(at+new Vector2(-r,r*.2f));p.ClosePath();p.Stroke();}
             else {p.BeginPath();for(int i=0;i<=24;i++){float a=i*Mathf.PI*2/24;var q=at+new Vector2(Mathf.Cos(a)*r*1.2f,Mathf.Sin(a)*r*.72f);if(i==0)p.MoveTo(q);else p.LineTo(q);}p.ClosePath();p.Stroke();p.BeginPath();p.Arc(at,r*.28f,0,360);p.Fill();}
         }
-        public static void Mark(Painter2D p,Vector2 ground,TeamSignalKind kind,float size,float alpha,bool map)
+        public static void Mark(Painter2D p,Vector2 ground,TeamSignalKind kind,float size,float alpha,bool map,Color? ownerPaint=null)
         {
-            if(alpha<=0)return;var color=Paint(kind);color.a=alpha;
+            if(alpha<=0)return;var color=ownerPaint??Paint(kind);color.a=alpha;
             p.strokeColor=color;p.lineWidth=Mathf.Max(1,size*.07f);
             if(map){p.fillColor=new Color(.035f,.06f,.08f,.92f*alpha);p.BeginPath();p.Arc(ground,size*.62f,0,360);p.Fill();p.Stroke();Glyph(p,ground,kind,size*.85f,color);}
             else{p.BeginPath();for(int i=0;i<=32;i++){float a=i*Mathf.PI*2/32;var q=ground+new Vector2(Mathf.Cos(a)*size*.65f,Mathf.Sin(a)*size*.23f);if(i==0)p.MoveTo(q);else p.LineTo(q);}p.ClosePath();p.Stroke();Glyph(p,ground-new Vector2(0,size*1.05f),kind,size,color);}

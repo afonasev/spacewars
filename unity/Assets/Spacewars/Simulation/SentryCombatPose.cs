@@ -15,12 +15,18 @@ namespace Spacewars.Simulation
         internal SentryCombatPose(NavPoint position,double ground,double scale,double heading,double elevation,double progress,bool repair=false,bool gauss=false,double recoil=0)
         {this.recoil=recoil;this.gauss=gauss;this.repair=repair;yawHeight=SentryTurretGeometry.YawHeight;pitchHeight=gauss?GaussTowerGeometry.PitchHeight:repair?RepairTowerGeometry.PitchHeight:SentryTurretGeometry.PitchHeight;pitchBack=repair?RepairTowerGeometry.PitchBack:0;at=new V(position.X,ground,position.Z);this.scale=scale;yaw=Math.PI/2-heading;pitch=elevation;height=BuildingCombatGeometry.ConstructionHeight(progress);}
         internal double Reach=>(Math.Max(Mesh(0).Reach,Math.Max(Mesh(1).Reach,Mesh(2).Reach))+pitchHeight+Math.Abs(pitchBack)+recoil)*scale;
+        internal double HorizontalReach
+        {
+            get
+            {
+                double reach=Math.Max(Mesh(0).BlastReach,Math.Max(Mesh(1).BlastReach,Mesh(2).BlastReach));
+                reach+=Math.Abs(yawHeight)+Math.Abs(pitchHeight-yawHeight)+Math.Abs(pitchBack)+Math.Abs(recoil);
+                return reach*scale;
+            }
+        }
         internal bool OutsideBlastSquare(NavPoint center,double halfWidth)
         {
-            double reach=Math.Max(Mesh(0).BlastReach,Math.Max(Mesh(1).BlastReach,Mesh(2).BlastReach));
-            // Yaw and pitch preserve length. Include the articulated offsets and recoil.
-            reach+=Math.Abs(yawHeight)+Math.Abs(pitchHeight-yawHeight)+Math.Abs(pitchBack)+Math.Abs(recoil);
-            double bound=halfWidth+reach*scale;
+            double bound=halfWidth+HorizontalReach;
             return Math.Abs(center.X-at.X)>bound||Math.Abs(center.Z-at.Z)>bound;
         }
         static V TurnYaw(V v,double a){double c=Math.Cos(a),s=Math.Sin(a);return new V(c*v.X+s*v.Z,v.Y,-s*v.X+c*v.Z);}
@@ -90,7 +96,25 @@ namespace Spacewars.Simulation
             for(int i=0;i<3;i++)
             {
                 if(height==1||radius==0){if(Mesh(i).Overlaps(Local(p,i),radius/scale,0,0,1))return true;}
-                else {if(Mesh(i).Overlaps(Local(p,i),0,0,0,1))return true;foreach(var part in Mesh(i).Parts)foreach(var triangle in part.Triangles)if((WorldTriangle(triangle,i).Closest(at)-at).Length2<=radius*radius)return true;}
+                else
+                {
+                    var local=Local(p,i);
+                    if(Mesh(i).Overlaps(local,0,0,0,1))return true;
+                    // A world-space sphere fits inside this local sphere after inverse
+                    // construction scaling. Keep the world-space test for all candidates.
+                    double padding=(1+Math.Sqrt(at.Length2)+Math.Sqrt(this.at.Length2))*1e-7;
+                    double bound=(Math.Abs(radius)+padding)/(scale*height);
+                    foreach(var part in Mesh(i).Parts)
+                    {
+                        bool outside=part.Tree.Distance2(local)>bound*bound;
+#if UNITY_INCLUDE_TESTS
+                        if(BuildingCombatPose.DisableQueryBroadPhaseForTests)outside=false;
+#endif
+                        if(outside)continue;
+                        foreach(var triangle in part.Triangles)
+                            if((WorldTriangle(triangle,i).Closest(at)-at).Length2<=radius*radius)return true;
+                    }
+                }
             }
             return false;
         }

@@ -26,6 +26,68 @@ namespace Spacewars.Runtime
             return Math.Clamp(state.Score/p.DominationTarget,0,1);
         }
 
+        internal static bool EnemyHoldsAll(PlayableAiObservation o)
+        {
+            if (o.Domination is not PlayableDominationSnapshot clock || !clock.Rising || clock.LeadingTeam == o.Team)
+                return false;
+            return o.MapRelayControl.Count > 0 && o.MapRelayControl.All(r =>
+                r.Owner.HasValue && o.Participants[(int)r.Owner.Value].Team == clock.LeadingTeam);
+        }
+
+        // Budget a return along certified legs via the unit's current position.
+        // With every relay hostile, taking ceil(N/2) breaks the strict lead.
+        internal static int FindCounterRaid(PlayableAiObservation o, PlayableProfile p, AiProfile ai, PlayableEntitySnapshot[] members = null)
+        {
+            var clock = o.Domination.Value;
+            if (clock.WarningActive) return 0;
+            var relays = o.MapRelayControl.Select(r => r.SiteId).ToHashSet();
+            int needed = (relays.Count + 1) / 2;
+            var guards = o.PublicRelaySites.Where(s => relays.Contains(s.Id))
+                .SelectMany(s => Enemies(o, p, s.Position)).Distinct().ToArray();
+            if (guards.Length == 0) return 0;
+
+            var fighters = (members ?? o.Entities).Where(u => Available(o, u) && u.Kind != PlayableEntityKind.Igla && AiRosterCatalog.Initial.Targets(u.Kind, "building"))
+                .ToDictionary(u => u.Id);
+            var legs = o.RouteProofs.Where(r => fighters.ContainsKey(r.UnitId)).ToArray();
+            double Seconds(PlayableRouteProof r) => AiExpansionPlanner.RouteLength(r) /
+                PlayableUnitRules.Speed(p, fighters[r.UnitId].Kind, fighters[r.UnitId].Upgraded);
+            var returns = legs.Where(r => r.Kind == PlayableRouteTargetKind.PublicObjective && relays.Contains(r.TargetId))
+                .GroupBy(r => r.UnitId).ToDictionary(g => g.Key, g => g.GroupBy(r => r.TargetId)
+                    .ToDictionary(site => site.Key, site => site.Min(Seconds)));
+            var targets = o.Buildings.Where(b => b.Health > 0 && b.Phase!=ConstructionPhase.Pending && o.IsHostile(b.Owner) &&
+                o.Participants[(int)b.Owner].Team == clock.LeadingTeam &&
+                (TerritoryRules.Center(b.Kind) || b.Kind == PlayableBuildingKind.Mine)).ToDictionary(b => b.Id);
+            double best = double.PositiveInfinity;
+            int target = 0;
+            foreach (var group in legs.Where(r => r.Kind == PlayableRouteTargetKind.VisibleEnemy && targets.ContainsKey(r.TargetId))
+                .GroupBy(r => r.TargetId).OrderBy(g => g.Key))
+            {
+                var building = targets[group.Key];
+                var cohort = group.Where(r => returns.TryGetValue(r.UnitId, out var times) && times.Count >= needed)
+                    .GroupBy(r => r.UnitId).Select(g => g.OrderBy(Seconds).First()).ToArray();
+                if (cohort.Length < ai.Value("armies.minimumUnits")) continue;
+                var units = cohort.Select(r => fighters[r.UnitId]).ToArray();
+                double horizon=ai.Value("utility.forceHorizonSeconds");
+                double dps=AiActiveStrategyPolicy.Force(units,p,ai,DamageTarget.Building)/horizon;
+                double guardDps=AiDefensePlanner.ForceAgainst(units,p,ai,AiDefensePlanner.TargetClasses(guards))/horizon;
+                if(guards.Length>0&&guardDps<=0)continue;
+                if (dps <= 0 || Enemies(o, p, building.Position).Length >= guards.Length ||
+                    o.Buildings.Any(b => o.IsHostile(b.Owner) && b.Health > 0 && TerritoryRules.ArmedDefense(b.Kind) &&
+                        Distance(b.Position, building.Position) <= AiPositionDevelopmentPlanner.Range(p, b.Kind))) continue;
+                var commonLegs = relays.Where(site => cohort.All(r => returns[r.UnitId].ContainsKey(site)))
+                    .Select(site => cohort.Max(r => returns[r.UnitId][site])).OrderBy(time => time).Take(needed).ToArray();
+                if (commonLegs.Length < needed) continue;
+                double travel = 2 * (cohort.Max(Seconds) + commonLegs.Sum());
+                double guardTime=guards.Length>0?guards.Sum(g=>g.ExactHealth??g.Health)/guardDps:0;
+                double time = travel + (building.ExactHealth??building.Health)/dps + guardTime +
+                    needed * 2 * p.RelayCaptureSeconds;
+                if (time + PlayableDominationSnapshot.WarningSeconds >= clock.SecondsToVictory || time >= best) continue;
+                best = time;
+                target = building.Id;
+            }
+            return target;
+        }
+
         internal static int[] RelayCounts(IEnumerable<int> relayTeams)
         {
             var counts=new int[9];
@@ -106,7 +168,7 @@ namespace Spacewars.Runtime
         }
 
         internal static PlayableAiAction PlanDomination(PlayableAiObservation o,PlayableProfile p,AiArmyRegistry registry,
-            Func<int,NavPoint,bool> rejected=null,AiProfile ai=null,AiDecisionArbiter arbiter=null,AiTeamAssignment assignment=null)
+            Func<int,NavPoint,bool> rejected=null,AiProfile ai=null,AiDecisionArbiter arbiter=null,AiTeamAssignment assignment=null,bool recall=false)
         {
             ai??=AiProfile.Initial;
             if(o.Domination is not PlayableDominationSnapshot state||!state.Rising)return null;
@@ -186,7 +248,7 @@ namespace Spacewars.Runtime
                 let clearance=enemies.Sum(enemy=>(double)enemy.Health)/Math.Max(1,force/ai.Value("utility.forceHorizonSeconds"))
                 let duration=arrival+clearance+capture.seconds
                 let onTime=duration<=state.SecondsToVictory+1e-9
-                where state.WarningActive||!defending&&state.SecondsToVictory<=PlayableDominationSnapshot.WarningSeconds+duration
+                where recall||state.WarningActive||!defending&&state.SecondsToVictory<=PlayableDominationSnapshot.WarningSeconds+duration
                 orderby defending?at:0, assignment?.RelaySite==site.SiteId descending,
                     (force+support)*ai.Value("activeStrategy.maximumEncounterRatio")>=resistance descending,
                     onTime descending, capture.breaks descending,
@@ -286,12 +348,14 @@ namespace Spacewars.Runtime
             var target=o.PublicScoutObjectives.FirstOrDefault(t=>t.Role==PlayablePublicScoutObjectiveRole.Relay&&Claim(t.SiteId)==a.Objective);
             var unit=o.Entities.FirstOrDefault(u=>u.Id==a.LeaderId&&u.Owner==o.Owner&&u.Health>0);
             bool holding=target!=null&&unit!=null&&Holding(o,p,target.SiteId,new[]{unit});
+            bool post=holding&&(o.Domination.HasValue?Team(o,target.SiteId)==o.Team:
+                o.Sites.Any(s=>s.Site.Id==target.SiteId&&s.Owner.HasValue&&!o.IsHostile(s.Owner.Value)));
             if(target==null||!target.Reachable||unit==null||unit.Held||unit.OrderStamp?.Origin==PlayableOrderOrigin.Human||
-                !Needed(o,p,target.SiteId)&&!AiScoutPlanner.CombatInProgress(a)||
+                !post&&!Needed(o,p,target.SiteId)&&!AiScoutPlanner.CombatInProgress(a)||
                 !holding&&!AiScoutPlanner.CombatInProgress(a)&&o.Tick-a.ProgressTick>=AiProfile.SecondsToTicks(ai.Value("armies.stallSeconds"),30))
             {registry.Disband(a.Id);return;}
-            registry.UpdateMission(a.Id,AiScoutPlanner.Policy,holding?AiArmyPhase.Engaging:AiArmyPhase.Advancing,o.Tick,a.Objective,unit.Position,target.Approach,
-                progressed:holding&&!o.Sites.Any(s=>s.Site.Id==target.SiteId&&s.Contested)||a.Anchor.HasValue&&!unit.Position.Equals(a.Anchor.Value));
+            if(!registry.UpdateMission(a.Id,AiScoutPlanner.Policy,post?AiArmyPhase.Staging:holding?AiArmyPhase.Engaging:AiArmyPhase.Advancing,o.Tick,a.Objective,unit.Position,target.Approach,
+                progressed:holding&&!o.Sites.Any(s=>s.Site.Id==target.SiteId&&s.Contested)||a.Anchor.HasValue&&!unit.Position.Equals(a.Anchor.Value)))registry.Disband(a.Id);
         }
         internal static PlayableAiAction Combat(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot[] units,int site,long actionId)
         {
@@ -315,16 +379,17 @@ namespace Spacewars.Runtime
         {
             if(!HasRelays(o)||budget<=0)return null;
             var claims=registry.Capture().Armies.Where(a=>a.Role==AiArmyRole.Scout&&a.Phase!=AiArmyPhase.Disbanded).ToArray();
-            if(claims.Any(a=>a.TacticalOwner==AiScoutPlanner.Policy&&IsClaim(a))||claims.Length>=budget)return null;
+            if(claims.Any(a=>a.UsesScoutSlot&&a.TacticalOwner==AiScoutPlanner.Policy&&IsClaim(a))||claims.Count(a=>a.UsesScoutSlot)>=budget)return null;
             var units=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer&&u.Id!=reservedActor&&reservedActors?.Contains(u.Id)!=true&&(openingScout==0||u.Id==openingScout)&&!u.Held&&
                 u.OrderStamp?.Origin!=PlayableOrderOrigin.Human&&registry.ArmyFor(u.Id)==0).ToArray();
             var choices=from t in o.PublicScoutObjectives
-                where t.Role==PlayablePublicScoutObjectiveRole.Relay&&t.Reachable&&Needed(o,p,t.SiteId)
+                where t.Role==PlayablePublicScoutObjectiveRole.Relay&&t.Reachable&&!claims.Any(a=>a.Objective==Claim(t.SiteId))&&Needed(o,p,t.SiteId)
                 from u in units
                 where Viable(o,p,ai,knowledge,new[]{u},t.SiteId,t.Approach)
                 from route in o.RouteProofs.Where(r=>r.UnitId==u.Id&&r.Kind==PlayableRouteTargetKind.PublicObjective&&r.TargetId==t.SiteId&&r.Target.Equals(t.Approach))
                 where AiStaticDefenseSafety.Withdrawal(o,p,u,route.Path,knowledge)
-                orderby Enemies(o,p,o.Sites.FirstOrDefault(s=>s.Site.Id==t.SiteId)?.Site.Position??t.Approach).Length>0 descending,
+                orderby Team(o,t.SiteId)==0 descending,
+                    Enemies(o,p,o.Sites.FirstOrDefault(s=>s.Site.Id==t.SiteId)?.Site.Position??t.Approach).Length>0 descending,
                     AiExpansionPlanner.RouteLength(route),t.SiteId,u.Id
                 select new{t,u,route};
             var choice=choices.FirstOrDefault();if(choice==null)return null;

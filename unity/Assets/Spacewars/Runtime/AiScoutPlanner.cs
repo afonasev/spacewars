@@ -25,6 +25,33 @@ namespace Spacewars.Runtime
     public sealed class AiScoutPlanner
     {
         public const string Policy="scout";
+        private readonly Dictionary<int,long> availableSince=new Dictionary<int,long>();
+        internal int ForceBudget {get;set;}=int.MaxValue;
+        internal long SurveyDelay {get;set;}
+        internal static int ArmyScoutLimit(int fighters,int assigned,int fightersPerAdditional)
+        {
+            // Each new scout takes one free body and must leave its full cover behind.
+            return Math.Max(1,(fighters+assigned+fightersPerAdditional)/(fightersPerAdditional+1));
+        }
+        internal bool SurveyDue(int unit,long tick)=>SurveyDelay==0||
+            availableSince.TryGetValue(unit,out var since)&&tick-since>=SurveyDelay;
+        private void ObserveAvailability(PlayableAiObservation o,AiArmyRegistry registry)
+        {
+            var free=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer&&
+                !u.Held&&!u.Departing&&u.OrderStamp?.Origin!=PlayableOrderOrigin.Human&&registry.ArmyFor(u.Id)==0)
+                .Select(u=>u.Id).ToHashSet();
+            foreach(var id in availableSince.Keys.Where(id=>!free.Contains(id)).ToArray())availableSince.Remove(id);
+            foreach(var id in free)availableSince.TryAdd(id,o.Tick);
+        }
+        internal void WriteClocks(System.IO.BinaryWriter w)
+        {
+            WorldWire.Array(w,availableSince.OrderBy(pair=>pair.Key).ToArray(),pair=>{w.Write(pair.Key);w.Write(pair.Value);});
+        }
+        internal void ReadClocks(System.IO.BinaryReader r,long tick)
+        {
+            foreach(var pair in WorldWire.Array(r,()=>new KeyValuePair<int,long>(r.ReadInt32(),r.ReadInt64())))
+                AiStateWire.Require(pair.Key>0&&pair.Value>=0&&pair.Value<=tick&&availableSince.TryAdd(pair.Key,pair.Value),"scout availability");
+        }
         internal double RevisitScale{get;set;}=1;
 #if UNITY_INCLUDE_TESTS
         internal static Action<AiScoutPlanReadbackForTests> PlanReadbackForTests;
@@ -40,10 +67,11 @@ namespace Spacewars.Runtime
         internal int ProtectedUnit{get;set;}
         internal int OpeningScout{get;set;}
         internal bool SurveyOutposts{get;set;}
+        internal int MineSurveySite{get;set;}
         private const string ResumeSurvey="resume-survey";
         private const string CombatLossShare="scouting.maximumCombatHealthLossShare";
         private bool SafeCapturerObjective(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot u,PlayablePublicScoutObjective t,AiProfile ai,AiKnowledgeState knowledge)=>
-            (!AiRelayObjectives.HasRelays(o)||!u.Held&&u.OrderStamp?.Origin!=PlayableOrderOrigin.Human&&AiRelayObjectives.Viable(o,p,ai,knowledge,new[]{u},t.SiteId,t.Approach))&&(u.Id!=ProtectedUnit||o.Sites.Any(s=>s.Site.Id==t.SiteId&&s.Site.Kind==PlayableBuildingKind.Mine)&&!o.Entities.Any(e=>o.IsHostile(e.Owner)&&e.Health>0&&Distance(e.Position,t.Approach)<=PlayableUnitRules.Vision(p,e.Kind)));
+            (!AiRelayObjectives.HasRelays(o)||!u.Held&&u.OrderStamp?.Origin!=PlayableOrderOrigin.Human&&AiRelayObjectives.Viable(o,p,ai,knowledge,new[]{u},t.SiteId,t.Approach))&&(u.Id!=ProtectedUnit||o.Sites.Any(s=>s.Site.Id==t.SiteId&&(s.Site.Kind==PlayableBuildingKind.Mine||ai.OpeningPlans&&s.Site.Kind==PlayableBuildingKind.Outpost))&&!o.Entities.Any(e=>o.IsHostile(e.Owner)&&e.Health>0&&Distance(e.Position,t.Approach)<=PlayableUnitRules.Vision(p,e.Kind)));
         public bool BaseSearchSuccess(AiKnowledgeState knowledge)=>knowledge.Contacts.Any(c=>c.Building&&
             (c.Kind==(int)PlayableBuildingKind.Headquarters||c.Kind==(int)PlayableBuildingKind.Factory||c.Kind==(int)PlayableBuildingKind.Mine||c.Kind==(int)PlayableBuildingKind.Outpost));
         private static double Distance(NavPoint a,NavPoint b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
@@ -57,6 +85,8 @@ namespace Spacewars.Runtime
             .Where(a=>a.Members.Length==1&&(actorId<=0||a.LeaderId==actorId))
             .Select(a=>{var prefix="prepare:";return a.Objective!=null&&a.Objective.StartsWith(prefix,StringComparison.Ordinal)&&int.TryParse(a.Objective.Substring(prefix.Length),NumberStyles.None,CultureInfo.InvariantCulture,out var site)&&site>0?site:0;})
             .FirstOrDefault(site=>site>0);
+        internal bool HasRecentPreparation(AiArmyRegistry registry,int site,long tick,long lifetime)=>
+            site>0&&Claims(registry).Any(a=>IsPreparationObjective(a.Objective,site)&&tick-a.CreatedTick<lifetime);
         internal void ReleasePreparation(AiArmyRegistry registry,int siteId,int actorId)
         {
             if(siteId<=0||actorId<=0)return;
@@ -99,9 +129,10 @@ namespace Spacewars.Runtime
                     progressed:a.Anchor.HasValue&&Distance(a.Anchor.Value,u.Position)>0);
             }
             ReconcileBudget(registry,budget);
+            if(ai.OpeningPlans)ObserveAvailability(o,registry);
         }
         internal void ReconcileBudget(AiArmyRegistry registry,int budget)
-        {foreach(var a in Claims(registry).OrderBy(a=>a.Id).Skip(budget).ToArray())registry.Disband(a.Id);}
+        {foreach(var a in Claims(registry).Where(a=>a.UsesScoutSlot).OrderBy(a=>a.Id).Skip(budget).ToArray())registry.Disband(a.Id);}
         private static void Binding(PlayableAiObservation o,AiKnowledgeState k,AiArmyRegistry r)
         {if(o.OwnerId!=k.OwnerId||o.Generation!=k.Generation||o.OwnerId!=r.OwnerId||o.Generation!=r.Generation||o.Tick!=k.ObservationTick)throw new ArgumentException("Scout observation binding");}
         public bool UsefulProductionDemand(PlayableAiObservation o,AiKnowledgeState knowledge,AiProfile ai,int budget)
@@ -121,7 +152,11 @@ namespace Spacewars.Runtime
                 if(action!=null)return action;
             }
             var relay=AiRelayObjectives.PlanScout(o,knowledge,registry,gameplay,ai,budget,reservedActor,OpeningScout,reservedActors);
-            if(relay!=null&&!SurveyOutposts&&(!o.Domination.HasValue||AiRelayObjectives.Urgent(o)))return relay;
+            // Once a post is held, use the next free scout to secure a neutral
+            // relay before assigning another general map survey.
+            bool expandRelayCoverage=relay!=null&&claims.Any(a=>a.RelayPost)&&AiRelayObjectives.Team(o,relay.SiteId)==0;
+            if(relay!=null&&(expandRelayCoverage||AiRelayObjectives.Urgent(o)||MineSurveySite==0&&!SurveyOutposts&&!o.Domination.HasValue))return relay;
+            int mobileClaims=claims.Count(a=>a.UsesScoutSlot);
             bool OutpostSurvey(PlayablePublicScoutObjective target)=>SurveyOutposts&&target.Role==PlayablePublicScoutObjectiveRole.ExpansionOutpost&&
                 !o.Sites.Any(s=>s.Site.Id==target.SiteId);
             var revisit=AiProfile.SecondsToTicks((ai.Value("scouting.revisitSeconds")*RevisitScale),30);
@@ -137,8 +172,9 @@ namespace Spacewars.Runtime
             var candidates=from u in o.Entities.Where(u=>Guard("unit.owner",u.Id,0,u.Owner==o.Owner)&&Guard("unit.alive",u.Id,0,u.Health>0)&&
                     Guard("unit.explorer",u.Id,0,u.Kind==PlayableEntityKind.Explorer)&&Guard("unit.stationary",u.Id,0,!u.Moving||AiRelayObjectives.HasRelays(o))&&Guard("unit.expansion-reserved",u.Id,0,u.Id!=reservedActor)&&reservedActors?.Contains(u.Id)!=true)
                 where (OpeningScout==0||u.Id==OpeningScout)&&!u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)
-                where Guard("unit.unclaimed",u.Id,0,registry.ArmyFor(u.Id)==0)&&Guard("budget.available",u.Id,0,claims.Length<budget)
+                where Guard("unit.unclaimed",u.Id,0,registry.ArmyFor(u.Id)==0)&&Guard("budget.available",u.Id,0,mobileClaims<budget)
                 from target in o.PublicScoutObjectives.Where(t=>Guard("target.reachable",u.Id,t.SiteId,t.Reachable)&&t.Role!=PlayablePublicScoutObjectiveRole.Relay&&SafeCapturerObjective(o,gameplay,u,t,ai,knowledge))
+                where SurveyDue(u.Id,o.Tick)||target.SiteId==preparationSite||target.SiteId==MineSurveySite||OutpostSurvey(target)
                 where Guard("target.unclaimed",u.Id,target.SiteId,!claims.Any(a=>Guard("claim.matchesObjective",u.Id,target.SiteId,a.Objective==Objective(target.SiteId)||a.Objective==PreparationObjective(target.SiteId))))
                 let area=Value("area",u.Id,target.SiteId,knowledge.Areas.SingleOrDefault(a=>Guard("area.matchesSite",u.Id,target.SiteId,a.AreaId==target.SiteId)))
                 let gain=Value("gain",u.Id,target.SiteId,area==null?1:Math.Min(1,(o.Tick-area.ActuallyCoveredTick)/(double)revisit))
@@ -150,13 +186,14 @@ namespace Spacewars.Runtime
                 let danger=Value("danger",u.Id,target.SiteId,knowledge.Contacts.Where(c=>Guard("danger.contact.withinVision",u.Id,target.SiteId,Distance(c.Position,target.Approach)<=gameplay.ExplorerVision))
                     .Select(c=>Value("danger.contact.confidence",u.Id,target.SiteId,c.Confidence)).DefaultIfEmpty(0).Max())
                 let score=Value("score",u.Id,target.SiteId,ai.Value("utility.scout.informationGain")*gain-ai.Value("utility.scout.travelCost")*travel-ai.Value("utility.scout.riskCost")*danger)
-                orderby target.SiteId==preparationSite descending,OutpostSurvey(target) descending,score descending,target.SiteId,u.Id
+                orderby target.SiteId==preparationSite descending,target.SiteId==MineSurveySite descending,OutpostSurvey(target) descending,score descending,target.SiteId,u.Id
                 select new {u,target,route};
 #else
             var candidates=from u in o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer&&(!u.Moving||AiRelayObjectives.HasRelays(o)))
                 where (OpeningScout==0||u.Id==OpeningScout)&&!u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)
-                where u.Id!=reservedActor&&reservedActors?.Contains(u.Id)!=true&&registry.ArmyFor(u.Id)==0&&claims.Length<budget
+                where u.Id!=reservedActor&&reservedActors?.Contains(u.Id)!=true&&registry.ArmyFor(u.Id)==0&&mobileClaims<budget
                 from target in o.PublicScoutObjectives.Where(t=>t.Reachable&&t.Role!=PlayablePublicScoutObjectiveRole.Relay&&SafeCapturerObjective(o,gameplay,u,t,ai,knowledge))
+                where SurveyDue(u.Id,o.Tick)||target.SiteId==preparationSite||target.SiteId==MineSurveySite||OutpostSurvey(target)
                 where !claims.Any(a=>a.Objective==Objective(target.SiteId)||a.Objective==PreparationObjective(target.SiteId))
                 let area=knowledge.Areas.SingleOrDefault(a=>a.AreaId==target.SiteId)
                 let gain=area==null?1:Math.Min(1,(o.Tick-area.ActuallyCoveredTick)/(double)revisit)
@@ -166,7 +203,7 @@ namespace Spacewars.Runtime
                 let travel=RouteLength(route)/(RouteLength(route)+gameplay.ExplorerSpeed*(ai.Value("scouting.revisitSeconds")*RevisitScale))
                 let danger=knowledge.Contacts.Where(c=>Distance(c.Position,target.Approach)<=gameplay.ExplorerVision).Select(c=>c.Confidence).DefaultIfEmpty(0).Max()
                 let score=ai.Value("utility.scout.informationGain")*gain-ai.Value("utility.scout.travelCost")*travel-ai.Value("utility.scout.riskCost")*danger
-                orderby target.SiteId==preparationSite descending,OutpostSurvey(target) descending,score descending,target.SiteId,u.Id
+                orderby target.SiteId==preparationSite descending,target.SiteId==MineSurveySite descending,OutpostSurvey(target) descending,score descending,target.SiteId,u.Id
                 select new {u,target,route};
 #endif
             var choice=candidates.FirstOrDefault();
@@ -174,7 +211,8 @@ namespace Spacewars.Runtime
             if(capture)Record("final.choice",choice==null?0:choice.u.Id,choice==null?0:choice.target.SiteId,
                 choice==null?null:(object)new{UnitId=choice.u.Id,SiteId=choice.target.SiteId,choice.route.Goal,choice.route.Target,choice.route.GeometryRevision});
 #endif
-            if(choice==null||relay!=null&&!o.Domination.HasValue&&choice.target.SiteId!=preparationSite&&!OutpostSurvey(choice.target))return relay;
+            if(choice==null||relay!=null&&!o.Domination.HasValue&&choice.target.SiteId!=preparationSite&&
+                choice.target.SiteId!=MineSurveySite&&!OutpostSurvey(choice.target))return relay;
             return new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.Move,new[]{choice.u.Id},choice.route.Goal,siteId:choice.target.SiteId,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
         }
         internal static bool CombatInProgress(AiArmyState claim)=>
@@ -204,13 +242,14 @@ namespace Spacewars.Runtime
         private static bool Affordable(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot scout,
             PlayableEntitySnapshot target,double floor)
         {
-            if(target==null||!VisibleEnemy(o,target)||target.Kind==PlayableEntityKind.Hawk||Distance(scout.Position,target.Position)>p.ExplorerRange)
-                return false;
+            if(target==null||!VisibleEnemy(o,target)||PlayableUnitRules.Aircraft(target.Kind))return false;
+            var weapon=PlayableUnitRules.Weapon(p,scout,DamageTarget.Ground);
+            if(weapon.Dps<=0||Distance(scout.Position,target.Position)>weapon.Range)return false;
             double Height(NavPoint point)=>(p.AuthoredMap?.SupportAt(point)?.HeightAt(point)??0)+(p.AuthoredMap?.DirectFireHeight??1);
             var from=new BallisticPoint(scout.Position.X,Height(scout.Position),scout.Position.Z);
             var to=new BallisticPoint(target.Position.X,Height(target.Position),target.Position.Z);
-            if(!PlayableBallistics.TerrainLineClear(from,to,0,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,
-                point=>p.AuthoredMap?.SupportAt(point)?.HeightAt(point)??0)||
+            if(!PlayableBallistics.SupportLineClear(from,to,0,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,
+                p.AuthoredMap)||
                 o.Buildings.Any(b=>b.Health>0&&b.Phase!=ConstructionPhase.Pending&&
                     BuildingCombatGeometry.Pose(p,b.Kind,b.RefineryUpgraded,b.Position,
                         p.AuthoredMap?.SupportAt(b.Position)?.HeightAt(b.Position)??0,b.Heading,constructionProgress:b.Progress)
@@ -218,47 +257,24 @@ namespace Spacewars.Runtime
 
             // A whole firing cycle for the last partial burst and a ready enemy
             // volley account for unknown reload/aim state in a detached observation.
-            double ExplorerCycle(PlayableEntitySnapshot unit)
-            {
-                int burst=unit.Upgraded?p.ExplorerAssaultBurstSize:p.ExplorerBurstSize;
-                return (p.ExplorerBurstPauseMs+(burst-1)*p.ExplorerBurstShotIntervalMs)/1000d;
-            }
-            double Modifier(int level)
-            {
-                var research=level>=3?PlayableResearchKind.UltimateWeaponSystems:level==2?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.ImprovedWeaponSystems;
-                return level==0?1:1+PlayableResearchRules.Bonus(p,research)/100;
-            }
-            double scoutCycle=ExplorerCycle(scout);
-            int scoutBurst=scout.Upgraded?p.ExplorerAssaultBurstSize:p.ExplorerBurstSize;
-            double shot=PlayableStatRounding.Damage(p,p.ExplorerDamage*Modifier(scout.WeaponSystemsLevel));
-            if(shot<=0||scoutCycle<=0)return false;
             double bearing=Math.Atan2(target.Position.Z-scout.Position.Z,target.Position.X-scout.Position.X);
             double angle=Math.Abs(Math.IEEERemainder(bearing-scout.TurretHeading,2*Math.PI));
-            double seconds=Math.Ceiling(Health(target)/(shot*scoutBurst))*scoutCycle+
-                angle/p.ExplorerTurretTurnSpeed+Distance(scout.Position,target.Position)/p.ExplorerProjectileSpeed;
+            double seconds=Math.Ceiling(Health(target)/weapon.Volley)*weapon.Cycle+
+                angle/p.ExplorerTurretTurnSpeed+Distance(scout.Position,target.Position)/(scout.RocketLauncher?p.ExplorerRocketSpeed:p.ExplorerProjectileSpeed);
             double incoming=0;
-            foreach(var enemy in o.Entities.Where(e=>VisibleEnemy(o,e)&&AiRosterCatalog.Initial.Targets(e.Kind,"ground")))
+            foreach(var enemy in o.Entities.Where(e=>VisibleEnemy(o,e)))
             {
-                if(Distance(enemy.Position,scout.Position)>Range(p,enemy)+PlayableUnitRules.Speed(p,enemy.Kind,enemy.Upgraded)*seconds)continue;
-                double cycle=enemy.Kind==PlayableEntityKind.Explorer?ExplorerCycle(enemy):
-                    enemy.Kind==PlayableEntityKind.Tank?p.TankWeaponReloadSeconds:
-                    enemy.Kind==PlayableEntityKind.Shkval?PlayableUnitRules.ShkvalFireInterval(p,enemy.Upgraded):PlayableUnitRules.HawkSalvoCycle(p,enemy.Upgraded);
-                double dps=PlayableUnitRules.DamagePerSecond(p,enemy.Kind,enemy.Upgraded);
-                double volley=enemy.Kind==PlayableEntityKind.Hawk?2*p.HawkDamage:dps*cycle;
-                incoming+=(1+Math.Floor(seconds/cycle))*Math.Ceiling(volley*Modifier(enemy.WeaponSystemsLevel));
+                var threat=PlayableUnitRules.Weapon(p,enemy,DamageTarget.Ground);
+                if(threat.Dps<=0||Distance(enemy.Position,scout.Position)>threat.Range+
+                    PlayableUnitRules.Speed(p,enemy.Kind,enemy.Upgraded)*seconds)continue;
+                incoming+=(1+Math.Floor(seconds/threat.Cycle))*threat.Volley;
             }
             foreach(var tower in o.Buildings.Where(b=>o.IsHostile(b.Owner)&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&
                 TerritoryRules.ArmedDefense(b.Kind)&&o.Vision?.IsVisible(b.Position)==true&&
                 AiPositionDevelopmentPlanner.Covers(o,p,b.Position,b.Kind,scout.Position,false,b.Id,scout.Id)))
             {
-                if(tower.Kind==PlayableBuildingKind.GaussTower)
-                    incoming+=(1+Math.Floor(seconds/p.GaussReloadSeconds))*p.GaussDamage*Modifier(3);
-                else
-                {
-                    int burst=p.TurretBurstSize;
-                    double cycle=(p.TurretBurstPauseMs+(burst-1)*p.TurretBurstShotIntervalMs)/1000d;
-                    incoming+=(1+Math.Floor(seconds/cycle))*burst*PlayableStatRounding.Damage(p,p.TurretDamage*Modifier(3));
-                }
+                var threat=PlayableUnitRules.DefenseWeapon(p,tower.Kind,DamageTarget.Ground,tower.WeaponSystemsLevel);
+                if(threat.Dps>0)incoming+=(1+Math.Floor(seconds/threat.Cycle))*threat.Volley;
             }
             return incoming<=Health(scout)-floor;
         }

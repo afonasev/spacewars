@@ -5,7 +5,7 @@ using System.Linq;
 namespace Spacewars.Simulation
 {
     // Authored diagnostic content: identical open-ground opportunities for eight seats.
-    public sealed class AiTestMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed class AiTestMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public const int Capacity = 8;
         public string Id => "ai-eight-player-test-map-v1";

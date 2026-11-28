@@ -235,18 +235,26 @@ namespace Spacewars.Simulation
             OrbitalEscalationSnapshot orbital,OrbitalScanSnapshot[] scans,OrbitalScanLine[] lines,
             OrbitalScanTriangle[] triangles,PlayableTeamSignal[] signals,PlayableMatchEvent[] events)
         {
+            return WithPresentation(mines,blasts,orbital,scans,OrbitalDrawView.Ready(lines,triangles??Array.Empty<OrbitalScanTriangle>()),signals,events);
+        }
+
+        internal PlayableSnapshot WithPresentation(OrbitalMineSnapshot[] mines,OrbitalMineBlastSnapshot[] blasts,
+            OrbitalEscalationSnapshot orbital,OrbitalScanSnapshot[] scans,OrbitalDrawView scanView,
+            PlayableTeamSignal[] signals,PlayableMatchEvent[] events)
+        {
             var copy=CopyEnvelope();
             copy.Mines=Array.AsReadOnly(mines);copy.MineBlasts=Array.AsReadOnly(blasts);
             copy.Orbital=orbital;copy.OrbitalScans=Array.AsReadOnly(scans);
-            copy.ScanLines=Array.AsReadOnly(lines);copy.ScanTriangles=Array.AsReadOnly(triangles??Array.Empty<OrbitalScanTriangle>());
+            copy.scanView=scanView;
             copy.TeamSignals=Close(signals);copy.MatchEvents=Close(events);return copy;
         }
         public IReadOnlyList<OrbitalMineSnapshot> Mines{get;private set;}=Array.Empty<OrbitalMineSnapshot>();
         public IReadOnlyList<OrbitalMineBlastSnapshot> MineBlasts{get;private set;}=Array.Empty<OrbitalMineBlastSnapshot>();
         public PlayableSnapshot WithMines(OrbitalMineSnapshot[] mines,OrbitalMineBlastSnapshot[] blasts){var copy=CopyEnvelope();copy.Mines=Array.AsReadOnly(mines);copy.MineBlasts=Array.AsReadOnly(blasts);return copy;}
-        public IReadOnlyList<OrbitalScanLine> ScanLines{get;private set;}=Array.Empty<OrbitalScanLine>();
-        public IReadOnlyList<OrbitalScanTriangle> ScanTriangles{get;private set;}=Array.Empty<OrbitalScanTriangle>();
-        public PlayableSnapshot WithScanLines(OrbitalScanLine[] lines,OrbitalScanTriangle[] triangles=null){var copy=CopyEnvelope();copy.ScanLines=Array.AsReadOnly(lines);copy.ScanTriangles=Array.AsReadOnly(triangles??Array.Empty<OrbitalScanTriangle>());return copy;}
+        private OrbitalDrawView scanView=OrbitalDrawView.Empty;
+        public IReadOnlyList<OrbitalScanLine> ScanLines=>scanView.Read().ReadOnlyLines;
+        public IReadOnlyList<OrbitalScanTriangle> ScanTriangles=>scanView.Read().ReadOnlyFaces;
+        public PlayableSnapshot WithScanLines(OrbitalScanLine[] lines,OrbitalScanTriangle[] triangles=null){var copy=CopyEnvelope();copy.scanView=OrbitalDrawView.Ready(lines,triangles??Array.Empty<OrbitalScanTriangle>());return copy;}
         public IReadOnlyList<OrbitalScanSnapshot> OrbitalScans{get;private set;}=Array.Empty<OrbitalScanSnapshot>();
         public PlayableSnapshot WithOrbitalScans(OrbitalScanSnapshot[] scans){var copy=CopyEnvelope();copy.OrbitalScans=Array.AsReadOnly(scans);return copy;}
         public OrbitalEscalationSnapshot Orbital{get;private set;}=OrbitalEscalationSnapshot.Empty;
@@ -284,6 +292,7 @@ namespace Spacewars.Simulation
                 new System.Collections.ObjectModel.ReadOnlyDictionary<PlayableOwner,double>(new Dictionary<PlayableOwner,double>(relayRecipientIncome));
             MapRelayControl=Close(mapRelayControl);
             PublicSites=Close(publicSites??discoveredSites??sites?.Select(s=>s.Site).ToArray());Wrecks=Close(wrecks);BuildingDestructions=Close(buildingDestructions);GroundTrails=Close(groundTrails);Mission=mission;IncomeEvents=Close(incomeEvents);Sounds=Close(sounds);IntelEnvelopes=Close(intelEnvelopes);SettledIncome=settledIncome;OwnerEliminated=ownerEliminated;HomeSiteId=homeSiteId>0?homeSiteId:(sites??Array.Empty<TerritorySiteSnapshot>()).Where(x=>x.Owner==owner&&x.Site.Kind==PlayableBuildingKind.Headquarters).OrderBy(x=>x.Site.Id).Select(x=>x.Site.Id).FirstOrDefault();ActiveProfile=activeProfile;OwnerId=ownerId??(owner==PlayableOwner.Player?"player-1":"enemy-1");Team=team<0?(int)owner:team;Participants=Close(participants);ExactCredits=exactCredits??credits;Owner=owner;ArtillerySupport=Close(artillerySupport);RouteProofs=Array.AsReadOnly(Array.ConvertAll(routeProofs??Array.Empty<PlayableRouteProof>(),x=>x.Copy()));OwnCenterDamage=Array.AsReadOnly(Array.ConvertAll(ownCenterDamage??Array.Empty<PlayableCenterDamageSnapshot>(),x=>x.Copy()));PublicScoutObjectives=Close(publicScoutObjectives);ResearchAvailability=Close(researchAvailability);OwnerResearch=Close(ownerResearch);Impacts=Close(impacts);Population=population;Vision=vision;DiscoveredSites=Close(discoveredSites);Sites=Close(sites);IncomePerSecond=incomePerSecond;ProfileId=profileId;ProfileRevision=profileRevision;Generation=generation;Seed=seed;Sequence=sequence;Tick=tick;Status=status;Paused=paused;Outcome=outcome;Credits=credits;Geometry=geometry;entityRows=CloseRequired(entities);buildingRows=CloseRequired(buildings);Projectiles=CloseRequired(projectiles);Metrics=metrics;Failure=failure;}
+        public double OwnerHealthMultiplier => OfflineParticipant.HealthMultiplier(Participants,Owner);
         public double SettledIncome{get;} public bool OwnerEliminated{get;} public int HomeSiteId{get;} public string OwnerId{get;} public int Team{get;} public IReadOnlyList<OfflineParticipant> Participants{get;}
         public int RelayTransferRecipients {get;}
         private static readonly IReadOnlyDictionary<PlayableOwner,double> NoRelayRecipientIncome=

@@ -47,32 +47,32 @@ namespace Spacewars.Runtime
                 SentryTurretGeometry.Muzzle(from,Height(p,from)+BuildingCombatGeometry.ApronLift,p.TurretModelScale,heading,pitch,0);
             // Sentry projectiles are point projectiles in the ordinary combat runtime.
             double radius=kind==PlayableBuildingKind.GaussTower?p.GaussBeamRadius:0;
-            if(!PlayableBallistics.TerrainLineClear(muzzle,target,radius,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,q=>Height(p,q))){Trace("coverage-rejected",new{kind,from,at,reason="physical terrain LOS",muzzle,target,radius});return false;}
+            if(!PlayableBallistics.SupportLineClear(muzzle,target,radius,PlayableMap.SolidObstacles(p),p.BallisticWallHeight,p.AuthoredMap)){Trace("coverage-rejected",new{kind,from,at,reason="physical terrain LOS",muzzle,target,radius});return false;}
             bool buildingBlocked=o.Buildings.Where(b=>b.Id!=sourceId&&b.Id!=targetId&&b.Phase!=ConstructionPhase.Pending&&b.Health>0).Any(b=>
                 BuildingCombatGeometry.Pose(p,b.Kind,b.RefineryUpgraded,b.Position,Height(p,b.Position),b.Heading,constructionProgress:b.Progress).Segment(muzzle,target,radius,out _,out _));
             Trace("coverage-result",new{kind,from,at,buildingBlocked});return !buildingBlocked;
         }
-        private static double MobilePower(PlayableEntitySnapshot[] units,PlayableProfile p,AiProfile ai)=>AiDefensePlanner.Force(units,p,ai)+units.Where(u=>u.Kind==PlayableEntityKind.Hawk).Sum(u=>PlayableUnitRules.DamagePerSecond(p,u.Kind)*ai.Value("utility.forceHorizonSeconds")*Math.Min(1,PlayableUnitRules.HealthRatio(p,u)));
-        private static double DefensePower(PlayableProfile p,AiProfile ai,PlayableBuildingKind kind)=>ai.Value("utility.forceHorizonSeconds")*(kind==PlayableBuildingKind.GaussTower?p.TankHealth*p.GaussTankDamageFraction/p.GaussReloadSeconds:p.ExplorerDamage*p.ExplorerAssaultBurstSize*1000d/(p.ExplorerBurstPauseMs+p.ExplorerAssaultBurstSize*p.ExplorerBurstShotIntervalMs));
+        private static double MobilePower(PlayableEntitySnapshot[] units,PlayableProfile p,AiProfile ai)=>AiDefensePlanner.Force(units,p,ai);
+        private static double DefensePower(PlayableProfile p,AiProfile ai,PlayableBuildingKind kind,int weaponLevel=0)=>
+            ai.Value("utility.forceHorizonSeconds")*PlayableUnitRules.DefenseWeapon(p,kind,DamageTarget.Ground,weaponLevel).Dps;
         // Allocate each ready tower's actual weapon capacity once across compatible
         // local contacts. Residual reassignment avoids counting one tower twice or
         // spending a ground-only Gauss against an air contact on another front.
         internal static bool StaticDefenseCovers(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot[] threats)
         {
             if(threats.Length==0)return true;
-            var towers=o.Buildings.Where(b=>b.Owner==o.Owner&&Live(b)&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&TerritoryRules.ArmedDefense(b.Kind)).OrderBy(b=>b.Id).ToArray();
+            var towers=o.Buildings.Where(b=>b.Owner==o.Owner&&Live(b)&&!b.SystemsDisabled&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&TerritoryRules.ArmedDefense(b.Kind)).OrderBy(b=>b.Id).ToArray();
             if(towers.Length==0)return false;
-            double Weapon(int level)=>level==0?1:1+PlayableResearchRules.Bonus(p,level>1?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.ImprovedWeaponSystems)/100;
-            int ownLevel=o.OwnerResearch.Any(r=>r.Complete&&r.Kind==PlayableResearchKind.AdvancedWeaponSystems)?2:o.OwnerResearch.Any(r=>r.Complete&&r.Kind==PlayableResearchKind.ImprovedWeaponSystems)?1:0;
-            // Health/damage exchange strength includes a building's real durability;
-            // a full-health tower is not a one-HP gun merely because both shoot slowly.
-            double Damage(PlayableBuildingSnapshot b)=>Math.Sqrt((b.Kind==PlayableBuildingKind.GaussTower?p.TankHealth*p.GaussTankDamageFraction/p.GaussReloadSeconds:p.ExplorerDamage*p.ExplorerAssaultBurstSize*1000d/(p.ExplorerBurstPauseMs+p.ExplorerAssaultBurstSize*p.ExplorerBurstShotIntervalMs))*Weapon(ownLevel)*Math.Max(0,b.ExactHealth??b.Health));
-            var free=towers.Select(Damage).ToArray();
-            var demand=threats.Select(u=>Math.Sqrt(PlayableUnitRules.DamagePerSecond(p,u.Kind,u.Upgraded)*Weapon(u.WeaponSystemsLevel)*Math.Max(0,u.ExactHealth??u.Health))).ToArray();
+            // Exchange strength includes actual weapon output and remaining durability.
+            double Capacity(PlayableBuildingSnapshot b)=>Math.Sqrt(PlayableUnitRules.DefenseWeapon(p,b.Kind,
+                DamageTarget.Ground,b.WeaponSystemsLevel).Dps*Math.Max(0,b.ExactHealth??b.Health));
+            var free=towers.Select(Capacity).ToArray();
+            var demand=threats.Select(u=>Math.Sqrt(PlayableUnitRules.Weapon(p,u,DamageTarget.Building).Dps*
+                Math.Max(0,u.ExactHealth??u.Health))).ToArray();
             const double epsilon=1e-9; // Floating-point capacity residual, not a balance threshold.
             if(free.Sum()+epsilon<demand.Sum())return false;
             var compatible=new bool[towers.Length,threats.Length];
-            for(int t=0;t<towers.Length;t++)for(int e=0;e<threats.Length;e++)compatible[t,e]=Covers(o,p,towers[t].Position,towers[t].Kind,threats[e].Position,threats[e].Kind==PlayableEntityKind.Hawk,towers[t].Id,threats[e].Id);
+            for(int t=0;t<towers.Length;t++)for(int e=0;e<threats.Length;e++)compatible[t,e]=Covers(o,p,towers[t].Position,towers[t].Kind,threats[e].Position,PlayableUnitRules.Aircraft(threats[e].Kind),towers[t].Id,threats[e].Id);
             var allocation=new double[towers.Length,threats.Length];
             double Supply(int enemy,double needed,bool[] visited)
             {
@@ -97,7 +97,7 @@ namespace Spacewars.Runtime
             }
             return true;
         }
-        private static bool KnownEmpty(PlayableAiObservation o,AiKnowledgeState knowledge,int site)
+        internal static bool KnownEmpty(PlayableAiObservation o,AiKnowledgeState knowledge,int site)
         {
             var area=o.Intel.Areas.FirstOrDefault(a=>a.Envelope.AreaId==site);
             if(area!=null&&o.Buildings.Any(b=>o.IsHostile(b.Owner)&&b.Health>0&&o.Vision?.IsVisible(b.Position)==true&&area.Envelope.Contains(b.Position)))return false;
@@ -118,7 +118,7 @@ namespace Spacewars.Runtime
         private static bool ObservedAir(PlayableAiObservation o)=>o.Entities.Any(u=>o.IsHostile(u.Owner)&&u.Health>0&&u.Kind==PlayableEntityKind.Hawk)||
             o.Buildings.Any(b=>o.IsHostile(b.Owner)&&Live(b)&&b.Kind==PlayableBuildingKind.Hangar);
 
-        private static AiKnownContact[] RecentEnemies(PlayableAiObservation o,AiProfile ai,AiKnowledgeState knowledge)
+        internal static AiKnownContact[] RecentEnemies(PlayableAiObservation o,AiProfile ai,AiKnowledgeState knowledge)
         {
             long horizon=AiProfile.SecondsToTicks(ai.Value("positionDevelopment.airIntelSeconds"),30);
             return (knowledge?.Contacts??Array.Empty<AiKnownContact>()).Where(c=>o.IsHostile(c.Owner)&&
@@ -206,7 +206,7 @@ namespace Spacewars.Runtime
             var visible=o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0).ToArray();
             var remembered=RecentEnemies(o,ai,knowledge).Where(c=>!c.Building&&visible.All(u=>u.Id!=c.Id)).ToArray();
             double KnownPower(bool air)=>MobilePower(visible.Where(u=>(u.Kind==PlayableEntityKind.Hawk)==air).ToArray(),p,ai)+
-                remembered.Where(c=>IsAir(c)==air).Sum(c=>PlayableUnitRules.DamagePerSecond(p,(PlayableEntityKind)c.Kind)*c.Confidence*
+                remembered.Where(c=>IsAir(c)==air).Sum(c=>PlayableUnitRules.Weapon(p,(PlayableEntityKind)c.Kind,DamageTarget.Ground).Dps*c.Confidence*
                     ai.Value("utility.forceHorizonSeconds"));
             return KnownPower(true)>KnownPower(false);
         }
@@ -283,7 +283,7 @@ namespace Spacewars.Runtime
             return null;
         }
 
-        public static IReadOnlyList<AiPositionInvestment> Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableAiOpeningCompositionState opening,AiKnowledgeState knowledge,bool essentialFundsProtected,bool airOpening=false,IReadOnlyList<PlayableAiAction> pending=null,AiDifficulty difficulty=AiDifficulty.Fighter)
+        public static IReadOnlyList<AiPositionInvestment> Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableAiOpeningCompositionState opening,AiKnowledgeState knowledge,bool essentialFundsProtected,bool airOpening=false,IReadOnlyList<PlayableAiAction> pending=null,AiDifficulty difficulty=AiDifficulty.Fighter,NavPoint? airRaidBearing=null)
         {
             if(o==null||p==null||ai==null||opening==null)throw new ArgumentNullException();
             if(p.ProfileId!=o.ProfileId||p.Revision!=o.ProfileRevision||opening.OwnerId!=o.OwnerId||opening.MatchSeed!=o.Seed)throw new ArgumentException("Foreign position context");
@@ -296,7 +296,7 @@ namespace Spacewars.Runtime
             bool early=opening.Phase==PlayableAiOpeningPhase.Active;
             bool exception=opening.Opening==PlayableAiOpening.GreedySafe&&(enemies.Length>0||unknown)||
                 (airOpening||opening.Opening==PlayableAiOpening.Air)&&enemies.Count(e=>e.Kind!=PlayableEntityKind.Hawk)>=ai.Value("positionDevelopment.airGroundThreat");
-            if(early&&!exception)return result;
+            if(early&&!exception&&!airRaidBearing.HasValue)return result;
 
             double local=ai.Value("positionDevelopment.localThreatRange");
             bool science=ReadyScience(o);
@@ -330,7 +330,8 @@ namespace Spacewars.Runtime
                         .ThenBy(x=>x.SiteId).Select(x=>(NavPoint?)x.Approach).FirstOrDefault();
                 var approach=Approach(o,site,direction,local);
                 var airBearing=remembered.Where(IsAir).OrderBy(c=>Distance(c.Position,origin)).Select(c=>(NavPoint?)c.Position).FirstOrDefault();
-                var front=threats.Length>0?direction:approach??airBearing??(early?direction:null);
+                bool prepareSentry=site.Site.Id==o.HomeSiteId && airRaidBearing.HasValue;
+                var front=prepareSentry?airRaidBearing:threats.Length>0?direction:approach??airBearing??(early?direction:null);
                 if(!front.HasValue||!site.Site.TryDefenseSlots(p,out var supportedPads))continue;
 
                 var armed=towers.Where(b=>b.SiteId==site.Site.Id&&TerritoryRules.ArmedDefense(b.Kind)).ToArray();
@@ -346,15 +347,15 @@ namespace Spacewars.Runtime
                 double groundPower=MobilePower(ground,p,ai),airPower=MobilePower(air,p,ai);
                 int sentries=armed.Count(b=>b.Kind==PlayableBuildingKind.SentryTurret);
                 bool antiAirMissing=knownAir&&sentries==0;
-                var kind=!early&&science&&!predominantlyAir&&groundPower>0&&groundPower>=airPower&&sentries>=sentryReserve?
+                var kind=!prepareSentry&&!early&&science&&!predominantlyAir&&groundPower>0&&groundPower>=airPower&&sentries>=sentryReserve?
                     PlayableBuildingKind.GaussTower:PlayableBuildingKind.SentryTurret;
-                bool needsCombat=early?towers.All(b=>!TerritoryRules.ArmedDefense(b.Kind))&&accepted.All(a=>!TerritoryRules.ArmedDefense(a.BuildingKind)):
+                bool needsCombat=prepareSentry?sentries==0:early?towers.All(b=>!TerritoryRules.ArmedDefense(b.Kind))&&accepted.All(a=>!TerritoryRules.ArmedDefense(a.BuildingKind)):
                     threats.Length>0?!StaticDefenseCovers(o,p,threats):
                     !headquarters&&combatCount==0&&approach.HasValue||antiAirMissing&&readyDevelopment;
                 double support=MobilePower(own.Where(u=>Distance(u.Position,origin)<=local).ToArray(),p,ai);
                 double staticSupport=armed.Where(b=>b.Phase==ConstructionPhase.Ready&&threats.Any(e=>Covers(o,p,b.Position,b.Kind,e.Position,e.Kind==PlayableEntityKind.Hawk,b.Id,e.Id)))
-                    .Sum(b=>DefensePower(p,ai,b.Kind)*Math.Min(1,b.Health/Math.Max(1,TerritoryRules.MaximumHealth(p,b))));
-                if(groundPower+airPower>(support+staticSupport+DefensePower(p,ai,PlayableBuildingKind.SentryTurret))*ai.Value("positionDevelopment.maximumThreatRatio"))continue;
+                    .Sum(b=>DefensePower(p,ai,b.Kind,b.WeaponSystemsLevel)*(b.Health/PlayableStatRounding.MaximumHealth(p,TerritoryRules.Health(p,b.Kind))));
+                if(!prepareSentry&&groundPower+airPower>(support+staticSupport+DefensePower(p,ai,PlayableBuildingKind.SentryTurret))*ai.Value("positionDevelopment.maximumThreatRatio"))continue;
 
                 TerritorySlot combatPad=null;
                 if(needsCombat&&!alreadyBuilding&&combatCount<limit)
@@ -364,7 +365,8 @@ namespace Spacewars.Runtime
                     {
                         Slot=slot,
                         Coverage=targets.Count(e=>Covers(o,p,slot.Position,kind,e.Position,e.Kind==PlayableEntityKind.Hawk,targetId:e.Id)),
-                        Approach=Covers(o,p,slot.Position,kind,approach??AimAt(slot.Position,front.Value,Range(p,kind)))
+                        Approach=prepareSentry?Covers(o,p,slot.Position,kind,AimAt(origin,front.Value,p.HawkRange),air:true):
+                            Covers(o,p,slot.Position,kind,approach??AimAt(slot.Position,front.Value,Range(p,kind)))
                     }).Where(x=>x.Coverage>0||x.Approach)
                         .OrderByDescending(x=>x.Coverage).ThenByDescending(x=>x.Approach)
                         .ThenBy(x=>Distance(x.Slot.Position,front.Value)).ThenBy(x=>x.Slot.Id).Select(x=>x.Slot).FirstOrDefault();

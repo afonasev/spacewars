@@ -147,6 +147,20 @@ namespace Spacewars.Tests.EditMode
             for(int i=0;i<120;i++)Call(d,"AdvanceTurrets",1d/30);
             Assert.AreEqual(Math.PI/2,state.Heading,1e-10);Assert.Zero(state.Pitch);Assert.False(state.Turning);
         }
+        [Test] public void FirstSearchObservesAnOutOfRangeHostileWithoutSelectingIt()
+        {
+            var domain = New();
+            int tower = Build(domain,PlayableBuildingKind.SentryTurret,1001);
+            var site = View(domain).Buildings.Single(b => b.Id == tower).Position;
+            var distant = new NavPoint(28,28);
+            Assert.Greater(Math.Abs(distant.X-site.X),PlayableProfile.Default.TurretRange);
+            Enemy(domain,distant);
+            var visions = (IDictionary)typeof(PlayableDomain).GetField("visions",F).GetValue(domain);
+            visions.Clear();
+            Call(domain,"AdvanceTurrets",1d/30);
+            Assert.True(visions.Contains((int)PlayableOwner.Player));
+            Assert.Zero(View(domain).Buildings.Single(b => b.Id == tower).Turret.TargetId);
+        }
         [Test] public void FirstTargetStaysUntilDeathThenNearestWinsAndManualAttackOverrides()
         {
             var d=New();int turret=Build(d,PlayableBuildingKind.SentryTurret,1001);var at=View(d).Buildings.Single(b=>b.Id==turret).Position;

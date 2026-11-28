@@ -27,9 +27,9 @@ namespace Spacewars.Input
     }
     public sealed class OfflinePadSector
     {
-        public string Id;public bool Enabled,RecallEnabled,CanAssign,CanAdd;public string Hold;
+        public string Id;public bool Enabled,RecallEnabled,CanAssign,CanRemove;public string Hold;
         public OfflinePadSector(string id,bool enabled,string hold=null){Id=id;Enabled=enabled;RecallEnabled=enabled;Hold=hold;}
-        public OfflinePadSector Copy()=>new OfflinePadSector(Id,Enabled,Hold){RecallEnabled=RecallEnabled,CanAssign=CanAssign,CanAdd=CanAdd};
+        public OfflinePadSector Copy()=>new OfflinePadSector(Id,Enabled,Hold){RecallEnabled=RecallEnabled,CanAssign=CanAssign,CanRemove=CanRemove};
     }
     public readonly struct OfflinePadIntent
     {
@@ -39,29 +39,31 @@ namespace Spacewars.Input
     // Per-seat gestures with explicit time and no authority/UI access.
     public sealed class OfflinePadGestures
     {
-        private sealed class Gesture{public double Since;public string Mode;public bool Ground,Consumed,DoubleTap,WheelRevealed,TapCancelled;public OfflinePadSector Sector;}
+        private sealed class Gesture{public double Since;public string Mode;public bool Ground,Consumed,DoubleTap,WheelRevealed,TapCancelled;public OfflinePadSector Sector;public int Building;public string RepeatSector;public Gesture GroupEdit;}
         private readonly Dictionary<int,Gesture> gestures=new Dictionary<int,Gesture>();
         private int previous;private double? rbTapAt;
         public string Mode{get;private set;}="world";
         public bool Blocked{get;private set;}=true;
         public bool Map=>Mode=="tacticalMap"||Mode=="rallyMap";
         public bool AuxiliaryWheelVisible=>Mode=="baseWheel"||Mode=="groupAssign"||(Mode=="groupWheel"&&gestures.TryGetValue(32,out var rb)&&rb.WheelRevealed);
-        public bool Added{get;private set;}
-        public string AddedSectorId=>Added&&gestures.TryGetValue(32,out var rb)?rb.Sector?.Id:null;
+        public bool GroupEdited{get;private set;}
+        public string EditedSectorId=>GroupEdited&&gestures.TryGetValue(32,out var rb)?rb.Sector?.Id:null;
+        public double GroupRemovalProgress{get;private set;}
         public bool AttackPreview{get;private set;}
         public bool QueuePreview{get;private set;}
         public bool ScreenPreview{get;private set;}
         public double SelectionHeldMs{get;private set;}
         public double LastHeldMs{get;private set;}
         public double Progress{get;private set;}
-        public void SetMode(string mode){Mode=mode;Blocked=true;gestures.Clear();Progress=0;Added=false;rbTapAt=null;AttackPreview=false;QueuePreview=false;}
+        public double RepeatCancelProgress{get;private set;}
+        public void SetMode(string mode){Mode=mode;Blocked=true;gestures.Clear();Progress=RepeatCancelProgress=GroupRemovalProgress=0;GroupEdited=false;rbTapAt=null;AttackPreview=false;QueuePreview=false;}
         public void Cancel(){SetMode("world");SelectionHeldMs=0;AttackPreview=false;ScreenPreview=false;Progress=0;}
         public IReadOnlyList<string> Step(double now,int mask,bool connected,bool focused,NativeLocalInputProfile profile,bool ground=true)
         {var result=StepDetailed(now,mask,connected,focused,profile,ground);var kinds=new List<string>();foreach(var intent in result)kinds.Add(intent.Kind);return kinds;}
-        public IReadOnlyList<OfflinePadIntent> StepDetailed(double now,int mask,bool connected,bool focused,NativeLocalInputProfile profile,bool ground=true,OfflinePadSector sector=null)
+        public IReadOnlyList<OfflinePadIntent> StepDetailed(double now,int mask,bool connected,bool focused,NativeLocalInputProfile profile,bool ground=true,OfflinePadSector sector=null,int building=0,string repeatSector=null)
         {
             // RT is deliberately unbound; it must not affect neutral gates or pending RB taps.
-            mask&=~128;int prior=previous;previous=mask;QueuePreview=false;AttackPreview=false;ScreenPreview=false;SelectionHeldMs=0;Progress=0;
+            mask&=~128;int prior=previous;previous=mask;QueuePreview=false;AttackPreview=false;ScreenPreview=false;SelectionHeldMs=0;Progress=RepeatCancelProgress=GroupRemovalProgress=0;
             var intents=new List<OfflinePadIntent>();bool pressed(int bit)=>(mask&bit)!=0&&(prior&bit)==0;
             void add(string kind,string id=null,double held=0,bool append=false)=>intents.Add(new OfflinePadIntent(kind,id,held,append));
             bool WorldOrMap()=>Mode=="world"||Mode=="tacticalMap";
@@ -79,12 +81,13 @@ namespace Spacewars.Input
                 // The first tap already changed selection. Only a confirmed single tap can move the camera.
                 add("focusCycledGroup");
             }
-            bool AuxiliaryA()=>AuxiliaryWheelVisible&&!Added;
+            bool AuxiliaryA()=>AuxiliaryWheelVisible&&!GroupEdited&&
+                (!gestures.TryGetValue(32,out var group)||group.GroupEdit==null);
             foreach(int bit in new[]{32,64,1,2,256,4})
             {
                 if(pressed(bit))
                 {
-                    if((bit==32||bit==64||bit==4)&&!WorldOrMap())continue;
+                    if((bit==32||bit==64||bit==4)&&!WorldOrMap()&&!(bit==4&&building!=0&&Mode=="buildingWheel"))continue;
                     if(bit==1)
                     {
                         bool acceptsA=WorldOrMap()
@@ -94,6 +97,7 @@ namespace Spacewars.Input
                     }
                     if((bit==2||bit==256)&&!WorldOrMap())continue;
                     var started=new Gesture{Since=now,Mode=Mode,Ground=ground,Sector=sector?.Copy()};gestures[bit]=started;
+                    if(bit==4&&building!=0){started.Building=building;started.RepeatSector=repeatSector;add("buildingXStart");}
                     if(bit==32){started.DoubleTap=rbTapAt.HasValue;rbTapAt=null;Mode="groupWheel";gestures.Clear();gestures[32]=started;}
                 }
                 if(!gestures.TryGetValue(bit,out var gesture))continue;
@@ -103,13 +107,30 @@ namespace Spacewars.Input
                     if((mask&32)!=0)
                     {
                         if(heldOpen)gesture.WheelRevealed=true;
-                        if(!gesture.Consumed&&pressed(4)&&sector!=null&&sector.Enabled&&sector.CanAdd)
+                        if(gesture.WheelRevealed&&!gesture.Consumed)
                         {
-                            gesture.Sector=sector.Copy();
-                            gesture.Consumed=true;
-                            gestures.Remove(1);
-                            Added=true;
-                            add("addGroup",sector.Id);
+                            if(pressed(4)&&sector?.CanRemove==true)
+                            {
+                                gesture.GroupEdit=new Gesture{Since=now,Sector=sector.Copy()};
+                                gestures.Remove(1);
+                            }
+                            var edit=gesture.GroupEdit;
+                            if(edit!=null)
+                            {
+                                bool down=(mask&4)!=0;
+                                edit.Consumed|=sector?.Id!=edit.Sector.Id;
+                                double elapsed=now-edit.Since;
+                                bool canRemove=!edit.Consumed&&sector.CanRemove;
+                                if(canRemove&&elapsed>=profile.RadialHoldMs)
+                                {
+                                    gesture.Sector=edit.Sector;
+                                    gesture.Consumed=true;
+                                    GroupEdited=true;
+                                    add("removeGroup",edit.Sector.Id);
+                                }
+                                else if(down&&canRemove)GroupRemovalProgress=HoldFeedback(elapsed,profile);
+                                if(!down||GroupEdited)gesture.GroupEdit=null;
+                            }
                         }
                     }
                     else
@@ -127,6 +148,22 @@ namespace Spacewars.Input
                 }
                 double held=Math.Max(0,now-gesture.Since);LastHeldMs=held;bool longer=held>=profile.holdMs;
                 bool radialLonger=held>=profile.RadialHoldMs;
+                if(bit==4&&gesture.Building!=0)
+                {
+                    bool stillPressed=(mask&bit)!=0;
+                    if(!stillPressed)gestures.Remove(bit);
+                    if(gesture.Mode!=Mode||gesture.Building!=building)
+                    {gesture.Consumed=true;continue;}
+                    bool sameRepeat=gesture.RepeatSector!=null&&gesture.RepeatSector==repeatSector;
+                    if(gesture.Consumed)continue;
+                    if(sameRepeat&&radialLonger)
+                    {RepeatCancelProgress=1;add("buildingXHold");gesture.Consumed=true;continue;}
+                    if(stillPressed&&sameRepeat)RepeatCancelProgress=HoldFeedback(held,profile);
+                    if(!stillPressed&&held<profile.RadialHoldFeedbackDelayMs)
+                        add("buildingXTap");
+                    continue;
+                }
+                if(bit==4&&building!=0){gesture.Consumed=true;}
                 if(bit==1&&gesture.Mode==Mode&&AuxiliaryA())
                 {
                     bool valid=SameEnabledSector(gesture.Sector,sector);
@@ -186,13 +223,16 @@ namespace Spacewars.Input
                 }
             }
             bool wheel=Mode=="buildingWheel"||Mode=="groupWheel"||Mode=="groupAssign"||Mode=="baseWheel";
-            if(!wheel){if(gestures.TryGetValue(1,out var a)&&(a.Mode=="world"||a.Mode=="tacticalMap")&&now-a.Since>=profile.holdMs){SelectionHeldMs=Math.Max(0,now-a.Since);ScreenPreview=a.Mode=="world"&&SelectionHeldMs>=profile.selectAllHoldMs;}AttackPreview=gestures.ContainsKey(256);QueuePreview=(gestures.TryGetValue(4,out var x)&&now-x.Since>=profile.holdMs)||(gestures.TryGetValue(256,out var y)&&now-y.Since>=profile.holdMs);}
+            if(!wheel){if(gestures.TryGetValue(1,out var a)&&(a.Mode=="world"||a.Mode=="tacticalMap")&&now-a.Since>=profile.holdMs){SelectionHeldMs=Math.Max(0,now-a.Since);ScreenPreview=a.Mode=="world"&&SelectionHeldMs>=profile.selectAllHoldMs;}AttackPreview=gestures.ContainsKey(256);QueuePreview=(gestures.TryGetValue(4,out var x)&&x.Building==0&&!x.Consumed&&now-x.Since>=profile.holdMs)||(gestures.TryGetValue(256,out var y)&&now-y.Since>=profile.holdMs);}
             return intents;
         }
         private static bool SameEnabledSector(OfflinePadSector started,OfflinePadSector current)
             =>started!=null&&started.Enabled&&current!=null&&current.Enabled&&started.Id==current.Id;
         private static double HoldFeedback(double elapsed,NativeLocalInputProfile profile)
-            =>elapsed<=profile.RadialHoldFeedbackDelayMs?0:Math.Min(1,(elapsed-profile.RadialHoldFeedbackDelayMs)/(profile.RadialHoldMs-profile.RadialHoldFeedbackDelayMs));
+        {
+            double delay=profile.RadialHoldFeedbackDelayMs;
+            return elapsed<=delay?0:Math.Min(1,(elapsed-delay)/(profile.RadialHoldMs-delay));
+        }
         public static int? RingSector(double x,double y,int count,double deadzone)
         {if(count<=0||Math.Sqrt(x*x+y*y)<=deadzone)return null;double turn=Math.PI*2;return ((int)Math.Floor(((Math.Atan2(x,-y)+turn)%turn)/turn*count+.5))%count;}
     }

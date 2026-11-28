@@ -42,7 +42,7 @@ def release_profile(root, version):
 
 def generated(path):
     return (path in (SCENE, SETTINGS, PIPELINE, GLOBAL, LAB)
-            or re.fullmatch(re.escape(MAPS) + r'(?:World|Minimap|TacticalMinimap|OverheadBattle|Preview)-[A-Za-z0-9]+\.bytes', path) is not None
+            or re.fullmatch(re.escape(MAPS) + r'(?:World|OverheadBattle|Preview)-[A-Za-z0-9]+\.bytes', path) is not None
             or path in (MAPS + 'schema.json', MAPS + 'stamp.txt', MAPS + 'overhead-stamp.txt')
             or path.startswith('unity/Assets/Spacewars/Content/Resources/StyleA/') and path.endswith('-foundation-concrete.mat'))
 

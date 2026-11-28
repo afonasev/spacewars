@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using Spacewars.Presentation;
@@ -22,24 +23,13 @@ namespace Spacewars.Tests.PlayMode
                     var sites=map.Sites(p);Assert.AreEqual(24,sites.Length);
                     foreach(var site in sites)
                     {
+                        if(site.Kind==PlayableBuildingKind.Mine)continue;
                         var pad=FoundryTerrainMesh.SitePad(site,p,art);
                         Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(site.Position));
-                        if(site.Kind==PlayableBuildingKind.Mine)
-                        {
-                            Assert.Greater(pad.MaxZ-pad.MinZ,2*FoundryTerrainMesh.SiteEnvelope(site,p),"Yard extends beyond the former fitted square");
-                            Assert.AreEqual(8,pad.Footprint.Vertices.Count);
-                            Assert.That((pad.MinX+pad.MaxX)/2,Is.EqualTo(site.Position.X).Within(1e-9),"Mine is centered along X");
-                            Assert.That((pad.MinZ+pad.MaxZ)/2,Is.EqualTo(site.Position.Z).Within(1e-9),"Mine is centered along Z");
-                        }
                         foreach(var corner in pad.Footprint.Vertices)
                         {
                             var inside=new NavPoint(corner.X*.99+site.Position.X*.01,corner.Z*.99+site.Position.Z*.01);
-                            if(site.Kind==PlayableBuildingKind.Mine)
-                            {
-                                Assert.That(map.SurfaceHeight(inside),Is.EqualTo(map.SurfaceHeight(site.Position)).Within(.0001),"Yard stays on its supported plane");
-                                Assert.False(map.Solids.Any(rock=>rock.Contains(inside)),"Yard cannot enter blocked rocks");
-                            }
-                            Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(inside),"Every exact hex/square corner remains hard");
+                            Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(inside),"Every static foundation corner remains hard");
                         }
                     }
                     foreach(var q in new[]{map.Point(17,0),map.Point(65,80),map.Point(77,13),map.Point(0,116)})
@@ -48,8 +38,7 @@ namespace Spacewars.Tests.PlayMode
                         Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(rock.Footprint.Vertices[0]));
                     var homePads=root.GetComponentsInChildren<MeshRenderer>().Where(r=>r.name.StartsWith("Hexagonal steel home ")).ToArray();
                     var yards=root.GetComponentsInChildren<MeshFilter>().Where(f=>f.name.StartsWith("Steel mine work yard ")).ToArray();
-                    Assert.AreEqual(14,yards.Length);
-                    foreach(var yard in yards){Assert.AreEqual(8,yard.sharedMesh.vertexCount);Assert.AreEqual(6,yard.sharedMesh.triangles.Length/3);}
+                    Assert.IsEmpty(yards,"Mine yards are supplied by the shared live apron renderer");
                     Assert.AreEqual(6,homePads.Length);Assert.IsEmpty(root.GetComponentsInChildren<Collider>());
                     foreach(var pad in homePads){var block=new MaterialPropertyBlock();pad.GetPropertyBlock(block);Assert.AreEqual(1,block.GetVector("_FoundryPadBounds").w);Assert.AreEqual(1,pad.sharedMaterial.GetVector("_FoundrySteel").x);}
                 }
@@ -57,12 +46,13 @@ namespace Spacewars.Tests.PlayMode
             }
         }
         [Test]
-        public void MineYardReplacesFittedApronWithoutRemovingCaptureProgress()
+        public void MineUsesSharedApronInFogDuringCaptureAndWhenOccupied()
         {
             var p=FoundryGreybox.LoadProfile();var root=new GameObject("Foundry mine yard lifecycle");var world=new PlayableWorld(root.transform,p);
             try
             {
-                var site=((FoundryMap)p.AuthoredMap).Sites(p).First(s=>s.Kind==PlayableBuildingKind.Mine);
+                var map=(FoundryMap)p.AuthoredMap;
+                var site=map.Sites(p).First(s=>s.Kind==PlayableBuildingKind.Mine);
                 PlayableSnapshot Frame(long tick,bool occupied)=>new PlayableSnapshot(p.ProfileId,p.Revision,1,7,tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,Array.Empty<PlayableEntitySnapshot>(),
                     occupied?new[]{new PlayableBuildingSnapshot(site.Id,PlayableOwner.Player,site.Kind,site.Position,250,1,0,0,default,site.Id,0,phase:ConstructionPhase.Ready)}:Array.Empty<PlayableBuildingSnapshot>(),
                     Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
@@ -74,18 +64,81 @@ namespace Spacewars.Tests.PlayMode
 
                 var pad=root.GetComponentsInChildren<Transform>().Single(t=>t.name=="Site pad "+site.Id+":0");
                 var technical=pad.Find("Technical apron").GetComponent<MeshFilter>();var capture=pad.Find("Capture").GetComponent<MeshFilter>();
-                Assert.Zero(technical.sharedMesh.vertexCount,"No duplicate public overlay over the yard in fog.");
+                Assert.Greater(technical.sharedMesh.vertexCount,0);
+                var deck=technical.GetComponent<Renderer>();
+                Assert.AreSame(world.Fog.Texture,deck.sharedMaterial.GetTexture("_FogMask"));
+                Assert.IsFalse(deck.sharedMaterial.HasProperty("_FogLimit"),"Public pads use the full terrain fog mask");
                 Assert.Zero(capture.sharedMesh.vertexCount);
-                var yard=root.GetComponentsInChildren<MeshRenderer>().Single(r=>r.name=="Steel mine work yard "+site.Id);
-                Assert.AreEqual((float)p.FogExploredOpacity,yard.sharedMaterial.GetFloat("_FoundryMineFogLimit"));
+                Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(site.Position));
+                var outside=technical.transform.TransformPoint(technical.sharedMesh.bounds.max+Vector3.right*.2f);
+                Assert.AreEqual(GroundTrailSurfaceKind.Sand,world.TrailSurface(new NavPoint(outside.x,outside.z)));
                 world.RenderSites(Frame(1,false));
-                Assert.Zero(technical.sharedMesh.vertexCount,"No model-sized decorative square over the broad yard");
+                Assert.Greater(technical.sharedMesh.vertexCount,0);
                 Assert.Greater(capture.sharedMesh.vertexCount,0,"Capture progress must remain visible");
                 Assert.AreSame(world.Fog.Texture,capture.GetComponent<Renderer>().sharedMaterial.GetTexture("_FogMask"));
+                world.Fog.ShowPublic();
+                world.InspectionReveal();
+                CaptureMinePad(root.transform,world.Point(site.Position));
                 world.RenderSites(Frame(2,true));Assert.Zero(capture.sharedMesh.vertexCount,"Completed mine has no permanent colored square");
-                Assert.Zero(technical.sharedMesh.vertexCount);
+                Assert.Greater(technical.sharedMesh.vertexCount,0);
             }
             finally{world.Dispose();UnityEngine.Object.DestroyImmediate(root);}
+        }
+        [Test]
+        public void PreparedFoundryRestoresTerrainWithoutTheOldMineYards()
+        {
+            var previous=PreparedMapCache.DirectoryOverride;
+            string directory=Path.GetFullPath(Path.Combine(Application.dataPath,
+                "../../.local/foundry-standard-mine-pads/cache",Guid.NewGuid().ToString("N")));
+            PreparedMapCache.DirectoryOverride=directory;
+            var profile=FoundryGreybox.LoadProfile();
+            try
+            {
+                for(int pass=0;pass<2;pass++)
+                {
+                    var host=new GameObject("Foundry cache check");
+                    try
+                    {
+                        using var world=new PlayableWorld(host.transform,profile);
+                        Assert.AreEqual(pass==1,world.PreparationCacheHit);
+                        Assert.IsFalse(host.GetComponentsInChildren<MeshFilter>().Any(
+                            filter=>filter.name.StartsWith("Steel mine work yard ")));
+                    }
+                    finally{UnityEngine.Object.DestroyImmediate(host);}
+                }
+            }
+            finally{PreparedMapCache.DirectoryOverride=previous;}
+        }
+
+        private static void CaptureMinePad(Transform host,Vector3 center)
+        {
+            var light=new GameObject("Mine pad light").AddComponent<Light>();
+            light.transform.SetParent(host,false);
+            IndustrialLightingProfile.Load("foundry").ApplyScene(light);
+            var camera=new GameObject("Mine pad camera").AddComponent<Camera>();
+            camera.transform.SetParent(host,false);
+            camera.orthographic=true;camera.orthographicSize=5;
+            camera.transform.position=center+new Vector3(8,14,-9);camera.transform.LookAt(center);
+            var target=new RenderTexture(800,600,24);
+            var previous=RenderTexture.active;
+            var pixels=new Texture2D(800,600,TextureFormat.RGB24,false);
+            try
+            {
+                camera.targetTexture=target;
+                camera.Render();
+                RenderTexture.active=target;
+                pixels.ReadPixels(new Rect(0,0,800,600),0,0);pixels.Apply();
+                string directory=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/foundry-standard-mine-pads"));
+                Directory.CreateDirectory(directory);
+                File.WriteAllBytes(Path.Combine(directory,"mine-during-capture.png"),pixels.EncodeToPNG());
+            }
+            finally
+            {
+                camera.targetTexture=null;
+                RenderTexture.active=previous;
+                UnityEngine.Object.DestroyImmediate(pixels);
+                UnityEngine.Object.DestroyImmediate(target);
+            }
         }
         [Test]
         public void CrossingAFoundationClipsImpressionsAndRetainsHeightAndLifetime()

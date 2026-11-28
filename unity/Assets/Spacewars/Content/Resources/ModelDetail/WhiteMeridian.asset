@@ -823,16 +823,6 @@ MonoBehaviour:
     vertices: 2940
     indices: 3780
     submeshes: 1
-  - hash: bbeb6c79864963be8d303c2cdfd9ac7cc340dc893a7e8c9b68c971667e5ceb4d
-    reason: already-small-protected-solids
-    vertices: 228
-    indices: 228
-    submeshes: 1
-  - hash: 832990f4cfa8e48edd44095ecfe6bf95a4c1e040bbcd2417eb1ade0b4d51f51a
-    reason: already-small-protected-solids
-    vertices: 228
-    indices: 228
-    submeshes: 1
   - hash: 7964c22d187238958d07ea409bfb4e14bb4b2f7066eabbd8c6a018fc731096d5
     reason: no-safe-further-solid-reduction
     vertices: 2450
@@ -1174,132 +1164,132 @@ MonoBehaviour:
     indices: 10269
     submeshes: 1
   entries:
-  - hash: f15fd41b27b15762f95296d6cc7bcd14bb89f8b0ff1bf831f7a6ab9754b3cd3f
-    vertices: 1440
-    indices: 1440
+  - hash: 589345341775124eeb233ff73b807528bb41b73ea9c3bcd5df9946b17805dc25
+    vertices: 1824
+    indices: 1824
     submeshes: 1
-    normal: {fileID: 4300000, guid: d4c3d83c385444b80867d2d0a7601d2c, type: 2}
-    far: {fileID: 4300000, guid: 768393f0d5a4246e6a1b9cc26d884102, type: 2}
+    normal: {fileID: 4300000, guid: 06d432f93381b4d37b3e4ec799b499d4, type: 2}
+    far: {fileID: 4300000, guid: 62a414b4fb51b4467bd53f00259a009f, type: 2}
     compactBounds:
-    - m_Center: {x: -29, y: 2.2387657, z: -40.5}
-      m_Extent: {x: 15, y: 2.3587656, z: 6.5}
-  - hash: 92ea22e93ad19d729beb3f6b5c1588e396a5ac27935343b1b44d193ed3e8b62a
-    vertices: 1440
-    indices: 1440
+    - m_Center: {x: -29, y: 2.285081, z: -40.5}
+      m_Extent: {x: 15, y: 2.285081, z: 6.5}
+  - hash: b7a52cf5a67ca553a3a76f7088fff9558a6d5037cf2a470ebedb9540e1a809fc
+    vertices: 1824
+    indices: 1824
     submeshes: 1
-    normal: {fileID: 4300000, guid: 4e8ea880017c0436c871ff5ccdf1eca4, type: 2}
-    far: {fileID: 4300000, guid: a8c2239e40d994a978b7dcd3feccbcad, type: 2}
+    normal: {fileID: 4300000, guid: 48809064c2d57459f8f94de6ff2539be, type: 2}
+    far: {fileID: 4300000, guid: d02bc64333ef34403b903b2ce00cfb58, type: 2}
     compactBounds:
-    - m_Center: {x: -29, y: 2.2677965, z: 40.5}
-      m_Extent: {x: 15, y: 2.3877964, z: 6.5}
-  - hash: abe99d95ef0a3cc8f39da17b7a3aca9e0dff3bb09d8b9663c398f52915ddefdd
-    vertices: 1440
-    indices: 1440
+    - m_Center: {x: -29, y: 2.361983, z: 40.5}
+      m_Extent: {x: 15, y: 2.361983, z: 6.5}
+  - hash: c1ddd5646997f502d0d386da21715207acf77f1cd478cc4181b4ba9d8488d663
+    vertices: 1824
+    indices: 1824
     submeshes: 1
-    normal: {fileID: 4300000, guid: fa46432ec4d2741a097c3846ae6956e8, type: 2}
-    far: {fileID: 4300000, guid: 89f91931c71384a64bb336a58642443b, type: 2}
+    normal: {fileID: 4300000, guid: 9392f02239a334705bbc880fabaab8d9, type: 2}
+    far: {fileID: 4300000, guid: 5f27a4c714bb849439f3a8c9e6777cef, type: 2}
     compactBounds:
-    - m_Center: {x: 29, y: 2.1932936, z: -40.5}
-      m_Extent: {x: 15, y: 2.3132935, z: 6.5}
-  - hash: 2da3483e1b52f5893b8f403cd1253d3784154184552fb3eef959018a7e98b6af
-    vertices: 1440
-    indices: 1440
+    - m_Center: {x: 29, y: 2.2393246, z: -40.5}
+      m_Extent: {x: 15, y: 2.2393246, z: 6.5}
+  - hash: 113e7221f0074a013eaedd4bae8e6670f622b5942edfd275ca18a4fdac921095
+    vertices: 1824
+    indices: 1824
     submeshes: 1
-    normal: {fileID: 4300000, guid: c77ca23301a8e40949b151ab567ce603, type: 2}
-    far: {fileID: 4300000, guid: 5ce83d8bb2912426eb39f4fd3175457e, type: 2}
+    normal: {fileID: 4300000, guid: 4b95415276ccd4d678840b86b39c6c31, type: 2}
+    far: {fileID: 4300000, guid: c8395529d032647e3a19d2a3f294ff3b, type: 2}
     compactBounds:
-    - m_Center: {x: 29, y: 2.2095146, z: 40.5}
-      m_Extent: {x: 15, y: 2.3295145, z: 6.5}
-  - hash: f1314fba0cd16412e19849cac6b9d1388ec6b8e12da1be53255bd1c957ed79af
-    vertices: 1248
-    indices: 1248
+    - m_Center: {x: 29, y: 2.229032, z: 40.5}
+      m_Extent: {x: 15, y: 2.229032, z: 6.5}
+  - hash: 07038a336d9bc779798cf3a4a3c2ce6ce41131512c597c0db62fae601c032207
+    vertices: 1584
+    indices: 1584
     submeshes: 1
-    normal: {fileID: 4300000, guid: 1a708d8f08a0448878a96bab444eceb9, type: 2}
-    far: {fileID: 4300000, guid: dd84a3f3e1f1f461cb9f4a4c9a25c150, type: 2}
+    normal: {fileID: 4300000, guid: 4e2b5c3107a344b388728a2bf97c6509, type: 2}
+    far: {fileID: 4300000, guid: 3eda451fa92b94d54a28b67556fa092a, type: 2}
     compactBounds:
-    - m_Center: {x: -55.25, y: 2.2851615, z: -1.5}
-      m_Extent: {x: 14.75, y: 2.4051614, z: 8.5}
-  - hash: 6b37b65e2dbfb17301b8e8202216dff1d9e5c1d7a649b131d51ccb914d5ec793
-    vertices: 1248
-    indices: 1248
+    - m_Center: {x: -55.25, y: 2.3886323, z: -1.5}
+      m_Extent: {x: 14.75, y: 2.3886323, z: 8.5}
+  - hash: 218c947a7798e0a32ad1744e3b1498b855f034f28d325fd9bc5508114e8fa252
+    vertices: 1584
+    indices: 1584
     submeshes: 1
-    normal: {fileID: 4300000, guid: b09ea77fde8c2407d966f63bbf483e6d, type: 2}
-    far: {fileID: 4300000, guid: 847f2b697d2364e38b794009411592ee, type: 2}
+    normal: {fileID: 4300000, guid: 92582e56a284149bf83c72f1992251d2, type: 2}
+    far: {fileID: 4300000, guid: a4cbd76ea5b1c4edc87d29f1fecdf830, type: 2}
     compactBounds:
-    - m_Center: {x: 55.25, y: 2.2735014, z: 1.5}
-      m_Extent: {x: 14.75, y: 2.3935013, z: 8.5}
-  - hash: 05ef2afceef85f5a595bbbb9810b69407a838f2857233447297e73395ede62f1
-    vertices: 576
-    indices: 576
+    - m_Center: {x: 55.25, y: 2.3803945, z: 1.5}
+      m_Extent: {x: 14.75, y: 2.3803945, z: 8.5}
+  - hash: 12e151994c76ec179deafd07e7f21ab2422684c500e334d0f5f790f0e7f9804c
+    vertices: 744
+    indices: 744
     submeshes: 1
-    normal: {fileID: 4300000, guid: c1a197ffaf4434ba0a7b94e05a9c11da, type: 2}
-    far: {fileID: 4300000, guid: e258017e541044628b1b6724af1c34f1, type: 2}
+    normal: {fileID: 4300000, guid: fd793b539540d49d2823b16f1953d015, type: 2}
+    far: {fileID: 4300000, guid: c1d16769bf4ef4e47b4f433260afd968, type: 2}
     compactBounds:
-    - m_Center: {x: -29.5, y: 2.30229, z: -67}
-      m_Extent: {x: 12.5, y: 2.4222898, z: 5}
-  - hash: 07a7695b605a6ec0a8b77b793dc62ecf62f69b9ef817d2e4b00e37aa70857087
-    vertices: 576
-    indices: 576
+    - m_Center: {x: -29.5, y: 2.3982363, z: -67}
+      m_Extent: {x: 12.5, y: 2.3982363, z: 5}
+  - hash: 3d3539767619ab1144b5f07a34cb624fd4c62c3801e022ac54dc41ba11c61825
+    vertices: 744
+    indices: 744
     submeshes: 1
-    normal: {fileID: 4300000, guid: c3b3929e1ff3143b7a403ecaa4b57cdf, type: 2}
-    far: {fileID: 4300000, guid: a4233cb3867a74548981535af740c232, type: 2}
+    normal: {fileID: 4300000, guid: c047331e28b16488a824949619246afe, type: 2}
+    far: {fileID: 4300000, guid: 21a36eddddfad414686d2a5e026a0a7b, type: 2}
     compactBounds:
-    - m_Center: {x: -29.5, y: 2.2266254, z: 67}
-      m_Extent: {x: 12.5, y: 2.3466253, z: 5}
-  - hash: a46f19c89103b9e3e4ab05991b47876262ff0f9b0ba347e47add56ab9e0e6221
-    vertices: 576
-    indices: 576
+    - m_Center: {x: -29.5, y: 2.2209947, z: 67}
+      m_Extent: {x: 12.5, y: 2.2209947, z: 5}
+  - hash: f15c30d75db55c47e168699cf3f2cd12080b8b0471af689670031fd152cc985a
+    vertices: 744
+    indices: 744
     submeshes: 1
-    normal: {fileID: 4300000, guid: 07541c8877973441aa3095c213b5866e, type: 2}
-    far: {fileID: 4300000, guid: dfe25a019d2f04b07bccfb423b746b54, type: 2}
+    normal: {fileID: 4300000, guid: d9c6639563e6e4113bc3b62864e4cd1f, type: 2}
+    far: {fileID: 4300000, guid: b950064788e3e4273b352f1dc2ef229d, type: 2}
     compactBounds:
-    - m_Center: {x: 29.5, y: 2.1867337, z: -67}
-      m_Extent: {x: 12.5, y: 2.3067336, z: 5}
-  - hash: 7426e34d30faf2ef9aa6c2b001ff3092f05e0516ea2f99fe9f37feb3190e524b
-    vertices: 576
-    indices: 576
+    - m_Center: {x: 29.5, y: 2.1905003, z: -67}
+      m_Extent: {x: 12.5, y: 2.1905003, z: 5}
+  - hash: c912c659a4a81882e6815e6e20776ac5e99ae723b7ae4a8cef21b91a3a5ad168
+    vertices: 744
+    indices: 744
     submeshes: 1
-    normal: {fileID: 4300000, guid: 7cfce3a0c3272483480b4d75d25d4ee3, type: 2}
-    far: {fileID: 4300000, guid: 90a6501708a184d7ba43374439f4debe, type: 2}
+    normal: {fileID: 4300000, guid: 24b1357e124a74d84b1666a158c392ca, type: 2}
+    far: {fileID: 4300000, guid: 3ce4b6fe0a68f4f99bf288ef201bec35, type: 2}
     compactBounds:
-    - m_Center: {x: 29.5, y: 2.328003, z: 67}
-      m_Extent: {x: 12.5, y: 2.4480028, z: 5}
-  - hash: 04bc5afd64be20c1db6925bb0253d2f8229562d905775ddeb7bbe82c1dedf8ed
-    vertices: 7680
-    indices: 7680
+    - m_Center: {x: 29.5, y: 2.4572592, z: 67}
+      m_Extent: {x: 12.5, y: 2.4572592, z: 5}
+  - hash: 30e7aaafe9871a88adf2d1004d507985703f3050cfcef7e6c8f9344e7dac0d8a
+    vertices: 8448
+    indices: 8448
     submeshes: 1
-    normal: {fileID: 4300000, guid: 537d6c52c019a44a6a44cdedefafd196, type: 2}
-    far: {fileID: 4300000, guid: c83a94c52ed9f403294b7fed679020da, type: 2}
+    normal: {fileID: 4300000, guid: 8d575d923658d4ba39aabe0d54b65fb5, type: 2}
+    far: {fileID: 4300000, guid: 2af7d0951bf204f649bfb1138b845194, type: 2}
     compactBounds:
-    - m_Center: {x: -79, y: 3.904017, z: 0}
-      m_Extent: {x: 1, y: 4.024017, z: 72}
-  - hash: 29e7ed91b5b924785e51b915d6d1f31a5ee920b215b9447a2f7d74bd38ebf5f8
-    vertices: 7616
-    indices: 7680
+    - m_Center: {x: -79, y: 4.026706, z: 0}
+      m_Extent: {x: 1, y: 4.026706, z: 72}
+  - hash: a059bbb96e4ff5a7174d7eaab01a978bccf5815db5597b82e61d114b92f22eaf
+    vertices: 8448
+    indices: 8448
     submeshes: 1
-    normal: {fileID: 4300000, guid: dde3a037db05747069e6f255fcf49e5b, type: 2}
-    far: {fileID: 4300000, guid: 45abe64ca0e2c440abf5bad5a88c74dc, type: 2}
+    normal: {fileID: 4300000, guid: 6694fb85f968840629b647c1801b9b8f, type: 2}
+    far: {fileID: 4300000, guid: 89058549e6847406c8618a86e9565c38, type: 2}
     compactBounds:
-    - m_Center: {x: 79, y: 3.9180923, z: 0}
-      m_Extent: {x: 1, y: 4.038092, z: 72}
-  - hash: f33ccc1b3cfff5c4dca789edc845b9c13802d4d641740bbe185deac1450a8bb1
-    vertices: 7680
-    indices: 7680
+    - m_Center: {x: 79, y: 4.1149273, z: 0}
+      m_Extent: {x: 1, y: 4.1149273, z: 72}
+  - hash: 86bbe60c8afb9be66393b1248cafce7cb8637d109f0bf0d088d64d1965d2873b
+    vertices: 8448
+    indices: 8448
     submeshes: 1
-    normal: {fileID: 4300000, guid: 8c858c50bbb6d42b2af3be4cc54ceed6, type: 2}
-    far: {fileID: 4300000, guid: da720c57ba68140ab8f4342c9e5ee146, type: 2}
+    normal: {fileID: 4300000, guid: 9a39a8b328af74c6eb7c0a11ee320fda, type: 2}
+    far: {fileID: 4300000, guid: 90e15372ff6844d229a9263eec081a57, type: 2}
     compactBounds:
-    - m_Center: {x: 0, y: 2.347013, z: 76}
-      m_Extent: {x: 80, y: 2.467013, z: 4}
-  - hash: adabc7197494db3d23901e3c62bcaaa06fb6faf57645d77ac44872377c52a5e3
-    vertices: 7680
-    indices: 7680
+    - m_Center: {x: 0, y: 2.4586172, z: 76}
+      m_Extent: {x: 80, y: 2.4586172, z: 4}
+  - hash: 357532c4a50a4e374474f3cf29be45d3208bc9ba5538d06f2ed218f8b7b9f20f
+    vertices: 8448
+    indices: 8448
     submeshes: 1
-    normal: {fileID: 4300000, guid: c47ead26fc9ff4e338335f4a6fb6b706, type: 2}
-    far: {fileID: 4300000, guid: 2f77c66ea179e4fee9f3720f57999cd7, type: 2}
+    normal: {fileID: 4300000, guid: db94e072314c4455bb963f7a8281841a, type: 2}
+    far: {fileID: 4300000, guid: 0ad796bb89e024a3ab08b985cd3375c3, type: 2}
     compactBounds:
-    - m_Center: {x: 0, y: 2.2739596, z: -76}
-      m_Extent: {x: 80, y: 2.3939595, z: 4}
+    - m_Center: {x: 0, y: 2.3658593, z: -76}
+      m_Extent: {x: 80, y: 2.3658593, z: 4}
   - hash: 65836fe7958c83f03ef6a461b2a2923c0b4bd1b884467b99dfec69814d4d88ba
     vertices: 4000
     indices: 6000
@@ -1329,3 +1319,21 @@ MonoBehaviour:
     compactBounds:
     - m_Center: {x: 30.474714, y: 1.680935, z: 6.9455395}
       m_Extent: {x: 4.680811, y: 1.4783177, z: 3.6621284}
+  - hash: ffbd37e909fa52cad52ed19e38b7fc7d0094586b7590d5531a92552d072ee74b
+    vertices: 312
+    indices: 312
+    submeshes: 1
+    normal: {fileID: 4300000, guid: a33b4fb42b30a461d82050a9228ee98f, type: 2}
+    far: {fileID: 4300000, guid: 3016e881d48854bef82557dd125af50b, type: 2}
+    compactBounds:
+    - m_Center: {x: -21, y: 1.1483874, z: 13}
+      m_Extent: {x: 6, y: 1.1483874, z: 5}
+  - hash: 6608893ed744a3ba670ba4d7950d7901952c881964deb1c4ba4e5c371dd515ac
+    vertices: 312
+    indices: 312
+    submeshes: 1
+    normal: {fileID: 4300000, guid: b943654f6b22447deb85041f20a7eb48, type: 2}
+    far: {fileID: 4300000, guid: 1140faa92edd34ee4b93bb3c35e4021a, type: 2}
+    compactBounds:
+    - m_Center: {x: 21, y: 1.2156758, z: -13}
+      m_Extent: {x: 6, y: 1.2156758, z: 5}

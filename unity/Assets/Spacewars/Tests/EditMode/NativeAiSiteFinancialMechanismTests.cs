@@ -89,6 +89,45 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(b.ReservationLifetimeTicks,created.ExpiresTick-created.CreatedTick,"the first post-home goal receives the existing reservation lifetime");
             Validate(f,b,a,homeReadyTick,p);
         }
+        [TestCase("elapsed")]
+        [TestCase("wrong-terms")]
+        [TestCase("already-expired")]
+        public void CheckpointOnlyRetiresSiteFinanceProvenAtItsLastObservation(string scenario)
+        {
+            var p=PlayableProfile.Default;
+            var finance=Start();
+            var live=new AiBudgetLedger("player-1",71);
+            var arbiter=new AiDecisionArbiter(AiProfile.Initial);
+            Observe(finance,live,arbiter,new AiExpansionPlanner("player-1"),View(900,500,p:p),p:p);
+            var entry=live.Capture().Reserved.Single();
+            long savedTick=entry.ExpiresTick+23;
+            var copy=AiBudgetLedger.Restore(live.Capture(),savedTick);
+            var history=(AiDecisionArbiter)Call(arbiter,"CopyCheckpointHistory",AiProfile.Initial);
+            if(scenario=="wrong-terms")
+            {
+                copy.Release(entry.Id);
+                Assert.True(copy.Reserve(new AiBudgetEntry(entry.Id,entry.Purpose,entry.Action,entry.Amount,
+                    entry.Priority,entry.CreatedTick,entry.ExpiresTick,entry.ReleaseCondition,entry.Claims,"wrong terms")));
+            }
+            long observedTick=scenario=="already-expired"?entry.ExpiresTick:entry.ExpiresTick-1;
+            void Reconcile()=>Call(finance,"ReconcileCheckpointClocks",p,AiProfile.Initial,copy,history,
+                observedTick,savedTick,41,TerritoryRules.Sites(p),2);
+            if(scenario=="elapsed")
+            {
+                Reconcile();
+                Validate(finance,copy,history,savedTick,p);
+                Assert.IsEmpty(copy.Capture().Reserved);
+                Assert.AreEqual(0,(int)Call(finance,"ActiveSite",history));
+            }
+            else
+            {
+                Assert.Throws<ArgumentException>(Reconcile);
+                Assert.AreEqual(entry.Id,copy.Capture().Reserved.Single().Id);
+            }
+            Validate(finance,live,arbiter,entry.ExpiresTick-1,p);
+            Assert.AreEqual(entry.Amount,live.Capture().Reserved.Single().Amount);
+            Assert.Greater((int)Call(finance,"ActiveSite",arbiter),0);
+        }
         [TestCase(0L)][TestCase(1L)]
         public void DetachedReviewCannotPublishAcrossOriginalSiteFundingExpiry(long afterExpiry)
         {

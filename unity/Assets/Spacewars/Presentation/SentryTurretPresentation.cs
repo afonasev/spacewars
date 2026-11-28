@@ -15,7 +15,7 @@ namespace Spacewars.Presentation
             if(rig)return;
             rig=GetComponent<SentryTurretRig>();rig.Bind();
             emitter=GetComponentsInChildren<Transform>(true).Single(t=>t.name=="sensor-lens");
-            var go=new GameObject("Red target laser");go.transform.SetParent(transform,false);
+            var go=new GameObject("Red target laser"){layer=gameObject.layer};go.transform.SetParent(transform,false);
             laser=go.AddComponent<LineRenderer>();laser.positionCount=2;laser.useWorldSpace=true;laser.numCapVertices=0;laser.numCornerVertices=0;
             laser.shadowCastingMode=ShadowCastingMode.Off;laser.receiveShadows=false;
             laser.sharedMaterial=Resources.Load<Material>("SentryTargetLaser");

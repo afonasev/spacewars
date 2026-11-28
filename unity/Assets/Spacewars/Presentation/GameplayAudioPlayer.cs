@@ -15,6 +15,7 @@ namespace Spacewars.Presentation
         private readonly HashSet<string> pendingCommands=new HashSet<string>();
         private readonly Dictionary<string,double> commandKeys=new Dictionary<string,double>();
         private Voice[] voices;
+        internal bool VoiceChannelBusy => speech?.Busy==true || radio?.Busy==true;
         private UnitRadio radio;
         private AudioSource radioSource;
         private bool radioActive;

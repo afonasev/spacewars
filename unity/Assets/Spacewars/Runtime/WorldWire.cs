@@ -180,7 +180,8 @@ namespace Spacewars.Runtime
         internal static NavigationGeometryState ReadNavigationGeometryState(BinaryReader r) {if(!Boolean(r))return null;
             return Record(r,()=>new NavigationGeometryState{HalfExtent=Number(r),Revision=r.ReadInt32(),Obstacles=Array(r,()=>ReadObstacle(r))});
             }
-        internal static void Write(BinaryWriter w,NavigationRequestState v) {w.Write(v!=null);
+        internal static void Write(BinaryWriter w,NavigationRequestState v)=>WriteNavigationRequest(w,v,false);
+        private static void WriteNavigationRequest(BinaryWriter w,NavigationRequestState v,bool indexedGeometry) {w.Write(v!=null);
             if(v==null)return;
             w.Write(v.Session);
             w.Write(v.Request);
@@ -192,8 +193,8 @@ namespace Spacewars.Runtime
             w.Write(v.ProfileRevision);
             Array(w,v.ProfileValues,x=>{Number(w,x);
             });
-            WorldWire.Write(w,v.Geometry);
-            WorldWire.Write(w,v.BaseGeometry);
+            WorldWire.Write(w,indexedGeometry?null:v.Geometry);
+            WorldWire.Write(w,indexedGeometry?null:v.BaseGeometry);
             String(w,v.HeldIdentity);
             w.Write(v.UsesCurrentGeometry);
             w.Write(v.UsesCurrentBaseGeometry);
@@ -236,7 +237,53 @@ namespace Spacewars.Runtime
         internal static NavigationMovementIdentityState ReadNavigationMovementIdentityState(BinaryReader r) {if(!Boolean(r))return null;
             return Record(r,()=>new NavigationMovementIdentityState{Entity=r.ReadInt32(),Identity=String(r)});
             }
-        internal static void Write(BinaryWriter w,NavigationSessionState v) {w.Write(v!=null);
+        internal static void Write(BinaryWriter w,NavigationSessionState v)=>WriteNavigationSession(w,v,false);
+        // GRP15 uses the existing null slots and catalog indices. Only the owned
+        // world writer can prove both roles against the exact BODY owners.
+        internal static void WriteOwnedWorldNavigation(BinaryWriter w,NavigationSessionState state)
+        {
+            bool indexedGeometry=state.RecastCoordinationVersion==2&&state.CaptureAuthority?.HasCatalog==true;
+            if(indexedGeometry)ValidateOwnedRequestGeometry(state);
+            WriteNavigationSession(w,state,indexedGeometry);
+        }
+        private static void ValidateOwnedRequestGeometry(NavigationSessionState state)
+        {
+            var authority=state.CaptureAuthority;
+            if(authority.RequestCatalog.Count!=state.Requests.Length||authority.GeometryCatalog.Count!=state.GeometryTable.Length)
+                throw new ArgumentException("Indexed request geometry catalog size mismatch.");
+            for(int i=0;i<state.Requests.Length;i++){
+                var row=state.Requests[i];
+                ValidateRequestGeometryIndices(state,row);
+                if(!(authority.RequestCatalog[i] is NavigationHostRequest request)||
+                    !ReferenceEquals(authority.GeometryCatalog[row.GeometryIndex],request.Request.Geometry.StorageRoot)||
+                    !ReferenceEquals(authority.GeometryCatalog[row.BaseGeometryIndex],request.Request.BaseGeometry.StorageRoot))
+                    throw new ArgumentException("Indexed request geometry owner mismatch.");
+            }
+        }
+        private static void ValidateRequestGeometryIndices(NavigationSessionState state,NavigationRequestState row)
+        {
+            if(row==null||(uint)row.GeometryIndex>=(uint)state.GeometryTable.Length||
+                (uint)row.BaseGeometryIndex>=(uint)state.GeometryTable.Length||
+                state.GeometryTable[row.GeometryIndex]?.Obstacles==null||state.GeometryTable[row.BaseGeometryIndex]?.Obstacles==null||
+                row.UsesCurrentGeometry!=(row.GeometryIndex==state.NavigationGeometryIndex)||
+                row.UsesCurrentBaseGeometry!=(row.BaseGeometryIndex==state.NavigationGeometryIndex))
+                throw new ArgumentException("Invalid indexed request geometry.");
+        }
+        private static void BindIndexedRequestGeometry(NavigationSessionState state)
+        {
+            if((uint)state.NavigationGeometryIndex>=(uint)state.GeometryTable.Length)
+                throw new ArgumentException("Invalid indexed navigation geometry.");
+            foreach(var row in state.Requests){
+                ValidateRequestGeometryIndices(state,row);
+                if(row.Geometry!=null||row.BaseGeometry!=null)
+                    throw new ArgumentException("Indexed request geometry must omit both inline values.");
+                // These are parsed DTO references. Physical owner identity is
+                // still established by BODY role and StorageRoot validation.
+                row.Geometry=state.GeometryTable[row.GeometryIndex];
+                row.BaseGeometry=state.GeometryTable[row.BaseGeometryIndex];
+            }
+        }
+        private static void WriteNavigationSession(BinaryWriter w,NavigationSessionState v,bool indexedGeometry) {w.Write(v!=null);
             if(v==null)return;
             w.Write(v.Generation);
             w.Write(v.RequestSequence);
@@ -246,8 +293,7 @@ namespace Spacewars.Runtime
             });
             w.Write(v.NavigationGeometryIndex);
             WorldWire.Write(w,v.Crowd);
-            Array(w,v.Requests,x=>{WorldWire.Write(w,x);
-            });
+            Array(w,v.Requests,x=>WriteNavigationRequest(w,x,indexedGeometry));
             Array(w,v.Orders,x=>{WorldWire.Write(w,x);
             });
             Array(w,v.Reservations,x=>{WorldWire.Write(w,x);
@@ -271,12 +317,14 @@ namespace Spacewars.Runtime
             w.Write(v.UnreachableResults);
             Array(w,v.CollectionLayouts,x=>Array(w,x,i=>w.Write(i)));
             Array(w,v.BarrierAnswers??System.Array.Empty<NavigationAnswerState>(),x=>WorldWire.Write(w,x));
-            GroupOrderWire.WriteExtension(w,v);
+            GroupOrderWire.WriteExtension(w,v,indexedGeometry);
             }
         internal static NavigationSessionState ReadNavigationSessionState(BinaryReader r)=>ReadNavigationSessionState(r,NavigationV8Format.Unspecified);
         internal static NavigationSessionState ReadNavigationSessionState(BinaryReader r,NavigationV8Format legacyFormat) {if(!Boolean(r))return null;
             var state=Record(r,()=>new NavigationSessionState{Generation=r.ReadInt64(),RequestSequence=r.ReadInt64(),Geometry=ReadNavigationGeometryState(r),NavigationGeometry=ReadNavigationGeometryState(r),GeometryTable=Array(r,()=>ReadNavigationGeometryState(r)),NavigationGeometryIndex=r.ReadInt32(),Crowd=ReadNavCrowdSaveState(r),Requests=Array(r,()=>ReadNavigationRequestState(r)),Orders=Array(r,()=>ReadNavigationEntityOrderState(r)),Reservations=Array(r,()=>ReadNavigationEntityPointState(r)),RetainedGoals=Array(r,()=>ReadNavigationEntityPointState(r)),PendingRequestIndices=Array(r,()=>r.ReadInt32()),RequestMailboxIndices=Array(r,()=>r.ReadInt32()),ProbeRequestIndices=Array(r,()=>r.ReadInt32()),MovementIdentities=Array(r,()=>ReadNavigationMovementIdentityState(r)),ProbeAnswers=Array(r,()=>ReadNavigationAnswerState(r)),AnswerMailbox=Array(r,()=>ReadNavigationAnswerState(r)),RejectedResults=r.ReadInt32(),AppliedResults=r.ReadInt32(),UnreachableResults=r.ReadInt32(),CollectionLayouts=Array(r,()=>Array(r,()=>r.ReadInt32())),BarrierAnswers=r.BaseStream.Position<r.BaseStream.Length?Array(r,()=>ReadNavigationAnswerState(r)):System.Array.Empty<NavigationAnswerState>()});
-            GroupOrderWire.ReadExtension(r,state,legacyFormat);return state;
+            GroupOrderWire.ReadExtension(r,state,legacyFormat);
+            if(state.HasIndexedRequestGeometry)BindIndexedRequestGeometry(state);
+            return state;
             }
         internal static void Write(BinaryWriter w,NavCrowdSaveState v) {w.Write(v!=null);
             if(v==null)return;
@@ -791,8 +839,8 @@ namespace Spacewars.Runtime
             WriteObstacleView(w,m.MovementBlockers);
             WriteObstacleView(w,m.Solids);
             WriteObstacleView(w,crossings.Water);
-            }else if(m is FoundryMap foundry){Number(w,foundry.Scale);Number(w,foundry.UpperHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is BasaltCrownMap basalt){String(w,basalt.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is MossHighlandMap moss){String(w,moss.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is WhiteMeridianMap meridian){Number(w,meridian.Scale);Number(w,meridian.TerraceHeight);Number(w,meridian.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is CrimsonGroveMap grove){Number(w,grove.Scale);Number(w,grove.TerraceHeight);Number(w,grove.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is AntennaCityMap city){Number(w,city.Scale);Number(w,city.PlazaHeight);Number(w,city.BlockHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NullDockMap dock){Number(w,dock.TerraceHeight);Number(w,dock.ModuleHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is DeafMirrorMap||m is StackedRampQualificationMap||m is AiTestMap||m is CampaignOpeningMap||m is ProvingGroundMap){Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else throw new ArgumentException("Unsupported native terrain binding.");
-            if(m is StackedRampQualificationMap physical)String(w,physical.Provider.Binding);
+            }else if(m is FoundryMap foundry){Number(w,foundry.Scale);Number(w,foundry.UpperHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is BasaltCrownMap basalt){String(w,basalt.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is MossHighlandMap moss){String(w,moss.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is WhiteMeridianMap meridian){Number(w,meridian.Scale);Number(w,meridian.TerraceHeight);Number(w,meridian.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is CrimsonGroveMap grove){Number(w,grove.Scale);Number(w,grove.TerraceHeight);Number(w,grove.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is AntennaCityMap city){Number(w,city.Scale);Number(w,city.PlazaHeight);Number(w,city.BlockHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NullDockMap dock){Number(w,dock.TerraceHeight);Number(w,dock.ModuleHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NereidaMap nereida){Number(w,nereida.WaterDepth);Number(w,nereida.DeckThickness);Number(w,m.DirectFireHeight);}else if(m is DeafMirrorMap||m is StackedRampQualificationMap||m is AiTestMap||m is CampaignOpeningMap||m is ProvingGroundMap){Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else throw new ArgumentException("Unsupported native terrain binding.");
+            if(m is IRecastPhysicalTerrain physical)String(w,physical.LayeredNavigation.Binding);
             w.Write(m.Supports.Count);
             foreach(var s in m.Supports){String(w,s.Id);
             Write(w,s.Bounds);

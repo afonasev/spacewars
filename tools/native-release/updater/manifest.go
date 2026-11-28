@@ -41,6 +41,9 @@ type Manifest struct {
 	Entry       string     `json:"entry"`
 	Files       []File     `json:"files"`
 	Transport   *Transport `json:"transport,omitempty"`
+
+	// Display-only text from the public release, outside the signed manifest.
+	releaseHighlight string
 }
 type Envelope struct {
 	Payload   string `json:"payload"`

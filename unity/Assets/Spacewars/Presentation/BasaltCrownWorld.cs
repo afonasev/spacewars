@@ -162,10 +162,9 @@ namespace Spacewars.Presentation
             float width = art.strataSpacing;
             int Pixel(double coordinate) =>
                 Mathf.Clamp(Mathf.FloorToInt((float)(coordinate + map.HalfExtent) / step), 0, size - 1);
-            for (int edge = map.Solids.Count; edge < map.MovementBlockers.Count; edge++)
+            foreach (var cliff in map.CliffEdges)
             {
                 if (budget.Expired) { yield return null; budget.Restart(); }
-                var cliff = map.MovementBlockers[edge];
                 int minX = Pixel(cliff.MinX - width), maxX = Pixel(cliff.MaxX + width);
                 int minZ = Pixel(cliff.MinZ - width), maxZ = Pixel(cliff.MaxZ + width);
                 for (int z = minZ; z <= maxZ; z++)

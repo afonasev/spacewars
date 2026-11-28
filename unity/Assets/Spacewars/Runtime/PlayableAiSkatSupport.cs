@@ -41,6 +41,13 @@ namespace Spacewars.Runtime
             int combat = forces.Where(unit => unit.Kind != PlayableEntityKind.Skat)
                 .Sum(unit => PlayableUnitRules.Population(profile, unit.Kind));
             int desired = combat / SkatPopulationRatio(view.Seed, view.OwnerId);
+            if(nativeProfile.OpeningPlans && !PlayableResearchRules.UpgradedCenterReady(view.Buildings,view.Owner))
+            {
+                var fighters=forces.Where(u=>u.Kind!=PlayableEntityKind.Skat).Select(u=>u.Id).ToHashSet();
+                int perDrone=(int)nativeProfile.Value("plans.fightersPerSkat");
+                desired=Math.Min(2,armies.Capture().Armies.Where(a=>a.Major&&a.Phase!=AiArmyPhase.Disbanded)
+                    .Sum(a=>a.Members.Count(fighters.Contains)/perDrone));
+            }
             var buildings = view.Buildings.Where(b => b.Owner == view.Owner).ToArray();
             int ordered = buildings.Where(b => b.PrivateState != null).SelectMany(b => b.PrivateState.Orders)
                 .Count(order => !order.IsUpgrade && order.Kind == PlayableEntityKind.Skat);
@@ -84,6 +91,9 @@ namespace Spacewars.Runtime
                 var group = armies.Capture().Armies.Where(army => army.Major && army.Phase != AiArmyPhase.Disbanded &&
                     view.Entities.Any(unit => unit.Owner == view.Owner && unit.Kind != PlayableEntityKind.Skat &&
                         unit.Health > 0 && army.Members.Contains(unit.Id)))
+                    .Where(army=>!nativeProfile.OpeningPlans||PlayableResearchRules.UpgradedCenterReady(view.Buildings,view.Owner)||
+                        army.Members.Count(id=>view.Entities.Any(u=>u.Id==id&&u.Health>0&&u.Kind!=PlayableEntityKind.Skat))>=
+                        (1+drones.Count(other=>army.Members.Contains(other.Id)))*nativeProfile.Value("plans.fightersPerSkat"))
                     .OrderBy(army => drones.Count(other => army.Members.Contains(other.Id)))
                     .ThenBy(army => army.Id).FirstOrDefault();
                 if (group != null) armies.TryReinforce(view, group.Id, group.TacticalOwner, new[] { drone.Id });

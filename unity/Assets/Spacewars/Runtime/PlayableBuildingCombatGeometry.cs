@@ -14,6 +14,32 @@ namespace Spacewars.Runtime
     if(building.Phase!=ConstructionPhase.Pending)_=BuildingCombat(building).Reach;
    }
   }
+  private PlayableProfile segmentReachProfile;
+  private double[] segmentReachByModel;
+  private bool UpgradedCombatModel(Building building)=>
+   building.Kind==PlayableBuildingKind.Refinery?building.Upgrade?.Complete==true:
+   building.Kind==PlayableBuildingKind.ScientificCenter&&(building.Upgrade?.Complete==true||CenterUpgraded(building.Id));
+
+  private double BuildingSegmentReach(Building building)
+  {
+   if(segmentReachProfile!=profile)
+   {
+    segmentReachByModel=new double[2*Enum.GetValues(typeof(PlayableBuildingKind)).Length];
+    segmentReachProfile=profile;
+   }
+   bool upgraded=UpgradedCombatModel(building);
+   int slot=2*(int)building.Kind+(upgraded?1:0);
+   double reach=segmentReachByModel[slot];
+   if(reach==0)segmentReachByModel[slot]=reach=BuildingCombatGeometry.MaximumSegmentReach(profile,building.Kind,upgraded);
+   return reach;
+  }
+
+  private bool BuildingSegment(Building building,in BuildingCombatSegment segment,out double fraction)
+  {
+   fraction=double.PositiveInfinity;
+   if(segment.Outside(building.Position,BuildingSegmentReach(building)))return false;
+   return BuildingCombat(building).Segment(segment,out fraction,out _);
+  }
   private BuildingCombatPose BuildingCombat(Building b)
   {
    if(b.Kind==PlayableBuildingKind.RepairTower)return new BuildingCombatPose(new SentryCombatPose(b.Position,GroundHeight(b.Position)+BuildingCombatGeometry.ApronLift,profile.TurretModelScale,b.Healing?.Heading??Math.PI/2,b.Healing?.Pitch??0,b.Ready?1:b.Build/BuildingDuration(b),true));
@@ -33,7 +59,7 @@ namespace Spacewars.Runtime
     double v=Math.Min(1,b.LaunchTime/profile.HawkPlatformSeconds);
     platform=b.LaunchPhase==2?v:b.LaunchPhase==3||b.LaunchPhase==4?1:b.LaunchPhase==5?1-v:0;
    }
-   return BuildingCombatGeometry.Pose(profile,b.Kind,b.Upgrade?.Complete==true||CenterUpgraded(b.Id),b.Position,GroundHeight(b.Position),heading,opening,platform,b.Ready?1:b.Build/BuildingDuration(b));
+   return BuildingCombatGeometry.Pose(profile,b.Kind,UpgradedCombatModel(b),b.Position,GroundHeight(b.Position),heading,opening,platform,b.Ready?1:b.Build/BuildingDuration(b));
   }
  }
 }

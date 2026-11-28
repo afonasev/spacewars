@@ -59,7 +59,7 @@ namespace Spacewars.Runtime
         }
         private PlayableCommandStatus CancelResearch(int centerId,long id,PlayableOwner owner,out string message)
         {
-            message="Нет активного исследования";var orders=Research(owner);var order=orders.FirstOrDefault(o=>o.Id==id&&o.Active&&!o.Complete);
+            message="Заказ исследования не найден";var orders=Research(owner);var order=orders.FirstOrDefault(o=>o.Id==id&&!o.Complete);
             if(order==null||order.CenterId!=centerId||!ReadyResearchCenter(centerId,owner))return PlayableCommandStatus.InvalidTarget;
             AddCredits(owner,order.PaidCost);orders.Remove(order);Sound(PlayableSoundKind.ResearchCancelled,buildings[centerId].Position,PlayableEntityKind.Tank,owner,true);message="Исследование отменено: полный возврат";StartResearchIfPossible(owner);return PlayableCommandStatus.Applied;
         }
@@ -231,16 +231,12 @@ namespace Spacewars.Runtime
             var blocked=ResearchBlockedReason(owner,kind);
             return new PlayableResearchAvailabilitySnapshot(kind,ResearchCost(kind),(PlayableResearchRules.Local(kind)||!HasResearch(owner,kind)&&!HasActiveResearch(owner,kind))&&blocked==null,blocked);
         }).ToArray();
-        private double SystemsMultiplier(PlayableOwner owner,bool weapon)
-        {
-            var ultimate=weapon?PlayableResearchKind.UltimateWeaponSystems:PlayableResearchKind.UltimateDefensiveSystems;
-            var advanced=weapon?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.AdvancedDefensiveSystems;
-            var improved=weapon?PlayableResearchKind.ImprovedWeaponSystems:PlayableResearchKind.ImprovedDefensiveSystems;
-            return 1+(HasResearch(owner,ultimate)?PlayableResearchRules.Bonus(profile,ultimate):HasResearch(owner,advanced)?PlayableResearchRules.Bonus(profile,advanced):HasResearch(owner,improved)?PlayableResearchRules.Bonus(profile,improved):0)/100;
-        }
-        private double WeaponMultiplier(PlayableOwner owner)=>SystemsMultiplier(owner,true);
-        private double WeaponDamage(PlayableOwner owner,double baseDamage)=>PlayableStatRounding.Damage(profile,baseDamage*WeaponMultiplier(owner));
-        private double HealthMultiplier(PlayableOwner owner)=>SystemsMultiplier(owner,false);
+        private double WeaponMultiplier(PlayableOwner owner)=>PlayableUnitRules.WeaponMultiplier(profile,ArmySystemsLevel(owner,true));
+        private double WeaponDamage(PlayableOwner owner,double baseDamage)=>PlayableUnitRules.WeaponHit(profile,baseDamage,ArmySystemsLevel(owner,true));
+        private double HealthMultiplier(PlayableOwner owner)=>1+(HasResearch(owner,PlayableResearchKind.UltimateDefensiveSystems)?
+            profile.DefensiveSystemsLevel3BonusPercent:HasResearch(owner,PlayableResearchKind.AdvancedDefensiveSystems)?
+            profile.DefensiveSystemsLevel2BonusPercent:HasResearch(owner,PlayableResearchKind.ImprovedDefensiveSystems)?
+            profile.DefensiveSystemsLevel1BonusPercent:0)/100;
         private int ArmySystemsLevel(PlayableOwner owner,bool weapon)
         {
             int level=0;
@@ -251,13 +247,37 @@ namespace Spacewars.Runtime
         }
         private int ConcreteLevel(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.AdvancedReinforcedConcrete)?2:
             HasResearch(owner,PlayableResearchKind.ReinforcedConcrete)?1:0;
-        private double BuildingHealthMultiplier(PlayableOwner owner,PlayableProfile terms)=>1+(ConcreteLevel(owner) switch
+        private double BuildingHealthMultiplier(PlayableOwner owner,PlayableProfile terms)=>ConcreteHealthMultiplier(terms,ConcreteLevel(owner));
+        private static double ConcreteHealthMultiplier(PlayableProfile terms,int level)=>1+(level switch
         {
             2=>terms.ReinforcedConcreteLevel2BonusPercent,
             1=>terms.ReinforcedConcreteBonusPercent,
             _=>0
         })/100;
-        private double BuildingMaximumHealth(PlayableOwner owner,PlayableBuildingKind kind,PlayableProfile terms=null)=>PlayableStatRounding.MaximumHealth(profile,TerritoryRules.Health(terms??profile,kind)*BuildingHealthMultiplier(owner,profile));
+        private double HandicapMultiplier(PlayableOwner owner) => OfflineParticipant.HealthMultiplier(offline?.Roster,owner);
+        private double BuildingMaximumHealth(PlayableOwner owner,PlayableBuildingKind kind,PlayableProfile terms=null)=>
+            RoundedBuildingHealth(owner,kind,terms??profile,ConcreteLevel(owner));
+        private double RoundedBuildingHealth(PlayableOwner owner,PlayableBuildingKind kind,PlayableProfile terms,int concreteLevel)=>
+            PlayableStatRounding.MaximumHealth(profile,TerritoryRules.Health(terms,kind)*ConcreteHealthMultiplier(profile,concreteLevel)*HandicapMultiplier(owner));
+
+        private bool HasRestorableBuildingHealth(Building building)
+        {
+            if(building.Health<=BuildingMaximumHealth(building.Owner,building.Kind)+1e-9)return true;
+            if(!eliminated.Contains(building.Owner))return false;
+
+            // Surviving buildings keep their HP when elimination clears the owner's research orders.
+            int level=0;
+            foreach(var fact in matchFacts)
+            {
+                if(fact.Owner!=building.Owner)continue;
+                if(fact.Kind==MatchFactKind.PlayerDefeated||fact.Kind==MatchFactKind.PlayerLeft)
+                    return level>0&&building.Health<=RoundedBuildingHealth(building.Owner,building.Kind,profile,level)+1e-9;
+                if(fact.Kind!=MatchFactKind.ResearchCompleted)continue;
+                if(fact.EntityKind==(int)PlayableResearchKind.ReinforcedConcrete)level=Math.Max(level,1);
+                if(fact.EntityKind==(int)PlayableResearchKind.AdvancedReinforcedConcrete&&level==1)level=2;
+            }
+            return false;
+        }
         // Clamp full HP to its maximum so binary noise cannot expose a phantom extra HP.
         private static double RescaleCurrentHealth(double health,double previous,double maximum)=>Math.Min(maximum,health*(maximum/previous));
         private Dictionary<int,double> BuildingMaxima(PlayableOwner owner)=>buildings.Values.Where(b=>b.Owner==owner).ToDictionary(b=>b.Id,b=>BuildingMaximumHealth(owner,b.Kind));
@@ -265,7 +285,23 @@ namespace Spacewars.Runtime
         {
             foreach(var b in buildings.Values)if(b.Owner==owner)b.Health=RescaleCurrentHealth(b.Health,previous[b.Id],BuildingMaximumHealth(owner,b.Kind));
         }
-        private double UnitMaximumHealth(PlayableOwner owner,PlayableEntityKind kind)=>PlayableStatRounding.MaximumHealth(profile,PlayableUnitRules.Health(profile,kind)*HealthMultiplier(owner)*(kind==PlayableEntityKind.Tank&&Chassis(owner)?1+profile.TankChassisHealthBonusPercent/100:1));
+        private double UnitMaximumHealth(PlayableOwner owner,PlayableEntityKind kind) =>
+            RoundedUnitHealth(kind, HealthMultiplier(owner)*HandicapMultiplier(owner), kind == PlayableEntityKind.Tank && Chassis(owner));
+
+        private double RoundedUnitHealth(PlayableEntityKind kind, double defenseMultiplier, bool chassis) =>
+            PlayableStatRounding.MaximumHealth(profile, PlayableUnitRules.Health(profile, kind) * defenseMultiplier *
+                (chassis ? 1 + profile.TankChassisHealthBonusPercent / 100 : 1));
+
+        private double RestorableUnitHealthLimit(PlayableOwner owner, PlayableEntityKind kind)
+        {
+            if (!eliminated.Contains(owner)) return UnitMaximumHealth(owner, kind);
+
+            // Elimination clears completed research while survivors keep their exact HP.
+            double defenseBonus = Math.Max(0, Math.Max(profile.DefensiveSystemsLevel1BonusPercent,
+                Math.Max(profile.DefensiveSystemsLevel2BonusPercent, profile.DefensiveSystemsLevel3BonusPercent)));
+            return RoundedUnitHealth(kind, (1 + defenseBonus / 100)*HandicapMultiplier(owner),
+                kind == PlayableEntityKind.Tank && profile.TankChassisHealthBonusPercent > 0);
+        }
         private bool UnitUpgraded(Unit u)=>u.Kind==PlayableEntityKind.Igla?false:u.Kind==PlayableEntityKind.Cerberus?false:PlayableUnitRules.Aircraft(u.Kind)?false:u.AuthoredUpgrade??(u.Kind==PlayableEntityKind.Tank?Chassis(u.Owner):u.Kind==PlayableEntityKind.Explorer?Assault(u.Owner):Guidance(u.Owner));
         private bool HawkSalvo(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.HawkSalvoSystems);
         private double HawkPreparation(Unit u)=>HawkSalvo(u.Owner)?profile.HawkUpgradedPreparationSeconds:profile.HawkPreparationSeconds;

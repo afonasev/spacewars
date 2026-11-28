@@ -33,6 +33,7 @@ Shader "Spacewars/BasaltCrownSurface"
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+ #include "MapDetailProjection.hlsl"
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
  TEXTURE2D(_PaintA);SAMPLER(sampler_PaintA);TEXTURE2D(_PaintB);SAMPLER(sampler_PaintB);
  TEXTURE2D(_DarkTex);TEXTURE2D(_DarkTexB);TEXTURE2D(_DarkTexC);SAMPLER(sampler_DarkTex);
@@ -52,9 +53,6 @@ Shader "Spacewars/BasaltCrownSurface"
  float noise(float2 p){float2 c=floor(p),f=frac(p);f=f*f*(3-2*f);return lerp(lerp(hash(c),hash(c+float2(1,0)),f.x),lerp(hash(c+float2(0,1)),hash(c+1),f.x),f.y);}
  float3 variants(float2 w){float2 p=w/_DetailSettings.y;p+=float2(noise(p*.73+19),noise(p*.81+43))-.5;
  float3 s=float3(noise(p+float2(7,31)),noise(p+float2(53,11)),noise(p+float2(29,71)));float top=max(s.x,max(s.y,s.z));float3 a=smoothstep(top-_DetailSettings.z,top,s);return a/max(dot(a,1),.0001);}
- // Oblique projection covers horizontal ground and both vertical axes; it is
- // continuous across mesh and ramp seams and does not average independent views.
- float2 detailUV(float3 p){return float2(dot(p,float3(.70710678,0,-.70710678)),dot(p,float3(.40824829,-.81649658,.40824829)))/_DetailSettings.x;}
  #define FAMILY(role,smp,uv,vw) ((SAMPLE_TEXTURE2D(_##role##Tex,smp,uv).rgb*vw.x + SAMPLE_TEXTURE2D(_##role##TexB,smp,uv).rgb*_##role##VariantGain.y*vw.y + SAMPLE_TEXTURE2D(_##role##TexC,smp,uv).rgb*_##role##VariantGain.z*vw.z)/max(_##role##VariantGain.w,.001))
  // Analytic union keeps the ring/causeway junctions open; no seams on mesh boundaries.
  float2 roadField(float2 p){
@@ -124,7 +122,7 @@ Shader "Spacewars/BasaltCrownSurface"
  half4 frag(V v):SV_Target {
  float2 mapUV=v.p.xz/(2*_FogBounds.xy)+.5;float4 a=SAMPLE_TEXTURE2D(_PaintA,sampler_PaintA,mapUV),b=SAMPLE_TEXTURE2D(_PaintB,sampler_PaintB,mapUV);
  float total=max(dot(a,1)+b.x+b.y+b.z,.001);a/=total;b.rgb/=total;
- float2 uv=detailUV(v.p);float3 weights=variants(v.p.xz),dark=1,stone=1,sand=1;
+ float2 uv=MapDetailPlane(v.p,v.n)/_DetailSettings.x;float3 weights=variants(v.p.xz),dark=1,stone=1,sand=1;
  // Mostly one sibling pattern is visible; blending occurs only at region edges.
  bool borderRock=_DetailKind>3.5;
  if(a.x+b.x>.001||(borderRock&&v.rockPaint.r>.5))dark=FAMILY(Dark,sampler_DarkTex,uv,weights);

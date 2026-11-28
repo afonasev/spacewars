@@ -47,10 +47,20 @@ namespace Spacewars.Runtime
             mineBlasts.RemoveAll(b=>(Tick-b.Tick)/30d>=b.Duration);
             foreach(var mine in mines){
                 if(mine.Pending)continue;
+                var terrain=profile.AuthoredMap;
+                NavLocation mineLocation=default;
+                bool located=false;
                 foreach(var unit in units.Values){
                     if(unit.Air!=null||unit.Health<=0||!Hostile(mine.Owner,unit.Owner)||!TryActor(unit.Id,out var actor))continue;
-                    if(profile.AuthoredMap!=null&&(!profile.AuthoredMap.TryLocate(mine.Point,0,out var location)||!profile.AuthoredMap.CompatibleCombatSurface(location,actor.Location)))continue;
                     if(SegmentDistance(mine.Point,unit.PreviousPosition,actor.Position)>mine.Size+PlayableUnitRules.Radius(profile,unit.Kind))continue;
+                    if(terrain!=null){
+                        // Locate the stationary mine only when a swept hull reaches it.
+                        if(!located){
+                            if(!terrain.TryLocate(mine.Point,0,out mineLocation))break;
+                            located=true;
+                        }
+                        if(!terrain.CompatibleCombatSurface(mineLocation,actor.Location))continue;
+                    }
                     mine.Pending=true;mine.Primary=unit.Id;break;
                 }
             }

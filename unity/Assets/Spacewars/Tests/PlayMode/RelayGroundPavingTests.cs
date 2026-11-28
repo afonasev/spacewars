@@ -10,7 +10,42 @@ using UnityEngine.TestTools;
 
 public sealed class RelayGroundPavingTests
 {
-    static readonly string[] Maps = {"MossHighland","WhiteMeridian","Foundry","AntennaCity","CrimsonGrove","AiTest","ThreeCrossings","NullDock","BasaltCrown"};
+    static readonly string[] Maps = {"MossHighland","WhiteMeridian","Foundry","AntennaCity","DeafMirror","CrimsonGrove","AiTest","ThreeCrossings","NullDock","BasaltCrown"};
+
+    static void CheckMeridianRims(PlayableWorld world, PlayableProfile profile)
+    {
+        var sites = profile.AuthoredMap.Sites(profile).Where(s => s.Kind == PlayableBuildingKind.RelayTower).ToArray();
+        Assert.AreEqual(2, sites.Length);
+        foreach (var site in sites)
+        {
+            var node = world.GraphicsRoot.Find("Relay ground " + site.Id);
+            Assert.IsNotNull(node);
+            var texture = (Texture2D)node.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_MainTex");
+            var mesh = node.GetComponent<MeshFilter>().sharedMesh;
+            // Recover world-to-UV from the actual projected mesh, including its rotation.
+            var vertices = mesh.vertices;
+            var origin = vertices[0];
+            var axisU = vertices[1] - origin;
+            axisU.y = 0;
+            float step = mesh.uv[1].x - mesh.uv[0].x;
+            axisU /= step;
+            var axisV = new Vector3(-axisU.z, 0, axisU.x);
+            for (int i = 0; i < 32; i++)
+            {
+                double angle = i * Math.PI / 16;
+                foreach (double fraction in new[]{.99, 1.01})
+                {
+                    double radius = profile.RelayCaptureRadius * fraction;
+                    var point = new NavPoint(site.Position.X + Math.Cos(angle)*radius, site.Position.Z + Math.Sin(angle)*radius);
+                    var offset = new Vector3((float)point.X-origin.x, 0, (float)point.Z-origin.z);
+                    float u = Vector3.Dot(offset,axisU)/axisU.sqrMagnitude;
+                    float v = Vector3.Dot(offset,axisV)/axisV.sqrMagnitude;
+                    Assert.AreEqual(fraction < 1, texture.GetPixelBilinear(u,v).a >= .5f, $"paint site={site.Id} angle={i} radius={radius}");
+                    Assert.AreEqual(fraction < 1 ? GroundTrailSurfaceKind.Hard : GroundTrailSurfaceKind.Salt, world.TrailSurface(point));
+                }
+            }
+        }
+    }
 
     [UnityTest]
     public IEnumerator InspectRelaySurface([ValueSource(nameof(Maps))] string mapKey)
@@ -33,6 +68,17 @@ public sealed class RelayGroundPavingTests
                 if(mapKey=="ThreeCrossings")
                     Assert.AreEqual(GroundTrailSurfaceKind.Soil,world.TrailSurface(new NavPoint(site.Position.X,site.Position.Z+p.RelayCaptureRadius*.7)));
             }
+            if(mapKey=="WhiteMeridian")
+            {
+                CheckMeridianRims(world,p);
+                var data=p.CopyData();
+                data.relayCaptureRadius=p.RelayCaptureRadius*.5;
+                var smaller=PlayableProfile.Create(data,p.AuthoredMap);
+                world.Rebind(smaller);
+                yield return null;
+                CheckMeridianRims(world,smaller);
+                world.Rebind(p);
+            }
             if(mapKey=="AiTest")
             {
                 var at=sites[0].Position;
@@ -48,6 +94,7 @@ public sealed class RelayGroundPavingTests
             Directory.CreateDirectory(output);
             var frame=new PlayableSnapshot(p.ProfileId,p.Revision,1,3112026,1,0,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,
                 Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),default,null,activeProfile:p,publicSites:sites);
+            world.UpdateMatchAnimation(frame, overview:true);
             world.RenderSites(frame);
             world.Fog.ShowPublic();
             var light=new GameObject("Relay sun");light.transform.SetParent(root.transform);
@@ -60,6 +107,12 @@ public sealed class RelayGroundPavingTests
             NullDockArtTests.SaveFrame(camera,output,mapKey,target,(float)p.RelayCaptureRadius*2,new Vector3(0,90,-45));
             NullDockArtTests.SaveFrame(camera,output,mapKey+"-normal",target,(float)p.CameraOrthoSize,
                 new Vector3((float)p.CameraOffsetX,(float)p.CameraHeight,(float)p.CameraOffsetZ));
+            if(p.AuthoredMap is AntennaCityMap city)
+            {
+                var street=city.PointAt(-90,124*Math.Cos(Math.PI/6));
+                NullDockArtTests.SaveFrame(camera,output,"AntennaCity-ring-road",world.Point(street),
+                    18,new Vector3(0,65,-40));
+            }
             if(mapKey=="ThreeCrossings")
                 NullDockArtTests.SaveFrame(camera,output,"ThreeCrossings-roads",Vector3.zero,(float)p.ArenaHalfExtent,new Vector3(0,145,-1));
             File.WriteAllText(Path.Combine(output,mapKey+".txt"),p.ProfileId+" @"+p.Revision+" radius="+p.RelayCaptureRadius+" prepared="+world.PreparationCacheHit);

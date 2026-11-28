@@ -104,6 +104,32 @@ namespace Spacewars.Tests.EditMode
             }
             Assert.False(cache.TryGet(profile,a,b,.06000000001,out _));
         }
+        [Test]
+        public void RepairBeamChecksRisingTerrainAndDescendingSolidObstacles()
+        {
+            var map = Map();
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), map);
+            var domain = new PlayableDomain(profile, 1, map.Configuration(profile, 7));
+            try
+            {
+                var method = typeof(PlayableDomain).GetMethod("DroneBeamClear", BindingFlags.Instance | BindingFlags.NonPublic);
+                var clear = (Func<NavPoint, double, int, NavPoint, bool>)Delegate.CreateDelegate(
+                    typeof(Func<NavPoint, double, int, NavPoint, bool>), domain, method);
+                var ground = new NavPoint(0, 0);
+                var basalt = new NavPoint(44 * map.Scale, 0);
+                // A ground target uses the surface and the map's direct-fire height.
+                Assert.True(clear(ground, map.DirectFireHeight + 2, 0, ground), "descending over open ground");
+                Assert.True(clear(ground, map.DirectFireHeight, 0, ground), "level over open ground");
+                Assert.False(clear(ground, -1, 0, ground), "rising from below the floor");
+                Assert.False(clear(basalt, map.UpperHeight + 10, 0, basalt), "descending through basalt");
+            }
+            finally
+            {
+                domain.Navigation.ReleaseCommittedHostRoot();
+                domain.DestroyOwnedNavigation();
+            }
+        }
+
         [Test] public void GroundFireReuseIsExactBoundedAndProfileScopedWithoutWireState()
         {
             var map=Map();var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);var config=map.Configuration(profile,1063723763);

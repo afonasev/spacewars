@@ -5,7 +5,7 @@ using System.Linq;
 namespace Spacewars.Simulation
 {
     // Symmetric open ground for two laboratory armies.
-    public sealed class ProvingGroundMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed class ProvingGroundMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public const int Capacity = 2;
         public string Id => "balance-proving-ground-map-v1";

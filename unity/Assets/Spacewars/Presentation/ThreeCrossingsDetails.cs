@@ -41,7 +41,7 @@ namespace Spacewars.Presentation
             public bool PointClear(float x,float z,float radius)
             {
                 var art=surfaces.Art;var p=new NavPoint(x,z);
-                if(!map.SupportsFootprint(p,radius+art.detailClearance))return false;
+                if(!map.SurfaceGeometry.IsFree(p,radius+art.detailClearance))return false;
                 foreach(var bounds in platforms)if(bounds.Contains(p)||bounds.BoundaryDistanceSquared(p)<Math.Pow(radius+art.detailClearance,2))return false;
                 foreach(var circle in keepouts){
                     double reserve=circle.Radius+radius+art.detailClearance,dx=x-circle.Position.X,dz=z-circle.Position.Z;

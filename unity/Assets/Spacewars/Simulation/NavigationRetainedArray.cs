@@ -12,7 +12,16 @@ namespace Spacewars.Simulation
         private NavRetainedArray(int count):base(96L+(long)ElementBytes*count)
         {values=new T[count];}
         private void Populate(IReadOnlyList<T> source)
-        {for(int n=0;n<values.Length;n++){var value=source[n];NavStoragePayload<T>.ValidateActive(value,this);NavStoragePayload<T>.Retain(value);values[n]=value;populated++;}}
+        {
+            // Polygon coordinates and triangle indices have no named or owned edges.
+            if ((typeof(T) == typeof(NavPoint) || typeof(T) == typeof(int)) && source is T[] buffer)
+            {
+                Array.Copy(buffer, values, values.Length);
+                populated = values.Length;
+                return;
+            }
+            for(int n=0;n<values.Length;n++){var value=source[n];NavStoragePayload<T>.ValidateActive(value,this);NavStoragePayload<T>.Retain(value);values[n]=value;populated++;}
+        }
         internal static NavRetainedArray<T> Copy(IReadOnlyList<T> source,Func<long,bool> reserve=null)
         {
             if(source==null)throw new ArgumentNullException(nameof(source));
@@ -26,8 +35,13 @@ namespace Spacewars.Simulation
                     if(root==null||!root.IsImmutableCaptureRoot||root.References<=0||!(reserve.Target is INavStorageLedgerIdentity identity)||!identity.Owns(root))throw new ArgumentException("Adjacency array input needs the same live immutable ledger.");
                 }
             }
-            using(var allocation=new NavStorageAllocation(reserve)){
-                allocation.Reserve(96L+(long)ElementBytes*count);var result=allocation.Register(new NavRetainedArray<T>(count));result.Populate(source);result.Retain();return result;
+            using(var allocation=new NavStorageAllocationContext(reserve)){
+                allocation.Reserve(96L+(long)ElementBytes*count);
+                var result=new NavRetainedArray<T>(count);
+                allocation.Register(result);
+                result.Populate(source);
+                result.Retain();
+                return result;
             }
         }
         internal static NavRetainedArray<T> CopyAppending(IReadOnlyList<T> source,T tail,Func<long,bool> reserve)

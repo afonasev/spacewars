@@ -30,9 +30,111 @@ namespace Spacewars.Tests.EditMode
                 Assert.Less(budget.PhysicalBytes-before,before,"Second provider retains only dynamic geometry and view headers.");
                 Assert.True(budget.TryOpenScope(NavigationPreparationKind.Reconstruction,1,1,out var c));using(c){Assert.Throws<ArgumentException>(()=>PartitionNavigationProvider.CopyOwned(different,c.OwnedReservation(),first));third=PartitionNavigationProvider.CopyOwned(different,c.OwnedReservation());c.Attach(third);c.Commit(third,_=>{});}
                 Assert.AreNotSame(first.Seams,third.Seams);Assert.AreNotSame(first.Surfaces,third.Surfaces);
+                var foreign = new NavigationRetentionBudget();
+                Assert.True(foreign.TryOpenScope(NavigationPreparationKind.Reconstruction, 1, 1, out var rejected));
+                using (rejected)
+                    Assert.Throws<ArgumentException>(() => PartitionNavigationProvider.CopyOwned(dynamicSource, rejected.OwnedReservation(), first));
+                Assert.Zero(foreign.PhysicalBytes);
+                Assert.Zero(foreign.HeldBytes);
+                Assert.Zero(foreign.ActiveScopes);
+
                 Assert.AreEqual(NavigationStorageOwnershipTests.Unique(first.StorageRoot,second.StorageRoot,third.StorageRoot),budget.PhysicalBytes);
             }finally{first?.StorageRoot.Release();second?.StorageRoot.Release();third?.StorageRoot.Release();Assert.Zero(budget.PhysicalBytes);Assert.Zero(budget.HeldBytes);}
         }
+        [Test]
+        public void DeliveredArrangementSurvivesProviderRetirementWithoutKeepingTheDonorRow()
+        {
+            var map = ThreeCrossingsMap.Default;
+            var geometry = new NavGeometry(map.HalfExtent, map.MovementBlockers.ToArray(), map.Revision);
+            var changed = new NavGeometry(map.HalfExtent,
+                map.MovementBlockers.Concat(new[] { new NavObstacle(-4, -4, -3, -3) }).ToArray(), map.Revision + 1);
+            var budget = new NavigationRetentionBudget();
+            Assert.True(budget.TryOpenScope(NavigationPreparationKind.RouteAdmission, 1, 1, out var scope));
+            using (scope)
+            {
+                var reservation = scope.OwnedReservation();
+                var root = NavigationHostRoot.CreateOwned(reservation);
+                try
+                {
+                    NavNameKey Register(int sequence, NavGeometry obstacleState, string hold)
+                    {
+                        var profile = PlayableProfile.Default.Navigation;
+                        var provider = new PartitionNavigationProvider(map, obstacleState, hold);
+                        var clearance = new NavClearanceProfile("ground", 1, "ground", 0, profile.Radius);
+                        Assert.True(provider.TryLocate(new NavPoint(-18, 0), clearance, out var origin));
+                        Assert.True(provider.TryLocate(new NavPoint(18, 0), clearance, out var goal));
+                        var request = new NavigationRequest(1, sequence, sequence, 1, profile, obstacleState,
+                            origin.Position, goal.Position, heldIdentity: hold, startLocation: origin, goalLocation: goal);
+                        var subscription = new NavRouteSubscription(1, 0, 0, 0, 0, 0, sequence, 0, 1, 0,
+                            sequence, origin, goal, hold, NavRouteProvenance.LegacySingleton);
+                        var graph = new NavGraphProfile(NavigationAdmission.ExactProfileBinding(profile), "distance", 1, profile.GridCell);
+                        var limits = new NavGraphCompileLimits(1048576, 300000, 1200000);
+                        var prepared = NavScheduledRequest.ForSingleton(provider, clearance, graph, limits, subscription, 1048576);
+                        return root.RegisterRecast(request, prepared, null, NavSolveStatus.BlockedConnector, "test", reservation);
+                    }
+
+                    var firstKey = Register(1, geometry, null);
+                    root.StageFlushCompletion(firstKey, reservation);
+                    Assert.Zero(root.Providers.Count);
+                    var prior = (NavigationHostRow)root.Delivered[firstKey];
+                    var donor = (PartitionNavigationProvider)prior.Provider;
+                    var secondKey = Register(2, changed, "different-hold");
+                    var second = (NavigationHostRow)root.Rows[secondKey];
+                    var recipient = (PartitionNavigationProvider)second.Provider;
+                    Assert.AreSame(donor.Seams, recipient.Seams);
+                    Assert.AreSame(donor.Surfaces, recipient.Surfaces);
+                    Assert.AreNotSame(donor.ExclusionObstacles, recipient.ExclusionObstacles);
+                    Assert.AreNotEqual(donor.Binding, recipient.Binding);
+                    Assert.AreEqual("different-hold", recipient.HoldBinding);
+                    Assert.AreEqual(NavSolveStatus.BlockedConnector, second.Answer.Status);
+                    Assert.AreEqual(second.Request.Geometry.Obstacles.Count, recipient.ExclusionObstacles.Count);
+                    root.StageFlushCompletion(secondKey, reservation);
+                    root.SealPrepared();
+
+                    byte[] Capture(NavigationHostRoot host, INavStorageReservation credit)
+                    {
+                        using var stream = new System.IO.MemoryStream();
+                        using var writer = new System.IO.BinaryWriter(stream);
+                        NavPhysicalBodyWire.WriteTo(writer, host, credit);
+                        return stream.ToArray();
+                    }
+
+                    var body = Capture(root, reservation);
+                    var coldBudget = new NavigationRetentionBudget();
+                    NavigationSession.DecodeDetachedHostAuthority(body, coldBudget, out var cold, out var authority);
+                    try
+                    {
+                        Assert.IsNull(authority);
+                        var restored = cold.Delivered.Values.Cast<NavigationHostRow>()
+                            .OrderBy(row => row.Request.Request).Select(row => (PartitionNavigationProvider)row.Provider).ToArray();
+                        Assert.AreEqual(2, restored.Length);
+                        Assert.AreSame(restored[0].Seams, restored[1].Seams);
+                        Assert.AreNotSame(restored[0].ExclusionObstacles, restored[1].ExclusionObstacles);
+                        Assert.True(coldBudget.TryOpenScope(NavigationPreparationKind.Capture, 1, 0, out var capture));
+                        using (capture) CollectionAssert.AreEqual(body, Capture(cold, capture.OwnedReservation()));
+                    }
+                    finally { cold?.Release(); authority?.Release(); }
+                    Assert.Zero(coldBudget.PhysicalBytes);
+                    Assert.Zero(coldBudget.HeldBytes);
+                    Assert.Zero(coldBudget.ActiveScopes);
+
+                    var fork = root.ForkOwned(reservation);
+                    try
+                    {
+                        fork.StageRetireDelivered(firstKey, reservation);
+                        Assert.AreEqual(1, fork.Delivered.Count);
+                        Assert.AreSame(recipient, ((NavigationHostRow)fork.Delivered[secondKey]).Provider);
+                        fork.SealPrepared();
+                    }
+                    finally { fork.Release(); }
+                }
+                finally { root.Release(); }
+            }
+            Assert.Zero(budget.PhysicalBytes);
+            Assert.Zero(budget.HeldBytes);
+            Assert.Zero(budget.ActiveScopes);
+        }
+
         [Test] public void RepeatedOrdinaryProvidersShareArrangementAndColdContinuationExactly()
         {
             var map=new FoundryMap(new FoundryProfileData());var geometry=new NavGeometry(map.HalfExtent,map.MovementBlockers.ToArray(),map.Revision);
@@ -47,6 +149,133 @@ namespace Spacewars.Tests.EditMode
                 CollectionAssert.AreEqual(bytes,Bytes(session));Shared();
             }finally{kernel.Clear();session.ReleaseCommittedHostRoot();session.DestroyNavigationAuthority();Assert.Zero(session.PhysicalHostBudget.PhysicalBytes);}
         }
+        [Test]
+        public void RepeatedNativeDeliveriesReleaseRetiredRouteGeometryInTheLiveWorld()
+        {
+            var map = new CrimsonGroveMap();
+            var geometry = new NavGeometry(map.HalfExtent, map.MovementBlockers.ToArray(), map.Revision);
+            var session = new NavigationSession(1, geometry, PlayableProfile.Default.Navigation, terrain: map)
+            {
+                UsesRecastGroundRoutes = true
+            };
+            var kernel = new CertifiedRouteKernel();
+            try
+            {
+                var start = map.Polar(0, 30);
+                var goal = map.Polar(0, 44);
+                session.Crowd.Add(1, start);
+                long retainedAfterFirstStop = 0;
+                for (int cycle = 0; cycle < 8; cycle++)
+                {
+                    Assert.True(session.MoveGroup(new[]{1}, new[]{goal}));
+                    for (int step = 0; step < 26; step++)
+                    {
+                        kernel.Pump(Binding(session, geometry), 4);
+                        session.ApplyResults();
+                    }
+                    Assert.AreEqual(cycle + 1, session.AppliedResults);
+                    session.Stop(1, false);
+                    while (kernel.RetirePhysicalDelivered(Binding(session, geometry))) { }
+                    kernel.Pump(Binding(session, geometry), 4);
+
+                    var root = session.PinCommittedHostRoot();
+                    try
+                    {
+                        Assert.Zero(root.Rows.Count);
+                        Assert.Zero(root.Delivered.Count);
+                        Assert.Zero(root.Scan.Count);
+                        Assert.Zero(root.Scheduler.Counters.CacheBytes);
+                    }
+                    finally { root.Release(); }
+
+                    long physical = session.PhysicalHostBudget.PhysicalBytes;
+                    if (cycle == 0) retainedAfterFirstStop = physical;
+                    Assert.LessOrEqual(physical, retainedAfterFirstStop + 64 * 1024,
+                        $"A retired native route left its partition live after cycle {cycle}.");
+                }
+
+                var saved = Bytes(session);
+                var cold = new NavigationSession(1, geometry, PlayableProfile.Default.Navigation, terrain: map)
+                {
+                    UsesRecastGroundRoutes = true
+                };
+                try
+                {
+                    using (var state = WorldWire.Unpack(saved, WorldWire.ReadNavigationSessionState))
+                        cold.RestoreState(state);
+                    CollectionAssert.AreEqual(saved, Bytes(cold));
+                }
+                finally
+                {
+                    cold.ReleaseCommittedHostRoot();
+                    cold.DestroyNavigationAuthority();
+                }
+            }
+            finally
+            {
+                kernel.Clear();
+                session.ReleaseCommittedHostRoot();
+                session.DestroyNavigationAuthority();
+                Assert.Zero(session.PhysicalHostBudget.PhysicalBytes);
+            }
+        }
+
+        [Test]
+        public void PruningRetiredOwningKeysKeepsLiveOrderAndPinnedSource()
+        {
+            var budget = new NavigationRetentionBudget();
+            NavCowDictionary<NavNameKey,int> source = null, compacted = null;
+            var retiredNames = new NavOwnedText[24];
+            try
+            {
+                Assert.True(budget.TryOpenScope(NavigationPreparationKind.Admission, 1, 1, out var initial));
+                using (initial)
+                {
+                    var reservation = initial.OwnedReservation();
+                    source = NavCowDictionary<NavNameKey,int>.CreateOwned(reservation);
+                    void Add(string text, out NavOwnedText owner)
+                    {
+                        owner = NavOwnedText.Copy(text, reservation);
+                        source.Add(new NavNameKey(new NavNameReference(owner, NavNameRole.Text)), source.Count);
+                        owner.Release();
+                    }
+                    Add("z-live", out _);
+                    for (int i = 0; i < retiredNames.Length; i++) Add("retired-" + i, out retiredNames[i]);
+                    Add("a-live", out _);
+                    foreach (var name in retiredNames) Assert.True(source.Remove(name.Value));
+                    source.Seal();
+                    initial.Attach(source);
+                    initial.Commit(source, _ => {});
+                }
+
+                Assert.True(budget.TryOpenScope(NavigationPreparationKind.Projection, 1, 1, out var next));
+                using (next)
+                {
+                    compacted = source.ForkOwned(next.OwnedReservation());
+                    compacted.PruneRetiredInsertionKeys();
+                    compacted.Seal();
+                    next.Attach(compacted);
+                    next.Commit(compacted, _ => {});
+                }
+                var expected = new[]{"z-live", "a-live"};
+                CollectionAssert.AreEqual(expected, compacted.Keys.Select(key => key.Value).ToArray());
+                CollectionAssert.AreEqual(expected, source.Keys.Select(key => key.Value).ToArray());
+                Assert.AreSame(source.EntryAt(0).Key.Reference.Owner, compacted.EntryAt(0).Key.Reference.Owner);
+                Assert.AreSame(source.EntryAt(1).Key.Reference.Owner, compacted.EntryAt(1).Key.Reference.Owner);
+                Assert.True(retiredNames.All(name => name.References > 0));
+                source.Release();
+                source = null;
+                Assert.True(retiredNames.All(name => name.References == 0));
+            }
+            finally
+            {
+                source?.Release();
+                compacted?.Release();
+                Assert.Zero(budget.PhysicalBytes);
+                Assert.Zero(budget.HeldBytes);
+            }
+        }
+
         [Test] public void StageOnlyPublicationRetainsSealedCatalogsAndMatchesColdFork()
         {
             var map=new FoundryMap(new FoundryProfileData());

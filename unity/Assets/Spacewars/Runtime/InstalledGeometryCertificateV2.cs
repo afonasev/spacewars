@@ -59,11 +59,12 @@ namespace Spacewars.Runtime
     internal sealed class InstalledGeometryCertificateV2 : NavOwnedStorage,INavPhysicalBody
     {
         private static readonly long Layout=NavStorageLayout.ObjectBytesBound(typeof(InstalledGeometryCertificateV2));
-        internal bool WreckChanges;
+        private NavPhysicalValueKind proofKind;
+        internal bool PreservesFoundationMarch=>proofKind==NavPhysicalValueKind.FoundationMarchCertificateV1;
         internal NavigationAuthorityGroup Group;internal NavGeometry Before,Current;private NavGeometry.OwnedBuffers beforeOwner,currentOwner;internal NavRetainedArray<NavOwnedStorage> Members;
         private InstalledGeometryCertificateV2(bool owned):base(Layout){if(owned)Retain();}
         internal override bool IsImmutableCaptureRoot=>Group!=null&&Members!=null&&Before!=null&&Current!=null;
-        public NavPhysicalTag PhysicalTag=>new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:WreckChanges?NavPhysicalValueKind.WreckGeometryCertificateV1:NavPhysicalValueKind.InstalledGeometryCertificateV2);
+        public NavPhysicalTag PhysicalTag=>new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:proofKind);
         internal static bool AddOnly(NavGeometry before,NavGeometry current)
         {
             if(before==null||current==null||before.HalfExtent!=current.HalfExtent||current.Revision<=before.Revision||current.Obstacles.Count<=before.Obstacles.Count)return false;
@@ -109,7 +110,7 @@ namespace Spacewars.Runtime
         // Borrowed for one geometry publication. The before/current topology test
         // is shared by all actors; consecutive routes often share their original
         // request geometry as well. Capture and restore verify the inputs fresh.
-        internal sealed class WreckGeometryDelta
+        internal sealed class RemainingGeometryDelta
         {
             private readonly NavGeometry before,current;
             private readonly NavObstacle[] added;
@@ -117,14 +118,16 @@ namespace Spacewars.Runtime
             private int count;
             private bool validHistory;
             internal readonly bool Valid;
-            internal WreckGeometryDelta(NavGeometry before,NavGeometry current)
+            private readonly bool foundation;
+            internal RemainingGeometryDelta(NavGeometry before,NavGeometry current,bool foundation=false)
             {
                 this.before=before;this.current=current;
-                Valid=WreckDelta(before,current);
+                this.foundation=foundation;
+                Valid=foundation?AddOnly(before,current):WreckDelta(before,current);
                 if(Valid)added=new NavObstacle[current.Obstacles.Count];
             }
-            internal bool Matches(NavGeometry oldGeometry,NavGeometry newGeometry)
-                =>Valid&&ReferenceEquals(before,oldGeometry)&&ReferenceEquals(current,newGeometry);
+            internal bool Matches(NavGeometry oldGeometry,NavGeometry newGeometry,bool foundationChanges)
+                =>Valid&&foundation==foundationChanges&&ReferenceEquals(before,oldGeometry)&&ReferenceEquals(current,newGeometry);
             internal bool Disjoint(NavGeometry source,InstalledGeometryMemberV2 row)
             {
                 if(!ReferenceEquals(original,source)){
@@ -147,18 +150,23 @@ namespace Spacewars.Runtime
             return false;
         }
         internal static bool SafeWreck(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,NavRetainedArray<NavOwnedStorage> members)
-            =>SafeWreck(group,before,current,members,null);
-        private static bool SafeWreck(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
-            NavRetainedArray<NavOwnedStorage> members,WreckGeometryDelta delta)
+            =>SafeRemaining(group,before,current,members,null,false);
+
+        private static bool SafeRemaining(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
+            NavRetainedArray<NavOwnedStorage> members,RemainingGeometryDelta delta,bool foundation)
         {
             if(group==null||group.Data.MarchVersion!=2||members==null||members.Count<1||
-                !(delta?.Matches(before,current)??WreckDelta(before,current)))return false;
+                !(delta?.Matches(before,current,foundation)??(foundation?AddOnly(before,current):WreckDelta(before,current))))return false;
+            if(foundation&&!CoversFoundationMarch(group,members))return false;
             for(int i=0;i<members.Count;i++){
                 if(!(members[i] is InstalledGeometryMemberV2 row)||row.RemainingIndex<0||row.RemainingIndex>row.Global.Count||row.RemainingLocalIndex<0||row.RemainingLocalIndex>row.Local.Count)return false;
                 var d=row.Corridor.Corridor;var q=row.Request.Request;NavigationAuthorityMember member=null;
                 foreach(var value in group.Members)if(((NavigationAuthorityMember)value).Data.Entity==d.Entity)member=(NavigationAuthorityMember)value;
                 if(member==null)return false;var m=member.Data;
                 if(d.Group!=group.Data.GroupId||d.RootRevision!=group.Data.OrderRevision||d.CommandSequence!=group.Data.CommandSequence||d.IssuedTick!=group.Data.IssuedTick||d.Incarnation!=m.Incarnation||d.Mobility!=m.MobilityRevision||d.ActivationRevision!=m.OrderRevision||q.ProfileRevision!=group.Data.MarchProfileRevision||d.HoldBinding!=q.HeldIdentity||!m.HasGoal||!m.Goal.Equals(d.Endpoint.Position)||!m.HasLocation||!member.GoalLocation.Value.Equals(d.Endpoint))return false;
+                if(foundation&&(q.MemberIdentity==null||q.MemberIdentity.GroupId!=group.Data.GroupId||
+                    q.MemberIdentity.MembershipRevision!=group.Data.MembershipRevision||q.MemberIdentity.Incarnation!=m.Incarnation||
+                    q.MemberIdentity.OrderRevision!=m.OrderRevision||q.MemberIdentity.MobilityRevision!=m.MobilityRevision))return false;
                 // Check all additions since the original installation, including
                 // obstacles carried across previous publications.
                 if(delta!=null){if(!delta.Disjoint(q.BaseGeometry,row))return false;}
@@ -172,6 +180,23 @@ namespace Spacewars.Runtime
                 for(int j=0;j<i;j++)if(((InstalledGeometryMemberV2)members[j]).Request.Request.Entity==q.Entity)return false;
             }return true;
         }
+        internal static bool IsStoppedFoundationPeer(NavigationAuthorityMember.Values member)
+            =>member.Phase==GroupMemberPhase.Stopped&&!member.FormationReleased&&member.Reservation==0&&member.ProgressRequest==0;
+
+        private static bool CoversFoundationMarch(NavigationAuthorityGroup group,NavRetainedArray<NavOwnedStorage> members)
+        {
+            // The proof rows are in source member order, with only stopped peers omitted.
+            if(members.Count>=group.Members.Count)return false;
+            int at=0;
+            foreach(var value in group.Members){
+                var member=((NavigationAuthorityMember)value).Data;
+                if(IsStoppedFoundationPeer(member))continue;
+                if(member.Phase!=GroupMemberPhase.March||member.FormationReleased||at==members.Count||
+                    !(members[at++] is InstalledGeometryMemberV2 row)||row.Request.Request.Entity!=member.Entity)return false;
+            }
+            return at==members.Count;
+        }
+
         internal static bool Safe(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,NavRetainedArray<NavOwnedStorage> members)
         {
             if(group==null||group.Data.MarchVersion!=2||members==null||members.Count!=group.Members.Count||!AddOnly(before,current))return false;
@@ -192,16 +217,47 @@ namespace Spacewars.Runtime
         // The proof is pure over pinned immutable inputs. Test and allocate in one
         // entry point so ordinary preparation does not compute it twice. Capture
         // and restoration still validate the complete certificate independently.
-        internal static InstalledGeometryCertificateV2 TryCreate(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,bool owned=true,bool wreckChanges=false,WreckGeometryDelta delta=null)
+        internal static InstalledGeometryCertificateV2 TryCreate(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,bool owned=true,bool wreckChanges=false,RemainingGeometryDelta delta=null)
         {
-            if(!(wreckChanges?SafeWreck(group,before,current,members,delta):Safe(group,before,current,members)))return null;
+            var kind=wreckChanges?NavPhysicalValueKind.WreckGeometryCertificateV1:NavPhysicalValueKind.InstalledGeometryCertificateV2;
+            return TryCreateProof(group,before,current,members,r,owned,kind,delta);
+        }
+        internal static InstalledGeometryCertificateV2 TryCreateFoundationMarch(NavigationAuthorityGroup group,NavGeometry before,
+            NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,RemainingGeometryDelta delta)
+            =>TryCreateProof(group,before,current,members,r,true,NavPhysicalValueKind.FoundationMarchCertificateV1,delta);
+
+        private static bool SafeProof(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
+            NavRetainedArray<NavOwnedStorage> members,NavPhysicalValueKind kind,RemainingGeometryDelta delta=null)
+        {
+            switch(kind){
+                case NavPhysicalValueKind.InstalledGeometryCertificateV2:return Safe(group,before,current,members);
+                case NavPhysicalValueKind.WreckGeometryCertificateV1:return SafeRemaining(group,before,current,members,delta,false);
+                case NavPhysicalValueKind.FoundationMarchCertificateV1:return SafeRemaining(group,before,current,members,delta,true);
+                default:return false;
+            }
+        }
+
+        private static InstalledGeometryCertificateV2 TryCreateProof(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
+            NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,bool owned,NavPhysicalValueKind kind,RemainingGeometryDelta delta)
+        {
+            if(!SafeProof(group,before,current,members,kind,delta))return null;
             NavStorageAdmission.RequireOwned(r,group);NavStorageAdmission.RequireOwned(r,before.StorageRoot);NavStorageAdmission.RequireOwned(r,current.StorageRoot);NavStorageAdmission.RequireOwned(r,members);
-            using(var a=new NavStorageAllocation(r.TryReserve)){a.Reserve(Layout);var v=a.Register(new InstalledGeometryCertificateV2(owned));try{v.WreckChanges=wreckChanges;v.Group=NavPhysicalMacro.Acquire(v,group);v.beforeOwner=NavPhysicalMacro.Acquire(v,(NavGeometry.OwnedBuffers)before.StorageRoot);v.currentOwner=NavPhysicalMacro.Acquire(v,(NavGeometry.OwnedBuffers)current.StorageRoot);v.Before=(NavGeometry)v.beforeOwner.Facade;v.Current=(NavGeometry)v.currentOwner.Facade;v.Members=NavPhysicalMacro.Acquire(v,members);return v;}catch{if(owned)v.Release();throw;}}
+            using(var a=new NavStorageAllocation(r.TryReserve)){a.Reserve(Layout);var v=a.Register(new InstalledGeometryCertificateV2(owned));try{v.proofKind=kind;v.Group=NavPhysicalMacro.Acquire(v,group);v.beforeOwner=NavPhysicalMacro.Acquire(v,(NavGeometry.OwnedBuffers)before.StorageRoot);v.currentOwner=NavPhysicalMacro.Acquire(v,(NavGeometry.OwnedBuffers)current.StorageRoot);v.Before=(NavGeometry)v.beforeOwner.Facade;v.Current=(NavGeometry)v.currentOwner.Facade;v.Members=NavPhysicalMacro.Acquire(v,members);return v;}catch{if(owned)v.Release();throw;}}
         }
         internal bool Binds(NavigationHostRequest request,NavigationHostCorridor corridor,NavRetainedArray<NavPoint> route)
         {foreach(var value in Members){var row=(InstalledGeometryMemberV2)value;if(ReferenceEquals(row.Request,request)&&ReferenceEquals(row.Corridor,corridor)&&ReferenceEquals(row.Global,route))return true;}return false;}
-        public void WritePhysicalBody(NavPhysicalBodyWriter w){if(!(WreckChanges?SafeWreck(Group,Before,Current,Members):Safe(Group,Before,Current,Members)))throw new ArgumentException("Invalid geometry certificate.");NavPhysicalMacro.WriteEdge(w,this,Group);NavPhysicalMacro.WriteEdge(w,this,beforeOwner);NavPhysicalMacro.WriteEdge(w,this,currentOwner);NavPhysicalMacro.WriteEdge(w,this,Members);}
-        internal static InstalledGeometryCertificateV2 Read(NavPhysicalBodyReader r,bool wreckChanges=false){var group=NavPhysicalMacro.ReadEdge<NavigationAuthorityGroup>(r);var before=NavPhysicalMacro.ReadEdge<NavGeometry.OwnedBuffers>(r);var current=NavPhysicalMacro.ReadEdge<NavGeometry.OwnedBuffers>(r);var members=NavPhysicalMacro.ReadEdge<NavRetainedArray<NavOwnedStorage>>(r);if(!(before.Facade is NavGeometry b)||!(current.Facade is NavGeometry c))throw new ArgumentException("Invalid geometry certificate domains.");return Create(group,b,c,members,r.Reservation,false,wreckChanges);}
+        public void WritePhysicalBody(NavPhysicalBodyWriter w){if(!SafeProof(Group,Before,Current,Members,proofKind))throw new ArgumentException("Invalid geometry certificate.");NavPhysicalMacro.WriteEdge(w,this,Group);NavPhysicalMacro.WriteEdge(w,this,beforeOwner);NavPhysicalMacro.WriteEdge(w,this,currentOwner);NavPhysicalMacro.WriteEdge(w,this,Members);}
+        internal static InstalledGeometryCertificateV2 Read(NavPhysicalBodyReader r,
+            NavPhysicalValueKind kind=NavPhysicalValueKind.InstalledGeometryCertificateV2)
+        {
+            var group=NavPhysicalMacro.ReadEdge<NavigationAuthorityGroup>(r);
+            var before=NavPhysicalMacro.ReadEdge<NavGeometry.OwnedBuffers>(r);
+            var current=NavPhysicalMacro.ReadEdge<NavGeometry.OwnedBuffers>(r);
+            var members=NavPhysicalMacro.ReadEdge<NavRetainedArray<NavOwnedStorage>>(r);
+            if(!(before.Facade is NavGeometry b)||!(current.Facade is NavGeometry c))throw new ArgumentException("Invalid geometry certificate domains.");
+            return TryCreateProof(group,b,c,members,r.Reservation,false,kind,null) ??
+                throw new ArgumentException("Insufficient installed geometry certificate.");
+        }
         protected override void ReleaseEdges(){Group?.Release();beforeOwner?.Release();currentOwner?.Release();Members?.Release();Group=null;Before=Current=null;beforeOwner=currentOwner=null;Members=null;}
     }
 }

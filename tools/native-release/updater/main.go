@@ -189,6 +189,7 @@ type Status struct {
 	Error         string `json:"error"`
 	Done          int64  `json:"done"`
 	Total         int64  `json:"total"`
+	highlight     string
 }
 
 var discoverForHost = candidate
@@ -350,6 +351,7 @@ func host(root, exe string) error {
 			raw = b
 			status.Available = m.Version
 			status.AvailableDate = m.ReleaseDate
+			status.highlight = m.releaseHighlight
 			status.State = "available"
 		} else {
 			status.State = "current"

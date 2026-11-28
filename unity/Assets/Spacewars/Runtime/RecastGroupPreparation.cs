@@ -18,6 +18,7 @@ namespace Spacewars.Runtime
             internal RecastPayload ResultPayload;internal ILayeredNavigationProvider Provider;
             internal RecastSpineProposal Spine;internal RecastAttachmentPreparation Attachment;internal bool AttachmentRequired;
             internal RecastPayload RawCorridor,CompletedCorridor;internal RecastSpinePreparation SpinePreparation;internal bool SpineRequired;
+            internal RecastGapConnector Gap, PreparedGap;
             internal NavSolveStatus Result=NavSolveStatus.Pending;
             private Context(long bytes):base(bytes){}
             internal static Context Create(NavigationAdmissionPin pin,NavigationRequest request,INavStorageReservation r,bool independent, NavigationRequest[] restored = null){
@@ -53,6 +54,8 @@ namespace Spacewars.Runtime
         }
 
         // Capture runs with the route port excluding all host operations.
+        // A local connector has no accepted route yet. Its original physical ingress
+        // stays queued, so restore can recompute it under the saved Solve allowance.
         internal void WriteActiveQueries(BinaryWriter writer, NavigationAdmission live)
         {
             var queries = new List<Context>();
@@ -181,7 +184,23 @@ namespace Spacewars.Runtime
                 }catch{context.Release();throw;}
             }
             if(context.Query==null){
-                if(context.SpineRequired)return false;
+                if(context.SpineRequired || context.Gap.Pending)return false;
+                if(context.Gap.Found){
+                    var leader=context.Members[0];
+                    var goal=leader.GoalLocation.Value;
+                    var geometry=context.Map.Map.Geometry;
+                    using(var scratch=NavStorageScratch.Reserve(r,256+2L*NavStorageLayout.ValueBytes(typeof(RecastRoutePoint)))){
+                        var endpoint=new RecastRoutePoint(goal,geometry.Point(goal)[1]);
+                        RecastRoutePoint[] points;
+                        if(context.Gap.HasTurn){
+                            var corner=new NavLocation(context.Gap.Turn,leader.StartLocation.Value.SurfaceId);
+                            points=new[]{new RecastRoutePoint(corner,geometry.Point(corner)[1]),endpoint};
+                        }else points=new[]{endpoint};
+                        Project(context,provider,points,r,cancelled,false);
+                    }
+                    if(context.Spine!=null)context.Result=NavSolveStatus.Ready;
+                    context.Gap=default;
+                }
                 if(context.RawCorridor!=null&&context.Routes==null)Project(context,provider,(RecastRoutePoint[])context.CompletedCorridor?.Value??Array.Empty<RecastRoutePoint>(),r,cancelled,false);
                 return Advance(context,index,r,cancelled,out route,out status);
             }
@@ -190,6 +209,8 @@ namespace Spacewars.Runtime
                 if(native==RecastQueryStatus.Pending)return false;
                 var result=TerminalStatus(native);
                 if(result==NavSolveStatus.Ready)Project(context,provider,context.Query.CopyTypedRoute(),r,cancelled,true);
+                if(native==RecastQueryStatus.Unreachable && provider is PartitionNavigationProvider)
+                    context.Gap=RecastGapConnector.Begin(context.Members[0]);
                 context.Result=result;context.Query.Dispose();context.Query=null;
             }
             // Local work begins on the next invocation after the native quantum.
@@ -268,15 +289,21 @@ namespace Spacewars.Runtime
         }
         private Context Find(NavigationRequest request)=>Find(request,out _,out _);
         private static bool NeedsAttachment(Context context,int index)
-            =>context.SpineRequired||context.AttachmentRequired&&context.Routes[index]==null;
+            =>context.Gap.Pending||context.SpineRequired||context.AttachmentRequired&&context.Routes[index]==null;
         internal bool HasPendingAttachment(NavigationRequest request)
             =>Find(request,out int index,out _) is Context context&&NeedsAttachment(context,index);
         internal bool NeedsMoreWork(NavigationRequest request)
             =>Find(request,out int index,out _) is Context context&&(context.Query!=null||NeedsAttachment(context,index));
         internal int AdvanceAttachment(NavigationRequest request,INavStorageReservation r,int maximumWork,Func<bool> cancelled)
         {
-            var c=Find(request);if(c==null||!c.SpineRequired&&!c.AttachmentRequired)return 0;
+            var c=Find(request);if(c==null||!c.Gap.Pending&&!c.SpineRequired&&!c.AttachmentRequired)return 0;
             AdmitOwner(r);NavStorageAdmission.RequireOwned(r,c);
+            if(c.Gap.Pending){
+                c.PreparedGap=c.Gap;
+                int used=c.PreparedGap.Step(c.Members[0],c.Pin.Value.AuthoredTerrain,Math.Min(QueryStepWork,maximumWork),cancelled);
+                LocalAttachmentWork+=used;
+                return used;
+            }
             if(c.SpineRequired){
                 if(c.SpinePreparation==null){c.SpinePreparation=RecastSpinePreparation.Create(c.RawCorridor,r);c.RequireEdge(c.SpinePreparation);}
                 long before=c.SpinePreparation.Work;
@@ -293,6 +320,7 @@ namespace Spacewars.Runtime
         internal void CommitAttachment(NavigationRequest request)
         {
             var c=Find(request);
+            if(c!=null&&c.Gap.Pending){c.Gap=c.PreparedGap;c.PreparedGap=default;return;}
             if(c?.SpineRequired==true&&c.SpinePreparation!=null&&c.SpinePreparation.Status!=RecastSpinePreparation.Result.Pending){
                 var completed=c.SpinePreparation.Completed;if(completed!=null){c.RequireEdge(completed);completed.Retain();c.CompletedCorridor=completed;}
                 c.SpineRequired=false;c.SpinePreparation.Dispose();c.SpinePreparation=null;
@@ -318,8 +346,15 @@ namespace Spacewars.Runtime
         private static bool Trace(ILayeredNavigationProvider provider,NavigationRequest request,NavLocation from,NavLocation target,out IReadOnlyList<NavTypedLeg> legs)
         {
             legs=null;double radius=request.Profile.Radius;var clearance=new NavClearanceProfile("ground",1,"ground",0,radius);
-            if(!request.Geometry.SegmentFree(from.Position,target.Position,radius))return false;
-            if(provider is PartitionNavigationProvider partition){if(!partition.TryTrace(from,target.Position,clearance,out var reached,out var trace)||!reached.Equals(target))return false;legs=trace;return true;}
+            if(provider is PartitionNavigationProvider partition){
+                if(!request.Geometry.SegmentFree(from.Position,target.Position,radius) ||
+                    !partition.TryTrace(from,target.Position,clearance,out var reached,out var trace) ||
+                    !reached.Equals(target))return false;
+                legs=trace;
+                return true;
+            }
+            // A physical provider already carries the request's obstacles by
+            // surface. Applying an untyped XZ veto would block the other floor.
             return RecastLayerTrace.Try(provider,from,target,clearance,out legs);
         }
         internal static RecastSpineProposal BuildSpine(ILayeredNavigationProvider provider,NavigationRequest[] members,RecastRoutePoint[] corridor,RecastAuthorityGeometry geometry)

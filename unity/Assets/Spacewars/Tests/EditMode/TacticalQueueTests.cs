@@ -339,6 +339,50 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(rally, nav.FindNearbyFreeArrival(mover, rally, 3, _ => true)?.Position);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FollowResumesAfterItsReplacementRouteFails(bool restore)
+        {
+            UseArrivalFailureFixture();
+            int follower = Spawn(-20, -14);
+            int leader = Spawn(-12, -14);
+            Assert.AreEqual(PlayableCommandStatus.Applied,
+                Send(new[]{follower}, default, PlayableCommandKind.Follow, target:leader));
+            Assert.AreEqual(PlayableCommandStatus.Applied, Send(new[]{follower}, new NavPoint(-20,-9)));
+            Assert.True(nav.Requests.TryDequeue(out var replacement));
+            Assert.True(nav.Answers.TryEnqueue(new NavigationAnswer(replacement, Array.Empty<NavPoint>())));
+            nav.ApplyResults();
+            Assert.False(nav.IsPending(follower));
+            Assert.AreEqual(2, Queue(follower).Pending.CommandSequence);
+            Assert.AreEqual(PlayableCommandStatus.Applied,
+                Send(new[]{follower}, new NavPoint(-19,-8), append:true));
+            Assert.AreEqual(1, Queue(follower).Deferred.Count);
+
+            if (restore) Restore();
+            var actor = nav.Crowd.Units.Single(u => u.Id == follower);
+            Assert.True((bool)Call("TerminalProofMatches", InternalExecution(follower, "Pending"), actor));
+            Call("RefreshTacticalQueues");
+            Assert.IsNull(Queue(follower).Pending);
+            Assert.AreEqual(3, Queue(follower).Deferred.Single().CommandSequence);
+            Assert.IsNull(Queue(follower).Completion);
+
+            Step(2);
+            var follow = nav.PendingRequestFor(follower);
+            Assert.NotNull(follow, "The prior Follow must request a route again.");
+            Assert.Greater(follow.Request, replacement.Request);
+            Assert.False(follow.Goal.Equals(replacement.Goal));
+            var target = nav.Crowd.Units.Single(u => u.Id == leader);
+            Assert.LessOrEqual(Math.Sqrt(NavFormationLayout.SquaredDistance(follow.Goal,target.Position)),
+                profile.FollowDistance + profile.FollowArrivalTolerance + 1e-9);
+
+            var state = ((PlayableDomain)domain).PlayerSnapshot(0, RuntimeStatus.Running, false,
+                new PlayableRuntimeMetrics(0,0,0,0,0), null, 7).Entities.Single(u => u.Id == follower);
+            Assert.AreEqual(PlayableTacticalOrderKind.Follow, state.CurrentOrder.Kind);
+            Assert.AreEqual(leader, state.CurrentOrder.TargetId);
+            Assert.AreEqual(1, state.CurrentOrder.CommandSequence);
+            Assert.AreEqual(2, state.OrderStamp.Sequence);
+        }
+
         [Test]
         public void FailedReplacementReleasesHeadWhenOldRouteCannotResume()
         {

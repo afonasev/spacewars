@@ -30,14 +30,12 @@ namespace Spacewars.Presentation
                 if(!string.IsNullOrEmpty(data.dockMetrics))DockMetrics=JsonUtility.FromJson<NullDockMeshMetrics>(data.dockMetrics);
                 if(data.gate>=0)campaignGateVisual=preparedScene.Nodes[data.gate].gameObject;
                 sceneryDetail.AddRange((data.worldLods??Array.Empty<int>()).Select(i=>preparedScene.Nodes[i].GetComponent<ModelDetailLod>()));PreparationCacheHit=true;data=null;
-                ApplyPublicPadFog();
                 ApplyDockRelayCaptureRadius();
                 PrepareRelayGround();
                 yield break;
             }
             PreparedMapCache.PrimeResources(group);
             yield return GenerateTerrainAndDetail(art,dockArt);
-            ApplyPublicPadFog();
             try{
                 data=PreparedSceneCodec.Capture(root,material,Fog.Texture,(scene,textureId,materialId)=>{
                     scene.worldLods=sceneryDetail.Select(l=>Array.FindIndex(root.GetComponentsInChildren<Transform>(true),t=>t==l.transform)).ToArray();
@@ -51,11 +49,6 @@ namespace Spacewars.Presentation
             }catch(Exception e)when(e is IOException||e is InvalidDataException||e is FormatException||e is ArgumentException||e is UnityException){Debug.LogWarning("Environment prepared without persistent cache: "+e.Message);}
             finally{data=null;foreach(string name in PreparedTextures)PreparedMapCache.ForgetPixels(PreparedField(name).GetValue(this) as Texture2D);}
             PrepareRelayGround();
-        }
-        void ApplyPublicPadFog()
-        {
-            if(profile.AuthoredMap is FoundryMap)
-                material.SetFloat("_FoundryMineFogLimit",(float)profile.FogExploredOpacity);
         }
         void ForgetPreparedFields()
         {

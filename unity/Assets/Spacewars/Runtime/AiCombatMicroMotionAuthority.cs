@@ -190,7 +190,7 @@ namespace Spacewars.Runtime
                     if(state==AiCombatMicroExecutionStatus.Pending&&remaining>0){int used=registry.Advance(row.Submission,remaining,ref grant);remaining-=used;state=registry.Status(row.Submission);}
                     if(state==AiCombatMicroExecutionStatus.Pending){ready=false;continue;}
                     if(!registry.TryIssue(row.Submission,ref grant,out var issued)){
-                        if(row.Submission.DeniedGroundRepairBranch is { } denied)
+                        if(row.Submission.DeniedRepair is { } denied)
                             deniedRepairBranches[row.Submission.RefusedReceiver]=(row.Owner,denied.Binding,denied.Reason);
                         if(row.Submission.RefusedReceiver!=0)throw new GroundMotionRefusal(row.Submission.RefusedReceiver,"Actual Micro path or current receiver denied.");
                         throw new InvalidOperationException("Actual micro path denied or stale.");
@@ -391,6 +391,12 @@ namespace Spacewars.Runtime
         AiCombatMicroMotionAuthority combatMotionAuthority;
         AiCombatMicroAirMotionAuthority combatAirMotionAuthority;
         Func<IReadOnlyList<PlayableAiOwnerLoop>> combatExecutionOwners;
+        private void NotifyAiUnitLoss(PlayableOwner previousOwner, int unitId)
+        {
+            if (combatExecutionOwners == null) return;
+            foreach (var loop in combatExecutionOwners())
+                if (OwnerFor(loop.OwnerId) == previousOwner) loop.UnitLost(unitId, Tick);
+        }
         internal void ConfigureCombatExecutionOwners(Func<IReadOnlyList<PlayableAiOwnerLoop>> owners)
         {
             combatExecutionOwners=owners;

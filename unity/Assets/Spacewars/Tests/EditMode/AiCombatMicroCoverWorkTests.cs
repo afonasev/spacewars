@@ -16,6 +16,45 @@ namespace Spacewars.Tests.EditMode
             long grant=WorldWire.MaxItems;Assert.True(AiCombatSupportCatalog.TryBegin(p.AuthoredMap,"native-profile",ref grant,bytes=>{Assert.True(storage.TryReserve(bytes,out catalogMemory));return true;},out var builder));while(!builder.Ready)builder.Advance(1);var catalog=builder.Finish();Assert.True(AiCombatMicroCoverScene.TryCreate(p,catalog,catalogMemory,buildings,solids,ref grant,storage,out var scene));catalogMemory.Dispose();roots=tx.Transfer();tx.Dispose();return scene;
         }
         static void Run(AiCombatMicroCoverWork work){int limit=2000000;while(!work.Complete&&limit-->0)Assert.AreEqual(1,work.Advance(1));Assert.Greater(limit,0);}
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AirLineRejectsOnlyDisjointBoundsAndResumesItsPaidCursor(bool wall)
+        {
+            var map=new CrimsonGroveMap(new CrimsonGroveProfileData());
+            var p=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            AiCombatMicroSafety.PrepareExecutionAssets(p);
+            var tower=new PlayableBuildingSnapshot(405,PlayableOwner.Enemy,PlayableBuildingKind.SentryTurret,
+                new NavPoint(-41.73603794572164,-113.81534236135916),57,1,0,0,default);
+            var unit=new PlayableEntitySnapshot(268,PlayableOwner.Player,PlayableEntityKind.Hawk,
+                new NavPoint(-40.12610919630004,-110.29421023910272),3,false,0,0,0,altitude:6);
+            var solids=wall?new[]{new NavObstacle(new NavPolygon(new[]{new NavPoint(-44,-115),new NavPoint(-37,-115),new NavPoint(-37,-108),new NavPoint(-44,-108)}),top:30)}:
+                new[]{new NavObstacle(20,20,21,21)};
+            var buildings=new[]{tower};
+            var storage=new AiCombatMicroExecutionStorage();
+            using(var scene=Scene(p,buildings,solids,storage,out var roots))using(roots){
+                Assert.True(AiCombatMicroCoverWork.TryCreate(scene,storage,tower,unit,unit.Position,out var work));
+                using(work){
+                    int left=4096;
+                    var phase=typeof(AiCombatMicroCoverWork).GetField("phase",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+                    bool saved=false;
+                    while(left>0 && !work.Complete){
+                        int used=work.Advance(1);Assert.That(used,Is.EqualTo(1));left-=used;
+                        if(saved || (int)phase.GetValue(work)!=19)continue;
+                        var bytes=Bytes(work.Write);
+                        using(var reader=new BinaryReader(new MemoryStream(bytes)))
+                        using(var restored=AiCombatMicroCoverWork.Read(reader,scene,storage,airHeight:unit.Altitude,airPoint:unit.Position)){
+                            CollectionAssert.AreEqual(bytes,Bytes(restored.Write));Run(restored);
+                            Assert.True(restored.Supported);
+                            Assert.AreEqual(wall?false:AiCombatMicroSafety.Covers(View(p,unit,buildings),p,tower,unit,unit.Position),restored.Covered);
+                        }
+                        saved=true;
+                    }
+                    if(!wall)Assert.That(work.Complete,Is.True,"The unobstructed Air terrain proof must fit the normal 4096 grant.");
+                    Assert.True(saved);Run(work);Assert.True(work.Supported);
+                    Assert.AreEqual(wall?false:AiCombatMicroSafety.Covers(View(p,unit,buildings),p,tower,unit,unit.Position),work.Covered);
+                }
+            }
+        }
         [TestCase(PlayableBuildingKind.SentryTurret,PlayableEntityKind.Tank,false)]
         [TestCase(PlayableBuildingKind.GaussTower,PlayableEntityKind.Tank,false)]
         [TestCase(PlayableBuildingKind.GaussTower,PlayableEntityKind.Hawk,false)]

@@ -171,6 +171,12 @@ namespace Spacewars.Presentation
         private System.Collections.IEnumerator PrepareTerrain(MossHighlandArtProfile mossArt,NullDockArtProfile dockArt)
         {
             double extent=profile.ArenaHalfExtent;
+            if(profile.AuthoredMap is NereidaMap nereida){
+                var shelf=new GameObject("Nereida ice shelf");
+                shelf.transform.SetParent(root,false);
+                shelf.AddComponent<NereidaPreview>().BuildWorld(nereida);
+                yield break;
+            }
             if(profile.AuthoredMap is DeafMirrorMap mirror){CreateDeafMirror(mirror);yield break;}
             if(profile.AuthoredMap is AntennaCityMap city){yield return CreateAntennaCity(city);yield break;}
             if(profile.AuthoredMap is NullDockMap dock){yield return CreateNullDock(dock,dockArt);yield break;}
@@ -191,13 +197,19 @@ namespace Spacewars.Presentation
             {yield return CreateThreeCrossings(crossings);yield break;}
             if(profile.AuthoredMap is CampaignOpeningMap campaign)
             {
-                var earth=Resources.Load<Texture2D>("Environment/NaturalFrontier/Earth");material.SetTexture("_EarthTex",earth);
+                EnvironmentArt.BindFamily(material,"Earth","Environment/NaturalFrontier/Earth",new Vector3(.13535270f,.15587468f,.14469715f));
+                EnvironmentArt.BindFamily(material,"Rock","Environment/NaturalFrontier/Rock",new Vector3(.13677501f,.13289979f,.14225178f));
                 var ground=Part("Outer worlds desert",root,new Vector3(0,-.2f,0),new Vector3((float)extent*2,.4f,(float)extent*2),new Color(.64f,.49f,.31f));
+                var groundProperties=new MaterialPropertyBlock();
+                var groundRenderer=ground.GetComponent<Renderer>();
+                groundRenderer.GetPropertyBlock(groundProperties);
+                groundProperties.SetFloat("_SurfaceRole",-2);
+                groundRenderer.SetPropertyBlock(groundProperties);
                 foreach(var rock in campaign.Solids)
                 {
                     var mesh=TerrainMesh.Prism(rock,0,profile.BallisticWallHeight);FinalProceduralMesh.IndexOwned(mesh);terrainMeshes.Add(mesh);
                     var obj=new GameObject("Canyon rock");obj.transform.SetParent(root,false);obj.AddComponent<MeshFilter>().sharedMesh=mesh;
-                    obj.AddComponent<MeshRenderer>().sharedMaterial=material;var properties=new MaterialPropertyBlock();properties.SetColor("_BaseColor",new Color(.38f,.29f,.20f));obj.GetComponent<Renderer>().SetPropertyBlock(properties);
+                    obj.AddComponent<MeshRenderer>().sharedMaterial=material;var properties=new MaterialPropertyBlock();properties.SetColor("_BaseColor",new Color(.38f,.29f,.20f));properties.SetFloat("_SurfaceRole",-3);obj.GetComponent<Renderer>().SetPropertyBlock(properties);
                 }
                 var gate=CampaignReconOpening.Gate;
                 campaignGateVisual=Part("Canyon gate",root,new Vector3((float)((gate.MinX+gate.MaxX)/2),(float)profile.BallisticWallHeight/2,(float)((gate.MinZ+gate.MaxZ)/2)),new Vector3((float)(gate.MaxX-gate.MinX),(float)profile.BallisticWallHeight,(float)(gate.MaxZ-gate.MinZ)),new Color(.46f,.36f,.23f));
@@ -285,7 +297,7 @@ namespace Spacewars.Presentation
         {
             // Writing an unchanged parent transform dirties the tank's skinned hierarchy.
             var previous=kind==PlayableEntityKind.Tank?actor.AppliedTankPose:null;
-            if(!previous.HasValue||!previous.Value.Position.Equals(pose.Position))
+            if(!previous.HasValue||!previous.Value.Position.Equals(pose.Position)||previous.Value.SurfaceId!=pose.SurfaceId)
             {
                 var point = pose.Position;
                 Vector3 position;
@@ -297,6 +309,12 @@ namespace Spacewars.Presentation
                     var surface = crossings.SamplePresentationSurface(point);
                     position = new Vector3((float)point.X, (float)surface.Height, (float)point.Z);
                     slope = surface.Gradient;
+                }
+                else if (pose.SurfaceId != null && profile.AuthoredMap is ILayeredPlayableTerrain layered)
+                {
+                    var support = layered.Supports.FirstOrDefault(piece => piece.SurfaceId == pose.SurfaceId && piece.Contains(point));
+                    position = new Vector3((float)point.X, (float)(support?.HeightAt(point) ?? pose.Altitude), (float)point.Z);
+                    slope = support?.Gradient ?? default;
                 }
                 else
                 {
@@ -656,11 +674,27 @@ namespace Spacewars.Presentation
             var properties=new MaterialPropertyBlock();properties.SetColor("_BaseColor",color);g.GetComponent<Renderer>().SetPropertyBlock(properties);return g;
         }
         private static void ReleaseWorldObject(Object value){if(Application.isPlaying)Object.Destroy(value);else Object.DestroyImmediate(value);}
+        // Thin effects need coverage at the actual render resolution, including reduced viewports.
+        internal static float VisibleEffectWidth(Camera camera,float authoredWidth)
+        {
+            if(!camera||!camera.orthographic||camera.scaledPixelHeight<=0)return authoredWidth;
+            const float minimumPixels=2;
+            return Mathf.Max(authoredWidth,minimumPixels*2*camera.orthographicSize/camera.scaledPixelHeight);
+        }
+
+        public Vector3 PointOnSurface(NavLocation location)
+        {
+            var point = location.Position;
+            return new Vector3((float)point.X, (float)OrbitalRepairNanobots.Height(profile.AuthoredMap,location), (float)point.Z);
+        }
+
         public Vector3 Point(NavPoint p)
         {
             double height = profile.AuthoredMap is ThreeCrossingsMap crossings
                 ? crossings.SamplePresentationSurface(p).Height
-                : profile.AuthoredMap?.SurfaceHeight(p) ?? 0;
+                : profile.AuthoredMap is NereidaMap nereida
+                    ? nereida.SupportAt(p)?.HeightAt(p) ?? nereida.OverheadSurfaceHeight(p)
+                    : profile.AuthoredMap?.SurfaceHeight(p) ?? 0;
             return new Vector3((float)p.X, (float)height, (float)p.Z);
         }
     }

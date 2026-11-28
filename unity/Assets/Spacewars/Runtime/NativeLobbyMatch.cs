@@ -11,13 +11,13 @@ namespace Spacewars.Runtime
         {
             if(profile.AuthoredMap is ThreeCrossingsMap crossings){
                 int seed=setup.ResolveSeed();
-                var roster=setup.Participants.Select((p,i)=>new OfflineParticipant(i==0?"player-1":"foundry-"+(i+1),i+1,p.Team,p.Human?OfflineControl.Human:OfflineControl.Ai)).ToArray();
+                var roster=setup.Participants.Select((p,i)=>new OfflineParticipant(i==0?"player-1":"foundry-"+(i+1),i+1,p.Team,p.Human?OfflineControl.Human:OfflineControl.Ai,p.HealthBonusPercent)).ToArray();
                 return crossings.Configuration(profile,seed,roster,setup.Domination);
             }
             var authored=CreateAuthored(profile,setup);
             // Only ordinary lobby matches replace authored pins. Campaigns and direct
             // diagnostic configurations keep their intentional start bindings.
-            if(profile.AuthoredMap is DeafMirrorMap)return authored;
+            if(profile.AuthoredMap is DeafMirrorMap || profile.AuthoredMap is NereidaMap)return authored;
             var assignment=OfflineStartAssignment.ResolveLobby(authored.Starts,authored.Roster,authored.Seed);
             var starts=authored.Starts.Select((s,i)=>{
                 int player=Array.IndexOf(assignment,i);
@@ -32,7 +32,20 @@ namespace Spacewars.Runtime
         private static OfflineMatchConfiguration CreateAuthored(PlayableProfile profile, NativeLobbyConfiguration setup)
         {
             int seed=setup.ResolveSeed();
-            var roster=setup.Participants.Select((p,i)=>new OfflineParticipant(i==0?"player-1":"foundry-"+(i+1),i+1,p.Team,p.Human?OfflineControl.Human:OfflineControl.Ai)).ToArray();
+            var roster=setup.Participants.Select((p,i)=>new OfflineParticipant(i==0?"player-1":"foundry-"+(i+1),i+1,p.Team,p.Human?OfflineControl.Human:OfflineControl.Ai,p.HealthBonusPercent)).ToArray();
+            if(profile.AuthoredMap is NereidaMap nereida){
+                var sectors=NereidaMap.AssignLobbyStarts(roster,unchecked((uint)seed));
+                var startsForMatch=roster.Select(player=>{
+                    int sector=sectors[player.LogicalPlayer];
+                    return new OfflineStart("nereida-"+sector,sector+1,nereida.Point(sector,100,102),
+                        nereida.Point(sector,88,102),Math.PI+sector*Math.PI/2,player.LogicalPlayer);
+                }).ToArray();
+                var activeHomes=startsForMatch.Select(start=>start.SiteId).ToHashSet();
+                var mapSites=nereida.Sites(profile).Where(site=>site.Kind!=PlayableBuildingKind.Headquarters||activeHomes.Contains(site.Id)).ToArray();
+                return new OfflineMatchConfiguration(profile,"native-nereida-lobby-v1",nereida.Id,"nereida-sectors-v1",
+                    seed,roster,startsForMatch,mapSites,nereida.MovementBlockers.ToArray(),new double[roster.Length,roster.Length],
+                    terrain:nereida.Id,domination:setup.Domination);
+            }
             if(profile.AuthoredMap is DeafMirrorMap mirror){
                 var homeIds=mirror.StartingSites(roster,seed);
                 var sitesForMatch=mirror.Sites(profile).Where(s=>s.Kind!=PlayableBuildingKind.Headquarters||homeIds.Contains(s.Id)).ToArray();

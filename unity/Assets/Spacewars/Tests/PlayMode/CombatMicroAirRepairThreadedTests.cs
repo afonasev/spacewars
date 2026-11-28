@@ -40,16 +40,30 @@ namespace Spacewars.Tests.PlayMode
             }
             var pad=separatedTower?own.DefenseSlots(p).OrderByDescending(s=>Distance(s.Position,hawkAt)).First():own.DefenseSlots(p).Single(s=>s.Id==1003);
             if(separatedTower)Assert.Greater(Distance(starts[0].Position,pad.Position),p.ExplorerRange*p.TurretRangeMultiplier+PlayableUnitRules.Radius(p,PlayableEntityKind.Hawk),"The ordinary Guard goal cannot heal this Hawk.");
+            var sites=new List<TerritorySite>{own,
+                new TerritorySite(2,PlayableBuildingKind.Headquarters,starts[1].Position,Array.Empty<TerritorySlot>())};
+            var buildings=new List<OfflineScenarioBuilding>{
+                new OfflineScenarioBuilding(1,PlayableBuildingKind.RepairTower,1,pad.Id,pad.Position,pad.Heading)};
+            if(attributionControl)
+            {
+                // A healthy Hawk has a normal friendly asset to guard while
+                // the repair policy has no eligible patient.
+                var mine=new NavPoint(-28,20);
+                sites.Add(new TerritorySite(3,PlayableBuildingKind.Mine,mine,Array.Empty<TerritorySlot>()));
+                buildings.Add(new OfflineScenarioBuilding(1,PlayableBuildingKind.Mine,3,0,mine));
+            }
             var config=new OfflineMatchConfiguration(p,separatedTower?"combat-micro-hawk-offguard-repair-v1":"combat-micro-hawk-repair-v1",separatedTower?"flat-offguard-tower-seed7":"flat-seed7","ordinary-certified-threaded-air-repair",seed,new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Ai),new OfflineParticipant("enemy-1",2,2,OfflineControl.Human)},starts,
-                new[]{own,new TerritorySite(2,PlayableBuildingKind.Headquarters,starts[1].Position,Array.Empty<TerritorySlot>())},Array.Empty<NavObstacle>(),new double[,]{{0,100},{100,0}},
-                scenarioBuildings:new[]{new OfflineScenarioBuilding(1,PlayableBuildingKind.RepairTower,1,pad.Id,pad.Position,pad.Heading)});
+                sites.ToArray(),Array.Empty<NavObstacle>(),new double[,]{{0,100},{100,0}},
+                scenarioBuildings:buildings.ToArray());
             var d=new PlayableDomain(p,generation,config);
             // Existing Native midgame spawn, as in HawkMatchStateTests. The
             // ordinary lobby/scenario roster remains unchanged and ground-only.
             typeof(PlayableDomain).GetMethod("SpawnUnit",F).Invoke(d,new object[]{hawkAt,PlayableOwner.Player,PlayableEntityKind.Hawk});
             var loop=new PlayableAiOwnerLoop(p,PlayableAiOpeningComposition.Initialize(seed,"player-1",forcedOpening:PlayableAiOpening.GreedySafe,aiProfile:ai),generation,null,ai,AiDifficulty.Veteran);
             var executor=Field(loop,"openingExecutor");executor.GetType().GetField("phase",F).SetValue(executor,PlayableAiOpeningPhase.Complete);executor.GetType().GetField("initialForceFulfilled",F).SetValue(executor,true);foreach(var key in new[]{"income","factory","force","pressure"})((HashSet<string>)Field(executor,"completed")).Add(key);
-            var scheduler=new AiAuthorityScheduler(new[]{loop});var authority=new PlayableAuthorityTick(d,scheduler,seed,config);CertifiedRouteWorker worker=null,coldWorker=null;PlayableAuthorityTick cold=null;
+            var scheduler=new AiAuthorityScheduler(new[]{loop});var authority=new PlayableAuthorityTick(d,scheduler,seed,config,asynchronousRoutes:true);
+            authority.EnableAccruedCredits();
+            CertifiedRouteWorker worker=null,coldWorker=null;PlayableAuthorityTick cold=null;
             string output=Environment.GetEnvironmentVariable("COMBAT_MICRO_AIR_OUTPUT")??Path.GetFullPath(Path.Combine(UnityEngine.Application.dataPath,"../../.local/ai-combat-attention/air-consumer/"+DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffff")));
             if(separatedTower)output=Path.Combine(output,"offguard-tower");
             if(pendingHumanControl)output=Path.Combine(output,"human-pending-current");if(attributionControl)output=Path.Combine(output,"first-ordinary-attribution");
@@ -57,12 +71,22 @@ namespace Spacewars.Tests.PlayMode
             try{
                 var initial=authority.ParticipantView("player-1");var patient=initial.Entities.Single(u=>u.Owner==initial.Owner&&u.Kind==PlayableEntityKind.Hawk);int id=patient.Id;var explorer=initial.Entities.Single(u=>u.Owner==initial.Owner&&u.Kind==PlayableEntityKind.Explorer);
                 Assert.Greater(Distance(patient.Position,pad.Position),p.ExplorerRange*p.TurretRangeMultiplier,"Real flight is required before healing.");
-                int damage=checked((int)Math.Ceiling(patient.MaxHealth*.72));typeof(PlayableDomain).GetMethod("Damage",F).Invoke(d,new object[]{id,damage});initialHealth=d.CombatExecutionActor(id).ExactHealth.Value;maxHealth=initialHealth;Assert.AreEqual(patient.MaxHealth-damage,initialHealth);Assert.Greater(initialHealth,0);Assert.Less(initialHealth/patient.MaxHealth,ai.DifficultyValue(AiDifficulty.Veteran,"micro.idleRepairHealth"));
+                bool wounded=false;
+                void WoundPatient()
+                {
+                    int damage=checked((int)Math.Ceiling(patient.MaxHealth*.72));
+                    typeof(PlayableDomain).GetMethod("Damage",F).Invoke(d,new object[]{id,damage});
+                    initialHealth=d.CombatExecutionActor(id).ExactHealth.Value;maxHealth=initialHealth;
+                    Assert.AreEqual(patient.MaxHealth-damage,initialHealth);Assert.Greater(initialHealth,0);
+                    Assert.Less(initialHealth/patient.MaxHealth,ai.DifficultyValue(AiDifficulty.Veteran,"micro.idleRepairHealth"));
+                    wounded=true;
+                }
+                if(!attributionControl&&!pendingHumanControl)WoundPatient();
                 // An independent actual human ground route exercises the worker
                 // without adding an AI fighter and changing Guard redistribution.
                 // After physical movement a fresh HumanHold retains final priority.
-                Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(new PlayableCommand(generation,1,"player-1",separatedTower?PlayableCommandKind.Move:PlayableCommandKind.Hold,new[]{explorer.Id},separatedTower?new NavPoint(-8,-20):default,origin:PlayableOrderOrigin.Human)).Status);
-                bool explorerHeld=!separatedTower;
+                Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(new PlayableCommand(generation,1,"player-1",attributionControl?PlayableCommandKind.Hold:PlayableCommandKind.Move,new[]{explorer.Id},attributionControl?default:new NavPoint(-8,-20),origin:PlayableOrderOrigin.Human)).Status);
+                bool explorerHeld=attributionControl;
                 var micro=(AiCombatMicroPolicy)Field(loop,"combatMicro");worker=new CertifiedRouteWorker(authority.NavigationBinding,p.NavigationRequestsPerFrame);var clock=Stopwatch.StartNew();NavPoint origin=patient.Position;
                 if(pendingHumanControl){d.BindCombatMotionAuthority(()=>scheduler.Owners);d.CombatAirMotionAuthority.WorkGrantForTests=_=>0;}
                 while(d.Tick<900&&clock.Elapsed.TotalSeconds<60){
@@ -75,7 +99,17 @@ namespace Spacewars.Tests.PlayMode
                             explorerHeld=true;
                         }
                     }
-                    if(attributionControl&&actor.OrderStamp?.Origin==PlayableOrderOrigin.Ai&&actor.OrderStamp.Kind==PlayableCommandKind.Move){
+                    // Start the pending-Air scenario after the independent
+                    // ground command is settled and the human Hold is in force.
+                    if(pendingHumanControl&&!wounded)
+                    {
+                        if(explorerHeld)WoundPatient();
+                        Thread.Sleep(1);
+                        continue;
+                    }
+                    if(attributionControl&&actor.OrderStamp?.Origin==PlayableOrderOrigin.Ai&&
+                        (actor.OrderStamp.Kind==PlayableCommandKind.Move||actor.OrderStamp.Kind==PlayableCommandKind.AttackMove)&&
+                        Distance(actor.Position,origin)>.5){
                         var receipt=loop.Checkpoint.Records.SingleOrDefault(r=>r.Status==PlayableAiDeliveryStatus.Applied&&r.CommandSequence==actor.OrderStamp.Sequence);
                         Assert.NotNull(receipt);Assert.AreNotEqual(AiCombatMicroPolicy.Policy,receipt.Policy);Assert.Zero(d.CombatAirMotionAuthority.AffectedPublications);
                         var pending=((IEnumerable)Field(loop,"pendingItems")).Cast<object>().Select(item=>new{Policy=(string)Field(item,"PolicyName"),Action=(PlayableAiAction)Field(item,"Action")}).ToArray();

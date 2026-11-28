@@ -1,3 +1,4 @@
+using System.Linq;
 using Spacewars.Simulation;
 using UnityEngine;
 namespace Spacewars.Presentation
@@ -30,10 +31,10 @@ namespace Spacewars.Presentation
                 float level=FoundryFissureMesh.Level(map,lava,settings);
                 MapPrism("Lava river / fissure",lava,level-.04f,level,FoundryLava,null,11); // Thin presentation fluid below the exposed rim.
             }
-            var sites=map.Sites(profile);
+            var sites=map.Sites(profile).Where(site=>site.Kind!=PlayableBuildingKind.Mine).ToArray();
             // The same actual outline drives the foundation mesh, road exclusion and hard trail coverage.
             // Blue retains the underlying road solely for flush wear at concrete entries.
-            var pads=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Select(sites,site=>FoundryTerrainMesh.SitePad(site,profile,settings)));
+            var pads=sites.Select(site=>FoundryTerrainMesh.SitePad(site,profile,settings)).ToArray();
             // Public presentation mask; sampled continuously in world space instead of tiled road meshes.
             const int resolution=512; // Fixed raster quality, no simulation or gameplay tuning.
             foundryRoadMask=new Texture2D(resolution,resolution,TextureFormat.RGBA32,false,true){name="Foundry compacted slag mask",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
@@ -71,19 +72,13 @@ namespace Spacewars.Presentation
                 double extent=FoundryTerrainMesh.SiteEnvelope(site,profile);var p=site.Position;
                 var pad=FoundryTerrainMesh.SitePad(site,profile,settings);
                 // Fixed mesh-layer offset stays below the existing live build/capture pad surfaces.
-                var obj=new GameObject((site.Kind==PlayableBuildingKind.Headquarters?"Hexagonal steel home ":site.Kind==PlayableBuildingKind.Mine?"Steel mine work yard ":"Complete concrete site ")+site.Id);obj.transform.SetParent(root,false);
-                var mesh=site.Kind==PlayableBuildingKind.Mine?FoundryTerrainMesh.MineYardSurface(pad,map):TerrainMesh.Prism(pad,-.1,.05,q=>map.SurfaceHeight(q)+.006);terrainMeshes.Add(mesh);obj.AddComponent<MeshFilter>().sharedMesh=mesh;
+                var obj=new GameObject((site.Kind==PlayableBuildingKind.Headquarters?"Hexagonal steel home ":"Complete concrete site ")+site.Id);obj.transform.SetParent(root,false);
+                var mesh=TerrainMesh.Prism(pad,-.1,.05,q=>map.SurfaceHeight(q)+.006);terrainMeshes.Add(mesh);obj.AddComponent<MeshFilter>().sharedMesh=mesh;
                 var renderer=obj.AddComponent<MeshRenderer>();renderer.sharedMaterial=material;
                 var block=new MaterialPropertyBlock();block.SetColor("_BaseColor",new Color(settings.concreteValue,settings.concreteValue,settings.concreteValue));block.SetFloat("_SurfaceRole",8);
-                bool home=site.Kind==PlayableBuildingKind.Headquarters,mine=site.Kind==PlayableBuildingKind.Mine;
-                if(mine)
-                {
-                    p=new NavPoint((pad.MinX+pad.MaxX)/2,(pad.MinZ+pad.MaxZ)/2);
-                    float halfX=(float)(pad.MaxX-pad.MinX)/2,halfZ=(float)(pad.MaxZ-pad.MinZ)/2;
-                    block.SetVector("_FoundryYardShape",new Vector4(halfX,halfZ,Mathf.Min(halfX,halfZ)*.35f,0));
-                }
-                block.SetVector("_FoundryPadBounds",new Vector4((float)p.X,(float)p.Z,(float)(home?extent*settings.homeHexExtent:extent),home?1:mine?2:0));
-                block.SetFloat("_FoundryPadCenter",site.Kind==PlayableBuildingKind.Mine?0:1);renderer.SetPropertyBlock(block);
+                bool home=site.Kind==PlayableBuildingKind.Headquarters;
+                block.SetVector("_FoundryPadBounds",new Vector4((float)p.X,(float)p.Z,(float)(home?extent*settings.homeHexExtent:extent),home?1:0));
+                block.SetFloat("_FoundryPadCenter",1);renderer.SetPropertyBlock(block);
             }
         }
     }

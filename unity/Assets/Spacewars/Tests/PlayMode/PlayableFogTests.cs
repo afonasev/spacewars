@@ -185,15 +185,33 @@ public sealed class PlayableFogTests
                 var first=fog.Texture.GetPixels32();var second=other.Texture.GetPixels32();
                 for(int i=0;i<expected.Length;i++){
                     byte opacity=union?Math.Min(first[i].r,second[i].r):first[i].r;
-                    expected[i]=Color.Lerp(ground[i]*1.3f,tint,opacity/255f*.72f);
+                    expected[i]=Color.Lerp(ground[i],tint,opacity/255f*.72f);
                 }
-                CollectionAssert.AreEqual(expected,map.Texture.GetPixels32(),"Every original map pixel at "+step);
+                CollectionAssert.AreEqual(expected,map.Texture.GetPixels32(),"Every overhead map pixel at "+step);
             }
             Assert.Less(fog.TransitionPixels,32L*size*size/4,"Only unsettled pixels should fade.");
             Assert.Less(fog.TargetPixels,8L*size*size/2,"Unchanged input colors must be reused.");
             Assert.Less(map.PaintedPixels,32L*size*size/2,"Unchanged map colors must be reused.");
         }
     }
+    [Test]
+    public void PublicFogCanBeRestoredAfterReturningToTheSameTeamSnapshot()
+    {
+        var profile=PlayableProfile.Default;
+        var team=new PlayableVision(0,64,64,4,profile.FogEdgeFeather).Snapshot();
+        using var fog=new PlayableFogMask(profile);
+
+        fog.Update(team,1);
+        var teamPixels=fog.Texture.GetPixels32();
+        fog.ShowPublic();
+        Assert.IsTrue(fog.Texture.GetPixels32().All(pixel=>pixel.r==0&&pixel.g==255));
+        fog.Update(team,0);
+        CollectionAssert.AreEqual(teamPixels,fog.Texture.GetPixels32());
+
+        fog.ShowPublic();
+        Assert.IsTrue(fog.Texture.GetPixels32().All(pixel=>pixel.r==0&&pixel.g==255));
+    }
+
     [Test]
     public void FourSeatFogUnionKeepsExactPixelsWithSkippedUploadsAndResets()
     {

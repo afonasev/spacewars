@@ -36,6 +36,29 @@ namespace Spacewars.Tests.PlayMode
     Assert.NotNull(actor.Sentry.Laser.sharedMaterial);Assert.AreEqual(2,actor.Sentry.Laser.positionCount);
    }finally{UnityEngine.Object.DestroyImmediate(root);}
   }
+  [Test] public void VisibleSentryTracerKeepsItsWidthAtDistantZoomOnTheViewerLayer()
+  {
+   var host=new GameObject("Sentry tracer regression");var profile=PlayableProfile.Default;
+   try{
+    using var world=new PlayableWorld(host.transform,profile);
+    world.SetPresentationLayer(8);
+    var actor=world.Building(10,"SentryTurret",true);
+    Assert.AreEqual(8,actor.Sentry.Laser.gameObject.layer);
+    var camera=new GameObject("Viewer camera").AddComponent<Camera>();camera.transform.SetParent(host.transform);
+    camera.orthographic=true;camera.orthographicSize=30;camera.cullingMask=1<<8;
+    var hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;
+    void Set(string key,object value)=>typeof(PlayableBootstrap).GetField(key,F).SetValue(hud,value);
+    Set("profile",profile);Set("world",world);Set("cameraView",camera);
+    var shot=new PlayableProjectileSnapshot(1,10,20,new NavPoint(3,0),PlayableEntityKind.Explorer);
+    Set("view",new PlayableSnapshot(profile.ProfileId,profile.Revision,1,7,1,1,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,
+        Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),new[]{shot},null,null));
+    typeof(PlayableBootstrap).GetMethod("RenderProjectiles",F).Invoke(hud,null);
+    var tracer=host.GetComponentsInChildren<Renderer>().Single(renderer=>renderer.name=="Tracer");
+    Assert.AreEqual(8,tracer.gameObject.layer);
+    Assert.AreEqual((float)profile.ExplorerTracerLength,tracer.transform.localScale.x);
+    Assert.GreaterOrEqual(tracer.transform.localScale.y*camera.scaledPixelHeight/(2*camera.orthographicSize),1.99f);
+   }finally{UnityEngine.Object.DestroyImmediate(host);}
+  }
   [UnityTest] public IEnumerator TurretLabControlsOpenUnderBuildingsAndPersistThroughRealUi()
   {
    var p=PlayableProfile.Default;var host=new GameObject("Sentry lab UI");var hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;

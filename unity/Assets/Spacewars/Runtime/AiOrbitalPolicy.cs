@@ -43,13 +43,10 @@ namespace Spacewars.Runtime
         public static PlayableAiAction Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge,AiPersonality personality,IEnumerable<PlayableAiTraceRecord> records,string source,Func<NavPoint,long> lastScan=null,bool allowLinkedReinforcement=true,double reactionSeconds=0)
         {
             if(o.Orbital.Level==0)return null;
-            int choiceTier=o.Orbital.Options.Count>0?OrbitalAbilities.Tier(o.Orbital.Options[0]):0;
-            var opportunities = Opportunities(o, p, ai, knowledge, lastScan, choiceTier==1, reactionSeconds).ToArray();
-            if(o.Orbital.PendingLevel>0)
-            {
-                int choice=choiceTier==2?ChooseAdvanced(o,p,ai):o.Orbital.Options.OrderByDescending(id=>ChoiceScore(o,p,ai,personality,opportunities,id)).ThenBy(id=>id).FirstOrDefault();
-                if(choice!=0)return Action(o,source,PlayableCommandKind.ChooseOrbital,choice);
-            }
+            int choice = ChooseAbility(o);
+            if (choice != 0)
+                return Action(o, source, PlayableCommandKind.ChooseOrbital, choice);
+
             if (Ready(o, OrbitalAbilities.NuclearStrike))
             {
                 var terms = Data(p);
@@ -102,7 +99,7 @@ namespace Spacewars.Runtime
                 if(building!=null)return Action(o,source,PlayableCommandKind.UseOrbital,OrbitalAbilities.AcceleratedProduction,
                     new[]{building.Id},building.Position);
             }
-            var best=opportunities.Where(c=>Ready(o,c.Ability)&&c.Utility>=V(ai,"minimumUtility"))
+            var best=Opportunities(o,p,ai,knowledge,lastScan,reactionSeconds).Where(c=>c.Utility>=V(ai,"minimumUtility"))
                 .OrderByDescending(c=>c.Utility).ThenBy(c=>c.Ability).ThenBy(c=>c.Entity).ThenBy(c=>c.Point.X).ThenBy(c=>c.Point.Z).FirstOrDefault();
             if(best!=null)return Action(o,source,PlayableCommandKind.UseOrbital,best.Ability,best.Entity==0?null:new[]{best.Entity},best.Point);
             // A hack resets orders. Give that acquired actor a first useful ordinary order;
@@ -162,18 +159,26 @@ namespace Spacewars.Runtime
             var home=o.Buildings.FirstOrDefault(x=>x.Owner==o.Owner&&x.SiteId==o.HomeSiteId&&x.Kind==PlayableBuildingKind.Headquarters);
             return extra+(home==null?0:Math.Min(p.RefineryIncomePerPeriod,D(home.Position,b.Position)));
         }
-        private static int ChooseAdvanced(PlayableAiObservation observation,PlayableProfile p,AiProfile ai)
+        internal static int ChooseAbility(PlayableAiObservation observation)
         {
-            var options=observation.Orbital.Options;
-            if(options.Count==0)return 0;
-            if (options.Contains(OrbitalAbilities.SystemFailure) && VisibleTowers(observation).Any(tower =>
-                observation.Entities.Any(unit => CombatUnit(observation, unit) &&
-                    D(unit.Position, tower.Position) <= AiPositionDevelopmentPlanner.Range(p, tower.Kind) +
-                        PlayableUnitRules.Speed(p, unit.Kind, unit.Upgraded) * Data(p).orbitalSystemFailureSeconds / 2)))
-                return OrbitalAbilities.SystemFailure;
-            uint key=AiRandom.Key(observation.Seed,observation.OwnerId,ai.Hash,"orbital-advanced",observation.Orbital.PendingLevel);
-            return options[(int)((ulong)key*(ulong)options.Count>>32)];
+            var options = observation.Orbital.Options;
+            if (observation.Orbital.PendingLevel == 0 || options.Count == 0) return 0;
+            if (options.Count == 1) return options[0];
+
+            // Reject the tail of the uint range to give each option exactly the same odds.
+            ulong range = 1UL << 32;
+            ulong limit = range - range % (uint)options.Count;
+            long ordinal = observation.Orbital.PendingLevel;
+            uint roll;
+            do
+            {
+                roll = AiRandom.Key(observation.Seed, observation.OwnerId,
+                    PlayableAiOpeningComposition.SourceIdentity, "orbital-choice-uniform", ordinal);
+                ordinal += int.MaxValue;
+            } while (roll >= limit);
+            return options[(int)(roll % (uint)options.Count)];
         }
+
         private static IEnumerable<PlayableEntitySnapshot> WoundedAllies(PlayableAiObservation observation, PlayableProfile profile)
             => observation.Entities.Where(unit => !observation.IsHostile(unit.Owner) && Visible(observation,unit.Position) &&
                 OrbitalRepairNanobots.Wounded(profile,unit));
@@ -248,15 +253,6 @@ namespace Spacewars.Runtime
             return best;
         }
 
-        private static double ChoiceScore(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiPersonality personality,Opportunity[] options,int id)
-        {
-            double score=options.Where(c=>c.Ability==id).Select(c=>c.Utility).DefaultIfEmpty(0).Max();
-            if(id==1)score+=V(ai,"scanUtility")*(o.Entities.Any(u=>u.Owner==o.Owner&&u.Kind==PlayableEntityKind.Shkval)?1:0);
-            if(id==2&&o.Entities.Any(u=>o.IsHostile(u.Owner))&&!o.Entities.Any(u=>o.IsHostile(u.Owner)&&u.Kind!=PlayableEntityKind.Hawk))score=0;
-            if(id==OrbitalAbilities.ControlHack)score+=o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0).Select(u=>PlayableUnitRules.Cost(p,u.Kind)*V(ai,"hackValueScale")*V(ai,"hackSurvivalFloor")).DefaultIfEmpty(0).Max();
-            if(personality==AiPersonality.Defensive&&id==2||personality==AiPersonality.Aggressive&&id==OrbitalAbilities.ControlHack||personality==AiPersonality.Harassing&&id==1)score+=V(ai,"personalityBonus");
-            return score+V(ai,"choiceVariation")*(AiRandom.Key(o.Seed,o.OwnerId,ai.Hash,"orbital-choice-"+id,o.Orbital.PendingLevel)/(double)uint.MaxValue);
-        }
         public static bool CanDeliver(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge,PlayableAiAction action,Func<NavPoint,long> lastScan=null)
         {
             if(action.Kind==PlayableCommandKind.ChooseOrbital)return o.Orbital.Options.Contains(action.TargetId);
@@ -282,9 +278,9 @@ namespace Spacewars.Runtime
                 return MineAllowed(o, p, ai, action.Target) && MineWorthReplacing(o, p, ai, action.Target, GroundApproaches(o, p, ai, knowledge));
             return false;
         }
-        private static IEnumerable<Opportunity> Opportunities(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge,Func<NavPoint,long> lastScan, bool choosing, double reactionSeconds)
+        private static IEnumerable<Opportunity> Opportunities(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge,Func<NavPoint,long> lastScan, double reactionSeconds)
         {
-            bool considerHack = choosing && o.Orbital.Options.Contains(OrbitalAbilities.ControlHack) || Ready(o, OrbitalAbilities.ControlHack);
+            bool considerHack = Ready(o, OrbitalAbilities.ControlHack);
             foreach(var u in o.Entities.Where(u=>considerHack&&HackValid(o,p,u.Id)))
             {
                 double ratio=PlayableUnitRules.HealthRatio(p,u);
@@ -300,7 +296,7 @@ namespace Spacewars.Runtime
                 double friendly=o.Entities.Count(u=>!o.IsHostile(u.Owner)&&D(u.Position,b.Position)<=PlayableUnitRules.Vision(p,u.Kind));
                 yield return new Opportunity{Ability=OrbitalAbilities.ControlHack,Entity=b.Id,Point=b.Position,Utility=TerritoryRules.Cost(p,b.Kind)*V(ai,"hackValueScale")/(1+Math.Max(0,hostile-friendly))};
             }
-            if (choosing && o.Orbital.Options.Contains(1) || Ready(o, 1))
+            if (Ready(o, 1))
             {
                 var interests = ScanInterests(o, ai, knowledge, lastScan);
                 foreach (var point in CastCenters(p, interests.Select(i => i.Point), Data(p).orbitalScanRadius))
@@ -310,7 +306,7 @@ namespace Spacewars.Runtime
                         yield return new Opportunity { Ability = 1, Point = point, Utility = utility };
                 }
             }
-            if (choosing && o.Orbital.Options.Contains(2) || Ready(o, 2))
+            if (Ready(o, 2))
             {
                 var approaches = GroundApproaches(o, p, ai, knowledge);
                 foreach (var point in approaches.SelectMany(a => MinePoints(p, a, reactionSeconds)).Distinct())

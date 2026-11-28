@@ -11,6 +11,8 @@ namespace Spacewars.Presentation
     // UI consumes only a frozen publication. It never calculates gameplay contributions.
     public sealed partial class PostMatchResultsView : INativeMenuScope
     {
+        internal const float IconScale = 0.8f;
+
         public VisualElement Root{get;}
         public MatchResult Result{get;}
         public int SelectedTab{get;private set;}
@@ -51,7 +53,7 @@ namespace Spacewars.Presentation
             string[] names={"Результаты","Графики","Лог действий"};for(int i=0;i<3;i++){int page=i;tabs[i]=OrbitalTheme.Action(names[i],()=>ShowTab(page),"result-tab-"+i);CompactButton(tabs[i]);tabs[i].style.flexGrow=1;nav.Add(tabs[i]);}
             content=new VisualElement{name="result-content"};content.style.flexGrow=1;content.style.minHeight=0;Root.Add(content);
 
-            OrbitalTheme.Install(Root);Root.style.paddingBottom=42;OrbitalTheme.Footer(Root);
+            OrbitalTheme.Install(Root);
             var actions=Row();actions.name="result-actions";actions.style.flexShrink=0;actions.style.justifyContent=Justify.FlexEnd;actions.style.marginTop=8;Root.Add(actions);
             actions.Add(OrbitalTheme.Action("Обзор карты",overview,"result-overview"));actions.Add(OrbitalTheme.Action("В меню",menu,"result-menu"));actions.Add(OrbitalTheme.Action("Повторить",repeat,"result-repeat",true));foreach(var b in actions.Children()){CompactButton((Button)b);b.style.width=132;b.style.marginLeft=6;}
             InstallDetails();
@@ -61,7 +63,7 @@ namespace Spacewars.Presentation
         public static readonly Color[] Palette={new Color(.2f,.85f,.78f),new Color(.96f,.58f,.35f),new Color(.52f,.66f,1),new Color(.86f,.66f,.98f),new Color(.91f,.84f,.3f),new Color(.54f,.88f,.42f),new Color(.98f,.55f,.76f),new Color(.77f,.8f,.85f)};
         private static VisualElement Row(){var row=new VisualElement();row.style.flexDirection=FlexDirection.Row;return row;}
         private static void CompactButton(Button button){button.style.minHeight=32;button.style.height=32;button.style.fontSize=14;button.style.marginBottom=0;button.style.paddingTop=4;button.style.paddingBottom=4;button.style.paddingLeft=12;button.style.paddingRight=12;}
-        private static Label Text(string text,int size,Color color){var label=new Label(text);label.style.fontSize=size;label.style.color=color;label.style.marginBottom=6;return label;}
+        private static Label Text(string text,float size,Color color){var label=new Label(text);label.style.fontSize=size;label.style.color=color;label.style.marginBottom=6;return label;}
         public static string TimeLabel(double seconds){int n=(int)Math.Floor(seconds+1e-8);return (n/60).ToString("00")+":"+(n%60).ToString("00");}
         public void ShowTab(int index)
         {
@@ -81,7 +83,7 @@ namespace Spacewars.Presentation
             var scroll=OrbitalTheme.Scroll();scroll.style.flexGrow=1;scroll.style.minHeight=0;column.Add(scroll);
             void Render(){HideDescription();scroll.Clear();foreach(var f in Result.Facts.Where(f=>f.Owner==player.Owner&&(f.Kind==MatchFactKind.UnitOrdered||f.Kind==MatchFactKind.BuildingOrdered||f.Kind==MatchFactKind.RefineryUpgradeOrdered||f.Kind==MatchFactKind.ResearchOrdered||player.IsAi&&aiLogs[side]&&f.Kind==MatchFactKind.AiDecision)).OrderBy(f=>f.Tick).ThenBy(f=>f.Sequence)){var entry=Row();entry.name="result-log-event-"+f.Sequence;entry.style.alignItems=Align.Center;
                 entry.Add(Text(TimeLabel(f.Seconds)+"   ",14,OrbitalTheme.Muted));
-                if(f.Kind==MatchFactKind.AiDecision)entry.Add(Text(factIcon(f)+"   ",14,OrbitalTheme.Cyan));else{var icon=MakeEventIcon(f,DetailIconSize,true,includeOrders:true);icon.style.marginRight=4;entry.Add(icon);BindDirectDescription(icon,f);}
+                if(f.Kind==MatchFactKind.AiDecision)entry.Add(Text(factIcon(f)+"   ",14*IconScale,OrbitalTheme.Cyan));else{var icon=MakeEventIcon(f,DetailIconSize,true,includeOrders:true);icon.style.marginRight=4;entry.Add(icon);BindDirectDescription(icon,f);}
                 var description=Text(factName(f),14,f.Kind==MatchFactKind.AiDecision?OrbitalTheme.Cyan:OrbitalTheme.Ink);description.style.whiteSpace=WhiteSpace.Normal;description.style.flexShrink=1;entry.Add(description);entry.style.paddingTop=8;entry.style.paddingBottom=8;entry.style.borderBottomWidth=1;entry.style.borderBottomColor=OrbitalTheme.Line;scroll.Add(entry);}if(scroll.childCount==0)scroll.Add(Text("Нет заказанных действий",13,OrbitalTheme.Muted));}
             toggle.RegisterValueChangedCallback(e=>{aiLogs[side]=e.newValue;Render();});selector.RegisterValueChangedCallback(_=>{logSlots[side]=selector.index;ShowTab(2);});Render();
         }
@@ -96,7 +98,7 @@ namespace Spacewars.Presentation
                 case MatchAiDecisionKind.Opening:return "Стартовый план: "+((PlayableAiOpening)(int)fact.Value switch {
                     PlayableAiOpening.Safe=>"безопасное развитие",PlayableAiOpening.GreedySafe=>"экономическое развитие",
                     PlayableAiOpening.GreedyMine=>"захват шахты",PlayableAiOpening.BlindRush=>"атака Вепрей",
-                    PlayableAiOpening.ExplorerAllIn=>"атака исследователями",PlayableAiOpening.DoubleMineExplorerRush=>"две шахты и исследователи",
+                    PlayableAiOpening.FastTech=>"быстрый Т2",PlayableAiOpening.ExplorerAllIn=>"ва-банк",PlayableAiOpening.DoubleMineExplorerRush=>"две шахты и исследователи",
                     PlayableAiOpening.Air=>"воздушная атака",_=>"неизвестный план ("+fact.Value.ToString("0")+")"});
                 case MatchAiDecisionKind.OpeningCompleted:return "Стартовый план завершён";
                 case MatchAiDecisionKind.OpeningAborted:return "Стартовый план прерван";

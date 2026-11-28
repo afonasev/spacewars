@@ -292,6 +292,17 @@ namespace Spacewars.Tests.EditMode
             typeof(PlayableDomain).GetProperty("Tick",F).SetValue(domain,View().Wrecks.Single().ExpireTick);
             RefuseLifecycle(activeHost);
             Assert.AreEqual(dead,View().Wrecks.Single().Id);Assert.False(domain.Geometry.IsFree(default,0));
+            AssertLifecycleRoundtrip();
+            var retained=(System.Collections.Generic.Dictionary<int,PlayableWreckSnapshot>)typeof(PlayableDomain).GetField("wrecks",F).GetValue(domain);
+            var wreck=retained[dead];
+            retained.Remove(dead);
+            try
+            {
+                var bytes=domain.CaptureWorldBytes(7,"wreck-lifecycle");
+                StringAssert.Contains("saved building geometry",Assert.Throws<ArgumentException>(
+                    ()=>PlayableDomain.RestoreWorldBytes(bytes,profile,7,"wreck-lifecycle")).Message);
+            }
+            finally{retained.Add(dead,wreck);}
             Call("AdvanceWrecks");Assert.IsEmpty(View().Wrecks);Assert.True(domain.Geometry.IsFree(default,0));
             Assert.AreEqual(new NavPoint(10,0),RetainedGoal(mover));
             AssertLifecycleRoundtrip();

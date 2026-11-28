@@ -64,12 +64,18 @@ namespace Spacewars.Runtime
             }
             if (buildings.TryGetValue(target, out var structure))
                 end = BuildingCombat(structure).Closest(start);
+            // SupportBelowBeam only returns heights at or below the endpoint. When
+            // both extremes of the sampled interpolation clear that height, no terrain
+            // sample can block this zero-radius beam. Solid obstacles still test every sample.
+            bool aboveSupports = terrain != null && start.Y >= end.Y && start.Y + (end.Y - start.Y) >= end.Y;
+            Func<NavPoint, double> floor = aboveSupports ? static _ => double.NegativeInfinity : SupportBelowBeam;
             if (!PlayableBallistics.TerrainLineClear(start, end, 0, SolidObstacles(),
-                profile.BallisticWallHeight, SupportBelowBeam)) return false;
+                profile.BallisticWallHeight, floor)) return false;
+            var segment=new BuildingCombatSegment(start, end, 0);
             foreach (var building in buildings.Values)
                 if (building.Id != target && building.Phase != ConstructionPhase.Pending &&
                     Distance(building.Position, from) <= profile.SkatRepairRange + BuildingRadius(building.Kind) &&
-                    BuildingCombat(building).Segment(start, end, 0, out _, out _)) return false;
+                    BuildingSegment(building,segment, out _)) return false;
             return true;
         }
 

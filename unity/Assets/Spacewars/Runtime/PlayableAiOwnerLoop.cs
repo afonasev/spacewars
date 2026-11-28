@@ -186,7 +186,7 @@ namespace Spacewars.Runtime
         private PlayableAiScoutLivenessPolicy scout;
         private readonly AiScoutPlanner scoutPlanner=new AiScoutPlanner();
         private bool relayMap; // Derived from public map geography on every review; no additional save state.
-        private int ScoutBudget=>!relayMap&&!openingExecutor.Air&&!openingExecutor.EarlyGroundPending&&openingExecutor.Capture().Phase==PlayableAiOpeningPhase.Active?0:scoutPlanner.Budget(nativeProfile,nativeConfig.Difficulty,nativeConfig.PersonalitySeed,openingExecutor.ScoutPlan);
+        private int ScoutBudget=>nativeProfile.OpeningPlans?Math.Min(scoutPlanner.ForceBudget,(int)nativeProfile.DifficultyValue(Difficulty,"scoutAssignments")):!relayMap&&!openingExecutor.Air&&!openingExecutor.EarlyGroundPending&&openingExecutor.Capture().Phase==PlayableAiOpeningPhase.Active?0:scoutPlanner.Budget(nativeProfile,nativeConfig.Difficulty,nativeConfig.PersonalitySeed,openingExecutor.ScoutPlan);
         private PlayableAiMissionDefensePolicy mission;
         private readonly PlayableAiMidgameStrategyPolicy midgame;
         private PlayableAiArtillerySupportPolicy artillery;
@@ -210,8 +210,25 @@ namespace Spacewars.Runtime
         internal AiBudgetLedger Budget=>budget;
         private string BudgetTerms=>profile.ProfileId+"@"+profile.Revision;
         internal void ReconcileBudget(PlayableDomain domain)=>domain.ReconcileAiPayments(budget);
-        internal void ValidateBudget(PlayableDomain domain)
-        {launches.Validate(budget,pendingItems.Select(x=>x.Intent).ToArray(),pendingItems.Select(x=>x.Identity).ToArray(),profile,domain.Tick);expansion.ValidateFunding(budget,pendingItems.Select(x=>x.Intent).ToArray(),profile,Generation);infrastructure.ValidateFunding(budget,pendingItems.Select(x=>x.Intent).ToArray(),profile,domain.Tick);technologyFunding.Validate(domain.TechnologyFundingValidationView(OwnerId,opening.MatchSeed),profile,budget,arbiter,pendingItems.Select(x=>x.Intent).ToArray());AiStateWire.Require(pendingItems.Where(x=>x.Intent.ReservationId!=null).All(x=>x.PolicyName=="production"||x.PolicyName=="expansion"||x.PolicyName=="infrastructure"||x.Intent.ReservationId.StartsWith(AiTechnologyFunding.Purpose+":",StringComparison.Ordinal)&&(x.PolicyName=="economy"||x.PolicyName=="research")),"unknown reservation policy");expansionFinancial.Validate(profile,nativeProfile,budget,arbiter,domain.Tick,opening.MatchSeed,domain.FinancialPublicCatalog,domain.OwnerIds.Count());expansionFinancial.ValidateHome(arbiter,domain.FinancialOwnerHome(OwnerId));AiEconomicInvestmentPlanner.ValidateDemand(budget,profile,domain.Tick);domain.ValidateAiBudget(budget);domain.ValidateAiProductionDemand(demand,OwnerId);domain.ValidateAiArmies(armies);domain.ValidateAiKnowledge(knowledge.Capture());}
+        internal void ValidateBudget(PlayableDomain domain)=>ValidateReviewBudget(domain,null);
+        internal bool ValidateReviewBudget(PlayableDomain domain,PlayableSnapshot reviewed)
+        {
+            var intents=pendingItems.Select(x=>x.Intent).ToArray();
+            launches.Validate(budget,intents,pendingItems.Select(x=>x.Identity).ToArray(),profile,domain.Tick);
+            expansion.ValidateFunding(budget,intents,profile,Generation);
+            infrastructure.ValidateFunding(budget,intents,profile,domain.Tick);
+            if(!technologyFunding.ValidateAtPublication(domain.TechnologyFundingValidationView(OwnerId,opening.MatchSeed),profile,budget,arbiter,intents,reviewed))
+                return false;
+            AiStateWire.Require(pendingItems.Where(x=>x.Intent.ReservationId!=null).All(x=>x.PolicyName=="production"||x.PolicyName=="expansion"||x.PolicyName=="infrastructure"||x.Intent.ReservationId.StartsWith(AiTechnologyFunding.Purpose+":",StringComparison.Ordinal)&&(x.PolicyName=="economy"||x.PolicyName=="research")),"unknown reservation policy");
+            expansionFinancial.Validate(profile,nativeProfile,budget,arbiter,domain.Tick,opening.MatchSeed,domain.FinancialPublicCatalog,domain.OwnerIds.Count());
+            expansionFinancial.ValidateHome(arbiter,domain.FinancialOwnerHome(OwnerId));
+            AiEconomicInvestmentPlanner.ValidateDemand(budget,profile,domain.Tick);
+            domain.ValidateAiBudget(budget);
+            domain.ValidateAiProductionDemand(demand,OwnerId);
+            domain.ValidateAiArmies(armies);
+            domain.ValidateAiKnowledge(knowledge.Capture());
+            return true;
+        }
         private int actionLimit;
         private long repeatTicks;
         private Func<long> allocateAction;
@@ -321,6 +338,12 @@ namespace Spacewars.Runtime
             NavLocation? reinforcementEndpoint=null;
             PlayableAiObservation repairDelivery=null;
             try{
+            if(item.PolicyName==AiStrategicFallback.Policy&&action.Kind==PlayableCommandKind.Move&&
+                !AiStrategicFallback.CanDeliver(domain,action,profile,knowledge.Capture(),nativeProfile,Difficulty))
+            {
+                Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Fallback route or defensive situation changed.");
+                return;
+            }
             var deliveryPlanner=item.PolicyName==AiArmyPlanner.FlankPolicy?flankPlanner:armyPlanner;
             var deliveryMission=deliveryPlanner.Capture();
             if(AiArmyPlanner.IsArmyPolicy(item.PolicyName)&&(deliveryMission.Reason==AiReinforcementPolicy.RegroupReason||
@@ -460,14 +483,14 @@ namespace Spacewars.Runtime
             }
             NavLocation? repairOrigin=item.PolicyName==AiCombatMicroPolicy.Policy&&combatMicro.PendingPhase==AiCombatMicroPhase.Repair
                 ?domain.CombatExecutionActor(action.EntityIds[0])?.Location:null;
-            IDisposable movementBoundary=null;
+            IDisposable commandBoundary=null;
             if(domain.NonblockingNavigationPreparation&&domain.Navigation.HasCertifiedHost&&
-                (action.Kind==PlayableCommandKind.Move||action.Kind==PlayableCommandKind.AttackMove))
+                PlayableDomain.UsesPreparedTacticalCommand(action.Kind))
             {
-                try{movementBoundary=domain.Navigation.RoutePort.TryAcquireCommandPreparation(
+                try{commandBoundary=domain.Navigation.RoutePort.TryAcquireCommandPreparation(
                     domain.NavigationResultPreparationCancelled,scheduledAi:true);}
                 catch{pendingItems.Insert(itemIndex,item);throw;}
-                if(movementBoundary==null){
+                if(commandBoundary==null){
                     pendingItems.Insert(itemIndex,item);
                     awaitingRouteBoundary=true;
                     return;
@@ -477,7 +500,7 @@ namespace Spacewars.Runtime
             PlayableCommand command;
             PlayableCommandStatus status;string message;
             try{
-                using(movementBoundary){
+                using(commandBoundary){
                     sequence=domain.AllocateAiSequence();lastCommandSequence=sequence;
                     command=new PlayableCommand(action.Generation,sequence,action.PlayerId,action.Kind,action.CopyEntityIds(),action.Target,
                         siteId:action.SiteId,slotId:action.SlotId,buildingKind:action.BuildingKind,parentId:action.ParentId,targetId:action.TargetId,
@@ -550,9 +573,37 @@ namespace Spacewars.Runtime
         private static AiTeamAssignment CopyReviewAssignment(AiTeamAssignment value)=>value==null?null:new AiTeamAssignment{
             TargetId=value.TargetId,SecondaryTargetId=value.SecondaryTargetId,Helping=value.Helping,WaitUntilTick=value.WaitUntilTick,Reason=value.Reason,Victory=value.Victory,VictoryDraws=value.VictoryDraws,
             RelaySite=value.RelaySite,RelayDeparture=value.RelayDeparture,
-            GreedyAllies=new HashSet<string>(value.GreedyAllies,StringComparer.Ordinal),DeniedSites=new HashSet<int>(value.DeniedSites)};
+            DeniedSites=new HashSet<int>(value.DeniedSites)};
         internal ReviewCloneInput CaptureReviewInput(long tick)=>new ReviewCloneInput(WorldWire.PackReviewBuffer(WriteState),profile,nativeProfile,Generation,opening.MatchSeed,tick,CopyReviewAssignment(teamAssignment));
         internal PlayableAiOwnerLoop CreateReviewClone(long tick)=>CaptureReviewInput(tick).Restore();
+        internal void UnitLost(int unit, long tick)
+        {
+            if (!armies.RemoveLostMember(unit, out var disbanded)) return;
+            if (disbanded != 0)
+            {
+                // An empty mission cannot own a callback. A surviving army keeps
+                // its scheduled action and ordinary delivery checks every recipient.
+                string policy = armyPlanner.ArmyId == disbanded ? AiArmyPlanner.Policy :
+                    flankPlanner.ArmyId == disbanded ? AiArmyPlanner.FlankPolicy :
+                    defense.ArmyId == disbanded ? AiDefensePlanner.Policy : null;
+                if (policy != null)
+                {
+                    var item = pendingItems.Find(p => p.PolicyName == policy);
+                    if (item != null)
+                    {
+                        authorityTick = tick;
+                        pendingItems.Remove(item);
+                        Finish(item,0,tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,
+                            "The army lost its last member.");
+                    }
+                    armyPlanner.ReconcileRegistry(armies,tick,"army lost its last member");
+                    flankPlanner.ReconcileRegistry(armies,tick,"army lost its last member");
+                    defense.ReconcileRegistry(armies);
+                }
+            }
+            Checkpoint = Capture().BindNativeProfile(nativeProfile,nativeConfig);
+        }
+
         // Only current own-unit membership crosses back from the world. Decisions
         // remain bound to their original fog-safe observation and normal delivery guards.
         internal void ReconcileReviewMembership(PlayableDomain current,PlayableOwner owner)
@@ -597,7 +648,7 @@ namespace Spacewars.Runtime
         internal bool NeedsVictorySearch=>victory.Ready>=0;
         internal NavPoint[] KnownVictoryOutposts=>NeedsVictorySearch?Array.Empty<NavPoint>():knowledge.Capture().Contacts
             .Where(c=>c.Building&&(PlayableBuildingKind)c.Kind==PlayableBuildingKind.Outpost).Select(c=>c.Position).ToArray();
-        internal void BindTeamAssignment(AiTeamAssignment assignment){teamAssignment=assignment;openingExecutor.KnownGreedyAllies=assignment?.GreedyAllies;armyPlanner.TeamAssignment=assignment;flankPlanner.TeamAssignment=assignment==null?null:new AiTeamAssignment{TargetId=assignment.SecondaryTargetId,Helping=assignment.SecondaryTargetId>0,Reason=assignment.SecondaryTargetId>0?"allied secondary defense":"independent second direction"};expansion.TeamDeniedSites=assignment?.DeniedSites;}
+        internal void BindTeamAssignment(AiTeamAssignment assignment){teamAssignment=assignment;armyPlanner.TeamAssignment=assignment;flankPlanner.TeamAssignment=assignment==null?null:new AiTeamAssignment{TargetId=assignment.SecondaryTargetId,Helping=assignment.SecondaryTargetId>0,Reason=assignment.SecondaryTargetId>0?"allied secondary defense":"independent second direction"};expansion.TeamDeniedSites=assignment?.DeniedSites;}
         internal AiTeamPublication PublishTeam(PlayableAiObservation o)
         {
             using var measured=PerformanceProfile.Measure(ProfileStage.TeamPublish);
@@ -618,7 +669,7 @@ namespace Spacewars.Runtime
         private AiTeamPublication TeamPublication(int team,long tick,AiOpponentAssessment[] targets,int[] sites,int[] threats,PlayableDominationSnapshot? domination)
         {
             var active=expansion.Capture();
-            return new AiTeamPublication{Owner=OwnerId,Opening=opening.InitialOpening,Team=team,Tick=tick,Mission=armyPlanner.Capture(),Targets=targets,
+            return new AiTeamPublication{Owner=OwnerId,Team=team,Tick=tick,Mission=armyPlanner.Capture(),Targets=targets,
                 RelayBids=arbiter.RelayAssault(tick).Bids,RelaySeconds=domination is PlayableDominationSnapshot d&&d.Rising&&d.LeadingTeam!=team?d.SecondsToVictory:0,
                 ExpansionSite=active.SiteId,ExpansionExpires=active.ExpiresTick,RequestedSites=sites,Victory=victory,
                 MinimumVictoryForce=AiVictoryBid.TankForce(profile,nativeProfile)*nativeProfile.Value("victoryConversion.minimumTankEquivalent"),ThreatTargets=threats,HomeThreatened=threats.Length>0};
@@ -644,6 +695,20 @@ namespace Spacewars.Runtime
         internal bool NeedsTerritorialRoutes=>openingExecutor.EarlyGroundPending&&openingExecutor.AllowsPressure||armyPlanner.TerritorialGuard||composition.Capture().Phase!=AiGamePhase.Early&&
             (!openingExecutor.InitialAttackPending||openingExecutor.Capture().Phase!=PlayableAiOpeningPhase.Active);
         internal bool NeedsDefenseRoutes(PlayableSnapshot snapshot)=>(!defense.EmergencyObserved||technologyFunding.HasHold(budget)||pendingItems.Any(Offensive))&&AiDefensePlanner.Threats(PlayableAiObservation.From(snapshot),profile).Length>0;
+        private int LocalMinePreparation(PlayableAiObservation o)
+        {
+            int site=expansion.PreferredMineSite;
+            return site>0&&(o.Credits>=TerritoryRules.Cost(profile,PlayableBuildingKind.Mine)||
+                expansionFinancial.ActiveSite(arbiter)==site)?site:0;
+        }
+        private static bool NeedsFirstDuelSurvey(PlayableAiObservation o,AiKnowledgeState intel)
+        {
+            if(o.Participants.Count!=2)return false;
+            var starts=o.PublicScoutObjectives.Where(g=>g.Role==PlayablePublicScoutObjectiveRole.PossibleEnemyStart).ToArray();
+            return starts.Length==1&&starts[0].Reachable&&
+                !intel.Areas.Any(a=>a.AreaId==starts[0].SiteId&&a.ActuallyCoveredTick>=0)&&
+                !intel.Contacts.Any(c=>c.Building&&c.Kind==(int)PlayableBuildingKind.Headquarters&&o.IsHostile(c.Owner));
+        }
         private const string ProducerRallyPolicy = "producer-rally";
 
         private bool CanStageAtFactory(PlayableAiObservation o,PlayableEntitySnapshot unit,PlayableBuildingSnapshot factory,NavPoint point)
@@ -663,7 +728,7 @@ namespace Spacewars.Runtime
                 b.Phase == ConstructionPhase.Ready && b.PrivateState != null &&
                 b.Kind is (PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar)).ToArray();
             var threatened = AiDefensePlanner.Threats(observation, profile).Length > 0;
-            var groundRally = threatened ? null : armyPlanner.ReinforcementRally(observation, profile, nativeProfile, armies, aircraft: false);
+            var groundRally = threatened || raidPreparation?.LocalProduction==true ? null : armyPlanner.ReinforcementRally(observation, profile, nativeProfile, armies, aircraft: false);
             var airRally = threatened ? null : armyPlanner.ReinforcementRally(observation, profile, nativeProfile, armies, aircraft: true);
             var chosenGround = RallyProducer(PlayableBuildingKind.Factory, groundRally);
             var chosenAir = RallyProducer(PlayableBuildingKind.Hangar, airRally);
@@ -753,6 +818,11 @@ namespace Spacewars.Runtime
         private bool FundingReadbacksEnabledFor(string stage)=>FundingReadbacksEnabled&&(CurrentSafeFundingStageFilterForTests==null||CurrentSafeFundingStageFilterForTests(OwnerId,stage));
         private bool FundingReadbacksEnabled=>CurrentSafeFundingReadbackForTests!=null&&(CurrentSafeFundingOwnerFilterForTests==null||CurrentSafeFundingOwnerFilterForTests==OwnerId);
 #endif
+        private AiHeadquartersRace HeadquartersRace(PlayableAiObservation o,PlayableEntitySnapshot[] threats) =>
+            threats.Length==0?null:AiHeadquartersRace.Assess(o,profile,nativeProfile,Difficulty,knowledge.Capture(),threats,
+                pendingItems.Where(i=>AiArmyPlanner.IsArmyPolicy(i.PolicyName)&&i.Action.Kind==PlayableCommandKind.Attack)
+                    .Select(i=>i.Action).ToArray(),victory.Bids);
+
         private void GuardDefense(PlayableAiObservation o,bool coveragePending=false)
         {
             var threats=AiDefensePlanner.Threats(o,profile);
@@ -776,7 +846,21 @@ namespace Spacewars.Runtime
 #else
             if(critical)technologyFunding.Suppress(o,budget,arbiter);
 #endif
-            foreach(var item in pendingItems.Where(p=>uncovered&&Offensive(p)||critical&&Technology(p)||
+            var race=uncovered&&pendingItems.Any(p=>AiArmyPlanner.IsArmyPolicy(p.PolicyName)||p.PolicyName==AiDefensePlanner.Policy)?
+                HeadquartersRace(o,threats):null;
+            bool KeepArmyOrder(Pending item)
+            {
+                if(!AiArmyPlanner.IsArmyPolicy(item.PolicyName))return false;
+                var action=item.Action;
+                if(race?.Continue==true&&action.Kind==PlayableCommandKind.Attack&&action.TargetId==race.Target)return true;
+                var planner=item.PolicyName==AiArmyPlanner.Policy?armyPlanner:flankPlanner;
+                if(!planner.RecallingHeadquarters)return false;
+                return action.Kind==PlayableCommandKind.Attack&&threats.Any(t=>t.Id==action.TargetId)||
+                    AiArmyPlanner.IsGuardDeployment(action)&&o.Buildings.Any(b=>b.Id==action.ParentId&&
+                        b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+            }
+            foreach(var item in pendingItems.Where(p=>uncovered&&Offensive(p)&&!KeepArmyOrder(p)||critical&&Technology(p)||
+                race?.Continue==true&&p.PolicyName==AiDefensePlanner.Policy&&race.Strike.Overlaps(p.Action.EntityIds)||
                 p.PolicyName==AiDefensePlanner.Policy&&p.Action.Kind==PlayableCommandKind.Attack&&!threats.Any(t=>t.Id==p.Action.TargetId)).ToArray())
             {pendingItems.Remove(item);Finish(item,0,0,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Observed center threat changed tactical priority.");}
         }
@@ -805,6 +889,7 @@ namespace Spacewars.Runtime
             var view=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
             openingExecutor.Observe(view,null,null,nativeProfile);
         }
+        private AiRaidPreparation raidPreparation;
         private void BindUtilityReservations(PlayableAiObservation o,int preparationSite=0,bool considerProspectiveScout=false)
         {
             utilityReserved.Clear();
@@ -817,17 +902,26 @@ namespace Spacewars.Runtime
             if(considerProspectiveScout&&pendingItems.Count<actionLimit&&!scout.HasPendingObligation&&!pendingItems.Any(p=>p.Scout))
             {
                 var candidate=scoutPlanner.Plan(o,knowledge.Capture(),armies,profile,nativeProfile,ScoutBudget,preparationSite,
-                    reservedActors:AiRelayObjectives.CommittedRecipients(o,arbiter));
+                    reservedActors:AiRelayObjectives.CommittedRecipients(o,arbiter).Concat(raidPreparation.HomeGuard).ToHashSet());
                 if(candidate!=null&&candidate.EntityIds.All(id=>o.Entities.Any(u=>u.Id==id&&!u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human))&&!pendingItems.Any(p=>p.Action.EntityIds.Contains(id))&&(!expansion.ClaimsActor(id)||expansion.AllowsScoutReuse(id))))
                     foreach(var id in candidate.EntityIds)utilityReserved.Add(id);
             }
-            armyPlanner.UtilityMembers=flankPlanner.UtilityMembers=utilityReserved;
+            armyPlanner.UtilityMembers=flankPlanner.UtilityMembers=utilityReserved.Concat(raidPreparation.HomeGuard).ToHashSet();
         }
         private int[] FlankReservations(PlayableAiObservation o)
         {
             int minimum=(int)nativeProfile.Value("armies.minimumUnits");
-            if(nativeConfig.Difficulty==AiDifficulty.Recruit||flankPlanner.Active||openingExecutor.Capture().Phase!=PlayableAiOpeningPhase.Complete||
+            if(nativeConfig.Difficulty==AiDifficulty.Recruit||flankPlanner.Active||!openingExecutor.AllowsSecondMission(nativeConfig.Difficulty)||
                 o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0&&u.Id!=openingExecutor.ProtectedUnit&&!utilityReserved.Contains(u.Id)&&roster.For(u.Kind).lineWeight>0)<minimum*2)return Array.Empty<int>();
+            if(AiArmyPlanner.CoordinatesStrikeGroups(nativeConfig.Difficulty)&&armyPlanner.Active)
+            {
+                var mission=armyPlanner.Capture();
+                var main=armies.CaptureArmy(mission.ArmyId).SingleOrDefault();
+                var unavailable=pendingItems.SelectMany(item=>item.Action.EntityIds)
+                    .Concat(o.Entities.Where(u=>expansion.ClaimsActor(u.Id)).Select(u=>u.Id))
+                    .Concat(AiRepairUsePolicy.Clients(mission.RepairClients)).ToHashSet();
+                return flankPlanner.ReserveSecondMission(o,armies,nativeProfile,main,unavailable,mission.TargetId);
+            }
             var members=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Id!=openingExecutor.ProtectedUnit&&!utilityReserved.Contains(u.Id)&&
                 !u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)&&roster.For(u.Kind).lineWeight>0&&armies.ArmyFor(u.Id)==0).OrderBy(u=>u.Id).Take(minimum).Select(u=>u.Id).ToArray();
             // An incomplete second force cannot be admitted. Let these units
@@ -846,6 +940,8 @@ namespace Spacewars.Runtime
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             using var qaRouteAudit=QaAiRouteAudit.Begin(current,profile);
 #endif
+            raidPreparation=AiRaidPreparation.Assess(current,profile,nativeProfile,knowledge.Capture(),armies);
+            armyPlanner.RaidPreparation=flankPlanner.RaidPreparation=raidPreparation;
             BindUtilityReservations(current);
             openingExecutor.SpendableCredits=budget.Available;
             relayMap=AiRelayObjectives.HasRelays(current);
@@ -853,14 +949,35 @@ namespace Spacewars.Runtime
             budget.ObserveBank(current.Credits);
             doctrine.SpendableCredits=budget.Available;
             doctrine.Observe(current,profile,nativeProfile,openingExecutor,nativeConfig.Difficulty);
-            openingExecutor.AggressivePersonality=doctrine.Personality==AiPersonality.Aggressive;
+            raidPreparation.ExplorerCore=doctrine.ExplorerCore;
+            openingExecutor.AggressivePersonality=!nativeProfile.OpeningPlans&&doctrine.Personality==AiPersonality.Aggressive;
             openingExecutor.Observe(current,null,null,nativeProfile);
+            openingExecutor.ObserveAssault(current,nativeProfile,profile,armyPlanner.Capture());
             armyPlanner.Personality=flankPlanner.Personality=doctrine.Personality;
-            armyPlanner.HarassAllowed=flankPlanner.HarassAllowed=doctrine.HarassAllowed(nativeConfig.Difficulty);
+            armyPlanner.HarassAllowed=flankPlanner.HarassAllowed=nativeProfile.OpeningPlans&&openingExecutor.InitialAttackPending?
+                nativeConfig.Difficulty!=AiDifficulty.Recruit&&(openingExecutor.PairPressure(nativeProfile)||openingExecutor.GreedyPressure):
+                doctrine.HarassAllowed(nativeConfig.Difficulty);
+            armyPlanner.FinishFirstAttack=openingExecutor.AssaultSpending;
+            armyPlanner.FirstWaveToBase=openingExecutor.FirstWaveToBase;
             armyPlanner.SplitLargeArmies=flankPlanner.SplitLargeArmies=nativeConfig.Difficulty!=AiDifficulty.Recruit;
-            scoutPlanner.RevisitScale=doctrine.Personality==AiPersonality.Harassing?nativeProfile.Value("openingsMidgame.personality.harassingScoutScale"):1;
+            if(nativeProfile.OpeningPlans)
+            {
+                int fighters=current.Entities.Count(u=>u.Owner==current.Owner&&u.Health>0&&u.Kind!=PlayableEntityKind.Skat&&
+                    !utilityReserved.Contains(u.Id)&&!expansion.ClaimsActor(u.Id)&&u.Id!=openingExecutor.ProtectedUnit&&u.Id!=openingExecutor.GroundScout);
+                int activeScouts=armies.Capture().Armies.Count(a=>a.UsesScoutSlot);
+                // A newly assigned explorer leaves the combat count. Existing scouts are already excluded.
+                int perScout=(int)nativeProfile.Value("plans.fightersPerScout");
+                scoutPlanner.ForceBudget=AiScoutPlanner.ArmyScoutLimit(fighters,activeScouts,perScout);
+                string level=AiProfile.UsesExpertPolicy(Difficulty)?"expert":AiProfile.DifficultyId(Difficulty);
+                double low=nativeProfile.Value("plans.scout."+level+"Min"), high=nativeProfile.Value("plans.scout."+level+"Max");
+                double trait=AiRandom.Key(opening.MatchSeed,OwnerId,opening.ProfileIdentity,"scouting",0)/4294967296d;
+                scoutPlanner.SurveyDelay=AiProfile.SecondsToTicks(low+(high-low)*(1-trait),30);
+            }
+            scoutPlanner.RevisitScale=!nativeProfile.OpeningPlans&&doctrine.Personality==AiPersonality.Harassing?nativeProfile.Value("openingsMidgame.personality.harassingScoutScale"):1;
             armyPlanner.DeployTerritorially=flankPlanner.DeployTerritorially=NeedsTerritorialRoutes;
             armyPlanner.EarlyGroundOpening=openingExecutor.EarlyGroundPending;
+            armyPlanner.GreedyOpeningPressure=(openingExecutor.GreedyPressure||openingExecutor.PairPressure(nativeProfile)&&openingExecutor.InitialAttackPending)&&openingExecutor.AllowsPressure&&
+                openingExecutor.HomeEconomyReady(current,nativeProfile);
             scoutPlanner.OpeningScout=openingExecutor.EarlyGroundPending?openingExecutor.GroundScout:0;
             armyPlanner.OpeningMinimum=openingExecutor.InitialAttackPending?openingExecutor.RequiredForce:0;
             armyPlanner.OpeningMembers=openingExecutor.InitialMembers(current,nativeProfile);
@@ -874,6 +991,15 @@ namespace Spacewars.Runtime
             using(PerformanceProfile.Measure(ProfileStage.Knowledge))newCoverage=knowledge.Observe(current,nativeProfile);
             var reviewSection=PerformanceProfile.Measure(ProfileStage.AiReviewGuard);
             expansion.Knowledge=knowledge.Capture();
+            bool openingMineDraw=openingExecutor.DrawLocalMine(nativeProfile);
+            // A normal duel opening keeps its first reconnaissance goal even when
+            // growing income advances the economic phase before the scout gets there.
+            bool prioritizeMine=openingMineDraw&&!current.Buildings.Any(b=>b.Owner==current.Owner&&b.Kind==PlayableBuildingKind.Mine)||
+                composition.Capture().Phase!=AiGamePhase.Early&&(openingMineDraw||!NeedsFirstDuelSurvey(current,expansion.Knowledge));
+            expansion.PreferredMineSite=prioritizeMine&&expansion.Capture().SiteId==0?
+                AiIncomeSiteSelection.LocalMine(current,profile,nativeProfile,expansion.Knowledge,
+                    id=>expansion.TeamAllowsSite(id)&&!expansionFinancial.IsExpiredFingerprint(current.Sites.FirstOrDefault(s=>s.Site.Id==id),arbiter)):0;
+            scoutPlanner.MineSurveySite=expansion.PreferredMineSite;
             armyPlanner.Knowledge=knowledge.Capture();
             flankPlanner.Knowledge=knowledge.Capture();
             if(newCoverage.Any(id=>current.PublicScoutObjectives.Any(p=>p.SiteId==id)))lastScoutTick=current.Tick;
@@ -882,6 +1008,7 @@ namespace Spacewars.Runtime
             budget.ObserveBank(current.Credits);
             expansionFinancial.Reconcile(current,profile,nativeProfile,openingExecutor,budget,arbiter,expansion);
             int preparationSite=expansionFinancial.PreparationSite(current,profile,nativeProfile,budget,arbiter,expansion,openingExecutor.AllowsExpansion);
+            if(preparationSite==0&&!defense.Active)preparationSite=LocalMinePreparation(current);
             if(preparationSite==0)
             {
                 var heldExpansion=expansion.Capture();
@@ -902,22 +1029,25 @@ namespace Spacewars.Runtime
             foreach(var item in pendingItems.Where(x=>x.Scout&&x.Action.EntityIds.Any(id=>armies.ArmyFor(id)==0)).ToArray())
             {pendingItems.Remove(item);Finish(item,0,0,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Scout assignment released.");}
             BindUtilityReservations(current,preparationSite,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
+            armyPlanner.PressureEnemyEconomy=flankPlanner.PressureEnemyEconomy=victory.Team>=0&&victory.Ready<0;
             armyPlanner.Observe(current,armies,nativeProfile,records,opening,openingExecutor.AllowsPressure,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
-            flankPlanner.ProtectedUnit=openingExecutor.ProtectedUnit;flankPlanner.OtherTargetId=armyPlanner.Capture().TargetId;
+            flankPlanner.ProtectedUnit=openingExecutor.ProtectedUnit;flankPlanner.OtherTargetId=armyPlanner.Active?armyPlanner.Capture().TargetId:0;
             flankPlanner.Observe(current,armies,nativeProfile,records,opening,openingExecutor.AllowsPressure,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
             bool newEmergency=defense.Observe(current,armies,profile);
             // An applied, currently certified and sufficient defense already owns
             // this threat. Spare production must remain available for pressure.
             bool defenseCovered=defense.Active&&defense.CoversTechnologyThreats(current,profile,nativeProfile,armies,records);
             var flankReserve=FlankReservations(current);
+            flankPlanner.SecondMissionSource=armyPlanner.Active?armyPlanner.Capture().ArmyId:0;
+            flankPlanner.SecondMissionReserve=flankReserve.ToHashSet();
             var unavailableTacticalActors=pendingItems.SelectMany(x=>x.Action.EntityIds).Concat(current.Entities.Where(u=>expansion.ClaimsActor(u.Id)).Select(u=>u.Id)).Concat(flankReserve).Concat(utilityReserved).Concat(new[]{openingExecutor.ProtectedUnit,openingExecutor.GroundScout}.Where(id=>id>0)).ToArray();
             if(defense.Active)AiTacticalExecutor.Observe(current,armies,defense.ArmyId,profile,
                 defenseCovered?unavailableTacticalActors.Concat(current.Entities.Where(u=>u.Owner==current.Owner&&armies.ArmyFor(u.Id)==0).Select(u=>u.Id)):unavailableTacticalActors,AiDefensePlanner.Policy,records,nativeProfile,knowledge.Capture());
             else if(armyPlanner.Active)AiTacticalExecutor.Observe(current,armies,armyPlanner.Capture().ArmyId,profile,
-                unavailableTacticalActors.Concat(current.Entities.Where(u=>u.Held||u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human).Select(u=>u.Id)),AiArmyPlanner.Policy,records,nativeProfile,knowledge.Capture(),armyPlanner.AllowAutomaticReinforcement);
+                unavailableTacticalActors.Concat(raidPreparation.HomeGuard).Concat(current.Entities.Where(u=>u.Held||u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human).Select(u=>u.Id)),AiArmyPlanner.Policy,records,nativeProfile,knowledge.Capture(),armyPlanner.AllowAutomaticReinforcement,armyPlanner.OmitExplorerReinforcements(current,armies));
             foreach(var item in pendingItems.Where(x=>x.PolicyName==AiDefensePlanner.Policy&&!defense.Active).ToArray())
             {pendingItems.Remove(item);Finish(item,0,0,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Defense army released.");}
-            if(!defense.Active&&flankPlanner.Active)AiTacticalExecutor.Observe(current,armies,flankPlanner.Capture().ArmyId,profile,unavailableTacticalActors,AiArmyPlanner.FlankPolicy,records,nativeProfile,knowledge.Capture(),flankPlanner.AllowAutomaticReinforcement);
+            if(!defense.Active&&flankPlanner.Active)AiTacticalExecutor.Observe(current,armies,flankPlanner.Capture().ArmyId,profile,unavailableTacticalActors.Concat(raidPreparation.HomeGuard),AiArmyPlanner.FlankPolicy,records,nativeProfile,knowledge.Capture(),flankPlanner.AllowAutomaticReinforcement,flankPlanner.OmitExplorerReinforcements(current,armies));
             foreach(var item in pendingItems.Where(x=>x.PolicyName==AiArmyPlanner.FlankPolicy&&!flankPlanner.Active).ToArray())
             {pendingItems.Remove(item);Finish(item,0,0,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Rejected,"Flank mission released.");}
             foreach(var item in pendingItems.Where(x=>x.PolicyName==AiArmyPlanner.Policy&&!armyPlanner.Active).ToArray())
@@ -944,7 +1074,11 @@ namespace Spacewars.Runtime
             openingExecutor.Observe(current,knowledge.Capture(),armyPlanner.Deployment(current,armies,includeFieldGuard:openingExecutor.EarlyGroundPending,records:records),nativeProfile);
             demand.Observe(current,nativeProfile);composition.Observe(current,profile,nativeProfile);
             var actualThreats=AiDefensePlanner.Threats(current,profile);bool threatened=actualThreats.Length>0;
-            var earlyDefense=newEmergency?defense.Propose(current,profile,nativeProfile,armies):null;
+            bool decisionDue=snapshot.Tick-lastDecisionTick>=DecisionIntervalTicks;
+            var race=threatened&&(newEmergency||decisionDue)?
+                HeadquartersRace(current,actualThreats):null;
+            var earlyDefense=newEmergency&&(Difficulty!=AiDifficulty.Recruit||race==null)?
+                defense.Propose(current,profile,nativeProfile,armies,race):null;
             // A non-admissible threat must not open an early macro/scout decision.
             // Only actual survival admission can override ordinary decision cadence.
             reviewSection.Dispose();
@@ -979,6 +1113,13 @@ namespace Spacewars.Runtime
             budget.Expire(snapshot.Tick,entry=>BudgetReservationValid(entry,observation));technologyFunding.Reconcile(observation,budget,arbiter);
             var strategy=midgame.Review(observation,opening.WithPhase(openingExecutor.Capture().Phase),mission.Mission,nativeDeployment:armyPlanner.Deployment(observation,armies,records:records),personality:doctrine.Personality);
             BindCombatMicro(observation);
+            var fallbackActors=new HashSet<int>();
+            // The base assault assesses losses and orders a collective withdrawal.
+            // An individual fallback order would cancel the entire wave on its next review.
+            var wave=openingExecutor.FirstWaveToBase && armyPlanner.Active
+                ? armies.CaptureArmy(armyPlanner.Capture().ArmyId).FirstOrDefault(a=>a.Role==AiArmyRole.Attack) : null;
+            var strategicFallback=AiStrategicFallback.Plan(observation,profile,nativeProfile,knowledge.Capture(),fallbackActors,records,
+                wave?.Members.ToHashSet());
             var proposals=new List<AiIntent>();
             bool Available(string name)=>(name!="economy"||!economy.HasPendingObligation)&&
                 !pendingItems.Any(p=>p.PolicyName==name);
@@ -987,6 +1128,11 @@ namespace Spacewars.Runtime
 #if UNITY_INCLUDE_TESTS
                 if(IsolatedRotationForTests&&name!=AiCombatMicroPolicy.Policy)return null;
 #endif
+                if(race?.Continue==true && AiArmyPlanner.IsArmyPolicy(name) && candidate!=null &&
+                    race.Strike.Overlaps(candidate.EntityIds) &&
+                    !(candidate.Kind==PlayableCommandKind.Attack && candidate.TargetId==race.Target))return null;
+                if(name!=AiStrategicFallback.Policy && candidate!=null && candidate.EntityIds.Any(fallbackActors.Contains) &&
+                    !(name==AiDefensePlanner.Policy && candidate.Kind==PlayableCommandKind.Attack))return null;
                 bool repairHandoff=candidate!=null&&combatMicro.CanYieldPendingRepair(observation,profile,nativeProfile,nativeConfig.Difficulty,armies,name,candidate)&&
                     observation.RouteProofs.Any(r=>r.UnitId==candidate.EntityIds[0]&&r.Kind==PlayableRouteTargetKind.FriendlyAnchor&&r.TargetId==candidate.ParentId&&r.Goal.Equals(candidate.Target)&&AiTacticalExecutor.WithdrawalRoute(observation,r,profile));
                 if(repairHandoff)priority=2; // Existing survival band; no extra attention, actions or reaction time.
@@ -1015,6 +1161,7 @@ namespace Spacewars.Runtime
                 }
                 intent.Commit=commit;intent.Feedback=feedback;proposals.Add(intent);return intent;
             }
+            Propose(AiStrategicFallback.Policy,strategicFallback,()=>{},_=>{},2);
             var orbitalAction=AiOrbitalPolicy.Plan(observation,profile,nativeProfile,knowledge.Capture(),doctrine.Personality,records,opening.SourceIdentity,
                 point=>arbiter.LastOrbitalScan(point,AiOrbitalPolicy.ScanRadius(profile)),
                 reactionSeconds:nativeProfile.DifficultyValue(nativeConfig.Difficulty,"control.reactionMaxSeconds"));
@@ -1025,7 +1172,7 @@ namespace Spacewars.Runtime
             // only selected forks become live policies. Unselected RNG/pending/mission changes disappear.
             AssignSkatSupport(observation);
             var da=earlyDefense!=null&&armies.CanAdmitDefense(earlyDefense.EntityIds)?
-                earlyDefense:defense.Propose(observation,profile,nativeProfile,armies);
+                earlyDefense:defense.Propose(observation,profile,nativeProfile,armies,race);
             var defenseAssembly=da==null&&AiDefensePlanner.LastHeadquartersAttackers(observation).Length==0?defense.ProposeAssembly(observation,profile,armies,records,nativeProfile,knowledge.Capture()):null;
             var defenseAction=defenseAssembly??da;
             Propose(AiDefensePlanner.Policy,defenseAction,()=>
@@ -1033,23 +1180,49 @@ namespace Spacewars.Runtime
                 if(defenseAssembly!=null)defense.CommitAssembly(observation,defenseAssembly,armies,profile,records);
                 else {defense.Commit(observation,da,armies,profile);armyPlanner.ReconcileRegistry(armies,authorityTick,"defense preempted offensive ownership");flankPlanner.ReconcileRegistry(armies,authorityTick,"defense preempted flank ownership");}
             },defense.ObserveReceipt,2);
-            bool mayFinish=openingExecutor.Capture().Phase!=PlayableAiOpeningPhase.Active&&(!threatened||defenseCovered);
+            if(race!=null&&!race.Continue)
+                foreach(var planner in new[]{armyPlanner,flankPlanner})
+                {
+                    var recallAction=planner.ProposeHeadquartersRecall(observation,armies,race);
+                    Propose(planner==armyPlanner?AiArmyPlanner.Policy:AiArmyPlanner.FlankPolicy,recallAction,
+                        ()=>planner.CommitHeadquartersRecall(observation,recallAction,armies),planner.ObserveReceipt,2);
+                }
+            bool allowAssault=race!=null?race.Continue:!threatened||defenseCovered;
+            bool mayFinish=!openingExecutor.FirstWaveToBase&&openingExecutor.Capture().Phase!=PlayableAiOpeningPhase.Active&&allowAssault;
             var victoryBids=mayFinish?armyPlanner.VictoryBids(observation,profile,nativeProfile,armies,victory.Ready>=0?victory.Team:-1,flankPlanner):Array.Empty<AiVictoryBid>();
             bool hasAlliedBot=observation.Participants.Any(p=>p.Id!=OwnerId&&p.Control==OfflineControl.Ai&&p.Team==observation.Team);
             var finish=victory.Review(observation,profile,nativeProfile,doctrine.Personality,victoryBids,teamAssignment,hasAlliedBot,mayFinish);
+            armyPlanner.PressureEnemyEconomy=flankPlanner.PressureEnemyEconomy=victory.Team>=0&&victory.Ready<0;
             bool launching=finish!=null&&victory.Pursuing&&observation.Tick>=victory.Departure;
             bool waitingForFinish=victory.WaitingToDepart(finish,observation.Tick);
             bool finishHeadquarters=launching&&finish.KnownHeadquarters||
                 mayFinish&&victory.Pursuing&&finish==null&&!victoryBids.Any(b=>b.KnownHeadquarters)&&
                 (armyPlanner.AwaitingHeadquartersRoute(observation,nativeProfile)||flankPlanner.AwaitingHeadquartersRoute(observation,nativeProfile));
+            bool losingControl = observation.Domination is PlayableDominationSnapshot clock && clock.Rising &&
+                clock.LeadingTeam != observation.Team;
+            if (losingControl)
+                finishHeadquarters = launching && finish.CanBeatDominationClock(observation, profile, nativeProfile, knowledge.Capture());
+            if(race?.Continue==true)finishHeadquarters=true;
+            bool chooseCounterRaid = losingControl && AiProfile.BehaviorDifficulty(observation.Difficulty) >= AiDifficulty.Veteran &&
+                AiRelayObjectives.EnemyHoldsAll(observation);
+            bool canAddressDomination = !openingExecutor.FirstWaveToBase && !finishHeadquarters && observation.Domination?.Rising == true &&
+                AiDefensePlanner.LastHeadquartersAttackers(observation).Length == 0;
+            var committedRelayActors = canAddressDomination ? AiRelayObjectives.CommittedRecipients(observation, arbiter) : new HashSet<int>();
+            int raidTarget = chooseCounterRaid && !finishHeadquarters && teamAssignment?.RelaySite is not > 0 &&
+                committedRelayActors.Count == 0 && !pendingItems.Any(item => item.PolicyName == AiRelayObjectives.DominationPolicy)
+                ? AiRelayObjectives.FindCounterRaid(observation, profile, nativeProfile) : 0;
+            armyPlanner.CounterRaidTarget = flankPlanner.CounterRaidTarget = raidTarget;
+            if (losingControl && !finishHeadquarters && (chooseCounterRaid || observation.Domination.Value.WarningActive))
+            {
+                launching = false;
+                waitingForFinish = false;
+            }
             if(finishHeadquarters)
                 foreach(var pending in pendingItems.Where(item=>item.PolicyName==AiRelayObjectives.DominationPolicy).ToArray())
                     CancelItem(pending,PlayableAiDeliveryStatus.Cancelled,"Committed headquarters assault.");
-            bool canAddressDomination=!finishHeadquarters&&observation.Domination?.Rising==true&&AiDefensePlanner.LastHeadquartersAttackers(observation).Length==0;
-            var domination=canAddressDomination?AiRelayObjectives.PlanDomination(observation,profile,armies,
-                RejectedDominationApproaches(observation.Tick),nativeProfile,arbiter,teamAssignment):null;
-            var committedRelayActors=canAddressDomination?AiRelayObjectives.CommittedRecipients(observation,arbiter):new HashSet<int>();
-            bool urgentDomination=canAddressDomination&&(domination!=null||teamAssignment?.RelaySite>0||
+            var domination=canAddressDomination&&raidTarget==0?AiRelayObjectives.PlanDomination(observation,profile,armies,
+                RejectedDominationApproaches(observation.Tick),nativeProfile,arbiter,teamAssignment,recall:chooseCounterRaid):null;
+            bool urgentDomination=canAddressDomination&&(chooseCounterRaid&&raidTarget==0||losingControl&&observation.Domination.Value.WarningActive||domination!=null||teamAssignment?.RelaySite>0||
                 committedRelayActors.Count>0||pendingItems.Any(item=>item.PolicyName==AiRelayObjectives.DominationPolicy));
             bool preserveRaid=urgentDomination&&observation.Domination.Value.LeadingTeam==observation.Team&&
                 AiProfile.BehaviorDifficulty(observation.Difficulty)>=AiDifficulty.Veteran;
@@ -1078,16 +1251,22 @@ namespace Spacewars.Runtime
             int relayProductionSite=domination?.SiteId??teamAssignment?.RelaySite??0;
             if(relayProductionSite<=0&&committedRelayActors.Count>0)
                 relayProductionSite=arbiter.RelayAssault(observation.Tick).Site;
-            if((!urgentDomination||preserveRaid)&&(!threatened||defenseCovered))
+            if((!urgentDomination||preserveRaid)&&allowAssault)
             {
                 armyPlanner.OtherTargetId=flankPlanner.Active?flankPlanner.Capture().TargetId:0;
                 var passage=urgentDomination?null:armyPlanner.ProposePassage(observation,profile,nativeProfile,armies);
-                var victoryAction=passage==null&&launching?armyPlanner.ProposeVictory(observation,nativeProfile,armies,finish):null;
+                var primaryMission=armyPlanner.Capture();
+                bool parallelPursuit=AiArmyPlanner.CoordinatesStrikeGroups(nativeConfig.Difficulty)&&!urgentDomination&&
+                    race==null&&!losingControl&&finish?.Kind==PlayableRouteTargetKind.PublicObjective&&
+                    (flankPlanner.Active||flankReserve.Length>0)&&armyPlanner.Active&&
+                    primaryMission.TargetId==finish.Target&&primaryMission.TargetKind==finish.Kind;
+                var victoryAction=passage==null&&launching?armyPlanner.ProposeVictory(observation,nativeProfile,armies,finish,
+                    parallelPursuit?flankPlanner.SecondMissionReserve:null):null;
                 var recall=finish==null&&!waitingForFinish?armyPlanner.ProposeVictoryRecall(observation,nativeProfile,armies,victory.Bids):null;
                 var armyAction=urgentDomination?null:passage??victoryAction??recall??(waitingForFinish&&!armyPlanner.KeepRecoveryDuringVictory(observation,nativeProfile)?
                     armyPlanner.ReinforceCurrentAssault(observation,profile,nativeProfile,armies,records):
                     armyPlanner.Active||openingExecutor.AllowsPressure?armyPlanner.ProposeWithRecords(observation,opening.WithPhase(openingExecutor.Capture().Phase),profile,nativeProfile,armies,records):armyPlanner.ProposePositioning(observation,profile,nativeProfile,armies));
-                var mission=armyPlanner.Capture();
+                var mission=primaryMission;
                 if(!urgentDomination)
                     relayProductionSite=armyAction?.SiteId>0?armyAction.SiteId:
                         mission.TargetKind==PlayableRouteTargetKind.PublicObjective&&
@@ -1097,19 +1276,21 @@ namespace Spacewars.Runtime
                     if(victoryAction!=null)armyPlanner.CommitVictory(observation,victoryAction,armies,finish,victory);
                     else armyPlanner.Commit(observation,armyAction,armies);
                 },armyPlanner.ObserveReceipt,victoryAction!=null?1:armyPlanner.ReinforcementPriority(observation,armies,armyAction));
-                if(armyPlanner.Active&&nativeConfig.Difficulty!=AiDifficulty.Recruit&&openingExecutor.Capture().Phase==PlayableAiOpeningPhase.Complete&&current.Entities.Count(u=>u.Owner==current.Owner&&u.Health>0&&!utilityReserved.Contains(u.Id)&&roster.For(u.Kind).lineWeight>0)>=nativeProfile.Value("armies.minimumUnits")*2)
+                if(!openingExecutor.FirstWaveToBase && (AiArmyPlanner.CoordinatesStrikeGroups(nativeConfig.Difficulty)&&flankPlanner.Active||
+                    armyPlanner.Active&&nativeConfig.Difficulty!=AiDifficulty.Recruit&&openingExecutor.AllowsSecondMission(nativeConfig.Difficulty)&&current.Entities.Count(u=>u.Owner==current.Owner&&u.Health>0&&!utilityReserved.Contains(u.Id)&&roster.For(u.Kind).lineWeight>0)>=nativeProfile.Value("armies.minimumUnits")*2))
                 {
-                    flankPlanner.OtherTargetId=armyPlanner.Capture().TargetId;
+                    flankPlanner.OtherTargetId=armyPlanner.Active?armyPlanner.Capture().TargetId:0;
                     var flankPassage=flankPlanner.ProposePassage(observation,profile,nativeProfile,armies);
-                    var flankFinish=flankPassage==null&&launching&&flankPlanner.Active?flankPlanner.ProposeVictory(observation,nativeProfile,armies,finish):null;
-                    var flankAction=flankPassage??flankFinish??((!launching&&!waitingForFinish)||flankPlanner.KeepRecoveryDuringVictory(observation,nativeProfile)?
+                    var flankFinish=flankPassage==null&&launching&&flankPlanner.Active&&!parallelPursuit?flankPlanner.ProposeVictory(observation,nativeProfile,armies,finish):null;
+                    var flankAction=flankPassage??flankFinish??(parallelPursuit||(!launching&&!waitingForFinish)||flankPlanner.KeepRecoveryDuringVictory(observation,nativeProfile)?
                         flankPlanner.ProposeVictoryRecall(observation,nativeProfile,armies,victory.Bids)??flankPlanner.ProposeWithRecords(observation,opening.WithPhase(PlayableAiOpeningPhase.Complete),profile,nativeProfile,armies,records):
                         flankPlanner.ReinforceCurrentAssault(observation,profile,nativeProfile,armies,records));
                     Propose(AiArmyPlanner.FlankPolicy,flankAction,()=>
                     {
                         if(flankFinish!=null)flankPlanner.CommitVictory(observation,flankFinish,armies,finish,victory);
                         else flankPlanner.Commit(observation,flankAction,armies);
-                    },flankPlanner.ObserveReceipt,flankFinish!=null?1:flankPlanner.ReinforcementPriority(observation,armies,flankAction));
+                    },flankPlanner.ObserveReceipt,flankFinish!=null||AiArmyPlanner.CoordinatesStrikeGroups(nativeConfig.Difficulty)&&!flankPlanner.Active&&flankAction!=null&&
+                        (flankAction.Kind==PlayableCommandKind.Attack||flankAction.Kind==PlayableCommandKind.AttackMove&&!AiArmyPlanner.IsGuardDeployment(flankAction))?1:flankPlanner.ReinforcementPriority(observation,armies,flankAction));
                 }
                 // Generic composition now owns artillery production; Army/TacticalExecutor retain combat ownership.
             }
@@ -1145,12 +1326,15 @@ namespace Spacewars.Runtime
             bool homeEconomyReady=openingExecutor.HomeEconomyReady(observation,nativeProfile);
             bool initialGrowthCommitmentPending=openingExecutor.InitialGrowthCommitmentPending(observation,nativeProfile);
             int scoutProtection=missingScout?PlayableUnitRules.Cost(profile,PlayableEntityKind.Explorer):0;
-            bool financialAllowed=!TechnologyPlan.PriorityResearch&&!threatened&&!urgentRepair&&openingExecutor.AllowsExpansion;
+            bool financialAllowed=!openingExecutor.AssaultSpending&&!TechnologyPlan.PriorityResearch&&!threatened&&!urgentRepair&&openingExecutor.AllowsExpansion;
+            int localMineCost=financialAllowed&&homeEconomyReady&&!initialGrowthCommitmentPending?
+                expansionFinancial.LocalMineQuote(observation,profile,nativeProfile,arbiter,expansion):0;
             int firstIncomeCost=expansionFinancial.BootstrapActive(arbiter)?
                 openingExecutor.HomeEconomyQuote(observation,profile,nativeProfile,normalEconomy.Candidates):
                 expansionFinancial.PriorityCost(observation,profile,nativeProfile,arbiter,expansion,previousFinancial,financialAllowed);
             if(firstIncomeCost==0&&homeEconomyReady&&!initialGrowthCommitmentPending)
                 firstIncomeCost=expansionFinancial.FundedGrowthCost(observation,profile,nativeProfile,arbiter,expansion,previousFinancial,financialAllowed,budget.Available+(technologyFunding.HasAcceptedScience(budget,arbiter)?0:budget.Capture().Reserved.Where(AiTechnologyFunding.IsFunding).Sum(e=>(long)e.Amount)));
+            firstIncomeCost=Math.Max(firstIncomeCost,localMineCost);
             var doctrineCore=!initialGrowthCommitmentPending&&!missingScout&&!threatened&&!urgentRepair&&!TechnologyPlan.PriorityResearch?
                 doctrine.MissingCoreProduction(observation,profile,nativeProfile,budget.Capture()):null;
             if(doctrineCore!=null&&!openingExecutor.AllowsNormalProductionFunding(observation,profile,nativeProfile,doctrineCore,initialGrowthCommitmentPending))doctrineCore=null;
@@ -1163,17 +1347,22 @@ namespace Spacewars.Runtime
             bool oneProducer=AiEconomicInvestmentPlanner.ProducerCount(observation)==1;
             bool hasScience=AiEconomicInvestmentPlanner.HasScience(observation);
             var doctrineProducers=doctrine.ProducerRequests(observation,profile).Where(candidate=>
-                !AiProfile.UsesExpertPolicy(Difficulty)||AiEconomicInvestmentPlanner.MixRejection(observation,profile,nativeProfile,
+                (!nativeProfile.OpeningPlans&&!AiProfile.UsesExpertPolicy(Difficulty))||AiEconomicInvestmentPlanner.MixRejection(observation,profile,nativeProfile,
                     candidate.Action.BuildingKind,candidate.Action.SiteId)==null).ToArray();
+            bool plans=nativeProfile.OpeningPlans;
+            bool ownedOutpost=plans&&observation.Sites.Any(s=>s.Owner==observation.Owner&&s.Ready&&s.Site.Kind==PlayableBuildingKind.Outpost);
+            if(ownedOutpost||plans&&opening.Opening==PlayableAiOpening.GreedySafe&&technologyEmergency)preferTwoProducers=true;
             bool prioritizeSecond=preferTwoProducers&&oneProducer&&!hasScience&&!TechnologyPlan.PriorityResearch;
-            bool scienceBranch=!AiProfile.UsesExpertPolicy(Difficulty)&&!preferTwoProducers&&oneProducer&&!outpostProspect;
+            bool scienceBranch=(!AiProfile.UsesExpertPolicy(Difficulty)||plans)&&!preferTwoProducers&&oneProducer&&
+                (!outpostProspect||plans&&!ownedOutpost);
+            if(plans&&scienceBranch&&!hasScience&&!technologyEmergency)doctrineProducers=Array.Empty<AiEconomyCandidate>();
             var investment=AiEconomicInvestmentPlanner.Plan(observation,profile,nativeProfile,scaling,homeEconomyReady,threatened||urgentRepair,
                 AiEconomicInvestmentPlanner.Demand(budget),initialGrowthCommitmentPending,checked(scoutProtection+doctrineCoreProtection),budget.Available+(technologyFunding.HasAcceptedScience(budget,arbiter)?0:budget.Capture().Reserved.Where(AiTechnologyFunding.IsFunding).Sum(e=>(long)e.Amount)),doctrine.Ready?doctrine.GroundProductionKind(observation,nativeProfile):PlayableEntityKind.Tank,preferTwoProducers,outpostProspect);
             bool missingUsefulScience=TechnologyPlan.FundingGoal!=null&&!initialGrowthCommitmentPending&&
                 !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Health>0&&b.Kind==PlayableBuildingKind.ScientificCenter);
             // The first safe income capture supplies growth without consuming home
             // slots. Useful missing science can precede another discretionary factory.
-            if(doctrineProducers.Any(c=>c.Legal||c.Reason=="insufficient credits")||openingExecutor.HasContinuationCommitment(nativeProfile)||!openingExecutor.Capture().InitialForceFulfilled||openingExecutor.Air&& !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Kind==PlayableBuildingKind.Factory)||firstIncomeCost>0||
+            if(doctrineProducers.Any(c=>c.Legal||c.Reason=="insufficient credits")||openingExecutor.HasContinuationCommitment(nativeProfile)||!openingExecutor.Capture().InitialForceFulfilled||!plans&&openingExecutor.Air&& !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Kind==PlayableBuildingKind.Factory)||firstIncomeCost>0||
                 investment?.Candidate.Action.BuildingKind==PlayableBuildingKind.Factory&&(missingUsefulScience&&!prioritizeSecond||
                     scienceBranch&&!observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.ScientificCenterUpgraded&&b.Health>0&&b.Phase==ConstructionPhase.Ready)))investment=null;
             AiEconomicInvestmentPlanner.RememberDemand(observation,profile,budget,investment);
@@ -1181,6 +1370,8 @@ namespace Spacewars.Runtime
             bool priorityResearch=TechnologyPlan.PriorityResearch;
             bool deferTechnology=!preserveScience&&!priorityResearch&&(prioritizeSecond||investment!=null&&
                 (investment.Candidate.Action.BuildingKind==PlayableBuildingKind.Factory||!missingUsefulScience));
+            if(plans&&!hasScience&&(ownedOutpost||preferTwoProducers&&oneProducer))
+                deferTechnology=ownedOutpost?AiEconomicInvestmentPlanner.ScienceIncomeRejection(observation,profile,nativeProfile)!=null:true;
             int protectedFunds=0;
 #if UNITY_INCLUDE_TESTS
             int productiveCycleReadback=0,initialForceProtectionReadback=0;
@@ -1204,7 +1395,8 @@ namespace Spacewars.Runtime
             }
             int initialForceProtection=openingExecutor.InitialForceFundingProtection(observation,profile,nativeProfile,held);
             int openingProtection=openingExecutor.HomeEconomyFundingProtection(observation,profile,nativeProfile,held,out int refineryQuote);
-            protectedFunds=Math.Max(protectedFunds,doctrineProducers.Where(c=>c.Legal||c.Reason=="insufficient credits").Select(c=>TerritoryRules.Cost(profile,c.Action.BuildingKind)).DefaultIfEmpty(0).Min());
+            if(localMineCost==0)
+                protectedFunds=Math.Max(protectedFunds,doctrineProducers.Where(c=>c.Legal||c.Reason=="insufficient credits").Select(c=>TerritoryRules.Cost(profile,c.Action.BuildingKind)).DefaultIfEmpty(0).Min());
 #if UNITY_INCLUDE_TESTS
             initialForceProtectionReadback=initialForceProtection;
 #endif
@@ -1217,7 +1409,7 @@ namespace Spacewars.Runtime
             int commonProtection=protectedFunds;
             protectedFunds=Math.Max(commonProtection,checked(initialForceProtection+openingProtection));
             int positionProtectedFunds=checked(protectedFunds+scoutProtection);
-            int startupProtectionQuote=!priorityResearch&&(scaling.CanScale||scaling.ScalingReason=="factory startup fund unavailable")?(int)scaling.StartupFund:0;
+            int startupProtectionQuote=localMineCost==0&&!priorityResearch&&(scaling.CanScale||scaling.ScalingReason=="factory startup fund unavailable")?(int)scaling.StartupFund:0;
             int investmentProtection=investment!=null&&!preserveScience&&!priorityResearch?investment.Credits:0;
             int ProtectGrowth(int openingQuote)
             {
@@ -1247,7 +1439,7 @@ namespace Spacewars.Runtime
                 !priorityResearch&&investment==null&&!productiveConstruction&&!initialGrowthCommitmentPending&&
                 !openingExecutor.MissingEssentialEconomy(observation,nativeProfile);
             var positionChoices=AiPositionDevelopmentPlanner.Plan(observation,profile,nativeProfile,opening.WithPhase(positionPhase),
-                positionKnowledge,true,openingExecutor.Air,pendingItems.Select(item=>item.Action).ToArray(),nativeConfig.Difficulty);
+                positionKnowledge,true,openingExecutor.Air,pendingItems.Select(item=>item.Action).ToArray(),nativeConfig.Difficulty,raidPreparation.NeedsSentry?raidPreparation.Bearing:(NavPoint?)null);
             var positionSaving=AiPositionDevelopmentFunding.Quote(observation,profile,nativeProfile,arbiter,
                 positionChoices.Where(c=>c.Action.Kind==PlayableCommandKind.UpgradeRefinery).ToArray(),positionProtectedFunds,
                 continuationProtection==0&&!urgentRepair&&!openingExecutor.MissingEssentialEconomy(observation,nativeProfile)&&
@@ -1290,6 +1482,7 @@ namespace Spacewars.Runtime
             bool financialReady=expansionFinancial.Ready(profile,budget,arbiter,observation.Tick);
             int preparationScoutSite=financialAllowed&&financialSite!=0?
                 expansionFinancial.PreparationSite(observation,profile,nativeProfile,budget,arbiter,expansion,openingExecutor.AllowsExpansion):0;
+            if(preparationScoutSite==0&&financialAllowed)preparationScoutSite=LocalMinePreparation(observation);
             if(preparationScoutSite==0)
             {
                 var heldExpansion=expansion.Capture();
@@ -1306,7 +1499,7 @@ namespace Spacewars.Runtime
             if(FundingReadbacksEnabledFor("TechnologyPlanAfterFunding"))FundingReadback("TechnologyPlanAfterFunding",new{Reason=TechnologyPlan.Reason,Action=TechnologyPlan.Action==null?null:new{TechnologyPlan.Action.Kind,TechnologyPlan.Action.ResearchKind},Goal=TechnologyPlan.FundingGoal==null?null:new{TechnologyPlan.FundingGoal.Research,TechnologyPlan.FundingGoal.Utility},Branches=TechnologyPlan.Branches.Select(b=>new{Research=b.Descriptor.Kind,Progress=b.Progress.ToString(),b.Utility,b.MissingCost,b.WaitingSeconds,b.AffectedValue}).ToArray()});
 #endif
             if(deferTechnology)TechnologyPlan=new AiTechnologyPlan(TechnologyPlan.Branches.ToArray(),null,null,
-                prioritizeSecond?"midgame production before new science":investment.Reason);
+                prioritizeSecond?"midgame production before new science":investment?.Reason??"outpost production commitment");
             EconomyPlan=new AiEconomyPlan(EconomyPlan.Candidates.Concat(new AiEconomyPlanner(roster).InfrastructureRequests(observation,profile,TechnologyPlan.Infrastructure,nativeProfile)),EconomyPlan.ExpansionSiteIds,EconomyPlan.ExpansionReason,EconomyPlan.Capacity);
             EconomyPlan=new AiEconomyPlan(openingExecutor.MacroRequests(observation,profile,nativeProfile,EconomyPlan.Candidates,initialGrowthCommitmentPending,doctrineProducers),EconomyPlan.ExpansionSiteIds,EconomyPlan.ExpansionReason,EconomyPlan.Capacity);
             if(investment!=null)
@@ -1319,6 +1512,7 @@ namespace Spacewars.Runtime
             }
             bool FreshActor(int id)
             {
+                if(raidPreparation.HomeGuard.Contains(id))return false;
 #if UNITY_INCLUDE_TESTS
                 bool tacticalUnclaimed=armies.ArmyFor(id)==0;
                 if(!AiExpansionPlanner.Guard(OwnerId,observation.Tick,0,id,"actor-tactical-owner",tacticalUnclaimed))return false;
@@ -1359,13 +1553,16 @@ namespace Spacewars.Runtime
                         var intent=Propose("expansion",candidate,()=>expansion=financial,financial.ObserveReceipt,1);
                         if(intent!=null){expansionAction=candidate;financeIntentAdded=true;}
                     }
-                    if(!financeIntentAdded&&financialAllowed&&openingExecutor.PreferOpeningMine(observation,nativeProfile))
+                    if(!financeIntentAdded&&financialAllowed&&(openingExecutor.PreferOpeningMine(observation,nativeProfile)||
+                        expansion.PreferredMineSite>0&&!initialGrowthCommitmentPending))
                     {
                         // Spend only after the first wave and existing growth/production
                         // protections. Reuse the local, safe, profitable Mine admission.
                         var openingMine=expansion.Fork();
-                        var candidate=openingMine.TryPlan(observation,profile,nativeProfile,0,
-                            id=>OpeningIncomeActor(id)&&FreshActor(id),AdmissibleNewSite,earlyMine:true);
+                        int localSite=expansion.PreferredMineSite;
+                        var candidate=openingMine.TryPlan(observation,profile,nativeProfile,localSite,
+                            localSite!=0&&localSite==preparationScoutSite?FreshFinancialActor:id=>OpeningIncomeActor(id)&&FreshActor(id),
+                            AdmissibleNewSite,earlyMine:true);
                         if(Propose("expansion",candidate,()=>expansion=openingMine,openingMine.ObserveReceipt,1,protectedFunds)!=null)
                         {expansionAction=candidate;financeIntentAdded=true;}
                     }
@@ -1389,7 +1586,9 @@ namespace Spacewars.Runtime
                         (c.Legal||c.Reason=="insufficient credits")))
                 {
                     var early=expansion.Fork();
-                    expansionAction=early.TryPlan(observation,profile,nativeProfile,0,FreshActor,AdmissibleNewSite,earlyMine:true);
+                    int localSite=expansion.PreferredMineSite;
+                    expansionAction=early.TryPlan(observation,profile,nativeProfile,localSite,
+                        localSite!=0&&localSite==preparationScoutSite?FreshFinancialActor:FreshActor,AdmissibleNewSite,earlyMine:true);
                     earlyMineProposed=Propose("expansion",expansionAction,()=>expansion=early,early.ObserveReceipt,1,earlyMineProtection,openingIncomeAlternative:true)!=null;
                 }
             }
@@ -1416,9 +1615,17 @@ namespace Spacewars.Runtime
                 PreselectionReadbackOwnerCallsForTests++;
             }
 #endif
+            bool RaidSentry(PlayableAiAction a)=>raidPreparation.NeedsSentry && a.Kind==PlayableCommandKind.BuildAt &&
+                a.SiteId==observation.HomeSiteId && a.BuildingKind==PlayableBuildingKind.SentryTurret;
+            var sentry=positionChoices.FirstOrDefault(c=>RaidSentry(c.Action));
+            if(sentry!=null && Available("economy") && !infrastructure.ClaimsSlot(sentry.Action.SiteId,sentry.Action.SlotId))
+            {
+                var planner=economy.Fork();
+                Propose("economy",planner.Admit(observation,sentry.Action),()=>economy=planner,planner.ObserveReceipt,2);
+            }
             if(continuationProtection==0)
                 ProposePositionDevelopment(observation,proposals,protectedFunds,urgentRepair,
-                    positionChoices.Where(c=>discretionaryDefense||c.Action.Kind==PlayableCommandKind.UpgradeRefinery).ToArray(),positionSaving);
+                    positionChoices.Where(c=>!RaidSentry(c.Action)&&(discretionaryDefense||c.Action.Kind==PlayableCommandKind.UpgradeRefinery)).ToArray(),positionSaving);
             var defenseRetrofit=discretionaryDefense&&!threatened&&positionPhase==PlayableAiOpeningPhase.Complete&&
                 infrastructure.Capture().SiteId==0&&!pendingItems.Any(item=>item.Action.Kind==PlayableCommandKind.BuildAt&&TerritoryRules.Defensive(item.Action.BuildingKind))?
                 AiPositionDevelopmentPlanner.Retrofit(observation,profile,nativeProfile,positionKnowledge,nativeConfig.Difficulty,
@@ -1442,9 +1649,24 @@ namespace Spacewars.Runtime
                 var e=economy.Fork();
                 producerUpgrade=Propose("economy",e.Admit(observation,upgrade),()=>economy=e,e.ObserveReceipt,1,protectedFunds);
             }
+            bool preparingOpeningMine=financialAllowed&&expansionFinancial.BootstrapActive(arbiter)&&
+                openingExecutor.DrawLocalMine(nativeProfile)&&openingExecutor.RequiredHomeRefineryCount(nativeProfile)>1&&
+                scoutPlanner.HasRecentPreparation(armies,expansion.PreferredMineSite,observation.Tick,
+                    AiProfile.SecondsToTicks(nativeProfile.Value("economy.reservationExpirySeconds"),30));
+            // Production and defense can ask for the same unit on the same line.
+            // Give that ordinary factory order the raid priority once.
+            var raidRecruit=budget.Capture().Unpaid.Any(e=>e.Action.Kind==PlayableCommandKind.QueueExplorer)?null:
+                raidPreparation.OrderExplorer(observation,profile);
+            if(raidRecruit!=null)
+            {
+                string id=AiEconomyAdmission.IntentId("production",raidRecruit);
+                var candidates=EconomyPlan.Candidates.Where(c=>AiEconomyAdmission.IntentId(c.Policy,c.Action)!=id)
+                    .Append(new AiEconomyCandidate("production",raidRecruit,null,2));
+                EconomyPlan=new AiEconomyPlan(candidates,EconomyPlan.ExpansionSiteIds,EconomyPlan.ExpansionReason,EconomyPlan.Capacity);
+            }
             foreach(var candidate in EconomyPlan.Candidates.Where(c=>c.Legal&&Available(c.Policy)&&!expansion.ClaimsSite(c.Action.SiteId)&&!infrastructure.ClaimsSlot(c.Action.SiteId,c.Action.SlotId)))
             {
-                if(candidate.Policy=="production"&&producerUpgrade!=null&&
+                if(candidate.Policy=="production"&&candidate.Action!=raidRecruit&&producerUpgrade!=null&&
                     candidate.Action.EntityIds.SequenceEqual(producerUpgrade.Action.EntityIds))continue;
                 if(positionSaving!=null&&candidate.Policy=="production"&&candidate.Priority<2&&openingExecutor.Capture().InitialForceFulfilled&&launches.ReservationFor(candidate.Action)==null&&
                     !(missingScout&&candidate.Action.UnitKind==PlayableEntityKind.Explorer||doctrineCore!=null&&candidate.Action.UnitKind==doctrineCore.Action.UnitKind)&&
@@ -1453,6 +1675,9 @@ namespace Spacewars.Runtime
                 {
                     bool refinery=candidate.Action.Kind==PlayableCommandKind.BuildAt&&candidate.Action.BuildingKind==PlayableBuildingKind.Refinery;
                     if(refinery&&earlyMineCommitted&&openingExecutor.OpeningIncomeShortfall(observation,nativeProfile)==1)continue;
+                    if(refinery&&preparingOpeningMine&&!earlyMineProposed&&
+                        budget.Available<TerritoryRules.Cost(profile,PlayableBuildingKind.Refinery)+
+                            TerritoryRules.Cost(profile,PlayableBuildingKind.Mine))continue;
                     var e=economy.Fork();
                     Propose("economy",e.Admit(observation,candidate.Action),()=>economy=e,e.ObserveReceipt,candidate.Priority,
                         continuationActions!=null&&continuationActions.Contains(AiEconomyAdmission.IntentId(candidate.Policy,candidate.Action))?null:discretionaryFundingGuard,
@@ -1489,6 +1714,7 @@ namespace Spacewars.Runtime
             // Detached candidates compete through the arbiter's shared recipient
             // claims; an unselected expansion does not own its proposed actor.
             committedRelayActors.UnionWith(AiRelayObjectives.CaptureGuards(observation,profile));
+            committedRelayActors.UnionWith(raidPreparation.HomeGuard);
             var scoutAction=sc.Admit(observation,scoutPlanner.Plan(observation,knowledge.Capture(),armies,profile,nativeProfile,ScoutBudget,preparationScoutSite,reservedActors:committedRelayActors));
             bool scoutDisengagement=scoutAction!=null&&scoutAction.Kind!=PlayableCommandKind.Attack&&
                 observation.Entities.Any(u=>scoutAction.EntityIds.Contains(u.Id)&&u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Attack&&armies.IsScoutMember(u.Id));
@@ -1680,6 +1906,25 @@ namespace Spacewars.Runtime
                 (action.ParentId==0||observation.Buildings.Any(x=>x.Id==action.ParentId&&x.Owner==observation.Owner&&x.Health>0)));
         private AiIntent Proposal(string policyName,PlayableAiAction action,PlayableAiObservation o,int priority,bool pendingRepairHandoff=false,bool openingIncomeAlternative=false)
         {
+            if(nativeProfile.OpeningPlans && action.Kind==PlayableCommandKind.BuildAt)
+            {
+                bool producer=action.BuildingKind is PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar;
+                int lines=AiEconomicInvestmentPlanner.ProducerCount(o);
+                if(openingExecutor.AssaultSpending&&openingExecutor.HomeEconomyReady(o,nativeProfile))return null;
+                if(producer&&lines==1)
+                {
+                    bool needsCapturer=!o.Entities.Any(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer);
+                    var first=o.Buildings.First(b=>b.Owner==o.Owner&&b.Kind is (PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar)&&
+                        b.PrivateState?.Lifecycle?.Selling!=true&&(b.Health>0||b.Phase!=ConstructionPhase.Ready));
+                    var second=first.Kind==PlayableBuildingKind.Factory&&openingExecutor.SecondHangar(nativeProfile)?
+                        PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory;
+                    if(action.BuildingKind!=second||openingExecutor.FastTrack(nativeProfile)&&!AiEconomicInvestmentPlanner.HasScience(o)&&
+                        !needsCapturer&&!TechnologyEmergency(o)&&!o.Sites.Any(s=>s.Owner==o.Owner&&s.Site.Kind==PlayableBuildingKind.Outpost&&s.Ready))return null;
+                }
+                if(action.BuildingKind==PlayableBuildingKind.Hangar&&composition.Capture().Phase!=AiGamePhase.Late&&
+                    o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Hangar&&b.PrivateState?.Lifecycle?.Selling!=true&&(b.Health>0||b.Phase!=ConstructionPhase.Ready)))return null;
+            }
+            if(openingExecutor.AssaultSpending&&action.Kind is (PlayableCommandKind.UpgradeProducer or PlayableCommandKind.QueueResearch or PlayableCommandKind.UpgradeRefinery))return null;
             // Incidental capture is not permission for a second unselected remote income build.
             if(policyName=="economy"&&action.Kind==PlayableCommandKind.BuildAt&&action.SlotId==0&&
                 (action.BuildingKind==PlayableBuildingKind.Mine||action.BuildingKind==PlayableBuildingKind.Outpost))

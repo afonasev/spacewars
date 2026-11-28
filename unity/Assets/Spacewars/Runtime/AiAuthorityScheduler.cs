@@ -111,7 +111,11 @@ namespace Spacewars.Runtime
                 if(!candidate.MergeReviewBudget(work.Initial,original.Budget.Capture(),domain.Tick))return;
                 candidate.InheritCombatAttention(original);
                 candidate.ReconcileReviewMembership(domain,domain.OwnerFor(original.OwnerId));
-                candidate.ValidateBudget(domain);
+                if(!candidate.ValidateReviewBudget(domain,work.Snapshot))
+                {
+                    disposition="technology-target-changed";
+                    return;
+                }
                 candidate.AdoptExecutionAuthority(original,domain);
                 candidate.AdoptCheckpointPublication(original);
                 owners[work.Index]=candidate;candidate.BindActionAllocator(AllocateAction);
@@ -243,6 +247,7 @@ namespace Spacewars.Runtime
                 if(!paused)domain.BeforeOwnerReviewForTests?.Invoke();
 #endif
                 owner.Review(snapshot,human(owner.OwnerId));
+                domain.ObserveRemarkAssault(snapshot,owner.Checkpoint);
                 communicationNarrator.Observe(snapshot,owner.Checkpoint,domain.RoutingProfile);
                 long review=performanceTrace?System.Diagnostics.Stopwatch.GetTimestamp():0;
                 using(PerformanceProfile.Measure(ProfileStage.AiRecord))domain.RecordAiState(owner.Checkpoint);

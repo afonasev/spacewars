@@ -9,7 +9,7 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableWorld
     {
         private sealed class CollapsingBuilding
-        {internal GameObject Root,Effects;internal Transform Hull;internal Vector3 Origin;internal float Depth,Radius;}
+        {internal GameObject Root,Effects;internal Transform Hull;internal Vector3 Origin;internal float Depth,Radius;internal Color? Paint;}
         private readonly Dictionary<int,CollapsingBuilding> collapsingBuildings=new Dictionary<int,CollapsingBuilding>();
         private readonly BuildingCollapseVisuals collapseVisuals=new BuildingCollapseVisuals();
         private long collapseGeneration=long.MinValue,collapseTick=-1;
@@ -24,6 +24,7 @@ namespace Spacewars.Presentation
             {
                 if(view.Tick<d.StartTick||view.Tick>=d.EndTick||view.Vision!=null&&!view.Vision.IsVisible(d.Position))continue;
                 live.Add(d.Id);
+                var owner=OwnerPaint?.Invoke(d.Owner)??(d.Owner==view.Owner?Ally:Enemy);
                 if(!collapsingBuildings.TryGetValue(d.Id,out var c))
                 {
                     var holder=new GameObject("Building collapse "+d.Id);holder.transform.SetParent(root,false);
@@ -47,23 +48,28 @@ namespace Spacewars.Presentation
                     foreach(var light in holder.GetComponentsInChildren<Light>(true))light.enabled=false;
                     foreach(var particles in holder.GetComponentsInChildren<ParticleSystem>(true))particles.Stop(true,ParticleSystemStopBehavior.StopEmittingAndClear);
                     foreach(var particles in holder.GetComponentsInChildren<ParticleSystemRenderer>(true))particles.enabled=false;
-                    var owner=OwnerPaint?.Invoke(d.Owner)??(d.Owner==view.Owner?Ally:Enemy);
                     var bounds=new Bounds(holder.transform.position,Vector3.zero);
                     // Service particle renderer bounds are deliberately conservative and do not describe the hull.
                     foreach(var renderer in hull.GetComponentsInChildren<MeshRenderer>(false))
-                    {
                         bounds.Encapsulate(renderer.bounds);
-                        for(int slot=0;slot<renderer.sharedMaterials.Length;slot++)
-                        {
-                            var role=renderer.sharedMaterials[slot].name;var block=new MaterialPropertyBlock();renderer.GetPropertyBlock(block,slot);
-                            if(role.EndsWith("team-primary")||role.EndsWith("team-emissive"))block.SetColor("_BaseColor",owner);
-                            block.SetColor("_EmissionColor",Color.black);renderer.SetPropertyBlock(block,slot);
-                        }
-                    }
                     c=new CollapsingBuilding{Root=holder,Hull=hull,Origin=holder.transform.position,
                         Depth=Mathf.Max(.1f,bounds.max.y-holder.transform.position.y+.1f),Radius=Mathf.Max(bounds.extents.x,bounds.extents.z)};
                     c.Effects=collapseVisuals.Create(root,d.Id);c.Effects.transform.position=c.Origin;
                     Layer(holder);Layer(c.Effects);collapsingBuildings.Add(d.Id,c);
+                }
+                if(c.Paint!=owner)
+                {
+                    c.Paint=owner;
+                    var block=new MaterialPropertyBlock();
+                    foreach(var renderer in c.Hull.GetComponentsInChildren<MeshRenderer>(false))
+                    for(int slot=0;slot<renderer.sharedMaterials.Length;slot++)
+                    {
+                        var role=renderer.sharedMaterials[slot].name;
+                        renderer.GetPropertyBlock(block,slot);
+                        if(role.EndsWith("team-primary")||role.EndsWith("team-emissive"))block.SetColor("_BaseColor",owner);
+                        block.SetColor("_EmissionColor",Color.black);
+                        renderer.SetPropertyBlock(block,slot);
+                    }
                 }
                 float phase=Mathf.Clamp01((float)(view.Tick-d.StartTick)/(d.EndTick-d.StartTick));
                 // Shape/timing curves below are authored concept-A animation, like mesh keyframes.

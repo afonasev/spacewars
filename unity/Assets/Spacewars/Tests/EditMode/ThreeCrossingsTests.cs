@@ -10,6 +10,38 @@ namespace Spacewars.Tests.EditMode
     public sealed class ThreeCrossingsTests
     {
         private static PlayableProfile Profile=>PlayableProfile.ThreeCrossingsDefault;
+
+        [TestCase(1,7)]
+        [TestCase(1,19)]
+        [TestCase(2,7)]
+        public void ScoutStartObjectivesFollowPublicPlacementRules(int secondTeamSize,int seed)
+        {
+            var profile=Profile;
+            var map=(ThreeCrossingsMap)profile.AuthoredMap;
+            var roster=Enumerable.Range(0,1+secondTeamSize)
+                .Select(i=>new OfflineParticipant("p"+i,i+1,i==0?1:2,OfflineControl.Ai)).ToArray();
+            var config=map.Configuration(profile,seed,roster);
+            var authority=new OfflineParticipantAuthority(config,1);
+            foreach(var player in roster)
+            {
+                var view=authority.View(player.Id);
+                var observation=PlayableAiObservation.From(view);
+                var home=config.Starts.Single(s=>s.SiteId==view.HomeSiteId);
+                var expected=config.Starts.Where(s=>Math.Sign(s.Position.X)!=Math.Sign(home.Position.X)&&
+                    (secondTeamSize!=1||Math.Sign(s.Position.Z)!=Math.Sign(home.Position.Z))).Select(s=>s.SiteId);
+                var starts=observation.PublicScoutObjectives
+                    .Where(o=>o.Role==PlayablePublicScoutObjectiveRole.PossibleEnemyStart).ToArray();
+                CollectionAssert.AreEquivalent(expected,starts.Select(s=>s.SiteId));
+                Assert.False(observation.Buildings.Any(b=>observation.IsHostile(b.Owner)));
+                int opponents=roster.Count(p=>p.Team!=player.Team);
+                foreach(var start in starts)
+                    Assert.AreEqual(starts.Length==opponents,AiPublicEnemyStarts.CanAttack(observation,null,start.SiteId));
+                if(secondTeamSize==1)
+                    CollectionAssert.AreEquivalent(config.Sites.Where(s=>s.Kind==PlayableBuildingKind.Outpost).Select(s=>s.Id),
+                        observation.PublicScoutObjectives.Where(o=>o.Role==PlayablePublicScoutObjectiveRole.ExpansionOutpost).Select(o=>o.SiteId));
+            }
+        }
+
         [Test] public void SitesAndOddSlotRingsAreRotationallyEquivalent()
         {
             var p=Profile;var sites=TerritoryRules.Sites(p);Assert.AreEqual(10,sites.Length);Assert.AreEqual(4,sites.Count(s=>s.Kind==PlayableBuildingKind.Mine));Assert.AreEqual(2,sites.Count(s=>s.Kind==PlayableBuildingKind.RelayTower));Assert.True(sites.Where(s=>s.Kind==PlayableBuildingKind.RelayTower).Select(s=>s.Id).SequenceEqual(new[]{7,8}));
@@ -58,7 +90,9 @@ namespace Spacewars.Tests.EditMode
         {
             var session=new NavigationSession(1,geometry,p.Navigation);var origins=new NavPoint[3];var goals=new NavPoint[3];
             for(int i=0;i<3;i++){// Offset the middle lane around the mine; existing arrival spacing is the group scale.
-                double lane=(i-1)*p.Navigation.ArrivalSlotSpacing; if(vertical)lane=(i==0?-1.5:i==1?-.75:1.5)*p.Navigation.ArrivalSlotSpacing;
+                double lane=(i-1)*p.Navigation.ArrivalSlotSpacing;
+                // Leave the outer lanes inside the usable pocket mouth with the hull reserve.
+                if(vertical)lane=(i==0?-1.4:i==1?-.75:1.4)*p.Navigation.ArrivalSlotSpacing;
                 origins[i]=new NavPoint(from.X+(vertical?lane:0),from.Z+(vertical?0:lane));goals[i]=new NavPoint(to.X+(vertical?lane:0),to.Z+(vertical?0:lane));
                 var kind=i==0?PlayableEntityKind.Explorer:i==1?PlayableEntityKind.Tank:PlayableEntityKind.Shkval;
                 session.Crowd.Add(i,origins[i],PlayableUnitRules.Radius(p,kind),PlayableUnitRules.Speed(p,kind),PlayableUnitRules.Turn(p,kind));}

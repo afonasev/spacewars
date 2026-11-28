@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1] / 'unity/Assets/Spacewars/Content/Resources'
-SIZE = 512
+SIZE = 1024
 z, x = np.mgrid[:SIZE, :SIZE]
 x = (x + .5) * 4 / SIZE - 2
 z = 2 - (z + .5) * 4 / SIZE
@@ -31,8 +31,12 @@ def art(name, tint, texture):
     u, v = x, z
     edge = 1-r
     opacity = 1.0
-    rim = (r < 1) & (r > .958)
-    arcs = rim & (np.cos(6*angle) > .38)
+    # One texel of fractional coverage across radial edges and arc ends.
+    texels = SIZE / 4
+    rim = np.clip(np.minimum(1-r, r-.958)*texels + .5, 0, 1)
+    sector_angle = np.mod(angle + np.pi/6, np.pi/3) - np.pi/6
+    tip_distance = r * np.sin(np.arccos(.38)/6 - abs(sector_angle))
+    arcs = rim * np.clip(tip_distance*texels + .5, 0, 1)
     if name == 'Highland':
         u, v = .92*x+.39*z, -.39*x+.92*z
         # Overlapping beds break off at different distances along the slope.
@@ -76,8 +80,18 @@ def art(name, tint, texture):
         tone = mix(tone,layer((161,148,126),noise*4),(footing<.32)&(footing>.29))
         tone = mix(tone,layer((128,125,122),noise*6),rim)
     elif name == 'Meridian':
-        edge = np.minimum(1.82-abs(z), 1.10-z*.22-abs(x)) + .055*noise
-        u, v = x+.13*z, z-.13*x
+        # The painting spans four capture radii; r == 1 is the gameplay boundary.
+        # Six concrete sectors meet a bronze rim. The inlays sit inside that rim.
+        sector = np.floor((angle + np.pi) / (np.pi/3))
+        tone += (3*np.cos(sector*2.1))[...,None]
+        joint = r * abs(np.sin(3*angle))
+        tone = mix(tone,layer((111,98,83),noise*2),np.clip((.010-joint)*texels,0,1))
+        rim_width = np.clip((r-.943)*texels+.5,0,1)
+        tone = mix(tone,layer((103,80,56),noise*4+grain*2),rim_width)
+        # Rounded ends on the pale ceramic inserts.
+        arc_tip = np.maximum(abs(sector_angle)-.185,0)*.918
+        insert = np.hypot(r-.918,arc_tip)
+        tone = mix(tone,layer((224,207,173),noise*3),np.clip((.026-insert)*texels+.5,0,1))
     elif name == 'Foundry':
         deck = 1.08-r
         ash = np.clip((.21-deck+.11*np.sin(7*x+4*z)+noise*.07)/.38,0,1)
@@ -98,13 +112,10 @@ def art(name, tint, texture):
         edge = np.maximum(edge,approach)
         sector = np.floor((angle+np.pi)/(np.pi/3))*np.pi/3
         u,v = x*np.cos(sector)+z*np.sin(sector), -x*np.sin(sector)+z*np.cos(sector)
-    elif name == 'Crossings':
-        # The terrain road mask supplies the entire dirt finish, including both approaches.
-        edge = np.where(arcs, 1., -1.)
-    if name in ('Meridian','Foundry','City'):
-        width, height = {'Meridian':(.47,.27),'Foundry':(.47,.42),'City':(.14,.093)}[name]
+    if name in ('Foundry','City'):
+        width, height = {'Foundry':(.47,.42),'City':(.14,.093)}[name]
         row = np.floor(v/height)
-        a = u/width + (row*.5 if name in ('City','Meridian') else 0)
+        a = u/width + (row*.5 if name == 'City' else 0)
         b = v/height
         seam = np.minimum(abs(a-np.round(a))*width, abs(b-np.round(b))*height)
         tone += (5*np.sin(np.floor(a)*13 + row*7))[...,None]
@@ -138,14 +149,19 @@ def art(name, tint, texture):
         fan += .05*noise
         edge = np.maximum(edge,fan)
         tone = mix(tone,layer((151,133,120),noise*17+grain*6),r>1)
-    elif name != 'Test':
+    elif name not in ('Test','Meridian'):
         color = {'Foundry':(205,155,71),'Highland':(172,161,125),'City':(174,196,205),
-                 'Observatory':(188,173,143),'Crossings':(202,188,153),'Meridian':(120,104,84)}[name]
-        tone = mix(tone,layer(color,noise*4),arcs)
-    feather = .095 if name in ('Highland','Meridian','Crossings') else .01
+                 'Observatory':(188,173,143),'Crossings':(202,188,153)}[name]
+        tone = mix(tone,layer(color,noise*4),1. if name == 'Crossings' else arcs)
+    feather = .095 if name in ('Highland','Crossings') else .01
     alpha = np.clip(edge/feather+.5,0,1)*opacity
-    if name in ('Highland','Foundry','Crossings'):
-        alpha = np.maximum(alpha, arcs.astype(float))
+    if name == 'Meridian':
+        alpha = np.clip((1-r)*texels+.5,0,1)
+    elif name == 'Crossings':
+        # Only paint the marks. Both approaches show the underlying road.
+        alpha = arcs
+    elif name in ('Highland','Foundry'):
+        alpha = np.maximum(alpha, arcs)
     rgba = np.dstack((np.clip(tone,0,255),alpha*255)).astype('uint8')
     Image.fromarray(rgba).save(ROOT / 'RelayPaving' / (name+'.png'))
 
@@ -153,7 +169,7 @@ def art(name, tint, texture):
 if __name__ == '__main__':
     for style, tint, texture in [
         ('Highland',(113,115,98),'MossHighlandArt/RockyMoss.png'),
-        ('Meridian',(193,171,137),'BasaltCrownArt/Stone.png'),
+        ('Meridian',(160,146,128),'Environment/NaturalFrontier/Concrete.png'),
         ('Foundry',(100,89,78),'Environment/NaturalFrontier/Steel.png'),
         ('City',(68,84,100),'Environment/NaturalFrontier/Concrete.png'),
         ('Basin',(176,161,148),'Environment/NaturalFrontier/Rock.png'),

@@ -230,10 +230,14 @@ namespace Spacewars.Runtime
                     ? u.DroneRepair.BeamTarget : u.Owner==owner&&VisibleTarget(owner,u.Target)?u.Target:0;
                 var order=u.Owner==owner?WreckWaitingOrder(u):null;
                 if(order!=null&&order.Kind==PlayableTacticalOrderKind.Attack&&!VisibleTarget(owner,order.TargetId))order=null;
+                // Visible bodies need their current surface for drawing and picking.
+                // The order, destination and completion remain owner-only.
+                NavLocation? displayLocation = u.Air == null &&
+                    (!Hostile(owner,u.Owner) || profile.AuthoredMap is ILayeredPlayableTerrain) ? n.Location.Detached() : (NavLocation?)null;
 #if UNITY_INCLUDE_TESTS
-                AddEntity(es,u.Id,u.Owner,u.Kind,n.Position,(int)Math.Ceiling(u.Health),n.Moving&&!Frozen(u),target,n.Heading,u.Turret,order,u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),u.Owner==owner&&n.Held,u.Owner==owner?(WaitingForWreck(u.Id)?NavigationOutcome.Waiting:n.Outcome):NavigationOutcome.Idle,u.Owner==owner?u.LastOrder:null,SpatialCompletion(u.Id,owner),!Hostile(owner,u.Owner)&&u.Air==null?(NavLocation?)n.Location.Detached():null,SnapshotSampleValueForTests(1,"UnitQueueSample",()=>CaptureUnitQueue(u.Id,owner)),maxHealth:stats.MaxHealth,exactHealth:u.Health,weaponSystemsLevel:stats.Weapon,defensiveSystemsLevel:stats.Defense,altitude:u.Air?.Height??0,pitch:u.Air?.Pitch??0,roll:u.Air?.Roll??0,departing:u.Air?.Departing??false,weaponPitch:u.Kind==PlayableEntityKind.Shkval?u.ShkvalPitch:ExplorerPitch(u),weaponSequence:u.Kind==PlayableEntityKind.Shkval?u.BurstSequence%4:0,weaponReload:u.Kind==PlayableEntityKind.Shkval?u.Reload:0,shkvalCells:u.ShkvalCells==null?null:new ShkvalCellsSnapshot(u.ShkvalCells),materializationProgress:Materializing(u)?1-MaterializationRemaining(u)/u.MaterializationDuration:1,stasisRemaining:StasisRemaining(u),rocketLauncher:ExplorerRocketEquipped(u),iglaBeam:IglaBeam(u,owner),flames:Frozen(u)?null:FlamePose(u));
+                AddEntity(es,u.Id,u.Owner,u.Kind,n.Position,(int)Math.Ceiling(u.Health),n.Moving&&!Frozen(u),target,n.Heading,u.Turret,order,u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),u.Owner==owner&&n.Held,u.Owner==owner?(WaitingForWreck(u.Id)?NavigationOutcome.Waiting:n.Outcome):NavigationOutcome.Idle,u.Owner==owner?u.LastOrder:null,SpatialCompletion(u.Id,owner),displayLocation,SnapshotSampleValueForTests(1,"UnitQueueSample",()=>CaptureUnitQueue(u.Id,owner)),maxHealth:stats.MaxHealth,exactHealth:u.Health,weaponSystemsLevel:stats.Weapon,defensiveSystemsLevel:stats.Defense,altitude:u.Air?.Height??0,pitch:u.Air?.Pitch??0,roll:u.Air?.Roll??0,departing:u.Air?.Departing??false,weaponPitch:u.Kind==PlayableEntityKind.Shkval?u.ShkvalPitch:ExplorerPitch(u),weaponSequence:u.Kind==PlayableEntityKind.Shkval?u.BurstSequence%4:0,weaponReload:u.Kind==PlayableEntityKind.Shkval?u.Reload:0,shkvalCells:u.ShkvalCells==null?null:new ShkvalCellsSnapshot(u.ShkvalCells),materializationProgress:Materializing(u)?1-MaterializationRemaining(u)/u.MaterializationDuration:1,stasisRemaining:StasisRemaining(u),rocketLauncher:ExplorerRocketEquipped(u),iglaBeam:IglaBeam(u,owner),flames:Frozen(u)?null:FlamePose(u));
 #else
-                AddEntity(es,u.Id,u.Owner,u.Kind,n.Position,(int)Math.Ceiling(u.Health),n.Moving&&!Frozen(u),target,n.Heading,u.Turret,order,u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),u.Owner==owner&&n.Held,u.Owner==owner?(WaitingForWreck(u.Id)?NavigationOutcome.Waiting:n.Outcome):NavigationOutcome.Idle,u.Owner==owner?u.LastOrder:null,SpatialCompletion(u.Id,owner),!Hostile(owner,u.Owner)&&u.Air==null?(NavLocation?)n.Location.Detached():null,CaptureUnitQueue(u.Id,owner),maxHealth:stats.MaxHealth,exactHealth:u.Health,weaponSystemsLevel:stats.Weapon,defensiveSystemsLevel:stats.Defense,altitude:u.Air?.Height??0,pitch:u.Air?.Pitch??0,roll:u.Air?.Roll??0,departing:u.Air?.Departing??false,weaponPitch:u.Kind==PlayableEntityKind.Shkval?u.ShkvalPitch:ExplorerPitch(u),weaponSequence:u.Kind==PlayableEntityKind.Shkval?u.BurstSequence%4:0,weaponReload:u.Kind==PlayableEntityKind.Shkval?u.Reload:0,shkvalCells:u.ShkvalCells==null?null:new ShkvalCellsSnapshot(u.ShkvalCells),materializationProgress:Materializing(u)?1-MaterializationRemaining(u)/u.MaterializationDuration:1,stasisRemaining:StasisRemaining(u),rocketLauncher:ExplorerRocketEquipped(u),iglaBeam:IglaBeam(u,owner),flames:Frozen(u)?null:FlamePose(u));
+                AddEntity(es,u.Id,u.Owner,u.Kind,n.Position,(int)Math.Ceiling(u.Health),n.Moving&&!Frozen(u),target,n.Heading,u.Turret,order,u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),u.Owner==owner&&n.Held,u.Owner==owner?(WaitingForWreck(u.Id)?NavigationOutcome.Waiting:n.Outcome):NavigationOutcome.Idle,u.Owner==owner?u.LastOrder:null,SpatialCompletion(u.Id,owner),displayLocation,CaptureUnitQueue(u.Id,owner),maxHealth:stats.MaxHealth,exactHealth:u.Health,weaponSystemsLevel:stats.Weapon,defensiveSystemsLevel:stats.Defense,altitude:u.Air?.Height??0,pitch:u.Air?.Pitch??0,roll:u.Air?.Roll??0,departing:u.Air?.Departing??false,weaponPitch:u.Kind==PlayableEntityKind.Shkval?u.ShkvalPitch:ExplorerPitch(u),weaponSequence:u.Kind==PlayableEntityKind.Shkval?u.BurstSequence%4:0,weaponReload:u.Kind==PlayableEntityKind.Shkval?u.Reload:0,shkvalCells:u.ShkvalCells==null?null:new ShkvalCellsSnapshot(u.ShkvalCells),materializationProgress:Materializing(u)?1-MaterializationRemaining(u)/u.MaterializationDuration:1,stasisRemaining:StasisRemaining(u),rocketLauncher:ExplorerRocketEquipped(u),iglaBeam:IglaBeam(u,owner),flames:Frozen(u)?null:FlamePose(u));
 #endif
                 sharedRows?.Add(u.Id,(es,es.CapturedCount-1));
             }
@@ -267,8 +271,8 @@ namespace Spacewars.Runtime
 
             foreach(var p in projectiles)
             {
-                bool visible=p.Faction==owner||v.IsVisible(p.Position);
-                var r=p.Rocket;bool markerVisible=r!=null&&!r.BuildingTarget&&(p.Faction==owner||v.IsVisible(r.Predicted.Point.Ground));
+                bool visible=fullOverview||p.Faction==owner||v.IsVisible(p.Position);
+                var r=p.Rocket;bool markerVisible=r!=null&&!r.BuildingTarget&&(fullOverview||p.Faction==owner||v.IsVisible(r.Predicted.Point.Ground));
                 if(!visible&&!markerVisible)continue;
                 int source=visible&&endpoints.Contains(p.Owner)?p.Owner:0;
                 int target=visible&&endpoints.Contains(p.Target)?p.Target:0;
@@ -292,7 +296,7 @@ namespace Spacewars.Runtime
                 publicSites=sites.Values.Select(s=>s.Site).ToArray();
                 if(projectionBatch!=null)projectionBatch.PublicSites=publicSites;
             }
-            var liveSites=allSites.Where(s=>v.IsVisible(s.Site.Position)).Select(s=>
+            var liveSites=fullOverview?allSites:allSites.Where(s=>v.IsVisible(s.Site.Position)).Select(s=>
             {
                 bool hiddenRequest=s.CenterId!=0&&buildings.TryGetValue(s.CenterId,out var b)&&b.Phase==ConstructionPhase.Pending&&b.Owner!=owner&&!fullOverview;
                 if(hiddenRequest)
@@ -344,14 +348,14 @@ namespace Spacewars.Runtime
                 Income(owner)/profile.IncomePeriodSeconds,information,discovered,SnapshotValueForTests("Population",()=>ProjectionPopulation(owner)),impacts.Where(p=>(fullOverview||(p.VisibleMask&(1<<(int)owner))!=0)&&v.IsVisible(p.Point.Ground)).Select(p=>new PlayableImpactSnapshot(p.Id,p.Owner,p.Point,p.Radius,p.Tick,fullOverview?255:1<<(int)owner)).ToArray(),researchAvailability:SnapshotValueForTests("ResearchAvailability",()=>ResearchAvailability(owner)),ownerResearch:SnapshotValueForTests("ResearchSnapshot",()=>ResearchSnapshot(owner)),publicScoutObjectives:objectives,
                 ownCenterDamage:centerDamage.Values.Where(d=>d.Owner==owner&&damagedCenters.Contains(d.CenterId)&&visibleAttackers.Contains(d.AttackerId)).OrderBy(d=>d.CenterId).ThenBy(d=>d.AttackerId).Select(d=>d.Copy()).ToArray(),
                 routeProofs:deferReviewRoutes?null:SnapshotValueForTests("Routes",()=>ProjectRoutesIncludingTerritory(owner,routeRequests,v,es,bs,armyState,expansionRoutes||readyRoutesOnly,readyRoutesOnly,territorialPositions,victoryOutposts,rejectedRelayApproach)),
-                artillerySupport:ProjectArtillery(owner,v,es,bs,armyState),owner:owner,exactCredits:Balance(owner),ownerId:offline==null?null:offline.Roster[(int)owner].Id,team:TeamOf(owner),participants:offline?.Roster.ToArray(),activeProfile:profile,publicSites:publicSites,mapRelayControl:mapRelayControl,relayTransferRecipients:relayRecipients,relayRecipientIncome:relayIncome,domination:DominationSnapshot(),homeSiteId:HomeSite(owner),ownerEliminated:eliminated.Contains(owner),settledIncome:SettledIncome(owner),mission:owner==PlayableOwner.Player?CampaignProjection():null,intelEnvelopes:PublicIntelEnvelopes(),groundTrails:expansionRoutes||deferGroundTrails?null:ProjectionGroundTrails(fullOverview?null:information),sounds:expansionRoutes?null:Sounds(fullOverview?(PlayableOwner?)null:owner),incomeEvents:expansionRoutes||fullOverview?null:IncomeEvents(owner),wrecks:WreckSnapshots(fullOverview?(PlayableOwner?)null:owner),buildingDestructions:BuildingDestructions(fullOverview?(PlayableOwner?)null:owner)).WithPresentation(MineSnapshots(fullOverview?null:information),expansionRoutes?Array.Empty<OrbitalMineBlastSnapshot>():MineBlastSnapshots(fullOverview?null:information),OrbitalView(owner),TeamOrbitalScans(owner),expansionRoutes?Array.Empty<OrbitalScanLine>():ScanLines(information),expansionRoutes?null:ScanTriangles(information),teamSignals&&!expansionRoutes&&!fullOverview?ProjectTeamSignals(owner):null,expansionRoutes?null:MatchEvents(fullOverview?(PlayableOwner?)null:owner));
+                artillerySupport:ProjectArtillery(owner,v,es,bs,armyState),owner:owner,exactCredits:Balance(owner),ownerId:offline==null?null:offline.Roster[(int)owner].Id,team:TeamOf(owner),participants:offline?.Roster.ToArray(),activeProfile:profile,publicSites:publicSites,mapRelayControl:mapRelayControl,relayTransferRecipients:relayRecipients,relayRecipientIncome:relayIncome,domination:DominationSnapshot(),homeSiteId:HomeSite(owner),ownerEliminated:eliminated.Contains(owner),settledIncome:SettledIncome(owner),mission:owner==PlayableOwner.Player?CampaignProjection():null,intelEnvelopes:PublicIntelEnvelopes(),groundTrails:expansionRoutes||deferGroundTrails?null:ProjectionGroundTrails(fullOverview?null:information),sounds:expansionRoutes?null:Sounds(fullOverview?(PlayableOwner?)null:owner),incomeEvents:expansionRoutes||fullOverview?null:IncomeEvents(owner),wrecks:WreckSnapshots(fullOverview?(PlayableOwner?)null:owner),buildingDestructions:BuildingDestructions(fullOverview?(PlayableOwner?)null:owner)).WithPresentation(MineSnapshots(fullOverview?null:information),expansionRoutes?Array.Empty<OrbitalMineBlastSnapshot>():MineBlastSnapshots(fullOverview?null:information),OrbitalView(owner),TeamOrbitalScans(owner),expansionRoutes?OrbitalDrawView.Empty:CaptureScanView(information),teamSignals&&!expansionRoutes&&!fullOverview?ProjectTeamSignals(owner):null,expansionRoutes?null:MatchEvents(fullOverview?(PlayableOwner?)null:owner));
 #else
             var result = new PlayableSnapshot(profile.ProfileId,profile.Revision,navigation.Generation,seed,sequence,Tick,status,paused,Outcome,
                 (int)Math.Floor(Balance(owner)),projectileGeometry,deferRows?Array.Empty<PlayableEntitySnapshot>():es.ToArray(),deferRows?Array.Empty<PlayableBuildingSnapshot>():bs.ToArray(),ps.ToArray(),metrics,failure,liveSites,
                 Income(owner)/profile.IncomePeriodSeconds,information,discovered,ProjectionPopulation(owner),impacts.Where(p=>(fullOverview||(p.VisibleMask&(1<<(int)owner))!=0)&&v.IsVisible(p.Point.Ground)).Select(p=>new PlayableImpactSnapshot(p.Id,p.Owner,p.Point,p.Radius,p.Tick,fullOverview?255:1<<(int)owner)).ToArray(),researchAvailability:ResearchAvailability(owner),ownerResearch:ResearchSnapshot(owner),publicScoutObjectives:objectives,
                 ownCenterDamage:centerDamage.Values.Where(d=>d.Owner==owner&&damagedCenters.Contains(d.CenterId)&&visibleAttackers.Contains(d.AttackerId)).OrderBy(d=>d.CenterId).ThenBy(d=>d.AttackerId).Select(d=>d.Copy()).ToArray(),
                 routeProofs:deferReviewRoutes?null:ProjectRoutesIncludingTerritory(owner,routeRequests,v,es,bs,armyState,expansionRoutes||readyRoutesOnly,readyRoutesOnly,territorialPositions,victoryOutposts,rejectedRelayApproach),
-                artillerySupport:ProjectArtillery(owner,v,es,bs,armyState),owner:owner,exactCredits:Balance(owner),ownerId:offline==null?null:offline.Roster[(int)owner].Id,team:TeamOf(owner),participants:offline?.Roster.ToArray(),activeProfile:profile,publicSites:publicSites,mapRelayControl:mapRelayControl,relayTransferRecipients:relayRecipients,relayRecipientIncome:relayIncome,domination:DominationSnapshot(),homeSiteId:HomeSite(owner),ownerEliminated:eliminated.Contains(owner),settledIncome:SettledIncome(owner),mission:owner==PlayableOwner.Player?CampaignProjection():null,intelEnvelopes:PublicIntelEnvelopes(),groundTrails:expansionRoutes||deferGroundTrails?null:ProjectionGroundTrails(fullOverview?null:information),sounds:expansionRoutes?null:Sounds(fullOverview?(PlayableOwner?)null:owner),incomeEvents:expansionRoutes||fullOverview?null:IncomeEvents(owner),wrecks:WreckSnapshots(fullOverview?(PlayableOwner?)null:owner),buildingDestructions:BuildingDestructions(fullOverview?(PlayableOwner?)null:owner)).WithPresentation(MineSnapshots(fullOverview?null:information),expansionRoutes?Array.Empty<OrbitalMineBlastSnapshot>():MineBlastSnapshots(fullOverview?null:information),OrbitalView(owner),TeamOrbitalScans(owner),expansionRoutes?Array.Empty<OrbitalScanLine>():ScanLines(information),expansionRoutes?null:ScanTriangles(information),teamSignals&&!expansionRoutes&&!fullOverview?ProjectTeamSignals(owner):null,expansionRoutes?null:MatchEvents(fullOverview?(PlayableOwner?)null:owner));
+                artillerySupport:ProjectArtillery(owner,v,es,bs,armyState),owner:owner,exactCredits:Balance(owner),ownerId:offline==null?null:offline.Roster[(int)owner].Id,team:TeamOf(owner),participants:offline?.Roster.ToArray(),activeProfile:profile,publicSites:publicSites,mapRelayControl:mapRelayControl,relayTransferRecipients:relayRecipients,relayRecipientIncome:relayIncome,domination:DominationSnapshot(),homeSiteId:HomeSite(owner),ownerEliminated:eliminated.Contains(owner),settledIncome:SettledIncome(owner),mission:owner==PlayableOwner.Player?CampaignProjection():null,intelEnvelopes:PublicIntelEnvelopes(),groundTrails:expansionRoutes||deferGroundTrails?null:ProjectionGroundTrails(fullOverview?null:information),sounds:expansionRoutes?null:Sounds(fullOverview?(PlayableOwner?)null:owner),incomeEvents:expansionRoutes||fullOverview?null:IncomeEvents(owner),wrecks:WreckSnapshots(fullOverview?(PlayableOwner?)null:owner),buildingDestructions:BuildingDestructions(fullOverview?(PlayableOwner?)null:owner)).WithPresentation(MineSnapshots(fullOverview?null:information),expansionRoutes?Array.Empty<OrbitalMineBlastSnapshot>():MineBlastSnapshots(fullOverview?null:information),OrbitalView(owner),TeamOrbitalScans(owner),expansionRoutes?OrbitalDrawView.Empty:CaptureScanView(information),teamSignals&&!expansionRoutes&&!fullOverview?ProjectTeamSignals(owner):null,expansionRoutes?null:MatchEvents(fullOverview?(PlayableOwner?)null:owner));
 #endif
             if (deferRows) result.SetFrameRows(es.Read,bs.Read);
             return result;
@@ -377,6 +381,7 @@ namespace Spacewars.Runtime
                         if(distinct.Add((request.UnitId,request.Kind,request.TargetId,request.Target.X,request.Target.Z)))
                             ordered.Add(request);
                 }
+                if(playing)Append(AiStrategicFallback.RendezvousRoutes(profile,es,owner,hostile,generation,tick));
                 Append(AiExpansionPlanner.RouteRequests(es,liveSites,objectives,owner,generation,tick,profile));
                 if(armyRoutes){
                     Append(AiScoutPlanner.RouteRequests(es,objectives,owner,generation,tick,profile,assignedScouts));
@@ -499,6 +504,23 @@ namespace Spacewars.Runtime
             internal readonly List<NavObstacle> Scratch=new List<NavObstacle>();
             internal readonly Dictionary<object,NavGeometry> Views=new Dictionary<object,NavGeometry>();
 
+            // Live sight circles are replaced on refresh and restore. A basis switch
+            // invalidates every team's proof, while Views still supports exact reuse.
+            private Dictionary<PlayableVision,object> currentSight;
+
+            internal NavGeometry LiveView(NavGeometry basis, PlayableVision vision)
+            {
+                currentSight ??= new Dictionary<PlayableVision,object>();
+                if (!ReferenceEquals(Authority, basis)) currentSight.Clear();
+                var sources = vision.VisibilitySourceIdentity;
+                if (currentSight.TryGetValue(vision, out var previous) && ReferenceEquals(previous, sources)
+                    && Views.TryGetValue(vision, out var view)) return view;
+
+                view = BuildObservedGeometry(this, basis, vision, vision.IsVisible);
+                currentSight[vision] = sources;
+                return view;
+            }
+
             internal ObservedGeometryCache(IReadOnlyList<NavObstacle> obstacles)
             {
                 if(obstacles==null)return;
@@ -531,14 +553,14 @@ namespace Spacewars.Runtime
             // The observer solves on visible solids with the production navigation solver, then
             // checks every segment against authoritative solids. Hidden geometry can only remove proof.
             var cache=observedGeometryCaches.GetValue(this,domain=>domain.NewObservedGeometryCache());
-            return BuildObservedGeometry(cache,Geometry,vision,vision.IsVisible);
+            return cache.LiveView(Geometry, vision);
         }
         private NavGeometry OwnerMovementGeometry(int entity, NavGeometry basis)
         {
             if (!units.TryGetValue(entity, out var unit)) return basis;
             var vision = Vision(unit.Owner);
             var cache = observedGeometryCaches.GetValue(this, domain => domain.NewObservedGeometryCache());
-            return BuildObservedGeometry(cache, basis, vision, vision.IsVisible);
+            return cache.LiveView(basis, vision);
         }
 
         private static NavGeometry BuildObservedGeometry(ObservedGeometryCache cache,NavGeometry geometry,object key,
@@ -856,11 +878,11 @@ namespace Spacewars.Runtime
                 else if(request.Kind==PlayableRouteTargetKind.FriendlyAnchor)
                 {
                     actorsById.TryGetValue(request.TargetId,out var ally);
-                    if(ally!=null&&(ally.Owner!=owner||ally.Health<=0))ally=null;
+                    if(ally!=null&&(facts.Hostile(ally.Owner)||ally.Health<=0))ally=null;
                     buildingsById.TryGetValue(request.TargetId,out var home);
                     if(home!=null&&(home.Owner!=owner||home.Health<=0||home.Phase!=ConstructionPhase.Ready))home=null;
                     bool currentLeg=ally!=null&&ally.Id==unit.Id&&ally.CurrentOrder?.Kind==PlayableTacticalOrderKind.Move&&ally.CurrentOrder.Destination.Equals(request.Target);
-                    bool followLeg=ally!=null&&ally.Id!=unit.Id&&PlayableUnitRules.FollowGoal(profile,ally.Position,ally.HullHeading).Equals(request.Target);
+                    bool followLeg=ally!=null&&ally.Owner==owner&&ally.Id!=unit.Id&&PlayableUnitRules.FollowGoal(profile,ally.Position,ally.HullHeading).Equals(request.Target);
                     settledFollow=followLeg&&unit.CurrentOrder?.Kind==PlayableTacticalOrderKind.Follow&&unit.CurrentOrder.TargetId==ally.Id&&
                         Distance(nav.Position,ally.Position)<=profile.FollowDistance+profile.FollowArrivalTolerance;
                     friendlyVariant=currentLeg?1:followLeg?2:0;

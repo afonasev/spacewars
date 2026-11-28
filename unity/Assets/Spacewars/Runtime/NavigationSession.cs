@@ -85,6 +85,7 @@ namespace Spacewars.Runtime
         // bounded 4096-request/status extension carried by GroupOrderWire v5.
         internal NavigationRetentionBudget RestoreBudget;
         internal NavigationDecodeTransaction.PrivateValue<byte[]> DecodeHostOwner;
+        internal bool HasIndexedRequestGeometry;
         internal bool HostPrepared;internal NavigationHostRoot PreparedHost;internal NavigationAuthorityOwners PreparedAuthority;
         public int RecastCoordinationVersion;
         public byte[] ArrivalAuthority,HostAuthority; public int[] AllocationRequestIndices,RegisteredRequestIndices,DeliveredRequestIndices;
@@ -334,6 +335,9 @@ namespace Spacewars.Runtime
             return new NavigationInstalledExecutionState{Entity=entity,Detached=false,Corridor=state.Corridor,
                 InstalledRoute=(NavPoint[])state.InstalledRoute.Clone()};
         }
+        // The restore path has already checked this corridor against the actor and group.
+        internal bool HasAttachedInstalledExecution(int entity)
+            =>installedExecutions.ContainsKey(entity)&&!installedExecutions.IsDetached(entity);
         private void DetachInstalledExecution(int entity)
         {installedExecutions.SetDetachedNoThrow(entity,true);}
         internal static void ValidateInstalledExecutionLayout(NavigationSessionState state)
@@ -456,7 +460,7 @@ namespace Spacewars.Runtime
             if(answer.Corridor==null)return NavigationHostAnswer.CreateLegacyProbeReady(input,answer.ReadOnlyRouteBacking,r);
             var descriptor=answer.Corridor;NavigationHostProvider provider=null;NavScheduledRequest recipe=null;NavPagedList<NavTypedLeg> legs=null;NavTypedRoute typed=null;NavigationHostCorridor corridor=null;
             using(NavStorageScratch.Reserve(r,checked(16384L+2048L*descriptor.Legs.Count)))try{
-                var raw=terrain is StackedRampQualificationMap physical?(ILayeredNavigationProvider)physical.ForGeometry(input.Request.Geometry,input.Request.HeldIdentity):terrain==null?(ILayeredNavigationProvider)NavigationAdmission.CertifiedFlatProvider(input.Request.Geometry):new PartitionNavigationProvider(terrain,input.Request.Geometry,input.Request.HeldIdentity);
+                var raw=terrain is IRecastPhysicalTerrain physical?(ILayeredNavigationProvider)physical.ForGeometry(input.Request.Geometry,input.Request.HeldIdentity):terrain==null?(ILayeredNavigationProvider)NavigationAdmission.CertifiedFlatProvider(input.Request.Geometry):new PartitionNavigationProvider(terrain,input.Request.Geometry,input.Request.HeldIdentity);
                 provider=NavigationHostProvider.CopyOwned(raw,input.Request.Geometry,descriptor.SurfaceProviderId,1,r);
                 var d=descriptor;var subscription=new NavRouteSubscription(d.World,d.Group,d.RootRevision,d.CommandSequence,d.IssuedTick,d.ActivationRevision,d.Entity,d.Incarnation,d.ActivationRevision,d.Mobility,d.Request,d.Origin,d.Endpoint,d.HoldBinding,d.Provenance);
                 var unowned=NavScheduledRequest.ForSingleton(provider.Provider,new NavClearanceProfile("ground",1,"ground",checked((int)d.Mobility),d.Radius),new NavGraphProfile(d.ProfileBinding,"distance",1,d.GridCell),new NavGraphCompileLimits(1048576,300000,1200000),subscription,1048576);
@@ -472,7 +476,7 @@ namespace Spacewars.Runtime
         {
             var key=Tuple.Create(request.Geometry,request.HeldIdentity);
             if(cache.TryGetValue(key,out var provider))return provider;
-            provider=terrain is StackedRampQualificationMap physical?physical.ForGeometry(request.Geometry,request.HeldIdentity):terrain==null
+            provider=terrain is IRecastPhysicalTerrain physical?physical.ForGeometry(request.Geometry,request.HeldIdentity):terrain==null
                 ?(ILayeredNavigationProvider)NavigationAdmission.CertifiedFlatProvider(request.Geometry)
                 :new PartitionNavigationProvider(terrain,request.Geometry,request.HeldIdentity);
             cache.Add(key,provider);return provider;
@@ -609,8 +613,8 @@ namespace Spacewars.Runtime
                         id.ActivationRevision!=member.OrderRevision)||
                     member!=null&&member.GroupId!=0&&(group==null||id.RootOrderRevision!=group.RootOrderRevision||
                         id.CommandSequence!=group.CommandSequence||id.IssuedTick!=group.IssuedTick)||
-                    terrain!=null&&!PartitionNavigationProvider.SupportsTerrain(terrain)&&!(terrain is StackedRampQualificationMap)||
-                    terrain is StackedRampQualificationMap physical&&scheduled.Provider.Binding!=physical.ForGeometry(candidate.Geometry,candidate.HeldIdentity).Binding||
+                    terrain!=null&&!PartitionNavigationProvider.SupportsTerrain(terrain)&&!(terrain is IRecastPhysicalTerrain)||
+                    terrain is IRecastPhysicalTerrain physical&&scheduled.Provider.Binding!=physical.ForGeometry(candidate.Geometry,candidate.HeldIdentity).Binding||
                     PartitionNavigationProvider.SupportsTerrain(terrain)&&
                     scheduled.Provider.Binding!=new PartitionNavigationProvider(terrain,candidate.Geometry,candidate.HeldIdentity).Binding)
                     throw new InvalidOperationException("Scheduler subscription differs from admitted request.");

@@ -41,6 +41,8 @@ namespace Spacewars.Runtime
         {
             for(int a=0;a<c.Actors.Length;a++){
                 var fact=c.Actors[a];if(fact.Preserve||fact.Group==null||fact.Version.Data.MarchVersion==0)continue;
+                // A foundation march proof covered every moving member and only omitted stopped peers.
+                if(fact.SourceOutcome==NavigationOutcome.Stopped&&HasPreservedFoundationMarch(c,fact.Group))continue;
                 int index=-1;for(int g=0;g<c.GroupCount;g++)if(ReferenceEquals(c.RebindGroups[g].Source.Owner,fact.Group))index=g;
                 if(index<0){using(EnterTransport()){if(!OrdinaryRebindSourceCurrent(c))throw new InvalidOperationException("Geometry group source changed.");var observation=fact.Group.ObserveForCopy(ObserveLiveWriteToken());index=c.GroupCount;c.RebindGroups[index].Source=observation;c.GroupCount++;}}
                 ref var group=ref c.RebindGroups[index];var prior=group.Next??group.Source.Version;int member=-1;for(int m=0;m<prior.Members.Count;m++)if(((NavigationAuthorityMember)prior.Members[m]).Data.Entity==fact.Id)member=m;
@@ -69,6 +71,14 @@ namespace Spacewars.Runtime
                 group.Writes=group.Next.Members.Count;
             }
         }
+        private static bool HasPreservedFoundationMarch(PreparedRebind c,NavigationLiveGroup group)
+        {
+            foreach(var actor in c.Actors)
+                if(ReferenceEquals(actor.Group,group)&&actor.Preserve&&actor.NextInstalled.Certificate?.PreservesFoundationMarch==true)
+                    return true;
+            return false;
+        }
+
         private static NavigationAuthorityMember ResetGeometryMarchMember(NavigationAuthorityMember source,INavStorageReservation r)
         {
             var v=source.Data;

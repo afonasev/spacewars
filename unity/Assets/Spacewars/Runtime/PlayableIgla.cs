@@ -23,7 +23,7 @@ namespace Spacewars.Runtime
             if (!hostile) return false;
             var origin = actor.Position;
             var from = new BallisticPoint(origin.X, GroundHeight(origin) + 1.037 * PlayableUnitRules.IglaModelScale, origin.Z);
-            return PlayableBallistics.TerrainLineClear(from, IglaAimPoint(target, point), 0, SolidObstacles(), profile.BallisticWallHeight, AirSurface);
+            return PlayableBallistics.SupportLineClear(from, IglaAimPoint(target, point), 0, SolidObstacles(), profile.BallisticWallHeight, profile.AuthoredMap);
         }
 
         private void AimIgla(Unit unit, NavUnit actor, double desired, double dt, bool rotateHull)

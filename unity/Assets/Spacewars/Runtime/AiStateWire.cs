@@ -261,10 +261,10 @@ namespace Spacewars.Runtime
 {
     internal sealed partial class AiAuthorityScheduler
     {
-        internal void WriteState(BinaryWriter w)
+        internal void WriteState(BinaryWriter w, PlayableDomain world)
         {
             w.Write(AiStateWire.Version);w.Write(nextActionId);
-            WorldWire.Array(w,owners,o=>o.WriteState(w));
+            WorldWire.Array(w,owners,o=>o.WriteCheckpointState(w,world));
         }
         internal static AiAuthorityScheduler ReadState(BinaryReader r,PlayableProfile profile,AiProfile ai,long generation,int seed,long tick,IEnumerable<string> expectedOwners,string legacyAiHash=null)
         {
@@ -281,6 +281,18 @@ namespace Spacewars.Runtime
     }
     public sealed partial class AiDecisionArbiter
     {
+        internal AiDecisionArbiter CopyCheckpointHistory(AiProfile profile)
+        {
+            var copy=new AiDecisionArbiter(profile,difficulty);
+            foreach(var entry in history)
+            {
+                var h=entry.Value;
+                copy.history.Add(entry.Key,new History{FirstTick=h.FirstTick,NextRetry=h.NextRetry,
+                    Failures=h.Failures,Conditions=h.Conditions});
+            }
+            return copy;
+        }
+
         internal void WriteState(BinaryWriter w)
         {
             WorldWire.Array(w,history.OrderBy(x=>x.Key,StringComparer.Ordinal).ToArray(),p=>{String(w,p.Key);w.Write(p.Value.FirstTick);w.Write(p.Value.NextRetry);w.Write(p.Value.Failures);String(w,p.Value.Conditions);});
@@ -326,14 +338,51 @@ namespace Spacewars.Runtime
             expansionFinancial.Rebind(profile,next,authorityTick,budget,arbiter,previousFinancial);
             Checkpoint=Capture().BindNativeProfile(nativeProfile,nativeConfig);
         }
-        internal void WriteState(BinaryWriter w)
+        internal void WriteCheckpointState(BinaryWriter w, PlayableDomain world)
+        {
+            // A command may change bank or deferred payments between reviews.
+            // Serialize their current values without settling the live owner.
+            var savedBudget = budget;
+            var savedArbiter = arbiter;
+            var payments = budget.AwaitingPayments;
+            bool elapsed = !expansionFinancial.ReviewClocksCurrent(budget,arbiter,world.Tick);
+            if (elapsed || payments.Length != 0 || budget.Liquid != world.AiLiquidCredits(OwnerId))
+            {
+                savedBudget = AiBudgetLedger.Restore(budget.Capture(),world.Tick);
+                world.ReconcileAiPayments(savedBudget,payments);
+                if (elapsed)
+                {
+                    savedArbiter = arbiter.CopyCheckpointHistory(nativeProfile);
+                    ReconcileCheckpointFinance(world,savedBudget,savedArbiter);
+                }
+            }
+            WriteOwnerState(w,savedBudget,savedArbiter);
+        }
+        private void ReconcileCheckpointFinance(PlayableDomain world,AiBudgetLedger savedBudget,AiDecisionArbiter savedArbiter)
+        {
+            expansionFinancial.ReconcileCheckpointClocks(profile,nativeProfile,savedBudget,savedArbiter,
+                knowledge.Capture().ObservationTick,world.Tick,opening.MatchSeed,world.FinancialPublicCatalog,world.OwnerIds.Count());
+        }
+
+        internal void RestoreCheckpointBudget(PlayableDomain world)
+        {
+            if (!expansionFinancial.ReviewClocksCurrent(budget,arbiter,world.Tick))
+            {
+                ReconcileCheckpointFinance(world,budget,arbiter);
+                Checkpoint=Capture().BindNativeProfile(nativeProfile,nativeConfig);
+            }
+            ValidateBudget(world);
+        }
+
+        internal void WriteState(BinaryWriter w) => WriteOwnerState(w,budget,arbiter);
+        private void WriteOwnerState(BinaryWriter w,AiBudgetLedger savedBudget,AiDecisionArbiter savedArbiter)
         {
             String(w,nativeProfile.Id);w.Write(nativeProfile.Revision);String(w,nativeProfile.Hash);w.Write((int)nativeConfig.Difficulty);
             AiStateWire.Write(w,opening);w.Write(Generation);
             w.Write(lastDecisionTick);w.Write(lastScoutTick);w.Write(lastScoutOrderTick);w.Write(lastCommandSequence);w.Write(ordinal);w.Write(authorityTick);
             String(w,lastPolicy);w.Write(lastActionKind.HasValue);if(lastActionKind.HasValue)w.Write((int)lastActionKind.Value);
-            economy.WriteState(w);production.WriteState(w);research.WriteState(w);scout.WriteState(w);mission.WriteState(w);midgame.WriteState(w);artillery.WriteState(w);arbiter.WriteState(w);
-            AiBudgetStateWire.Write(w,budget);demand.WriteState(w);launches.WriteState(w);expansion.WriteState(w);infrastructure.WriteState(w);armies.WriteState(w);armyPlanner.WriteState(w);flankPlanner.WriteState(w);defense.WriteState(w);knowledge.WriteState(w);openingExecutor.WriteState(w);composition.WriteState(w);doctrine.WriteState(w);victory.Write(w);
+            economy.WriteState(w);production.WriteState(w);research.WriteState(w);scout.WriteState(w);mission.WriteState(w);midgame.WriteState(w);artillery.WriteState(w);savedArbiter.WriteState(w);
+            AiBudgetStateWire.Write(w,savedBudget);demand.WriteState(w);launches.WriteState(w);expansion.WriteState(w);infrastructure.WriteState(w);armies.WriteState(w);armyPlanner.WriteState(w);flankPlanner.WriteState(w);defense.WriteState(w);knowledge.WriteState(w);openingExecutor.WriteState(w);composition.WriteState(w);doctrine.WriteState(w);victory.Write(w);if(nativeProfile.OpeningPlans){scoutPlanner.WriteClocks(w);openingExecutor.WriteAssault(w);doctrine.WriteTier(w);}
             WorldWire.Array(w,records.ToArray(),rec=>AiStateWire.Write(w,rec));
             WorldWire.Array(w,pendingItems.ToArray(),p=>{
                 String(w,p.ObservationIdentity);w.Write(p.ObservationTick);w.Write(p.SnapshotSequence);AiStateWire.Write(w,p.Action);
@@ -355,7 +404,7 @@ namespace Spacewars.Runtime
             o.lastPolicy=String(r);o.lastActionKind=Boolean(r)?(PlayableCommandKind?)EnumValue<PlayableCommandKind>(r):null;
             AiStateWire.Require(o.lastDecisionTick>=0&&o.lastDecisionTick<=tick&&o.lastScoutTick>=-1&&o.lastScoutTick<=tick&&o.lastScoutOrderTick>=-1&&o.lastScoutOrderTick<=tick&&o.lastCommandSequence>=0&&o.ordinal>=0&&o.authorityTick>=0&&o.authorityTick<=tick,"owner clocks/ordinals");
             o.economy.ReadState(r);o.production.ReadState(r);o.research.ReadState(r);o.scout.ReadState(r);o.mission.ReadState(r);o.midgame.ReadState(r);o.artillery.ReadState(r);o.arbiter.ReadState(r,tick,o.OwnerId,generation,profile,ai);
-            o.budget=AiBudgetStateWire.Read(r,tick);o.demand=AiProductionDemand.ReadState(r,tick,ai);o.launches=AiFactoryLaunchCommitments.ReadState(r,tick);o.expansion.ReadState(r,tick,generation);o.infrastructure.ReadState(r,tick,generation);o.armies=AiArmyRegistry.ReadState(r,ai,difficulty,tick,o.OwnerId,generation);o.armyPlanner.ReadState(r,tick,o.armies);o.flankPlanner.ReadState(r,tick,o.armies);o.defense.ReadState(r,tick,o.armies);o.knowledge=AiKnowledgeTracker.ReadState(r,o.OwnerId,generation,tick,ai);o.openingExecutor.ReadState(r,tick);o.composition.ReadState(r,tick);o.doctrine.ReadState(r,tick);o.victory.Read(r,tick);var budgetState=o.budget.Capture();
+            o.budget=AiBudgetStateWire.Read(r,tick);o.demand=AiProductionDemand.ReadState(r,tick,ai);o.launches=AiFactoryLaunchCommitments.ReadState(r,tick);o.expansion.ReadState(r,tick,generation);o.infrastructure.ReadState(r,tick,generation);o.armies=AiArmyRegistry.ReadState(r,ai,difficulty,tick,o.OwnerId,generation);o.armyPlanner.ReadState(r,tick,o.armies);o.flankPlanner.ReadState(r,tick,o.armies);o.defense.ReadState(r,tick,o.armies);o.knowledge=AiKnowledgeTracker.ReadState(r,o.OwnerId,generation,tick,ai);o.openingExecutor.ReadState(r,tick);o.composition.ReadState(r,tick);o.doctrine.ReadState(r,tick);o.victory.Read(r,tick);if(ai.OpeningPlans){o.scoutPlanner.ReadClocks(r,tick);o.openingExecutor.ReadAssault(r);o.doctrine.ReadTier(r);}var budgetState=o.budget.Capture();
             AiStateWire.Require(o.budget.OwnerId==o.OwnerId&&o.budget.Generation==generation&&budgetState.AdmittedDecision<=o.ordinal&&
                 budgetState.ReservationLifetimeTicks==AiProfile.SecondsToTicks(ai.Value("economy.reservationExpirySeconds"),30),"budget owner binding/allocator/profile horizon");
             o.records.AddRange(WorldWire.Array(r,()=>AiStateWire.ReadPlayableAiTraceRecord(r)));
@@ -399,7 +448,7 @@ namespace Spacewars.Runtime
         private Action<PlayableAiTraceRecord> Feedback(string name,long id,long generation)
         {
             // Orbital planning is stateless; its complete obligation is the existing pending intent.
-            if(name==AiOrbitalPolicy.Policy||name==AiRelayObjectives.DominationPolicy||name==ProducerRallyPolicy)
+            if(name==AiOrbitalPolicy.Policy||name==AiRelayObjectives.DominationPolicy||name==ProducerRallyPolicy||name==AiStrategicFallback.Policy)
             {AiStateWire.Require(id>0,"stateless callback ID");return _=>{};}
             AiStateWire.Require(PolicyPending(name)==id,"terminal callback local ID");
             switch(name){case AiCombatMicroPolicy.Policy:AiStateWire.Require(combatMicro.PendingGeneration==generation,"micro callback generation");return combatMicro.Receipt;case AiArmyPlanner.FlankPolicy:AiStateWire.Require(flankPlanner.PendingGeneration==generation,"callback generation");return flankPlanner.ObserveReceipt;case AiArmyPlanner.Policy:AiStateWire.Require(armyPlanner.PendingGeneration==generation,"callback generation");return armyPlanner.ObserveReceipt;case "infrastructure":AiStateWire.Require(infrastructure.PendingGeneration==generation,"callback generation");return infrastructure.ObserveReceipt;case "expansion":AiStateWire.Require(expansion.PendingGeneration==generation,"callback generation");return expansion.ObserveReceipt;case "economy":AiStateWire.Require(economy.StatePendingGeneration==generation,"callback generation");return economy.ObserveReceipt;

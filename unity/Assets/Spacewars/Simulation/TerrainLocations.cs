@@ -26,6 +26,10 @@ namespace Spacewars.Simulation
     }
     internal sealed partial class TerrainLocations : INavStorageFacade
     {
+        // Re-tracing a chord from an incident edge can produce a microscopic
+        // interval due to rounding. Native ownership ignores these intervals.
+        internal static bool IsTraversedInterval(double from, double to) => to - from >= 1e-10;
+
         internal sealed class Seam : INavStorageFacade {internal NavDeclarationStorage Storage;NavOwnedStorage INavStorageFacade.StorageRoot=>Storage; internal string A,B; internal NavPoint From,To; internal bool Allowed; }
         private readonly NavGeometry geometry; private Tuple<NavPoint,NavPoint>[] edges; private MapSupport[] regions;
         private IReadOnlyDictionary<NavNameKey,int> byId; private IReadOnlyList<Seam> seams;
@@ -148,7 +152,7 @@ namespace Spacewars.Simulation
             foreach(var edge in edges){
                 var cuts=IndexedCuts(edge.Item1,edge.Item2);
                 for(int i=1;i<cuts.Count;i++){
-                    if(cuts[i]-cuts[i-1]<1e-10)continue;
+                    if(!IsTraversedInterval(cuts[i-1],cuts[i]))continue;
                     var a=Lerp(edge.Item1,edge.Item2,cuts[i-1]);var b=Lerp(edge.Item1,edge.Item2,cuts[i]);var mid=Lerp(a,b,.5);
                     double dx=b.X-a.X,dz=b.Z-a.Z,len=Math.Sqrt(dx*dx+dz*dz),epsilon=Math.Min(1e-7,len/8);
                     var left=Owner(new NavPoint(mid.X-dz/len*epsilon,mid.Z+dx/len*epsilon));var right=Owner(new NavPoint(mid.X+dz/len*epsilon,mid.Z-dx/len*epsilon));
@@ -316,7 +320,7 @@ namespace Spacewars.Simulation
             if(from.Position.Equals(to.Position))return true;
             if(!TraverseCore(from,to.Position,radius,out _,out var cuts,out _))return false;
             for(int i=1;i<cuts.Count;i++){
-                if(cuts[i]-cuts[i-1]<1e-10)continue;
+                if(!IsTraversedInterval(cuts[i-1],cuts[i]))continue;
                 if(Owner(Lerp(from.Position,to.Position,(cuts[i]+cuts[i-1])/2))?.SurfaceId!=from.SurfaceId)return false;
             }
             return true;
@@ -336,7 +340,7 @@ namespace Spacewars.Simulation
             else foreach(int i in boundaryIndex.Candidates(Math.Min(from.Position.X,to.X)-reach,Math.Min(from.Position.Z,to.Z)-reach,Math.Max(from.Position.X,to.X)+reach,Math.Max(from.Position.Z,to.Z)+reach)){var edge=blockedBoundaries[i];if(NearSegment(from.Position,to,radius,edge.From,edge.To)&&SegmentDistance2(from.Position,to,edge.From,edge.To)<r2-1e-9)return false;}
             cuts=IndexedCuts(from.Position,to);string current=from.SurfaceId;
             for(int i=1;i<cuts.Count;i++){
-                if(cuts[i]-cuts[i-1]<1e-10)continue;
+                if(!IsTraversedInterval(cuts[i-1],cuts[i]))continue;
                 var owner=Owner(Lerp(from.Position,to,(cuts[i]+cuts[i-1])/2));if(owner==null)return false;
                 if(owner.SurfaceId!=current){crossed=true;if(!Cross(current,owner.SurfaceId,Lerp(from.Position,to,cuts[i-1])))return false;current=owner.SurfaceId;}
             }
@@ -404,7 +408,7 @@ namespace Spacewars.Simulation
         {
             if(cuts==null)cuts=IndexedCuts(from.Position,to);string current=from.SurfaceId;var last=from.Position;
             for(int i=1;i<cuts.Count;i++){
-                if(cuts[i]-cuts[i-1]<1e-10)continue;var owner=Owner(Lerp(from.Position,to,(cuts[i]+cuts[i-1])/2));
+                if(!IsTraversedInterval(cuts[i-1],cuts[i]))continue;var owner=Owner(Lerp(from.Position,to,(cuts[i]+cuts[i-1])/2));
                 if(owner==null)return false;
                 if(owner.SurfaceId!=current&&!AppendCrossing(owner.SurfaceId,Lerp(from.Position,to,cuts[i-1])))return false;
             }

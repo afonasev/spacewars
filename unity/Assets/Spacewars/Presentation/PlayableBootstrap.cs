@@ -174,7 +174,6 @@ namespace Spacewars.Presentation
                 input.AttackModeChanged=active=>{commandCursor?.Set(false);notice="";};
                 for(int i=0;i+1<args.Length;i++)if(args[i]=="-lobbyEvidence")lobbyEvidence=args[i+1];
                 for(int i=0;i+1<args.Length;i++)if(args[i]=="-matchSeed"){lobbySetup.ExplicitSeed=int.Parse(args[i+1],System.Globalization.CultureInfo.InvariantCulture);lobbySetup.HasExplicitSeed=true;}
-                lobbyTerrain=new PlayableMapTerrain(profile,staged:true);yield return lobbyTerrain.Preparation;
                 CreateLobby();
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 for(int i=0;i+1<args.Length;i++)if(args[i]=="-orbitalUiEvidence")orbitalEvidence=args[i+1];
@@ -201,10 +200,10 @@ namespace Spacewars.Presentation
             if(localCoordinator==null){var sun=new GameObject("Sun").AddComponent<Light>();sun.transform.SetParent(transform);lighting.ApplyScene(sun);}
             cameraView=new GameObject("Command camera").AddComponent<Camera>();cameraView.enabled=!(initializingMenu||preparingPresentation||(localCoordinator?.preparingPresentation??false));cameraView.transform.SetParent(transform);cameraView.orthographic=true;cameraView.orthographicSize=(float)profile.CameraOrthoSize;
             cameraView.transform.position=new Vector3((float)profile.CameraOffsetX,(float)profile.CameraHeight,(float)profile.CameraOffsetZ);cameraView.transform.LookAt(Vector3.zero);
-            if(profile.AuthoredMap!=null&&matchSetup?.Spectator!=true){var start=profile.Headquarters(LocalOwner);cameraView.transform.position+=new Vector3((float)start.X,0,(float)start.Z);}
+            if(profile.AuthoredMap!=null&&!(profile.AuthoredMap is ILayeredPlayableTerrain)&&matchSetup?.Spectator!=true){var start=profile.Headquarters(LocalOwner);cameraView.transform.position+=new Vector3((float)start.X,0,(float)start.Z);}
             RememberKeyboardCamera();
             cameraView.nearClipPlane=.1f;cameraView.farClipPlane=300;cameraView.backgroundColor=new Color(.045f,.075f,.10f);cameraView.clearFlags=CameraClearFlags.SolidColor;
-            world=new PlayableWorld(transform,profile,staged:staged){OwnerPaint=LobbyPaint};
+            world=new PlayableWorld(transform,profile,staged:staged){OwnerPaint=MatchPaint};
             cameraView.gameObject.AddComponent<ContactOcclusionCamera>().Configure(ContactOcclusionProfile.Load());
             cameraView.gameObject.AddComponent<ActorGlowCamera>().Configure(ActorMaterialProfile.Load());
             cameraView.gameObject.AddComponent<CameraAntialiasing>().Configure(CameraAntialiasingProfile.Load());
@@ -377,6 +376,21 @@ namespace Spacewars.Presentation
             keyboardGroups.Observe(selection);
             Record("select screen="+to+" resolution="+Screen.width+"x"+Screen.height+" ground="+Ground(to).X+","+Ground(to).Z+" ids="+string.Join(",",selection));notice="";
         }
+        private void UpdateConstructionPreview()
+        {
+            if(inLobby||preparing||restarting||quitting||paused||spectatorMode||orbitalOpen||mapOpen||MenuOwnsInput||input==null||cameraView==null){
+                world.HidePadPreview();return;
+            }
+            if(battleRing!=null && battleRing.style.display.value==DisplayStyle.Flex && battleRing.HighlightedBuilding is PlayableBuildingKind kind){
+                world.HoverConstructionAction(selectedSite,selectedSlot,kind,cameraView);return;
+            }
+            if(battleController && padCursorInitialized && !PadAuxiliaryWheel && battleGestures.Mode=="world" && MapAt(battleCursor)==0){
+                world.HoverConstruction(padCursorGround,cameraView);return;
+            }
+            if(SeatUsesKeyboard&&input.TryWorldPointer(out var screen)&&cameraView.pixelRect.Contains(screen)&&MapAt(screen)==0)
+                world.HoverConstruction(Ground(screen),cameraView);
+            else world.HidePadPreview();
+        }
         private int HoveredRangeTower()
         {
             if(!SeatUsesKeyboard||input==null||cameraView==null||view==null||MenuOwnsInput||
@@ -420,10 +434,36 @@ namespace Spacewars.Presentation
         private bool IsWreckAt(Vector2 point)=>view!=null&&world!=null&&cameraView!=null&&Pick(point,false)==0&&PickWreck(point)!=0;
         private NavPoint Ground(Vector2 p)=>GroundFromRay(cameraView.ScreenPointToRay(p),out _);
         private NavPoint GroundFromRay(Ray ray,out double surfaceDistance)
+            => GroundFromRay(ray,out surfaceDistance,out _);
+
+        private NavPoint GroundFromRay(Ray ray,out double surfaceDistance,out NavLocation? location)
         {
+            location=null;
             surfaceDistance=double.PositiveInfinity;
             if(profile.AuthoredMap==null){if(new Plane(Vector3.up,Vector3.zero).Raycast(ray,out float distance)){surfaceDistance=distance;var v=ray.GetPoint(distance);return new NavPoint(v.x,v.z);}}
-            else{NavPoint hit=default(NavPoint);foreach(var support in profile.AuthoredMap.Supports){var gradient=support.Gradient;double denominator=ray.direction.y-gradient.X*ray.direction.x-gradient.Z*ray.direction.z;if(System.Math.Abs(denominator)<1e-9)continue;double t=(support.HeightAt(new NavPoint(ray.origin.x,ray.origin.z))-ray.origin.y)/denominator;var at=ray.GetPoint((float)t);var point=new NavPoint(at.x,at.z);if(t>=0&&t<surfaceDistance&&support.Contains(point)){surfaceDistance=t;hit=point;}}if(!double.IsInfinity(surfaceDistance))return hit;}
+            else
+            {
+                var terrain = profile.AuthoredMap;
+                var supports = terrain is NereidaMap nereida ? nereida.VisibleSupports : terrain.Supports;
+                NavPoint hit = default;
+                foreach (var support in supports)
+                {
+                    var gradient = support.Gradient;
+                    double denominator = ray.direction.y - gradient.X*ray.direction.x - gradient.Z*ray.direction.z;
+                    if (System.Math.Abs(denominator) < 1e-9) continue;
+                    double distance = (support.HeightAt(new NavPoint(ray.origin.x,ray.origin.z)) - ray.origin.y) / denominator;
+                    if (distance < 0 || distance >= surfaceDistance) continue;
+                    var at = ray.GetPoint((float)distance);
+                    var point = new NavPoint(at.x,at.z);
+                    if (!support.Contains(point)) continue;
+                    var candidate = new NavLocation(point,support.SurfaceId);
+                    if (terrain is ILayeredPlayableTerrain && !terrain.IsValidLocation(candidate,0)) continue;
+                    surfaceDistance = distance;
+                    hit = point;
+                    if (terrain is ILayeredPlayableTerrain) location = candidate;
+                }
+                if (!double.IsInfinity(surfaceDistance)) return hit;
+            }
             // Camera footprint and minimap panning require finite projection even outside support.
             if(new Plane(Vector3.up,Vector3.zero).Raycast(ray,out float fallback)){var v=ray.GetPoint(fallback);return new NavPoint(v.x,v.z);}
             return new NavPoint(double.NaN,double.NaN);
@@ -431,8 +471,11 @@ namespace Spacewars.Presentation
         private void Order(Vector2 p,bool attackMode,bool append)
         {
             if(matchSetup?.Spectator==true)return;
-            if(battleRally){CompleteRallyPlacement(Ground(p),battleController);return;}
-            var ray=cameraView.ScreenPointToRay(p);var target=GroundFromRay(ray,out double surfaceDistance);int id=Pick(p,false);bool enemy=HostileAt(p);
+            var ray=cameraView.ScreenPointToRay(p);
+            var target=GroundFromRay(ray,out double surfaceDistance,out var location);
+            int id=Pick(p,false);bool enemy=HostileAt(p);
+            if (profile.AuthoredMap is ILayeredPlayableTerrain && !location.HasValue && (id==0 || battleRally)) return;
+            if(battleRally){CompleteRallyPlacement(target,battleController);return;}
             var selectedTurret=view.Buildings.FirstOrDefault(b=>TerritoryRules.ArmedDefense(b.Kind)&&b.Owner==LocalOwner&&selection.Contains(b.Id));
             if(selectedTurret!=null){if(enemy)Submit(PlayableCommandKind.Attack,new[]{selectedTurret.Id},target,id);return;}
             if (!attackMode && !append && id != 0 && selection.Count > 0 &&
@@ -453,12 +496,12 @@ namespace Spacewars.Presentation
                 }
             }
             if(id==0&&SelectedRallyProducer()==null){int wreckId=PickWreck(p);if(wreckId!=0){var wreck=view.Wrecks.Single(w=>w.Id==wreckId);Submit(PlayableCommandKind.Attack,null,wreck.Position,wreck.Id,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace);return;}}
-            if(SelectedRallyProducer()!=null)Submit(PlayableCommandKind.SetRally,new[]{SelectedRallyProducer().Id},target);
+            if(SelectedRallyProducer()!=null)Submit(PlayableCommandKind.SetRally,new[]{SelectedRallyProducer().Id},target,location:location);
             else if(!attackMode && view.Entities.Any(e=>e.Id==id&&!IsOpponent(e.Owner))) { if(!append)Submit(PlayableCommandKind.Follow,null,target,id); }
             else if(!enemy&&view.Buildings.Any(b=>b.Id==id&&!IsOpponent(b.Owner)))return;
-            else Submit(enemy?PlayableCommandKind.Attack:attackMode?PlayableCommandKind.AttackMove:PlayableCommandKind.Move,null,target,enemy?id:0,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace);
+            else Submit(enemy?PlayableCommandKind.Attack:attackMode?PlayableCommandKind.AttackMove:PlayableCommandKind.Move,null,target,enemy?id:0,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace,location:location);
         }
-        private void Submit(PlayableCommandKind kind,int[] ids=null,NavPoint target=default(NavPoint),int targetId=0,long productionOrderId=0,PlayableEntityKind unitKind=PlayableEntityKind.Tank,PlayableResearchKind researchKind=PlayableResearchKind.TankChassis,PlayableOrderMode mode=PlayableOrderMode.Replace,int relaySiteId=0)
+        private void Submit(PlayableCommandKind kind,int[] ids=null,NavPoint target=default(NavPoint),int targetId=0,long productionOrderId=0,PlayableEntityKind unitKind=PlayableEntityKind.Tank,PlayableResearchKind researchKind=PlayableResearchKind.TankChassis,PlayableOrderMode mode=PlayableOrderMode.Replace,int relaySiteId=0,NavLocation? location=null)
         {
             if(BotSeat||runtime==null||paused||restarting||quitting||matchSetup?.Spectator==true)return;
             if(inspectionEntityId!=0&&ids==null)return;
@@ -466,6 +509,7 @@ namespace Spacewars.Presentation
             var recipients=ids??selection.ToArray();
             if(recipients.Length==0&&(kind==PlayableCommandKind.Move||kind==PlayableCommandKind.AttackMove))return;
             var intent=new PlayableCommand(generation,0,LocalOwnerId,kind,recipients,target,targetId:targetId,productionOrderId:productionOrderId,unitKind:unitKind,researchKind:researchKind,mode:mode);
+            if (location.HasValue) intent=intent.WithResolvedLocation(location.Value);
             QueueHumanIntent(intent,relaySiteId:relaySiteId);
         }
         private void QueueHumanIntent(PlayableCommand intent,Action<PlayableCommand,PlayableCommandSubmitResult> completed=null,int relaySiteId=0)
@@ -531,7 +575,8 @@ namespace Spacewars.Presentation
             var radioOrder = destinations.Length > 1 || relaySiteId != 0 ? new GameplayAudioPlayer.RadioOrder { Relay = relaySiteId != 0 } : null;
             foreach(var destination in destinations){
                 var command=new PlayableCommand(generation,++sequence,LocalOwnerId,intent.Kind,destination.Entities,destination.Target,pad:intent.Pad,siteId:intent.SiteId,slotId:intent.SlotId,buildingKind:intent.BuildingKind,parentId:intent.ParentId,targetId:intent.TargetId,productionOrderId:intent.ProductionOrderId,unitKind:intent.UnitKind,researchKind:intent.ResearchKind,mode:intent.Mode);
-                if(intent.TargetLocation.HasValue && intent.Target.Equals(destination.Target))
+                if (destination.Location.HasValue) command=command.WithResolvedLocation(destination.Location.Value);
+                else if(intent.TargetLocation.HasValue && intent.Target.Equals(destination.Target))
                     command=command.WithResolvedLocation(intent.TargetLocation.Value);
                 var result=runtime.TrySubmit(command);AudioCommand(command,result.Accepted,radioOrder);if(result.Accepted)orderMarkers.Submitted(view,command);
                 if (result.Accepted) repeatOrders.Submitted(intent, command);
@@ -655,7 +700,11 @@ namespace Spacewars.Presentation
             using var measuredPresentation=PerformanceProfile.Measure(ProfileStage.Presentation);
             using(PerformanceProfile.Measure(ProfileStage.WorldAnimation))
                 world.UpdateMatchAnimation(view,spectatorMode?spectatorFrame?.AgeSeconds:ownerFrame?.AgeSeconds,spectatorMode?spectatorRate:1,spectatorMode&&!spectatorPerspective.HasValue);
-            using(PerformanceProfile.Measure(ProfileStage.WorldFog))using(FogMarker.Auto())world.Fog.Update(view.Vision,Time.unscaledDeltaTime,LocalFogRasterSource());
+            using(PerformanceProfile.Measure(ProfileStage.WorldFog))using(FogMarker.Auto())
+            {
+                if(spectatorMode&&!spectatorPerspective.HasValue)world.Fog.ShowPublic();
+                else world.Fog.Update(view.Vision,Time.unscaledDeltaTime,LocalFogRasterSource());
+            }
             using(PerformanceProfile.Measure(ProfileStage.WorldMemories))world.RenderMemories(view,cameraView);using(PerformanceProfile.Measure(ProfileStage.WorldSites))world.RenderSites(view,cameraView);
             using(PerformanceProfile.Measure(ProfileStage.UnitMotion))unitMotion.BeginFrame(view,paused||preparing||restarting||inLobby,spectatorMode?spectatorRate:1,spectatorMode?spectatorFrame?.PreviousPerspective(spectatorPerspective):ownerFrame?.PreviousView(LocalOwnerId),spectatorMode?(spectatorFrame?.AgeSeconds??0):(ownerFrame?.AgeSeconds??0));
             double poseTime=Time.realtimeSinceStartupAsDouble;
@@ -672,7 +721,7 @@ namespace Spacewars.Presentation
                 world.ApplyUnitPose(a,e.Kind,pose);
                 bool selected=DisplayedSelection(e.Id);
                 a.Selection.SetActive(selected);
-                if(matchSetup!=null||campaignConfiguration!=null||provingGround!=null)PlayableWorld.PaintOwner(a,LobbyPaint(e.Owner));
+                if(matchSetup!=null||campaignConfiguration!=null||provingGround!=null)PlayableWorld.PaintOwner(a,MatchPaint(e.Owner));
                 PlayableWorld.UpdateHealth(a,healthView,(float)PlayableUnitRules.HealthRatio(profile,e),selected);
                 world.UpdateAircraft(a,e,view,selected,pose);
                 world.AimExplorer(a,e);
@@ -680,7 +729,7 @@ namespace Spacewars.Presentation
                 world.UpdateReinforcement(a,e);
                 world.UpdateStasis(a,e);
             }
-            using(PerformanceProfile.Measure(ProfileStage.WorldBuildings))foreach(var b in view.Buildings){alive.Add(b.Id);if(b.Phase==ConstructionPhase.Pending)continue;if(!world.Actors.TryGetValue(b.Id,out var a))a=world.Building(b.Id,b.Kind.ToString(),b.Owner==LocalOwner,b.ModelUpgraded);world.UpdateRefineryModel(a,b,view.Tick);world.UpdateFactoryModel(a,b,view);a.Root.position=world.Point(b.Position);a.Root.rotation=Quaternion.Euler(0,-(float)b.Heading*Mathf.Rad2Deg,0);world.FaceBuilding(a,cameraView);a.Root.localScale=new Vector3(1,(float)BuildingCombatGeometry.ConstructionHeight(b.Progress),1);a.Sentry?.Drive(b,view,profile);a.Gauss?.Drive(b,profile);a.Healing?.Drive(b,view,profile,cameraView,world.Actors);a.Selection.SetActive(DisplayedSelection(b.Id));if(matchSetup!=null||campaignConfiguration!=null||provingGround!=null)PlayableWorld.PaintOwner(a,LobbyPaint(b.Owner));double max=TerritoryRules.MaximumHealth(profile,b);world.UpdateBuildingHealth(a,b,healthView,(float)(b.Health/max));}
+            using(PerformanceProfile.Measure(ProfileStage.WorldBuildings))foreach(var b in view.Buildings){alive.Add(b.Id);if(b.Phase==ConstructionPhase.Pending)continue;if(!world.Actors.TryGetValue(b.Id,out var a))a=world.Building(b.Id,b.Kind.ToString(),b.Owner==LocalOwner,b.ModelUpgraded);world.UpdateRefineryModel(a,b,view.Tick);world.UpdateFactoryModel(a,b,view);a.Root.position=world.Point(b.Position);a.Root.rotation=Quaternion.Euler(0,-(float)b.Heading*Mathf.Rad2Deg,0);world.FaceBuilding(a,cameraView);a.Root.localScale=new Vector3(1,(float)BuildingCombatGeometry.ConstructionHeight(b.Progress),1);a.Sentry?.Drive(b,view,profile);a.Gauss?.Drive(b,profile,cameraView);a.Healing?.Drive(b,view,profile,cameraView,world.Actors,spectator:spectatorMode);a.Selection.SetActive(DisplayedSelection(b.Id));if(matchSetup!=null||campaignConfiguration!=null||provingGround!=null)PlayableWorld.PaintOwner(a,MatchPaint(b.Owner));double max=TerritoryRules.MaximumHealth(profile,b);world.UpdateBuildingHealth(a,b,healthView,(float)(b.Health/max));}
             using(PerformanceProfile.Measure(ProfileStage.WorldBuildings))foreach(var hangar in view.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Hangar))if(world.Actors.TryGetValue(hangar.Id,out var hangarActor))world.UpdateHangar(hangarActor,hangar,view.Tick);
             using(PerformanceProfile.Measure(ProfileStage.WorldContacts))RenderDirectContacts();using(PerformanceProfile.Measure(ProfileStage.WorldDestruction))world.RenderBuildingDestructions(view);
             using(PerformanceProfile.Measure(ProfileStage.WorldRemoval)){
@@ -694,6 +743,7 @@ namespace Spacewars.Presentation
                 bool shareTrails=SharesLocalTrailMeshes;
                 world.RenderGroundTrails(view,cameraView,shareTrails,shareTrails?LocalTrailMeshSource():null);
             }
+            UpdateConstructionPreview();
             world.RenderTowerRange(view,selection,primarySelection,!inLobby&&!preparing&&!restarting&&!quitting,relaySiteId:selectedSite,hovered:HoveredRangeTower());
             using(PerformanceProfile.Measure(ProfileStage.WorldRally))world.RenderRallyFlags(view,selection,matchSetup?.Spectator==true);
             using(PerformanceProfile.Measure(ProfileStage.WorldProjectiles))RenderProjectiles();
@@ -778,6 +828,8 @@ namespace Spacewars.Presentation
             if(sixPlayerMotion!=null)FlushSixPlayerMotion();
 #endif
             Flush();}
-        private void OnDestroy(){humanOrders.Cancel();humanOrderCallbacks.Clear();humanOrderSenders.Clear();battleCursorVisual?.RemoveFromHierarchy();StopAllCoroutines();SetSystemCursorHidden(false);if(startupLoadingHost)Destroy(startupLoadingHost);if(startupLoadingPanel)Destroy(startupLoadingPanel);DisposeLocalChildren();if(ownedPanelSettings)Destroy(ownedPanelSettings);if(localCoordinator!=null){runtime=null;root?.RemoveFromHierarchy();}if(cameraView!=null)Destroy(cameraView.gameObject);if(padWhiteArrow)Destroy(padWhiteArrow);if(padRedArrow)Destroy(padRedArrow);commandCursor?.Dispose();menuNavigation?.Dispose();if(nativeMainMenu!=null)Destroy(nativeMainMenu.gameObject);ClearArtilleryEffects();if(artilleryTransparent)Destroy(artilleryTransparent);projectileVisuals.Dispose();lobbyTerrain?.Dispose();mapTerrain?.Dispose();tacticalFog?.Dispose();tacticalTerrain?.Dispose();world?.Dispose();runtime?.RequestStop();routeService?.Dispose();routeFrames?.Dispose();preciseFrames?.Dispose();metrics?.Dispose();actions?.Dispose();}
+        private void OnDestroy(){
+            if(localCoordinator==null)runtime?.RequestStop();
+            EndAtmosphere();humanOrders.Cancel();humanOrderCallbacks.Clear();humanOrderSenders.Clear();battleCursorVisual?.RemoveFromHierarchy();StopAllCoroutines();SetSystemCursorHidden(false);if(startupLoadingHost)Destroy(startupLoadingHost);if(startupLoadingPanel)Destroy(startupLoadingPanel);DisposeLocalChildren();if(ownedPanelSettings)Destroy(ownedPanelSettings);if(localCoordinator!=null){runtime=null;root?.RemoveFromHierarchy();}if(cameraView!=null)Destroy(cameraView.gameObject);if(padWhiteArrow)Destroy(padWhiteArrow);if(padRedArrow)Destroy(padRedArrow);commandCursor?.Dispose();menuNavigation?.Dispose();if(nativeMainMenu!=null)Destroy(nativeMainMenu.gameObject);ClearArtilleryEffects();if(artilleryTransparent)Destroy(artilleryTransparent);projectileVisuals.Dispose();if(lobbyTerrain)Destroy(lobbyTerrain);mapTerrain?.Dispose();tacticalFog?.Dispose();tacticalTerrain?.Dispose();world?.Dispose();routeService?.Dispose();routeFrames?.Dispose();preciseFrames?.Dispose();metrics?.Dispose();actions?.Dispose();}
     }
 }

@@ -40,6 +40,9 @@ namespace Spacewars.Runtime
         private PlayableOwner? RelayClaimantPaint(SiteState site)=>!IsTeamRelay(site)?site.Claimant:
             site.RelayClaimTeam==0?(PlayableOwner?)null:TeamPaint(site.RelayClaimTeam);
 
+        private bool CanCaptureRelay(Unit unit,SiteState site)=>
+            unit.Kind!=PlayableEntityKind.Skat&&!Materializing(unit)&&!Frozen(unit)&&InRelayZone(unit,site.Site);
+
         private void AdvanceTeamRelayCapture(SiteState site,double dt)
         {
             if(site.RelayOwnerTeam!=0)site.ControlledSeconds+=dt;
@@ -47,7 +50,7 @@ namespace Spacewars.Runtime
             site.Contested=false;
             foreach(var unit in units.Values)
             {
-                if(unit.Kind==PlayableEntityKind.Skat||Materializing(unit)||Frozen(unit)||!InRelayZone(unit,site.Site))continue;
+                if(!CanCaptureRelay(unit,site))continue;
                 int team=TeamOf(unit.Owner);
                 if(present!=0&&present!=team){site.Contested=true;return;}
                 present=team;
@@ -87,6 +90,7 @@ namespace Spacewars.Runtime
             if(former!=0)
             {
                 var paint=TeamPaint(former);
+                if(relayCapturers.TryGetValue(site.Site.Id,out var formerCaptor)) RelayBanterLost(site,formerCaptor);
                 Fact(paint,MatchFactKind.RelayNeutralized,0,(int)PlayableBuildingKind.RelayTower,name);
                 MatchEvent(MatchEventKind.RelayControlLost,paint,site.Site.Position,site.Site.Id);
                 AddLingeringVision(paint,site.Site.Position,profile.RelayVisionRange);
@@ -94,6 +98,8 @@ namespace Spacewars.Runtime
             if(team!=0)
             {
                 var paint=TeamPaint(team);
+                foreach(var claimant in units.Values) if(TeamOf(claimant.Owner)==team && CanCaptureRelay(claimant,site))
+                { RelayBanterCaptured(site,claimant.Owner); relayCapturers[site.Site.Id]=claimant.Owner; break; }
                 Fact(paint,MatchFactKind.RelayCaptured,0,(int)PlayableBuildingKind.RelayTower,name);
                 MatchEvent(MatchEventKind.RelayCaptured,paint,site.Site.Position,site.Site.Id);
             }
@@ -203,6 +209,38 @@ namespace Spacewars.Runtime
             }
         }
 
+        private void PublishDominationFarewell(int winningTeam)
+        {
+            var candidates=Owners.Where(owner=>TeamOf(owner)!=winningTeam&&!eliminated.Contains(owner)&&
+                offline.Roster[(int)owner].Control==OfflineControl.Ai).ToArray();
+            if(candidates.Length==0)return;
+
+            var relays=sites.Values.Where(IsTeamRelay).ToArray();
+            var capturing=new HashSet<PlayableOwner>();
+            var retakingWinnerRelay=new HashSet<int>();
+            foreach(var relay in relays)
+            {
+                if(relay.RelayOwnerTeam==0||relay.Contested||relay.Progress>=1)continue;
+                foreach(var unit in units.Values)
+                {
+                    int team=TeamOf(unit.Owner);
+                    if(team==relay.RelayOwnerTeam||!CanCaptureRelay(unit,relay))continue;
+                    capturing.Add(unit.Owner);
+                    if(relay.RelayOwnerTeam==winningTeam)retakingWinnerRelay.Add(team);
+                }
+            }
+
+            // Owners is in roster order, which breaks ties consistently on every client.
+            var speaker=candidates.OrderByDescending(capturing.Contains).First();
+            int teamId=TeamOf(speaker);
+            int population=units.Values.Where(u=>u.Owner==speaker).Sum(u=>PlayableUnitRules.Population(profile,u.Kind));
+            var context=new DominationFarewell(offline.Roster.Count==2,relays.All(s=>s.RelayOwnerTeam==winningTeam),
+                matchFacts.Any(f=>f.Kind==MatchFactKind.DominationLeadGained&&TeamOf(f.Owner)==teamId),
+                retakingWinnerRelay.Contains(teamId),units.Values.Any(u=>u.Owner==speaker)&&
+                buildings.Values.Any(b=>b.Owner==speaker&&b.Kind==PlayableBuildingKind.Headquarters&&b.Ready));
+            PublishAiDefeat(new AiDefeat(Tick,(int)speaker,population,offline.Roster.Count(p=>p.Team!=teamId),false,context));
+        }
+
         private void AdvanceDomination(double dt)
         {
             if(scoreTeam!=0&&scoreTeam!=leadTeam)
@@ -242,6 +280,7 @@ namespace Spacewars.Runtime
                 WinnerTeam=leadTeam;
                 Outcome=PlayableMatchOutcome.TeamWon;
                 dominationVictory=true;
+                PublishDominationFarewell(leadTeam);
             }
         }
     }

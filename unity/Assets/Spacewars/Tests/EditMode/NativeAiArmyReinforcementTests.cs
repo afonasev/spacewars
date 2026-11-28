@@ -13,14 +13,15 @@ namespace Spacewars.Tests.EditMode
     public sealed partial class NativeAiArmyTests
     {
         private static PlayableAiOpeningCompositionState A4Opening()=>Enumerable.Range(1,10000).Select(seed=>PlayableAiOpeningComposition.Initialize(seed,"player-1",aiProfile:AiProfile.Initial)).First(o=>o.Opening==PlayableAiOpening.Safe);
-        private static PlayableAiObservation A4Observation(long tick=10,bool wave=false,bool danger=false,bool route=true,bool near=false,bool joined=false,bool gun=false,bool effective=true)
+        private static PlayableAiObservation A4Observation(long tick=10,bool wave=false,bool danger=false,bool route=true,bool near=false,bool joined=false,bool gun=false,bool effective=true, bool explorerEscort=false,PlayableEntityKind opponent=PlayableEntityKind.Tank)
         {
             var p=PlayableProfile.Default;var opening=A4Opening();var target=new NavPoint(20,0);
             var entities=Enumerable.Range(1,3).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,PlayableEntityKind.Tank,new NavPoint(0,(id-1)*2),100,false,0,0,0,
                 effective?new PlayableTacticalOrderSnapshot(id,PlayableOwner.Player,71,1,0,PlayableTacticalOrderKind.Attack,default,101):null)).ToList();
             if(wave)entities.Add(new PlayableEntitySnapshot(4,PlayableOwner.Player,gun?PlayableEntityKind.Shkval:PlayableEntityKind.Tank,new NavPoint(near?-2:-16,0),100,false,0,0,0,
                 joined?new PlayableTacticalOrderSnapshot(4,PlayableOwner.Player,71,2,0,PlayableTacticalOrderKind.Attack,default,101):null));
-            entities.Add(new PlayableEntitySnapshot(101,PlayableOwner.Enemy,PlayableEntityKind.Tank,target,100,false,0,0,0));
+            if(explorerEscort)entities.Add(new PlayableEntitySnapshot(5,PlayableOwner.Player,PlayableEntityKind.Explorer,new NavPoint(1,0),p.ExplorerHealth,false,0,0,0));
+            entities.Add(new PlayableEntitySnapshot(101,PlayableOwner.Enemy,opponent,target,100,false,0,0,0));
             if(danger)entities.Add(new PlayableEntitySnapshot(102,PlayableOwner.Enemy,PlayableEntityKind.Tank,new NavPoint(-8,0),100,false,0,0,0));
             var vision=new PlayableVision(0,50,50,1,1);vision.Refresh(new[]{new VisionSource(default,50)},Array.Empty<KnownBuilding>());
             var proofs=entities.Where(u=>u.Owner==PlayableOwner.Player).Select(u=>new PlayableRouteProof(u.Id,u.Owner,71,tick,1,u.Position,PlayableUnitRules.Radius(p,u.Kind),PlayableRouteTargetKind.VisibleEnemy,101,target,target,new[]{target})).ToList();
@@ -37,6 +38,24 @@ namespace Spacewars.Tests.EditMode
             planner.ObserveReceipt(new PlayableAiTraceRecord(o.Identity,action.ActionId,10,1,10,PlayableAiDeliveryStatus.Applied,PlayableCommandStatus.Applied,"actual fixture receipt",ownerId:o.OwnerId,sourceIdentity:action.SourceIdentity,receiptIdentity:new AiReceiptIdentity(71,o.OwnerId,1,1)));
             planner.Observe(A4Observation(),registry,AiProfile.Initial);return planner;
         }
+        [TestCase(PlayableEntityKind.Tank,false)]
+        [TestCase(PlayableEntityKind.Explorer,true)]
+        public void TankMissionSelectsEscortOnActualAttackOrder(PlayableEntityKind opponent,bool joins)
+        {
+            var o=A4Observation(effective:false,explorerEscort:true,opponent:opponent);
+            var registry=Registry();
+            var planner=new AiArmyPlanner(o.OwnerId,o.Generation){
+                RaidPreparation=AiRaidPreparation.Assess(o,PlayableProfile.Default,AiProfile.Initial,null,registry)};
+            var attack=planner.Propose(o,A4Opening(),PlayableProfile.Default,AiProfile.Initial,registry);
+            Assert.NotNull(attack);
+            Assert.AreEqual(PlayableCommandKind.Attack,attack.Kind);
+            Assert.AreEqual(101,attack.TargetId);
+            CollectionAssert.IsSubsetOf(new[]{1,2,3},attack.EntityIds);
+            Assert.AreEqual(joins,attack.EntityIds.Contains(5));
+            planner.Commit(o,attack,registry);
+            Assert.AreEqual(joins,registry.ArmyFor(5)!=0);
+        }
+
         [Test] public void Reinforcement_SafeAnchorRetainsArmyAndRejectsIndependentOwner()
         {
             var r=Registry();var p=A4Mission(r);var id=p.Capture().ArmyId;var o=A4Observation(100,wave:true);

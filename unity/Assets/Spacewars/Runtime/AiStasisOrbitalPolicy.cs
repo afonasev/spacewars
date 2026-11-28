@@ -81,8 +81,7 @@ namespace Spacewars.Runtime
                 {
                     // Stopping a friendly combatant costs firepower even when the shot
                     // would protect a second unit in the same circle.
-                    if (hostile.Any(enemy => !frozen.Contains(enemy.Id) && CanEngage(unit, enemy)))
-                        benefit -= Dps(unit) * terms.orbitalStasisSeconds;
+                    benefit -= Pressure(unit,hostile.Where(enemy=>!frozen.Contains(enemy.Id))) * terms.orbitalStasisSeconds;
                     if (unit.Owner == observation.Owner) benefit += Rescue(unit, frozen);
                     continue;
                 }
@@ -98,9 +97,9 @@ namespace Spacewars.Runtime
         {
             var incoming = shooters[patient.Id].Where(enemy => !frozen.Contains(enemy.Id)).ToArray();
             if (incoming.Length == 0 || Health(patient) >= PlayableUnitRules.MaximumHealth(profile, patient) ||
-                incoming.Sum(Dps) * terms.orbitalStasisSeconds < Health(patient)) return 0;
+                incoming.Sum(enemy=>Weapon(enemy,patient).Dps) * terms.orbitalStasisSeconds < Health(patient)) return 0;
             if (!incoming.Any(enemy => own.Any(ally => ally.Id != patient.Id &&
-                !frozen.Contains(ally.Id) && CanReachFire(ally, enemy.Position)))) return 0;
+                !frozen.Contains(ally.Id) && CanReachFire(ally, enemy)))) return 0;
             return PlayableUnitRules.MaximumHealth(profile, patient);
         }
 
@@ -112,16 +111,16 @@ namespace Spacewars.Runtime
                 friends.Any(friend => CanEngage(unit, friend) || CanEngage(friend, unit))).ToArray();
             if (remaining.Length == 0) return 0;
 
-            double enemyPressure = remaining.Sum(Dps);
-            double friendlyPressure = friends.Where(friend => remaining.Any(unit => CanEngage(friend, unit))).Sum(Dps);
+            double enemyPressure = remaining.Sum(unit=>Pressure(unit,friends));
+            double friendlyPressure = friends.Sum(friend=>Pressure(friend,remaining));
             if (friendlyPressure <= enemyPressure || friendlyPressure > enemyPressure + hostile
-                .Where(unit => frozen.Contains(unit.Id) && friends.Any(friend => CanEngage(unit, friend))).Sum(Dps)) return 0;
+                .Where(unit => frozen.Contains(unit.Id)).Sum(unit=>Pressure(unit,friends))) return 0;
 
-            bool killOpportunity = remaining.Any(unit => friends.Where(friend => CanEngage(friend, unit)).Sum(Dps) *
+            bool killOpportunity = remaining.Any(unit => friends.Sum(friend=>Pressure(friend,new[]{unit})) *
                 terms.orbitalStasisSeconds >= Health(unit));
-            bool wouldSaveEnemy = friends.Where(friend => friend.TargetId == enemy.Id && CanEngage(friend, enemy)).Sum(Dps) *
+            bool wouldSaveEnemy = friends.Where(friend=>friend.TargetId==enemy.Id&&CanEngage(friend,enemy)).Sum(friend=>Weapon(friend,enemy).Dps) *
                 terms.orbitalStasisSeconds >= Health(enemy);
-            return killOpportunity && !wouldSaveEnemy ? Dps(enemy) * terms.orbitalStasisSeconds : 0;
+            return killOpportunity && !wouldSaveEnemy ? Pressure(enemy,friends) * terms.orbitalStasisSeconds : 0;
         }
 
         private (bool Critical, double Benefit) DelayRaid(PlayableEntitySnapshot enemy, HashSet<int> frozen)
@@ -133,16 +132,22 @@ namespace Spacewars.Runtime
             {
                 if ((observation.Tick - hit.Tick) / 30d > terms.orbitalStasisSeconds) continue;
                 var center = observation.Buildings.FirstOrDefault(building => building.Id == hit.CenterId);
-                if (center == null || Distance(center.Position, enemy.Position) > Range(enemy)) continue;
+                if(center==null||center.Phase==ConstructionPhase.Pending)continue;
+                double BuildingDps(PlayableEntitySnapshot unit)
+                {
+                    var weapon=PlayableUnitRules.Weapon(profile,unit,DamageTarget.Building);
+                    return Distance(unit.Position,center.Position)<=weapon.Range?weapon.Dps:0;
+                }
+                if(BuildingDps(enemy)<=0)continue;
                 bool reinforcements = own.Any(unit => !frozen.Contains(unit.Id) &&
-                    !CanEngage(unit, enemy) && CanReachFire(unit, enemy.Position));
+                    !CanEngage(unit, enemy) && CanReachFire(unit, enemy));
                 var attackers = observation.OwnCenterDamage.Where(fact => fact.CenterId == center.Id &&
                     (observation.Tick - fact.Tick) / 30d <= terms.orbitalStasisSeconds)
                     .Select(fact => fact.AttackerId).Distinct().Where(byId.ContainsKey)
-                    .Select(id => byId[id]).Where(unit => Distance(unit.Position, center.Position) <= Range(unit)).ToArray();
-                bool savesCenter = attackers.Sum(Dps) * terms.orbitalStasisSeconds >= center.Health &&
-                    attackers.Where(unit => !frozen.Contains(unit.Id)).Sum(Dps) * terms.orbitalStasisSeconds < center.Health;
-                if (reinforcements || savesCenter) benefit += Dps(enemy) * terms.orbitalStasisSeconds;
+                    .Select(id => byId[id]).ToArray();
+                bool savesCenter = attackers.Sum(BuildingDps) * terms.orbitalStasisSeconds >= center.Health &&
+                    attackers.Where(unit => !frozen.Contains(unit.Id)).Sum(BuildingDps) * terms.orbitalStasisSeconds < center.Health;
+                if (reinforcements || savesCenter) benefit += BuildingDps(enemy) * terms.orbitalStasisSeconds;
                 critical |= savesCenter;
             }
             return (critical, benefit);
@@ -160,20 +165,29 @@ namespace Spacewars.Runtime
                 double fraction = Math.Min(1, Speed(friend) * terms.orbitalStasisSeconds / distance);
                 var escape = new NavPoint(friend.Position.X + (order.Destination.X - friend.Position.X) * fraction,
                     friend.Position.Z + (order.Destination.Z - friend.Position.Z) * fraction);
-                if (Distance(enemy.Position, escape) > Range(enemy))
-                    return Dps(enemy) * terms.orbitalStasisSeconds;
+                if (Distance(enemy.Position, escape) > Weapon(enemy,friend).Range)
+                    return Weapon(enemy,friend).Dps * terms.orbitalStasisSeconds;
             }
             return 0;
         }
 
-        private bool CanEngage(PlayableEntitySnapshot source, PlayableEntitySnapshot target) =>
-            (target.Kind != PlayableEntityKind.Hawk || source.Kind == PlayableEntityKind.Hawk ||
-                source.Kind == PlayableEntityKind.Explorer) && Distance(source.Position, target.Position) <= Range(source);
-        private bool CanReachFire(PlayableEntitySnapshot unit, NavPoint target) =>
-            Distance(unit.Position, target) <= Range(unit) + Speed(unit) * terms.orbitalStasisSeconds;
-        private double Range(PlayableEntitySnapshot unit) => PlayableUnitRules.Range(profile, unit.Kind, unit.Upgraded);
+        private DamageEstimate Weapon(PlayableEntitySnapshot source,PlayableEntitySnapshot target)=>
+            PlayableUnitRules.Weapon(profile,source,PlayableUnitRules.TargetFor(target.Kind));
+
+        private bool CanEngage(PlayableEntitySnapshot source,PlayableEntitySnapshot target)
+        {
+            var weapon=Weapon(source,target);
+            return weapon.Dps>0&&Distance(source.Position,target.Position)<=weapon.Range;
+        }
+        private double Pressure(PlayableEntitySnapshot source,IEnumerable<PlayableEntitySnapshot> targets)=>
+            targets.Where(target=>CanEngage(source,target)).Select(target=>Weapon(source,target).Dps).DefaultIfEmpty().Max();
+
+        private bool CanReachFire(PlayableEntitySnapshot unit,PlayableEntitySnapshot target)
+        {
+            var weapon=Weapon(unit,target);
+            return weapon.Dps>0&&Distance(unit.Position,target.Position)<=weapon.Range+Speed(unit)*terms.orbitalStasisSeconds;
+        }
         private double Speed(PlayableEntitySnapshot unit) => PlayableUnitRules.Speed(profile, unit.Kind, unit.Upgraded);
-        private double Dps(PlayableEntitySnapshot unit) => PlayableUnitRules.DamagePerSecond(profile, unit.Kind, unit.Upgraded);
         private static double Health(PlayableEntitySnapshot unit) => unit.ExactHealth ?? unit.Health;
         private static double Distance(NavPoint a, NavPoint b)
         {

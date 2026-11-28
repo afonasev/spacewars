@@ -580,6 +580,63 @@ namespace Spacewars.Tests.EditMode
                 try{long room=LayeredNavigationScheduler.MaxRetainedBytes-b.RetainedBytes;Assert.True(pressure.TryReserve(room));Assert.AreEqual(LayeredNavigationScheduler.MaxRetainedBytes,b.RetainedBytes);Assert.AreEqual(PlayableCommandStatus.Overflow,w.Domain.Apply(w.Command(2,PlayableCommandKind.Move),out _));Assert.AreEqual(before,UnitState(w.Domain,3));}finally{pressure.Dispose();}
             }
         }
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NavigationReadSetCapacityRefusalPreservesTacticalOrderAndAllowsRetry(bool deferred)
+        {
+            using (var w = new World())
+            {
+                var budget = w.Nav.PhysicalHostBudget;
+                var activate = typeof(PlayableDomain).GetMethod("ActivateDeferredOrders", F);
+                Assert.AreEqual(PlayableCommandStatus.Applied, w.Domain.Apply(w.Command(1, PlayableCommandKind.Hold), out _));
+                if (deferred)
+                {
+                    // Keep the newly appended order deferred through its first immediate activation.
+                    w.Domain.AfterTacticalPreparationForQa = payload =>
+                        ((NavigationRetentionBudget.Scope)Field(w.Nav, "preparedCommandScope"))?.RequestCancel();
+                    Assert.AreEqual(PlayableCommandStatus.Applied, w.Domain.Apply(w.Command(2, PlayableCommandKind.Move, mode: PlayableOrderMode.Append), out _));
+                    w.Domain.AfterTacticalPreparationForQa = null;
+                    Assert.AreEqual(1, w.Domain.TacticalQueueProjection(3, PlayableOwner.Player).Deferred.Count);
+                }
+                var before = deferred ? w.Bytes() : null;
+                var unit = UnitState(w.Domain, 3);
+                var position = w.Position(3);
+                var groupId = w.Nav.GroupFor(3)?.GroupId;
+                var revision = Field(w.Domain, "nextOrderRevision");
+                long physical = budget.PhysicalBytes;
+                int refused = 0;
+                budget.AllocationAdmission = _ =>
+                {
+                    // The read set is the first paid allocation after the group context is installed.
+                    if (Field(w.Nav, "commandGroup") == null) return true;
+                    refused++;
+                    return false;
+                };
+                try
+                {
+                    if (deferred) activate.Invoke(w.Domain, null);
+                    else Assert.AreEqual(PlayableCommandStatus.Overflow, w.Domain.Apply(w.Command(2, PlayableCommandKind.Move), out _));
+                }
+                finally { budget.AllocationAdmission = null; }
+
+                Assert.Positive(refused);
+                Assert.IsNull(Field(w.Nav, "commandGroup"));
+                Assert.AreEqual(groupId, w.Nav.GroupFor(3)?.GroupId);
+                Assert.AreEqual(unit, UnitState(w.Domain, 3));
+                Assert.AreEqual(revision, Field(w.Domain, "nextOrderRevision"));
+                Assert.IsNull(w.Nav.PendingRequestFor(3));
+                Assert.AreEqual(position, w.Position(3));
+                Assert.AreEqual(physical, budget.PhysicalBytes);
+                Assert.Zero(budget.HeldBytes);
+                Assert.Zero(budget.ActiveScopes);
+                if (deferred) CollectionAssert.AreEqual(before, w.Bytes());
+
+                if (deferred) activate.Invoke(w.Domain, null);
+                else Assert.AreEqual(PlayableCommandStatus.Applied, w.Domain.Apply(w.Command(3, PlayableCommandKind.Move), out _));
+                Assert.IsNotNull(w.Nav.PendingRequestFor(3));
+                Assert.AreEqual(deferred ? 2 : 3, w.Domain.TacticalQueueProjection(3, PlayableOwner.Player).Pending.CommandSequence);
+            }
+        }
         [Test] public void IndependentDomainMutationIsNotRolledBackOnRefusal()
         {
             using(var w=new World()){

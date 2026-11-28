@@ -9,7 +9,7 @@ namespace Spacewars.Simulation
         public NavObstacle Bounds{get;} public string Material{get;}
     }
     // Immutable authored map content, not new global balance or camera tuning.
-    public sealed class BasaltCrownMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed class BasaltCrownMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public string Id=>"basalt-crown-native-v1";
         public int Revision=>4;
@@ -22,6 +22,7 @@ namespace Spacewars.Simulation
         public IReadOnlyList<MapSupport> Supports{get;}
         public IReadOnlyList<NavObstacle> Solids{get;}
         public IReadOnlyList<NavObstacle> MovementBlockers{get;}
+        public IReadOnlyList<NavObstacle> CliffEdges{get;}
         public IReadOnlyList<BasaltMaterialPatch> Materials{get;}=Array.AsReadOnly(BasaltCrownLayout.Materials);
         public IReadOnlyList<NavSurfaceTransition> SurfaceTransitions=>locations.Transitions;
         internal IReadOnlyList<NavPartitionSeam> PreparationSeams=>locations.Seams;
@@ -42,7 +43,7 @@ namespace Spacewars.Simulation
             // Unsupported north/south reserve closes the square navigation domain.
             solids.Add(new NavObstacle(-56,-56,56,-48));solids.Add(new NavObstacle(-56,48,56,56));
             Supports=supports.AsReadOnly();Solids=solids.AsReadOnly();
-            var blockers=new List<NavObstacle>(solids);
+            var blockers=new List<NavObstacle>();
             // The central cliffs are visible support edges. Zero-thickness segments
             // use a numerical width solely for the geometry's polygon contract.
             const double epsilon=.00001; // NavPolygon now compares squared lengths to squared tolerance.
@@ -67,7 +68,9 @@ namespace Spacewars.Simulation
                     blockers.Add(new NavObstacle(Math.Min(u.X,v.X)-epsilon,Math.Min(u.Z,v.Z)-epsilon,Math.Max(u.X,v.X)+epsilon,Math.Max(u.Z,v.Z)+epsilon));
                 }
             }
-            MovementBlockers=blockers.AsReadOnly();geometry=new NavGeometry(HalfExtent,blockers.ToArray(),Revision);
+            CliffEdges=blockers.AsReadOnly();
+            MovementBlockers=Array.AsReadOnly(TerrainObstacleClearance.MovementSolids(solids,HalfExtent).Concat(CliffEdges).ToArray());
+            geometry=new NavGeometry(HalfExtent,MovementBlockers.ToArray(),Revision);
             // TerrainLocations only authorizes physically incident, equal-height seams.
             // Background overlap never becomes a shortcut across the one-metre cliff.
             var links=new List<NavSurfaceTransition>();

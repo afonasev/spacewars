@@ -103,54 +103,41 @@ public sealed class NativeMainMenuTests
         }finally{listener.Stop();UnityEngine.Object.DestroyImmediate(go);Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",saved);Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_TOKEN",savedToken);}
     }
 
-    [UnityTest] public IEnumerator HistoryLoadsFromSettingsAndRestoresSettingsFocus()
+    [UnityTest] public IEnumerator SettingsKeepsControlHelpWithoutReleaseHistory()
     {
-        var saved=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT");Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",null);
-        var go=new GameObject("release history HTTP UI fixture");var menu=go.AddComponent<NativeMainMenu>();yield return null;
-        var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);listener.Start();
-        string installed=Application.version;
-        var server=System.Threading.Tasks.Task.Run(()=>{
-            using(var client=listener.AcceptTcpClient())using(var stream=client.GetStream())
-            {
-                var reader=new System.IO.StreamReader(stream);var first=reader.ReadLine();Assert.IsTrue(first.StartsWith("GET /history "),first);while(!string.IsNullOrEmpty(reader.ReadLine())){}
-                var body="{\"releases\":[{\"version\":\"1.0.1\",\"date\":\"2026-10-15\",\"ru\":\"Улучшены настройки и обновления.\",\"en\":\"Settings and updates improved.\"},{\"version\":\""+installed+"\",\"date\":\"2026-10-01\",\"ru\":\"Предыдущая версия.\",\"en\":\"Previous version.\"}]}";
-                var data=System.Text.Encoding.UTF8.GetBytes(body);var header=System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: "+data.Length+"\r\nConnection: close\r\n\r\n");stream.Write(header,0,header.Length);stream.Write(data,0,data.Length);
-            }
-        });
-        RenderTexture target=null;
+        var saved=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT");
+        Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",null);
+        var go=new GameObject("Settings routes fixture");
         try
         {
-            var type=typeof(NativeMainMenu);type.GetField("endpoint",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(menu,"http://127.0.0.1:"+((System.Net.IPEndPoint)listener.LocalEndpoint).Port);
-            var hostRoot=go.GetComponent<UIDocument>().rootVisualElement;
-            Assert.IsNull(hostRoot.Q("main-controls"));Assert.IsNull(hostRoot.Q("main-history"));
-            menu.Navigation.ActivateElement(hostRoot.Q<Button>("main-settings"));
-            var settings=hostRoot.Q("settings-screen");Assert.NotNull(settings);
+            var menu=go.AddComponent<NativeMainMenu>();
+            yield return null;
+            var root=go.GetComponent<UIDocument>().rootVisualElement;
+            Assert.IsNull(root.Q("main-controls"));
+            Assert.IsNull(root.Q("main-history"));
+            menu.Navigation.ActivateElement(root.Q<Button>("main-settings"));
+            var settings=root.Q("settings-screen");
+            Assert.NotNull(settings);
+            Assert.IsNull(settings.Q("settings-history"));
+            Assert.IsNull(root.Q("release-history"));
             menu.Navigation.ActivateElement(settings.Q<Button>("settings-tab-Управление"));
-            menu.Navigation.ActivateElement(settings.Q<Button>("settings-controls"));
+            var controls=settings.Q<Button>("settings-controls");
+            menu.Navigation.ActivateElement(controls);
             Assert.AreEqual(DisplayStyle.None,settings.style.display.value);
-            menu.Navigation.Back();yield return null;
+            menu.Navigation.Back();
+            yield return null;
             Assert.AreEqual(DisplayStyle.Flex,settings.style.display.value);
-            Assert.AreSame(settings.Q<Button>("settings-controls"),hostRoot.focusController.focusedElement);
-            yield return Capture(menu,"settings-with-history-800x620",800,620,settings);
-            menu.Navigation.ActivateElement(settings.Q<Button>("settings-history"));
-            float deadline=Time.realtimeSinceStartup+30;
-            while(hostRoot.Q<DropdownField>("history-version").choices.Count==0&&Time.realtimeSinceStartup<deadline)yield return null;
-            Assert.True(server.IsCompleted&&!server.IsFaulted,server.Exception?.ToString());
-            var root=go.GetComponent<UIDocument>().rootVisualElement;var page=root.Q("release-history");var choice=page.Q<DropdownField>("history-version");Assert.AreEqual(2,choice.choices.Count);StringAssert.Contains("установлена",choice.choices[1]);
-            choice.index=1;Assert.True(page.Query<Label>().ToList().Exists(l=>l.text.Contains("Предыдущая версия.")));choice.index=0;
-            var panel=go.GetComponent<UIDocument>().panelSettings;target=new RenderTexture(800,620,24);target.Create();panel.targetTexture=target;root.style.width=800;root.style.height=620;
-            for(int i=0;i<5;i++)yield return null;
-            Assert.LessOrEqual(page.Q<Button>("history-back").worldBound.yMax,620);
-            string output=Environment.GetEnvironmentVariable("LOBBY_LAYOUT_EVIDENCE");if(!string.IsNullOrEmpty(output)){
-                var prior=RenderTexture.active;RenderTexture.active=target;var png=new Texture2D(800,620,TextureFormat.RGB24,false);try{png.ReadPixels(new Rect(0,0,800,620),0,0);png.Apply();System.IO.Directory.CreateDirectory(output);System.IO.File.WriteAllBytes(System.IO.Path.Combine(output,"history-fixture-800x620.png"),png.EncodeToPNG());}finally{RenderTexture.active=prior;UnityEngine.Object.Destroy(png);}}
-            menu.Navigation.Back();Assert.IsNull(root.Q("release-history"));Assert.AreSame(settings.Q<Button>("settings-history"),root.focusController.focusedElement);
-            Assert.AreEqual(DisplayStyle.Flex,settings.style.display.value);
+            Assert.AreSame(controls,root.focusController.focusedElement);
             Assert.AreEqual(DisplayStyle.None,menu.ScreenRoot.style.display.value);
-            menu.Navigation.Back();Assert.IsNull(root.Q("settings-screen"));
+            yield return Capture(menu,"settings-without-history-800x620",800,620,settings);
+            menu.Navigation.Back();
+            Assert.IsNull(root.Q("settings-screen"));
             Assert.AreSame(root.Q<Button>("main-settings"),root.focusController.focusedElement);
         }
-        finally {listener.Stop();if(target){go.GetComponent<UIDocument>().panelSettings.targetTexture=null;target.Release();UnityEngine.Object.Destroy(target);}UnityEngine.Object.DestroyImmediate(go);Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",saved);}
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(go);
+            Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",saved);
+        }
     }
-
-
 }

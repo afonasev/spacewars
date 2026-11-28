@@ -47,7 +47,7 @@ namespace Spacewars.Presentation
                     label.style.textShadow=new TextShadow{color=Color.black,offset=new Vector2(0,2),blurRadius=3};
                     incomeMarkerLayer.Add(label);incomeMarkers.Add(markerId,label);
                 }
-                label.text="+"+e.Amount.ToString("0.##",CultureInfo.InvariantCulture);label.style.color=LobbyPaint(e.Owner);
+                label.text="+"+e.Amount.ToString("0.##",CultureInfo.InvariantCulture);label.style.color=MatchPaint(e.Owner);
                 float font=(float)profile.IncomeMarkerFontPixels,width=font*(label.text.Length+1),height=font*2;
                 label.style.fontSize=font;label.style.width=width;label.style.height=height;
                 var point=cameraView.WorldToScreenPoint(anchor+Vector3.up*(float)profile.LifecycleMarkerOffsetMeters);

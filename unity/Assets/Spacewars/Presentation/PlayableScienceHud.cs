@@ -9,6 +9,7 @@ namespace Spacewars.Presentation
     {
         private VisualElement scienceControls;
         private Button upgradeRefinery;
+        private OrbitalGlyph refineryUpgradeIcon;
         private ProgressBar upgradeProgress;
         private Label upgradeReason;
         private readonly Button[] researchButtons=new Button[8];
@@ -32,6 +33,12 @@ namespace Spacewars.Presentation
             {
                 if(scienceActionAllowed&&scienceRefinery!=0)Submit(scienceProducer?(scienceUpgradeOrder!=0?PlayableCommandKind.CancelProductionOrder:PlayableCommandKind.UpgradeProducer):scienceCancelling?PlayableCommandKind.CancelRefineryUpgrade:PlayableCommandKind.UpgradeRefinery,new[]{scienceRefinery},productionOrderId:scienceProducer?scienceUpgradeOrder:0);
             });upgradeRefinery.name="upgrade-refinery";scienceControls.Add(upgradeRefinery);
+            refineryUpgradeIcon=new OrbitalGlyph("upgrade"){name="refinery-upgrade-queue-icon",pickingMode=PickingMode.Ignore};
+            refineryUpgradeIcon.style.position=Position.Absolute;
+            refineryUpgradeIcon.style.left=8;refineryUpgradeIcon.style.top=Length.Percent(50);
+            refineryUpgradeIcon.style.marginTop=-11;
+            refineryUpgradeIcon.style.height=refineryUpgradeIcon.style.width=22;
+            upgradeRefinery.Add(refineryUpgradeIcon);
             upgradeProgress=new ProgressBar{lowValue=0,highValue=100,name="refinery-upgrade-progress"};scienceControls.Add(upgradeProgress);StyleProgress(upgradeProgress);
             upgradeReason=new Label{name="refinery-upgrade-reason"};upgradeReason.style.whiteSpace=WhiteSpace.Normal;scienceControls.Add(upgradeReason);
             var row=new VisualElement{name="research-queue"};row.style.flexDirection=FlexDirection.Row;row.style.flexWrap=Wrap.Wrap;scienceControls.Add(row);
@@ -66,6 +73,10 @@ namespace Spacewars.Presentation
             scienceActionAllowed=!spectatorMode&&show&&building?.SystemsDisabled!=true&&!paused&&!restarting&&!quitting&&view.Outcome==PlayableMatchOutcome.Playing&&building.PrivateState.Lifecycle?.Selling!=true&&(science||scienceCancelling||state.BlockedReason==null);
             // Keep blocked actions focusable so keyboard users can discover the reason.
             upgradeRefinery.style.opacity=scienceActionAllowed?1:.45f;
+            bool showRefineryOrder=building?.Kind==PlayableBuildingKind.Refinery&&state?.Active==true;
+            refineryUpgradeIcon.style.display=showRefineryOrder?DisplayStyle.Flex:DisplayStyle.None;
+            upgradeRefinery.style.paddingLeft=showRefineryOrder?36:StyleKeyword.Null;
+            if(showRefineryOrder)refineryUpgradeIcon.Set("upgrade",OrbitalTheme.Ink,state.Progress);
             upgradeRefinery.text=scienceCancelling?(provingGround!=null?"Отменить улучшение":"Отменить улучшение · +"+state.PaidCost.ToString("0")):state?.Complete==true?"Завод улучшен":(provingGround!=null?"Улучшить завод · бесплатно":"Улучшить завод · "+profile.RefineryUpgradeCost.ToString("0"));
             if(scienceProducer)upgradeRefinery.text=scienceCancelling?"Отменить улучшение":state?.Complete==true?"Здание улучшено":"Улучшить · "+(provingGround!=null?"бесплатно":profile.ProducerUpgradeCost(building.Kind).ToString());
             string reason=paused?"Матч на паузе":state?.BlockedReason;
@@ -97,10 +108,10 @@ namespace Spacewars.Presentation
                 button.style.display=science?DisplayStyle.Flex:DisplayStyle.None;button.SetEnabled(science&&scienceActionAllowed&&!view.Buildings.Any(b=>b.Id==scienceRefinery&&b.SystemsDisabled)&&(canCancel||order==null&&prerequisite));
                 double cost=PlayableResearchRules.Cost(profile,kind),duration=provingGround!=null?profile.ProvingGroundActionSeconds:PlayableResearchRules.Duration(profile,kind);
                 button.text=ResearchName(kind)+(order==null?(provingGround!=null?" · бесплатно":" · "+cost.ToString("0")):order.Complete?" · готово":order.Active?" · "+(canCancel?"отменить ":"")+(int)(order.Progress*100)+"%":" · ждёт");
-                button.tooltip=ResearchName(kind)+(provingGround!=null?" · бесплатно":" · "+cost.ToString("0")+" кредитов")+" · "+duration.ToString("0.#")+" с\n"+PlayableMenuDescriptions.ResearchDetail(profile,kind,view.OwnerResearch)+(!prerequisite?"\n"+(centerReason??availability?.BlockedReason??"Сначала завершите предыдущий уровень"):"");
+                button.tooltip=ResearchName(kind)+(provingGround!=null?" · бесплатно":" · "+cost.ToString("0")+" кредитов")+" · "+duration.ToString("0.#")+" с\n"+PlayableMenuDescriptions.ResearchDetail(profile,kind,view.OwnerResearch,view.OwnerHealthMultiplier)+(!prerequisite?"\n"+(centerReason??availability?.BlockedReason??"Сначала завершите предыдущий уровень"):"");
                 button.Q<OrbitalGlyph>().Set(OrbitalPrecision.ResearchGlyph(kind),Ink,order?.Active==true?order.Progress:-1);
             }
-            for(int i=0;i<researchSlots.Length;i++){var slot=researchSlots[i];var order=research!=null&&i<research.Length?research[i]:null;slot.Center=science?order?.CenterId??scienceRefinery:0;slot.Order=order?.Id??0;slot.Button.style.display=science?DisplayStyle.Flex:DisplayStyle.None;slot.Button.SetEnabled(science&&scienceActionAllowed&&!view.Buildings.Any(b=>b.Id==scienceRefinery&&b.SystemsDisabled)&&order?.Active==true&&order.CenterId==scienceRefinery);slot.Button.text=order==null?"—":order.Active?(int)(order.Progress*100)+"%\n"+System.Math.Ceiling(order.Duration-order.Elapsed)+"с":order.Complete?"готово":"ждёт";OrbitalPrecision.QueueCard(slot.Button,order==null?"science":RadialActionPresentation.ResearchArtwork(order.Kind),order?.Active==true?order.Progress:-1,order!=null,title:order==null?null:ResearchName(order.Kind),status:order?.Active==true?System.Math.Ceiling(order.Duration-order.Elapsed)+" с · "+(int)(order.Progress*100)+"%":null);slot.Button.tooltip=order==null?"Свободный слот":ResearchName(order.Kind)+(order.Active?" · осталось "+System.Math.Ceiling(order.Duration-order.Elapsed)+" с"+(!spectatorMode&&building?.SystemsDisabled!=true&&order.CenterId==scienceRefinery?(provingGround!=null?" · отменить":" · отменить: вернуть "+order.PaidCost):order.CenterId!=scienceRefinery?" · другой центр":""):" · ожидает");}
+            for(int i=0;i<researchSlots.Length;i++){var slot=researchSlots[i];var order=research!=null&&i<research.Length?research[i]:null;slot.Center=science?order?.CenterId??scienceRefinery:0;slot.Order=order?.Id??0;slot.Button.style.display=science?DisplayStyle.Flex:DisplayStyle.None;slot.Button.SetEnabled(science&&scienceActionAllowed&&!view.Buildings.Any(b=>b.Id==scienceRefinery&&b.SystemsDisabled)&&order!=null&&order.CenterId==scienceRefinery);slot.Button.text=order==null?"—":order.Active?(int)(order.Progress*100)+"%\n"+System.Math.Ceiling(order.Duration-order.Elapsed)+"с":order.Complete?"готово":"ждёт";OrbitalPrecision.QueueCard(slot.Button,order==null?"science":RadialActionPresentation.ResearchArtwork(order.Kind),order?.Active==true?order.Progress:-1,order!=null,title:order==null?null:ResearchName(order.Kind),status:order?.Active==true?System.Math.Ceiling(order.Duration-order.Elapsed)+" с · "+(int)(order.Progress*100)+"%":null);slot.Button.tooltip=order==null?"Свободный слот":ResearchName(order.Kind)+(order.Active?" · осталось "+System.Math.Ceiling(order.Duration-order.Elapsed)+" с"+(!spectatorMode&&building?.SystemsDisabled!=true&&order.CenterId==scienceRefinery?(provingGround!=null?" · отменить":" · отменить: вернуть "+order.PaidCost):order.CenterId!=scienceRefinery?" · другой центр":""):" · ожидает"+(slot.Button.enabledSelf?" · нажмите, чтобы отменить":""));}
         }
         private void HideResearchActions()
         {

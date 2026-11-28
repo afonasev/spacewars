@@ -19,11 +19,11 @@ namespace Spacewars.Simulation.Ai
     {
         private static readonly HashSet<string> IncomeAdditions=new HashSet<string>(StringComparer.Ordinal)
         {
-            "economy.continuityEnabled","economy.earlyMinePaybackSeconds","economy.minimumIncomeToSpendRatio","economy.surplusIncomeToSpendRatio",
+            "economy.continuityEnabled","economy.earlyMinePaybackSeconds","economy.openingLocalMinePercent","economy.minimumIncomeToSpendRatio","economy.surplusIncomeToSpendRatio",
             "technology.minimumIncomeBuildings","technology.mixedBaseIncomeBuildings",
             "technology.rocketExplorers","technology.massAirPercent","technology.massAirMinimum","technology.massAirPerOpponent",
             "openingsMidgame.outpostHomeBuildings","openingsMidgame.outpostTwoProducerShare","openingsMidgame.noOutpostTwoProducerShare",
-            "openingsMidgame.earlyMineRaidValue","openingsMidgame.openingRelayValue","openingsMidgame.midgameRelayValue"
+            "openingsMidgame.earlyMineRaidValue","openingsMidgame.openingRelayValue","openingsMidgame.midgameRelayValue","openingsMidgame.greedyPressureShare"
         };
         private static readonly HashSet<string> DefenseAdditions=new HashSet<string>(StringComparer.Ordinal)
         {
@@ -60,7 +60,8 @@ namespace Spacewars.Simulation.Ai
         // saved default profile identity. Tuned values still contribute to identity.
         private IEnumerable<KeyValuePair<string,double>> IdentityValues()=>
             values.Where(v=>!IsDefaultExtensionField(v.Key)||v.Value!=AiProfileMetadata.Field(v.Key).Initial);
-        internal static bool IsDefaultExtensionField(string path)=>path.StartsWith("turretBypass.",StringComparison.Ordinal)||IncomeAdditions.Contains(path)||DefenseAdditions.Contains(path)||path.StartsWith("difficulty.expert.",StringComparison.Ordinal)||path=="difficulty.cheater.incomeBonusPercent"||path=="scouting.maximumCombatHealthLossShare"||path.StartsWith("victoryConversion.",StringComparison.Ordinal);
+        internal static bool IsDefaultExtensionField(string path)=>path.StartsWith("plans.",StringComparison.Ordinal)||path.StartsWith("turretBypass.",StringComparison.Ordinal)||IncomeAdditions.Contains(path)||DefenseAdditions.Contains(path)||path.StartsWith("difficulty.expert.",StringComparison.Ordinal)||path=="difficulty.cheater.incomeBonusPercent"||path=="scouting.maximumCombatHealthLossShare"||path.StartsWith("victoryConversion.",StringComparison.Ordinal);
+        internal bool OpeningPlans => Value("plans.version") >= 1;
         public double Value(string path)=>values[path];
         // The explicit legacy importer validates every historical value. Only
         // these two fields were absent; the live profile retains caller values.
@@ -89,7 +90,10 @@ namespace Spacewars.Simulation.Ai
         {
             if(Value("positionDevelopment.repairHealth")>=Value("positionDevelopment.repairReturnHealth"))throw new ArgumentException("Repair health hysteresis.");
             string prefix="openingsMidgame.";
-            foreach(var group in new[]{new[]{"opening.aggressive","opening.doubleIncome","opening.greedy","opening.allIn","opening.air"},new[]{"ground.balanced","ground.tanks","ground.heavy","ground.explorers"},new[]{"combined.hawksTanks","combined.hawksExplorers","combined.balancedSmallAir","combined.heavySmallAir"},new[]{"personality.defensive","personality.aggressive","personality.harassing"},new[]{"personality.defensive","personality.aggressive"}})
+            if(AiOpeningCatalog.Pool(this).Sum(plan=>Value(plan.WeightPath))<=0)throw new ArgumentException("Empty opening weight group.");
+            foreach(var level in new[]{"recruit","fighter","veteran","expert"})
+                if(Value("plans.scout."+level+"Min")>Value("plans.scout."+level+"Max"))throw new ArgumentException("Invalid scout delay range: "+level);
+            foreach(var group in new[]{new[]{"ground.balanced","ground.tanks","ground.heavy","ground.explorers"},new[]{"combined.hawksTanks","combined.hawksExplorers","combined.balancedSmallAir","combined.heavySmallAir"},new[]{"personality.defensive","personality.aggressive","personality.harassing"},new[]{"personality.defensive","personality.aggressive"}})
                 if(group.Sum(key=>Value(prefix+key))<=0)throw new ArgumentException("Empty opening/midgame weight group: "+group[0]);
             foreach(var range in new[]{new[]{"reinforcedMin","reinforcedMax"},new[]{"allInMin","allInMax"},new[]{"outpostMin","outpostMax"},new[]{"adaptation.firstMinSeconds","adaptation.firstMaxSeconds"},new[]{"airFirst","airCalm"},new[]{"airFactoryThreat","airFactoryCalm"}})
                 if(Value(prefix+range[0])>Value(prefix+range[1]))throw new ArgumentException("Opening/midgame range: "+range[0]);

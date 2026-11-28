@@ -11,7 +11,7 @@ namespace Spacewars.Presentation
         public string Title,Description,Note,Artwork;
         public string[] Stats=Array.Empty<string>();
         public bool Upgrade,AssignmentComplete,ShowDescriptionInCompact;
-        public int? Count;public int ReplaceCount,AddCount,ResultCount;
+        public int? Count;public int AddCount,RemoveCount,ResultCount;
         public RadialCompositionItem[] Composition=Array.Empty<RadialCompositionItem>();
         static string N(double n)=>n.ToString("0.##");
         public static bool Upgraded(PlayableEntityKind kind,IEnumerable<PlayableResearchOrderSnapshot> research)=>kind!=PlayableEntityKind.Igla&&kind!=PlayableEntityKind.Cerberus&&kind!=PlayableEntityKind.Skat&&research?.Any(r=>r.Complete&&r.Kind==Specialization(kind))==true;
@@ -41,14 +41,14 @@ namespace Spacewars.Presentation
                 string id=a.Sector.Id;
                 if(a.Sector.Hold=="repeat")
                 {
-                    var kind=a.HoldCommand?.Unit??(PlayableEntityKind)Enum.Parse(typeof(PlayableEntityKind),id.Split(':').Last(),true);string text=PlayableMenuDescriptions.Unit(p,kind,view.OwnerResearch,freeEconomy:free);
+                    var kind=a.HoldCommand?.Unit??(PlayableEntityKind)Enum.Parse(typeof(PlayableEntityKind),id.Split(':').Last(),true);string text=PlayableMenuDescriptions.Unit(p,kind,view.OwnerResearch,freeEconomy:free,healthMultiplier:view.OwnerHealthMultiplier);
                     Describe(c,text);c.Artwork=UnitArtwork(kind,Upgraded(kind,view.OwnerResearch),kind==PlayableEntityKind.Explorer&&view.OwnerResearch.Any(r=>r.Complete&&r.Kind==PlayableResearchKind.ExplorerRocketLauncher));c.Upgrade=Upgraded(kind,view.OwnerResearch);
                     c.Note=a.Detail.StartsWith(text)?a.Detail.Substring(text.Length).Trim(' ','·','\n'):null;
                 }
                 else if(id.StartsWith("build:"))
                 {
                     var kind=(PlayableBuildingKind)Enum.Parse(typeof(PlayableBuildingKind),id.Split(':').Last());
-                    double hp=TerritoryRules.Health(p,kind)*(1+PlayableResearchRules.BuildingBonus(p,view.OwnerResearch)/100);
+                    double hp=PlayableMenuDescriptions.PlannedBuildingHealth(p,kind,view);
                     Describe(c,PlayableMenuDescriptions.Building(p,kind,freeEconomy:free,maxHealth:hp));c.Artwork=OrbitalPrecision.BuildingGlyph(kind);
                     var defense=PlayableMenuDescriptions.DefenseStats(p,kind,view.OwnerResearch);
                     if(defense.Length>0)c.Stats=c.Stats.Concat(defense).ToArray();
@@ -86,7 +86,7 @@ namespace Spacewars.Presentation
                     var kind=id.EndsWith(":tank-chassis")?PlayableResearchKind.TankChassis:id.EndsWith(":explorer-assault-guns")?PlayableResearchKind.ExplorerAssaultGuns:id.EndsWith(":shkval-guidance")?PlayableResearchKind.ShkvalGuidance:(PlayableResearchKind)Enum.Parse(typeof(PlayableResearchKind),id.Split(':').Last());
                     c.Description=PlayableResearchRules.Description(p,kind);c.ShowDescriptionInCompact=true;
                     c.Artwork=ResearchArtwork(kind);c.Upgrade=ResearchUsesUpgradeMark(kind);
-                    c.Stats=PlayableMenuDescriptions.ResearchCardStats(p,kind,view.OwnerResearch,free);
+                    c.Stats=PlayableMenuDescriptions.ResearchCardStats(p,kind,view.OwnerResearch,free,view.OwnerHealthMultiplier);
                     var availability=view.ResearchAvailability.FirstOrDefault(r=>r.Kind==kind);c.Note=a.Sector.Enabled?"Доступно к исследованию":availability?.BlockedReason??"Недостаточно кредитов";
                 }
             }

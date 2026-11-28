@@ -56,11 +56,13 @@ namespace Spacewars.Input
         }
         public OfflinePadSector[] PadActions(IEnumerable<int> selection,IReadOnlyList<KeyboardSelectable> entities,bool assign,IReadOnlyList<int> slots)
         {
-            Prune(entities);bool canAssign=Normalize(selection,entities).Any(id=>entities.Any(e=>e.Id==id&&!e.Building));
+            Prune(entities);var selectedUnits=Normalize(selection,entities).Where(id=>entities.Any(e=>e.Id==id&&!e.Building)).ToArray();
             return slots.Select(index=>
             {
                 bool occupied=groups.TryGetValue(index,out var ids)&&ids.Length>0;
-                return new OfflinePadSector(index.ToString(),canAssign||occupied){RecallEnabled=occupied,CanAssign=canAssign,CanAdd=canAssign&&occupied};
+                bool hasAdditions=occupied?selectedUnits.Except(ids).Any():selectedUnits.Length>0;
+                return new OfflinePadSector(index.ToString(),hasAdditions||occupied){RecallEnabled=occupied,CanAssign=hasAdditions,
+                    CanRemove=occupied&&selectedUnits.Intersect(ids).Any()};
             }).ToArray();
         }
         public int[] RecallPad(int index,IReadOnlyList<KeyboardSelectable> entities)
@@ -74,11 +76,25 @@ namespace Spacewars.Input
             int current=Active.HasValue?Array.FindIndex(occupied,i=>i==Active.Value&&Match(i)):-1;if(current<0)current=Array.FindIndex(occupied,Match);
             return RecallPad(occupied[(current+1)%occupied.Length],entities);
         }
-        public bool Add(int slot,IEnumerable<int> selection,IReadOnlyList<KeyboardSelectable> entities)
+        public bool Add(int slot,IEnumerable<int> selection,IReadOnlyList<KeyboardSelectable> entities,bool activateIfSelected=false)
         {
             if(slot<1||slot>9)return false;var additions=Normalize(selection,entities);if(!additions.Any(id=>entities.Any(e=>e.Id==id&&!e.Building)))return false;
             groups.TryGetValue(slot,out var prior);groups[slot]=Normalize((prior??Array.Empty<int>()).Concat(additions),entities);
-            if(!new HashSet<int>(additions).SetEquals(groups[slot]))Active=null;observed=new HashSet<int>(additions);return true;
+            var selected=new HashSet<int>(additions);
+            if(!selected.SetEquals(groups[slot]))Active=null;
+            else if(activateIfSelected)Active=slot;
+            observed=selected;return true;
+        }
+        public bool Remove(int slot,IEnumerable<int> selection,IReadOnlyList<KeyboardSelectable> entities)
+        {
+            var prior=Members(slot,entities);
+            var selected=Normalize(selection,entities).Where(id=>entities.Any(e=>e.Id==id&&!e.Building));
+            var remaining=prior.Except(selected).ToArray();
+            if(remaining.Length==prior.Length)return false;
+            if(remaining.Length==0)groups.Remove(slot);else groups[slot]=remaining;
+            if(Active==slot)Active=null;
+            if(lastIndex==slot){lastIndex=0;lastTime=double.NegativeInfinity;}
+            return true;
         }
         public static OfflinePadBase? Focus(IEnumerable<int> selection,IReadOnlyList<KeyboardSelectable> entities,double cameraX,double cameraZ,double radius)
         {

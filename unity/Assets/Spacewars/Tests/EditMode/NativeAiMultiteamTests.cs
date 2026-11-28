@@ -75,6 +75,65 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LocalAssaultCountsDefendersThatCanReachTheHeadquarters(bool packaged)
+        {
+            var p = PlayableProfile.Default;
+            var ai = AiProfile.Initial;
+            if (packaged)
+            {
+                var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid()+".json");
+                var store = new NativeBalanceStore(p,path,authoring:false,startOnRelease:true);
+                Assert.True(store.HasActive,store.ReleaseProblem);
+                p=store.Active;
+                ai=store.ActiveAiProfile;
+                TestContext.WriteLine($"Local assault profile {p.ProfileId}@{p.Revision} AI {ai.Id}@{ai.Revision}");
+            }
+            var center = new NavPoint(10, 0);
+            var own = Enumerable.Range(1, 6).Select(id => new PlayableEntitySnapshot(id,
+                PlayableOwner.Player, PlayableEntityKind.Tank, new NavPoint(id<=3 ? -10 : 30, id * .1),
+                p.TankHealth, false, 0, 0, 0)).ToArray();
+            var defenders = Enumerable.Range(20, 6).Select(id => new PlayableEntitySnapshot(id,
+                id < 23 ? PlayableOwner.Enemy : PlayableOwner.Third, PlayableEntityKind.Tank,
+                id < 23 ? center : new NavPoint(95, 0), p.TankHealth, false, 0, 0, 0));
+            var hq = new PlayableBuildingSnapshot(50, PlayableOwner.Enemy, PlayableBuildingKind.Headquarters,
+                center, p.HeadquartersHealth, 1, 0, 0, default);
+            var routes = own.Select(u => new PlayableRouteProof(u.Id, u.Owner, 71, 300, 1,
+                u.Position, p.TankCollisionRadius, PlayableRouteTargetKind.VisibleEnemy, hq.Id,
+                center, center, new[] { center })).ToArray();
+            var participants = new[] { new OfflineParticipant("ai-0",1,1,OfflineControl.Ai),
+                new OfflineParticipant("enemy",2,2,OfflineControl.Ai), new OfflineParticipant("ally-of-enemy",3,2,OfflineControl.Ai) };
+            var vision = new PlayableVision(1, 200, 200, 1, 1);
+            vision.Refresh(new[] { new VisionSource(center, 100) }, Array.Empty<KnownBuilding>());
+            var snapshot = new PlayableSnapshot(p.ProfileId,p.Revision,71,7,300,300,
+                RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,own.Concat(defenders).ToArray(),
+                new[] { hq },Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                routeProofs:routes,vision:vision.Snapshot(),ownerId:"ai-0",team:1,participants:participants);
+            var o = PlayableAiObservation.From(snapshot);
+            var memory = new AiKnowledgeState(o.OwnerId,71,300,Array.Empty<AiKnownContact>(),Array.Empty<AiVisitedArea>());
+            var bid = AiVictoryBid.Assess(o,p,ai,memory,own,-1,null).Single();
+            CollectionAssert.AreEqual(new[] {20,21,22}, bid.Contacts.Select(c=>c.Id));
+            Assert.AreEqual(1, bid.LocalAdvantage(ai, 0));
+            var episode = new AiVictoryEpisode { Team=2, Since=0, Roll=uint.MaxValue, Attempt=800 };
+            Assert.AreSame(bid, episode.Review(o,p,ai,AiPersonality.Defensive,new[] {bid},null,true,true));
+            Assert.AreEqual(o.Tick, episode.Departure);
+            var alternate = new AiVictoryBid { Team=2, Target=51, Kind=bid.Kind, KnownHeadquarters=true,
+                Force=bid.Force, Contacts=Array.Empty<(int,double,bool)>() };
+            bid.Force -= AiVictoryBid.TankForce(p,ai);
+            Assert.AreSame(bid, episode.Review(o,p,ai,AiPersonality.Defensive,new[] {alternate,bid},null,true,true));
+            var hesitant = new AiVictoryEpisode { Team=2, Since=0, Roll=uint.MaxValue, Attempt=800 };
+            Assert.IsNull(hesitant.Review(o,p,ai,AiPersonality.Defensive,new[] {bid},null,false,true));
+            Assert.False(hesitant.WaitingToDepart(null,o.Tick));
+            foreach (var difficulty in new[] { AiDifficulty.Recruit, AiDifficulty.Veteran, AiDifficulty.Expert })
+            {
+                var cautious = new AiVictoryEpisode { Team=2, Since=0, Roll=(long)(uint.MaxValue*.8), Attempt=800 };
+                var choice = cautious.Review(PlayableAiObservation.From(snapshot,difficulty),p,ai,AiPersonality.Defensive,
+                    new[] {bid},null,false,true);
+                Assert.AreEqual(difficulty != AiDifficulty.Recruit, choice != null);
+            }
+        }
+
         [TestCase(false, PlayableRouteTargetKind.VisibleEnemy)]
         [TestCase(true, PlayableRouteTargetKind.PublicObjective)]
         public void DepartedArmyReassessesTheSameTeamAfterDefenseOrCenterLoss(bool eligible,

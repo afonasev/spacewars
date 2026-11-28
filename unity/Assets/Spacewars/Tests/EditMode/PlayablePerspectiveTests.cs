@@ -370,6 +370,37 @@ namespace Spacewars.Tests.EditMode
             Assert.False(player.DiscoveredSites.Any(s=>s.Id==2));Assert.False(player.Sites.Any(s=>s.Site.Id==2));
             var full=(NavGeometry)Type.GetProperty("Geometry",Flags).GetValue(domain);Assert.Greater(full.Obstacles.Count,player.Geometry.Obstacles.Count);
         }
+        [Test] public void MovementViewTracksTheTeamSightAndTheExactProspectiveBasis()
+        {
+            var authority = (PlayableDomain)domain;
+            try
+            {
+                var full = authority.Snapshot(1, RuntimeStatus.Running, false, new PlayableRuntimeMetrics(0,0,0,0,0), null, 7);
+                int player = full.Entities.First(e => e.Owner == PlayableOwner.Player).Id;
+                int enemy = full.Entities.First(e => e.Owner == PlayableOwner.Enemy).Id;
+                var playerVision = (PlayableVision)Call("Vision", PlayableOwner.Player);
+                var enemyVision = (PlayableVision)Call("Vision", PlayableOwner.Enemy);
+                var left = new NavPoint(-8, 5);
+                var right = new NavPoint(8, 5);
+                void See(PlayableVision vision, NavPoint center) =>
+                    vision.Refresh(new[]{new VisionSource(center, 3)}, Array.Empty<KnownBuilding>());
+                See(playerVision, left);
+                See(enemyVision, right);
+                var before = new NavGeometry(32, new[]{new NavObstacle(left, 1), new NavObstacle(right, 1)}, 7);
+                var after = new NavGeometry(32, new[]{new NavObstacle(left, 2), new NavObstacle(right, 1)}, 7);
+                NavGeometry Observe(int id, NavGeometry basis) => Nav.OwnerMovementGeometry(id, basis);
+
+                var first = Observe(player, before);
+                Assert.True(first.Obstacles.Single().GeometryEquals(before.Obstacles[0]));
+                Assert.True(Observe(enemy, before).Obstacles.Single().GeometryEquals(before.Obstacles[1]));
+                Assert.AreSame(first, Observe(player, before));
+                Assert.True(Observe(player, after).Obstacles.Single().GeometryEquals(after.Obstacles[0]));
+                Assert.True(Observe(player, before).Obstacles.Single().GeometryEquals(before.Obstacles[0]));
+                See(playerVision, right);
+                Assert.True(Observe(player, before).Obstacles.Single().GeometryEquals(before.Obstacles[1]));
+            }
+            finally { authority.DestroyOwnedNavigation(); }
+        }
         [Test] public void HiddenConstructionAndHealthDoNotChangePlayerInformation()
         {
             var before=View();Field(2,"Health",1d);Field(2,"RepeatTank",true);Field(2,"Rally",new NavPoint(20,20));

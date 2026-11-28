@@ -32,7 +32,7 @@ namespace Spacewars.Presentation
         internal bool ProtectedGround(ThreeCrossingsMap map,PlayableProfile gameplay,Vector2 point,float radius,TerritorySite[] sites)
         {
             var p=new NavPoint(point.x,point.y);float reserve=radius+Art.detailClearance;
-            if(!map.SupportsFootprint(p,reserve)||Math.Abs(map.SurfaceHeight(p))>.05)return false;
+            if(!map.SurfaceGeometry.IsFree(p,reserve)||Math.Abs(map.SurfaceHeight(p))>.05)return false;
             foreach(var platform in map.Supports.Where(s=>s.Id.StartsWith("platform-")))if(platform.Bounds.Contains(p)||platform.Bounds.BoundaryDistanceSquared(p)<reserve*reserve)return false;
             foreach(var site in sites)
             {
@@ -89,7 +89,7 @@ namespace Spacewars.Presentation
 
             bool Line(Vector2 a,Vector2 b)
             {
-                if(!map.SupportsSweep(new NavPoint(a.x,a.y),new NavPoint(b.x,b.y),radius+Art.detailClearance))return false;
+                if(!map.SurfaceGeometry.SegmentFree(new NavPoint(a.x,a.y),new NavPoint(b.x,b.y),radius+Art.detailClearance))return false;
                 int n=Mathf.CeilToInt(Vector2.Distance(a,b)/.5f);
                 for(int i=0;i<=n;i++)
                 {var p=Vector2.Lerp(a,b,n==0?0:i/(float)n);var point=new NavPoint(p.x,p.y);

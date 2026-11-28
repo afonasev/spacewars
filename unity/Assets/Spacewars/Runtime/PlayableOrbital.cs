@@ -19,14 +19,65 @@ namespace Spacewars.Runtime
             internal PlayableOwner Owner;internal NavPoint Point;internal double Radius,Remaining,Duration;
             // Derived immutable draw data only; never serialized or gameplay authority.
             internal PlayableProfile DrawProfile;internal double DrawRemaining=-1;
-            internal OrbitalScanTriangle[] DrawFaces;internal NavPoint[] Rim;
+            internal ScanPhase Phase;internal NavPoint[] Rim;
         }
         private struct ScanViewCache
-        {internal TeamVisionSnapshot Vision;internal PlayableProfile Profile;internal OrbitalScanLine[] Lines;internal OrbitalScanTriangle[] Faces;}
+        {internal TeamVisionSnapshot Vision;internal PlayableProfile Profile;internal OrbitalDrawView View;}
         private readonly Dictionary<int,ScanViewCache> scanViews=new Dictionary<int,ScanViewCache>();
-        private static readonly ScanViewCache EmptyScanView=new ScanViewCache{Lines=Array.Empty<OrbitalScanLine>(),Faces=Array.Empty<OrbitalScanTriangle>()};
         private readonly List<Scan> scans=new List<Scan>();
-        private List<OrbitalScanTriangle> scanFaceScratch;
+        private readonly ScanWorkspace scanWorkspace = new ScanWorkspace();
+
+        // The workspace holds no reference to simulation. Concurrent reads of different
+        // phases may borrow separate buffers; at most one spare remains per match.
+        private sealed class ScanWorkspace
+        {
+            private List<OrbitalScanTriangle> spare;
+            internal OrbitalScanTriangle[] Build(ScanPhase phase)
+            {
+                var faces = System.Threading.Interlocked.Exchange(ref spare, null) ?? new List<OrbitalScanTriangle>(96*12*2+2*8*96*2);
+                try { return BuildScanFaces(phase, faces); }
+                finally
+                {
+                    faces.Clear();
+                    System.Threading.Interlocked.CompareExchange(ref spare, faces, null);
+                }
+            }
+        }
+
+        private sealed class ScanPhase
+        {
+            internal readonly NavPoint Point;
+            internal readonly double Radius, Remaining, Duration, Envelope, RimOpacity, SweepSeconds, SectorDegrees, CoreDegrees, TrailOpacity, WaveOpacity, WaveSeconds, Opacity;
+            internal readonly NavPoint[] Rim;
+            internal readonly Lazy<OrbitalScanTriangle[]> Faces;
+
+            internal ScanPhase(Scan source, PlayableProfileData data, double envelope, ScanWorkspace scratch)
+            {
+                Point=source.Point; Radius=source.Radius; Remaining=source.Remaining; Duration=source.Duration;
+                Envelope=envelope; RimOpacity=data.orbitalScanOpacity*data.orbitalScanRimOpacity*envelope;
+                Opacity=data.orbitalScanOpacity; SweepSeconds=data.orbitalScanSweepSeconds;
+                SectorDegrees=data.orbitalScanSectorDegrees; CoreDegrees=data.orbitalScanCoreDegrees;
+                TrailOpacity=data.orbitalScanTrailOpacity; WaveOpacity=data.orbitalScanWaveOpacity; WaveSeconds=data.orbitalScanWaveSeconds;
+                if(source.Rim==null)
+                {
+                    source.Rim=new NavPoint[129];
+                    for(int i=0;i<source.Rim.Length;i++)
+                        source.Rim[i]=new NavPoint(Point.X+Math.Cos(i*Math.PI/64)*Radius,Point.Z+Math.Sin(i*Math.PI/64)*Radius);
+                }
+                Rim=source.Rim;
+                Faces=new Lazy<OrbitalScanTriangle[]>(()=>scratch.Build(this));
+            }
+        }
+
+        private readonly struct VisibleScan
+        {
+            internal readonly ScanPhase Phase;
+            internal readonly VisionSource[] Sources;
+            internal readonly bool Whole;
+            internal VisibleScan(ScanPhase phase, VisionSource[] sources, bool whole)
+            { Phase=phase; Sources=sources; Whole=whole; }
+        }
+
         private OrbitalScanSnapshot[] TeamOrbitalScans(PlayableOwner owner)=>scans.Where(s=>s.Remaining>0&&TeamOf(s.Owner)==TeamOf(owner)).Select(s=>new OrbitalScanSnapshot(s.Owner,s.Point,s.Radius)).ToArray();
         private void AdvanceOrbital(double dt)
         {AdvanceUnitImmobility(dt);foreach(int id in systemFailures.Where(p=>p.Value<=elapsed||!buildings.ContainsKey(p.Key)).Select(p=>p.Key).ToArray())systemFailures.Remove(id);if(scans.Count>0)scanViews.Clear();foreach(var scan in scans)scan.Remaining=Math.Max(0,scan.Remaining-dt);if(scans.RemoveAll(s=>s.Remaining<=1e-9)>0)visionInputProfile=null;if(orbital.Count==0)return;var data=OrbitalData;foreach(var state in orbital.Values)state.Advance(dt,data);}
@@ -58,84 +109,157 @@ namespace Spacewars.Runtime
             double t=Math.Min((scan.Duration-scan.Remaining)/OrbitalData.orbitalScanFadeSeconds,scan.Remaining/OrbitalData.orbitalScanFadeSeconds);
             t=Math.Max(0,Math.Min(1,t));return t*t*(3-2*t);
         }
-        private OrbitalScanLine[] ScanLines(TeamVisionSnapshot vision)=>ScanDraws(vision).Lines;
-        private OrbitalScanTriangle[] ScanTriangles(TeamVisionSnapshot vision)=>ScanDraws(vision).Faces;
-        private ScanViewCache ScanDraws(TeamVisionSnapshot vision)
+        private OrbitalScanLine[] ScanLines(TeamVisionSnapshot vision)=>CaptureScanView(vision).Read().Lines;
+        private OrbitalScanTriangle[] ScanTriangles(TeamVisionSnapshot vision)=>CaptureScanView(vision).Read().Faces;
+        private OrbitalDrawView CaptureScanView(TeamVisionSnapshot vision)
         {
-            if(scans.Count==0)return EmptyScanView;
-            if(scanViews.TryGetValue(vision.Team,out var cached)&&ReferenceEquals(cached.Vision,vision)&&ReferenceEquals(cached.Profile,profile))return cached;
-            List<OrbitalScanLine> lines=null;List<OrbitalScanTriangle> faces=null;OrbitalScanTriangle[] directFaces=null;var data=OrbitalData;
+            if(scans.Count==0)return OrbitalDrawView.Empty;
+            if(scanViews.TryGetValue(vision.Team,out var cached)&&ReferenceEquals(cached.Vision,vision)&&ReferenceEquals(cached.Profile,profile))return cached.View;
+            List<VisibleScan> visible=null;
             foreach(var scan in scans)
             {
                 List<VisionSource> candidates=null;bool whole=false;
                 for(int i=0;i<vision.Sources.Count;i++)
                 {
                     var source=vision.Sources[i];double x=source.Position.X-scan.Point.X,z=source.Position.Z-scan.Point.Z,distance=x*x+z*z;
-                    // Include the existing face-containment tolerance in this conservative broad phase.
                     double reach=scan.Radius+Math.Sqrt(source.Radius*source.Radius+1e-9);
                     if(distance>reach*reach)continue;
-                    if(candidates==null)candidates=new List<VisionSource>();candidates.Add(source);
+                    (candidates??=new List<VisionSource>()).Add(source);
                     double margin=source.Radius-scan.Radius;
                     if(margin>=0&&distance<=margin*margin)whole=true;
                 }
                 if(candidates==null)continue;
-                if(scan.DrawFaces==null||scan.DrawRemaining!=scan.Remaining||!ReferenceEquals(scan.DrawProfile,profile))
-                {scan.DrawFaces=BuildScanFaces(scan);scan.DrawRemaining=scan.Remaining;scan.DrawProfile=profile;}
-                if(whole&&scans.Count==1)directFaces=scan.DrawFaces;
+                if(scan.Phase==null||scan.DrawRemaining!=scan.Remaining||!ReferenceEquals(scan.DrawProfile,profile))
+                {
+                    scan.Phase=new ScanPhase(scan,OrbitalData,ScanEnvelope(scan),scanWorkspace);
+                    scan.DrawRemaining=scan.Remaining;scan.DrawProfile=profile;
+                }
+                (visible??=new List<VisibleScan>()).Add(new VisibleScan(scan.Phase,candidates.ToArray(),whole));
+            }
+            var view=visible==null?OrbitalDrawView.Empty:MakeScanView(visible.ToArray(),scans.Count==1);
+            scanViews[vision.Team]=new ScanViewCache{Vision=vision,Profile=profile,View=view};
+            return view;
+        }
+
+        // Deliberately static: a consumer can outlive the match, its sight and its profile.
+        private static OrbitalDrawView MakeScanView(VisibleScan[] visible,bool single)
+            =>OrbitalDrawView.Capture(()=>RenderScanView(visible,single));
+
+        private static OrbitalDrawView.Buffers RenderScanView(VisibleScan[] visible,bool single)
+        {
+            var lines=new List<OrbitalScanLine>();
+            List<OrbitalScanTriangle> faces=null;
+            OrbitalScanTriangle[] directFaces=null;
+            foreach(var item in visible)
+            {
+                var phase=item.Phase;
+                var source=phase.Faces.Value;
+                if(item.Whole&&single)directFaces=source;
                 else
                 {
-                    if(faces==null)faces=new List<OrbitalScanTriangle>();
-                    if(whole)faces.AddRange(scan.DrawFaces);
-                    else foreach(var f in scan.DrawFaces)if(OrbitalScanVisibility.Covered(f.A,f.B,f.C,candidates))faces.Add(f);
+                    faces??=new List<OrbitalScanTriangle>();
+                    if(item.Whole)faces.AddRange(source);
+                    else foreach(var f in source)if(OrbitalScanVisibility.Covered(f.A,f.B,f.C,item.Sources))faces.Add(f);
                 }
-                if(scan.Rim==null)
-                {
-                    scan.Rim=new NavPoint[129];for(int i=0;i<scan.Rim.Length;i++)scan.Rim[i]=new NavPoint(scan.Point.X+Math.Cos(i*Math.PI/64)*scan.Radius,scan.Point.Z+Math.Sin(i*Math.PI/64)*scan.Radius);
-                }
-                if(lines==null)lines=new List<OrbitalScanLine>();double opacity=data.orbitalScanOpacity*data.orbitalScanRimOpacity*ScanEnvelope(scan);
-                for(int i=0;i<128;i++)if(i%16>0&&i%16<15)lines.AddRange(OrbitalScanVisibility.Clip(scan.Rim[i],scan.Rim[i+1],opacity,candidates));
+                for(int i=0;i<128;i++)if(i%16>0&&i%16<15)
+                    lines.AddRange(OrbitalScanVisibility.Clip(phase.Rim[i],phase.Rim[i+1],phase.RimOpacity,item.Sources));
             }
-            var result=new ScanViewCache{Vision=vision,Profile=profile,Lines=lines?.ToArray()??Array.Empty<OrbitalScanLine>(),Faces=directFaces??faces?.ToArray()??Array.Empty<OrbitalScanTriangle>()};
-            // One slot per team, replaced on sight changes; never retain a history of snapshots.
-            scanViews[vision.Team]=result;return result;
+            return new OrbitalDrawView.Buffers(lines.ToArray(),directFaces??faces.ToArray());
         }
-        private OrbitalScanTriangle[] BuildScanFaces(Scan scan)
+
+        private readonly struct ScanVertex
         {
-            var data=OrbitalData;
-            double envelope=ScanEnvelope(scan)*data.orbitalScanOpacity;
-            if(envelope<=0)return Array.Empty<OrbitalScanTriangle>();
-            // One scratch buffer per authority. Published scan faces still own an exact-size copy.
-            var faces=scanFaceScratch??=new List<OrbitalScanTriangle>(96*12*2+2*8*96*2);
-            faces.Clear();
-            double age=scan.Duration-scan.Remaining,head=age/data.orbitalScanSweepSeconds*Math.PI*2,span=data.orbitalScanSectorDegrees*Math.PI/180,core=data.orbitalScanCoreDegrees*Math.PI/180;
-            NavPoint At(double angle,double radius)=>new NavPoint(scan.Point.X+Math.Cos(angle)*radius,scan.Point.Z+Math.Sin(angle)*radius);
-            void Face(NavPoint a,NavPoint b,NavPoint c,(double opacity,double highlight) u,(double opacity,double highlight) v,(double opacity,double highlight) w){if(Math.Max(u.opacity,Math.Max(v.opacity,w.opacity))>1e-5)faces.Add(new OrbitalScanTriangle(a,b,c,u.opacity,u.highlight,v.opacity,v.highlight,w.opacity,w.highlight));}
-            void Quad(double a,double b,double inner,double outer,Func<double,double,(double opacity,double highlight)> light){
-                if(inner<0||outer>scan.Radius||inner>=outer)return;
-                var y=At(b,inner);var z=At(a,outer);var w=At(b,outer);
-                var yLight=light(b,inner);var zLight=light(a,outer);
-                if(inner>0)Face(At(a,inner),y,z,light(a,inner),yLight,zLight);
-                Face(y,w,z,yLight,light(b,outer),zLight);
+            internal readonly NavPoint Point;
+            internal readonly double Opacity, Highlight;
+
+            internal ScanVertex(NavPoint center, NavPoint direction, double radius, double opacity, double highlight)
+            {
+                Point = new NavPoint(center.X + direction.X * radius, center.Z + direction.Z * radius);
+                Opacity = opacity;
+                Highlight = highlight;
             }
-            // Fixed integration samples and Gaussian kernels approximate a continuous light field.
-            // Editable brightness, angular extent and timing live in the named orbital profile.
-            (double,double) Beam(double angle,double radius){
-                double delta=angle-head,bright=Math.Exp(-delta*delta/(2*core*core)),tail=delta<0?data.orbitalScanTrailOpacity*Math.Pow(Math.Max(0,1+delta/span),2):0;
-                double edge=Math.Sqrt(Math.Max(0,Math.Sin(Math.PI*radius/scan.Radius)));
-                return (envelope*(bright+tail)*edge,bright);
+        }
+
+        private static OrbitalScanTriangle[] BuildScanFaces(ScanPhase scan, List<OrbitalScanTriangle> faces)
+        {
+            double envelope = scan.Envelope * scan.Opacity;
+            if (envelope <= 0) return Array.Empty<OrbitalScanTriangle>();
+
+            const int sectors = 96, beamBands = 12, waveBands = 8;
+
+            void Face(ScanVertex a, ScanVertex b, ScanVertex c)
+            {
+                if (Math.Max(a.Opacity, Math.Max(b.Opacity, c.Opacity)) > 1e-5)
+                    faces.Add(new OrbitalScanTriangle(a.Point, b.Point, c.Point, a.Opacity, a.Highlight,
+                        b.Opacity, b.Highlight, c.Opacity, c.Highlight));
             }
-            Func<double,double,(double opacity,double highlight)> beam=Beam;
-            for(int i=0;i<96;i++){
-                double a=head-span+(span+core*3)*i/96,b=head-span+(span+core*3)*(i+1)/96;
-                for(int j=0;j<12;j++)Quad(a,b,scan.Radius*j/12d,scan.Radius*(j+1)/12d,beam);
+            void Quad(ScanVertex a, ScanVertex b, ScanVertex c, ScanVertex d, double inner, double outer)
+            {
+                if (inner < 0 || outer > scan.Radius || inner >= outer) return;
+                if (inner > 0) Face(a, b, c);
+                Face(b, d, c);
             }
-            for(int wave=0;wave<2;wave++){
-                double phase=(age/data.orbitalScanWaveSeconds+wave/2d)%1,radius=phase*scan.Radius;
-                (double,double) Wave(double angle,double r){double x=(r-radius)*16/scan.Radius;return (envelope*data.orbitalScanWaveOpacity*Math.Exp(-x*x*5)*Math.Sin(Math.PI*phase),0);}
-                Func<double,double,(double opacity,double highlight)> waveLight=Wave;
-                for(int band=0;band<8;band++){
-                    double offset=(band-4)/4d,next=(band-3)/4d;
-                    for(int i=0;i<96;i++)Quad(i*Math.PI/48,(i+1)*Math.PI/48,radius+offset*scan.Radius/16,radius+next*scan.Radius/16,waveLight);
+
+            double age = scan.Duration - scan.Remaining;
+            double head = age / scan.SweepSeconds * Math.PI * 2;
+            double span = scan.SectorDegrees * Math.PI / 180;
+            double core = scan.CoreDegrees * Math.PI / 180;
+            Span<double> radii = stackalloc double[beamBands + 1];
+            Span<double> edge = stackalloc double[beamBands + 1];
+            for (int j = 0; j <= beamBands; j++)
+            {
+                radii[j] = scan.Radius * j / beamBands;
+                edge[j] = Math.Sqrt(Math.Max(0, Math.Sin(Math.PI * radii[j] / scan.Radius)));
+            }
+
+            // Adjacent sectors and bands share vertices. Keep the two columns needed to
+            // emit the original triangle order, with one light evaluation per vertex.
+            Span<ScanVertex> last = stackalloc ScanVertex[beamBands + 1];
+            Span<ScanVertex> next = stackalloc ScanVertex[beamBands + 1];
+            for (int i = 0; i <= sectors; i++)
+            {
+                double angle = head - span + (span + core * 3) * i / sectors;
+                var direction = new NavPoint(Math.Cos(angle), Math.Sin(angle));
+                double delta = angle - head;
+                double bright = Math.Exp(-delta * delta / (2 * core * core));
+                double tail = delta < 0 ? scan.TrailOpacity * Math.Pow(Math.Max(0, 1 + delta / span), 2) : 0;
+                for (int j = 0; j <= beamBands; j++)
+                    next[j] = new ScanVertex(scan.Point, direction, radii[j], envelope * (bright + tail) * edge[j], bright);
+                if (i > 0)
+                    for (int j = 0; j < beamBands; j++)
+                        Quad(last[j], next[j], last[j + 1], next[j + 1], radii[j], radii[j + 1]);
+                var swap = last;
+                last = next;
+                next = swap;
+            }
+
+            // Wave brightness depends only on the ring. Adjacent bands share that ring.
+            Span<NavPoint> directions = stackalloc NavPoint[sectors + 1];
+            for (int i = 0; i <= sectors; i++)
+            {
+                double angle = i * Math.PI / 48;
+                directions[i] = new NavPoint(Math.Cos(angle), Math.Sin(angle));
+            }
+            Span<ScanVertex> innerRing = stackalloc ScanVertex[sectors + 1];
+            Span<ScanVertex> outerRing = stackalloc ScanVertex[sectors + 1];
+            for (int wave = 0; wave < 2; wave++)
+            {
+                double phase = (age / scan.WaveSeconds + wave / 2d) % 1;
+                double radius = phase * scan.Radius, inner = 0;
+                for (int band = 0; band <= waveBands; band++)
+                {
+                    double outer = radius + (band - 4) / 4d * scan.Radius / 16;
+                    double x = (outer - radius) * 16 / scan.Radius;
+                    double opacity = envelope * scan.WaveOpacity * Math.Exp(-x * x * 5) * Math.Sin(Math.PI * phase);
+                    for (int i = 0; i <= sectors; i++)
+                        outerRing[i] = new ScanVertex(scan.Point, directions[i], outer, opacity, 0);
+                    if (band > 0)
+                        for (int i = 0; i < sectors; i++)
+                            Quad(innerRing[i], innerRing[i + 1], outerRing[i], outerRing[i + 1], inner, outer);
+                    var swap = innerRing;
+                    innerRing = outerRing;
+                    outerRing = swap;
+                    inner = outer;
                 }
             }
             return faces.ToArray();

@@ -32,10 +32,19 @@ namespace Spacewars.Simulation
 
         internal static NavPolygon CopyOwned(NavPolygon source,INavStorageReservation reservation)
         {
-            if(source==null||reservation==null)throw new ArgumentNullException();
-            using(var allocation=new NavStorageAllocation(reservation.TryReserve)){
-                allocation.Reserve(192);var storage=allocation.Register(new OwnedBuffers());
-                storage.Points=NavRetainedArray<NavPoint>.Copy(source.Vertices,reservation.TryReserve);storage.Indices=NavRetainedArray<int>.Copy(source.Triangles,reservation.TryReserve);
+            if(reservation==null)throw new ArgumentNullException(nameof(reservation));
+            return CopyOwnedUsing(source,reservation.TryReserve);
+        }
+
+        internal static NavPolygon CopyOwnedUsing(NavPolygon source,Func<long,bool> reserve)
+        {
+            if(source==null||reserve==null)throw new ArgumentNullException();
+            using(var allocation = new NavStorageAllocationContext(reserve)){
+                allocation.Reserve(192);
+                var storage = new OwnedBuffers();
+                allocation.Register(storage);
+                storage.Points = NavRetainedArray<NavPoint>.Copy(source.vertices, reserve);
+                storage.Indices = NavRetainedArray<int>.Copy(source.triangles, reserve);
                 storage.Facade=new NavPolygon(source,storage);storage.Retain();return storage.Facade;
             }
         }

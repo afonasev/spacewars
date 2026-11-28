@@ -66,6 +66,25 @@ namespace Spacewars.Tests.EditMode
                 for(int i=0;i<zooms.Length;i++){camera.orthographicSize=(float)zooms[i];actor.DetailLod.Select(camera);Assert.AreEqual(levels[i],actor.DetailLod.Level,"Gameplay zoom="+zooms[i]+" ratio="+actor.DetailLod.ProjectedScreenRatio(camera));}
             }finally{world?.Dispose();Object.DestroyImmediate(host);Object.DestroyImmediate(camera.gameObject);}
         }
+        [Test] public void OutpostKeepsOriginalReflectorAtNormalZoom()
+        {
+            var model=Object.Instantiate(Resources.Load<GameObject>("StyleA/Lod/outpost-b"));
+            try{
+                var lod=model.GetComponent<ModelDetailLod>();
+                int row=Array.FindIndex(lod.Renderers,r=>r.name=="antennaYaw-neutral-metal");
+                Assert.GreaterOrEqual(row,0);
+                var profile=ModelDetailProfile.Load();
+                lod.SelectScreenRatio(profile.normalEnter,profile);
+                Assert.AreEqual(1,lod.Level);
+                Assert.AreSame(lod.OriginalMeshes[row],MeshOf(lod.Renderers[row]));
+                lod.SelectScreenRatio(profile.farEnter,profile);
+                Assert.AreEqual(2,lod.Level);
+                Assert.AreSame(lod.FarMeshes[row],MeshOf(lod.Renderers[row]));
+                lod.SelectScreenRatio(profile.farExit,profile);
+                Assert.AreEqual(1,lod.Level);
+                Assert.AreSame(lod.OriginalMeshes[row],MeshOf(lod.Renderers[row]));
+            }finally{Object.DestroyImmediate(model);}
+        }
         [Test] public void FarFactorySlatKeepsFlatPanelNormalsAcrossHardCorners()
         {
             var lod=Resources.Load<GameObject>("StyleA/Lod/factory-armored").GetComponent<ModelDetailLod>();

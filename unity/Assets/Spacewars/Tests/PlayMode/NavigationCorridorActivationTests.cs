@@ -21,7 +21,7 @@ namespace Spacewars.Tests.PlayMode
 {
     public sealed class NavigationCorridorActivationTests
     {
-        private const int CurrentDefaultRevision=19;
+        private const int CurrentDefaultRevision=22;
         private const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
         private string directory;
         private static PlayableProfile Baseline()=>PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text)));
@@ -174,7 +174,7 @@ namespace Spacewars.Tests.PlayMode
         }
         [SetUp] public void Setup(){directory=Path.Combine(Path.GetTempPath(),"spacewars-corridor-activation-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);}
         [TearDown] public void Teardown(){if(Directory.Exists(directory))Directory.Delete(directory,true);NativeGameplayAudioProfile.Reload();}
-        private static void GuardDefault(NativeBalanceStore store){Assert.AreEqual(NativeBalanceStore.DefaultId,store.SelectedId);Assert.AreEqual(CurrentDefaultRevision,store.SelectedVersion);Assert.AreEqual(PlayableProfile.RequiredProfileId,store.Active.ProfileId);StringAssert.Contains("["+NativeBalanceStore.DefaultId+"] @"+CurrentDefaultRevision,store.ActiveIdentity);Assert.AreEqual(15,store.Active.Navigation.GroupCorridorMaximumExcessPercent);Assert.AreEqual(500,store.Active.HeadquartersCreditCost);Assert.AreEqual(300,store.Active.OutpostCreditCost);Assert.AreEqual(250,store.Active.MineCreditCost);Assert.AreEqual(5,store.Active.RelayIncomePerPeriod);Assert.AreEqual(15,store.Active.RelayCaptureSeconds);Assert.AreEqual(1500,store.Active.MineReserveCredits);Assert.AreEqual(10,store.Active.GroupMarchMaximumStretch);Assert.AreEqual(5,store.Active.IncomePeriodSeconds);}
+        private static void GuardDefault(NativeBalanceStore store){Assert.AreEqual(NativeBalanceStore.DefaultId,store.SelectedId);Assert.AreEqual(CurrentDefaultRevision,store.SelectedVersion);Assert.AreEqual(PlayableProfile.RequiredProfileId,store.Active.ProfileId);StringAssert.Contains("["+NativeBalanceStore.DefaultId+"] @"+CurrentDefaultRevision,store.ActiveIdentity);Assert.AreEqual(15,store.Active.Navigation.GroupCorridorMaximumExcessPercent);Assert.AreEqual(500,store.Active.HeadquartersCreditCost);Assert.AreEqual(300,store.Active.OutpostCreditCost);Assert.AreEqual(250,store.Active.MineCreditCost);Assert.AreEqual(5,store.Active.RelayIncomePerPeriod);Assert.AreEqual(15,store.Active.RelayCaptureSeconds);Assert.AreEqual(300,store.Active.DominationTarget/store.Active.DominationGain);Assert.AreEqual(1500,store.Active.MineReserveCredits);Assert.AreEqual(10,store.Active.GroupMarchMaximumStretch);Assert.AreEqual(5,store.Active.IncomePeriodSeconds);}
         [TestCase("fresh")][TestCase("player")][TestCase("existing-authoring")]
         public void StorePackagedActivationPreservesHistoryExactProfilesAndCopy(string mode)
         {

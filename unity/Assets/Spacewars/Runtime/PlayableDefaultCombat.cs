@@ -36,12 +36,11 @@ namespace Spacewars.Runtime
         private bool DefaultFireClear(Unit u,NavUnit self,int target)
         {
             if(!VisibleTarget(u.Owner,target)||!Target(target,out var point,out _))return false;
-            if(AirTarget(target)&&u.Kind!=PlayableEntityKind.Explorer&&u.Kind!=PlayableEntityKind.Hawk)return false;
+            if(AirTarget(target)&&!PlayableUnitRules.CanDamage(u.Kind,DamageTarget.Air))return false;
             if(u.Kind==PlayableEntityKind.Igla)return IglaClear(u,self,target,point);
             if(u.Kind==PlayableEntityKind.Shkval)return true; // The ballistic arc can pass above direct-fire cover.
-            if(u.Kind==PlayableEntityKind.Hawk)return HawkLineClear(u,self.Position,u.Air.Height+HawkBodyHeight/2,target);
-            if(ExplorerRocketEquipped(u))return SpatialFireClear(u,self.Position,GroundHeight(self.Position)+DirectFireHeight,target,profile.HawkMissileRadius);
-            if(AirTarget(target))return SpatialFireClear(u,self.Position,GroundHeight(self.Position)+DirectFireHeight,target,0);
+            if(u.Kind==PlayableEntityKind.Hawk)return HawkLineClear(u,self.Position,u.Air.Height,target);
+            if(ExplorerRocketEquipped(u)||AirTarget(target))return ExplorerSpatialFireClear(u,self.Position,target);
             return GroundTargetFireClear(u,self.Position,point,target);
         }
         private readonly Dictionary<int,int> activeAttackerTargets=new Dictionary<int,int>();
@@ -57,7 +56,7 @@ namespace Spacewars.Runtime
                 int victim=unit.LastCombatShotTarget;
                 if(victim==0||Frozen(unit))continue;
                 if(victim!=unit.Target||!DefaultEnemyAlive(victim)){unit.LastCombatShotTarget=0;continue;}
-                if(units.ContainsKey(victim)&&!eliminated.Contains(unit.Owner)&&TryActor(unit.Id,out var self)&&
+                if(!eliminated.Contains(unit.Owner)&&TryActor(unit.Id,out var self)&&
                     Target(victim,out var point,out _)&&Distance(self.Position,point)<=DefaultWeaponRange(unit,victim)&&DefaultFireClear(unit,self,victim))
                     AddAttacker(unit.Id,victim);
             }
@@ -155,7 +154,7 @@ namespace Spacewars.Runtime
             else
             {
                 unit.Repath=profile.AttackRepathSeconds;
-                if(TryAttackMoveApproach(unit,self,out var approach))
+                if(TryCombatApproach(unit,self,false,out var approach,out _))
                 {
                     MoveAttackMoveAlong(unit,self,approach);
                     return;
@@ -167,29 +166,37 @@ namespace Spacewars.Runtime
                 MoveAttackMoveAlong(unit,self,unit.AttackMove);
         }
 
-        private bool TryAttackMoveApproach(Unit unit,NavUnit self,out NavPoint result)
+        private bool TryCombatApproach(Unit unit,NavUnit self,bool retaliation,out NavPoint result,out int bestId)
         {
             result=default;
             // Measure Cerberus's search buffer from its hull. The exact firing
             // stance still has to pass the per-nozzle engagement checks.
             double hullClearance = unit.Kind == PlayableEntityKind.Cerberus ? self.Radius : 0;
-            double searchRadius=DefaultWeaponRange(unit)*AttackMoveSearchMultiplier+hullClearance;
+            double searchRadius=retaliation?PlayableUnitRules.Vision(profile,unit.Kind):
+                DefaultWeaponRange(unit)*AttackMoveSearchMultiplier+hullClearance;
             double nearest=double.PositiveInfinity;
-            int bestPriority=int.MaxValue,bestId=0;
+            int bestPriority=int.MaxValue;
+            bestId=0;
             targetSpatialIndex.Query(self.Position,searchRadius,targetSpatialIndex.Candidates);
             foreach(var candidate in targetSpatialIndex.Candidates)
             {
                 int id=candidate.Id;
                 if(!PersonallyVisible(unit,self,id,out var point)||!ResponseWeaponCompatible(unit,id))continue;
                 double distance=Distance(self.Position,point);
-                if(distance>DefaultWeaponRange(unit,id)*AttackMoveSearchMultiplier+hullClearance)continue;
-                int priority=ExplorerRocketEquipped(unit)&&units.TryGetValue(id,out var foe)&&foe.Kind==PlayableEntityKind.Hawk?0:
+                if(!retaliation&&distance>DefaultWeaponRange(unit,id)*AttackMoveSearchMultiplier+hullClearance)continue;
+                int priority=retaliation?CerberusRetaliationPriority(unit,id):
+                    ExplorerRocketEquipped(unit)&&units.TryGetValue(id,out var foe)&&foe.Kind==PlayableEntityKind.Hawk?0:
                     activeAttackerTargets.TryGetValue(id,out var victim)&&victim==unit.Id?1:2;
+                if(priority==int.MaxValue)continue;
                 if(priority>bestPriority||priority==bestPriority&&(distance>nearest||distance==nearest&&id>=bestId))continue;
-                bool found=unit.Air!=null?HawkApproach(unit,id,out var goal):
-                    TryTargetAttackApproach(unit.Id,self.Position,point,id,out goal,
-                        candidateGoal=>CanAdmitAttackMoveApproach(unit.Id,candidateGoal));
-                if(!found)continue;
+                NavPoint goal=self.Position;
+                if(!retaliation||!DualFlameStance(unit,self,self.Position,id,point))
+                {
+                    bool found=unit.Air!=null?HawkApproach(unit,id,out goal):
+                        TryTargetAttackApproach(unit.Id,self.Position,point,id,out goal,
+                            candidateGoal=>CanAdmitAttackMoveApproach(unit.Id,candidateGoal));
+                    if(!found)continue;
+                }
                 bestPriority=priority;nearest=distance;bestId=id;result=goal;
             }
             return bestId!=0;
@@ -250,6 +257,7 @@ namespace Spacewars.Runtime
         }
         private void RememberDefaultShot(Unit u)
         {
+            ObserveRemarkShot(u.Id,u.Owner,u.Target);
             u.LastCombatShotTarget=u.Target;
             bool completedWithdrawal=u.LastOrder?.Kind==PlayableCommandKind.Move&&u.CurrentOrder==null&&
                 TryActor(u.Id,out var actor)&&!actor.Moving&&!HasQueueExecution(u.Id)&&!navigation.IsPending(u.Id);
@@ -259,6 +267,10 @@ namespace Spacewars.Runtime
                 foreach(var owner in combatExecutionOwners())owner.CombatReturnShot(u.LastOrder,Tick,completedWithdrawal);
             if(u.DefaultCombat!=null&&u.DefaultCombat.Phase<DefaultCombatPhase.Return&&!HasExplicitCombatWork(u))u.DefaultCombat.Engaged=u.Target;
         }
+        private bool RepairOwnsDefaultMovement(Unit unit) =>
+            IsArrivedAirRepairCandidate(unit) && combatAirMotionAuthority != null &&
+            combatAirMotionAuthority.OwnsArrivedRepair(unit.Owner, unit.LastOrder, unit.Air.Actor.Goal);
+
         // Runs before the weapon-specific code. It owns only default intent; weapons still own fire/reload/aim.
         private bool PrepareDefaultCombat(Unit u,NavUnit self)
         {
@@ -270,6 +282,19 @@ namespace Spacewars.Runtime
             }
             var state=u.DefaultCombat;
             if(self.Held&&state.Phase!=DefaultCombatPhase.Idle) { ResetDefaultCombat(u);u.DefaultCombat=state=new DefaultCombatState(); }
+            if (state.Phase >= DefaultCombatPhase.Return && RepairOwnsDefaultMovement(u))
+            {
+                // Keep the response and its anchor. After release the normal path
+                // checks current contacts, visibility and approach geometry again.
+                if (state.Phase == DefaultCombatPhase.Response) SetResponseTarget(u, ResponseContact(u,self,state));
+                else
+                {
+                    int attackerInRange = PreferredAttacker(u,self);
+                    if (attackerInRange != 0) SetResponseTarget(u,attackerInRange);
+                    else SelectStationaryDefaultTarget(u,self,state);
+                }
+                return true;
+            }
             if(state.Phase>=DefaultCombatPhase.Response)return PrepareCombatResponse(u,self,state);
             if(state.Phase==DefaultCombatPhase.Pursuit&&
                 (elapsed>=state.Deadline-1e-9||!VisibleTarget(u.Owner,u.Target)||!DefaultEnemyAlive(u.Target)))
@@ -300,6 +325,7 @@ namespace Spacewars.Runtime
             {state.Phase=DefaultCombatPhase.Pursuit;state.Anchor=self.Position;state.Deadline=elapsed+profile.DefaultCombatPursuitSeconds;u.Repath=0;}
             if(state.Phase==DefaultCombatPhase.Pursuit)
             {
+                if (RepairOwnsDefaultMovement(u)) return true;
                 if(Target(u.Target,out var target,out _)&&Distance(self.Position,target)>DefaultWeaponRange(u,u.Target))
                 {
                     if(u.Repath<=0&&!navigation.IsPending(u.Id))
@@ -312,13 +338,18 @@ namespace Spacewars.Runtime
                 else DefaultStop(u,self);
                 return true;
             }
+            SelectStationaryDefaultTarget(u,self,state);
+            return true;
+        }
+
+        private void SelectStationaryDefaultTarget(Unit u,NavUnit self,DefaultCombatState state)
+        {
             // Preserve the fixed victim of an already started burst while it remains eligible.
-            if(u.BurstRemaining>0&&Target(u.Target,out var burstTarget,out _)&&Distance(self.Position,burstTarget)<=DefaultWeaponRange(u,u.Target)&&DefaultFireClear(u,self,u.Target))return true;
+            if(u.BurstRemaining>0&&Target(u.Target,out var burstTarget,out _)&&Distance(self.Position,burstTarget)<=DefaultWeaponRange(u,u.Target)&&DefaultFireClear(u,self,u.Target))return;
             int next=u.Kind==PlayableEntityKind.Igla&&u.LastOrder?.Origin==PlayableOrderOrigin.Ai&&KeepAutomaticTarget(u,self)
                 ?u.Target:DefaultDefenseTarget(u,self);
             if(next!=u.Target){InterruptBurst(u);state.Engaged=0;}
             u.Target=next;
-            return true;
         }
         private void DefaultStop(Unit u,NavUnit self)
         {

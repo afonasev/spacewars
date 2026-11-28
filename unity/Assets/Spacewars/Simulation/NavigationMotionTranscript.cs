@@ -201,7 +201,7 @@ namespace Spacewars.Simulation
                 allocation.Reserve(checked(Bytes+32+8L*frame.After.Length));var result=allocation.Register(new NavMotionTranscript(frame.After.Length,generation,operation));result.Retain();
                 NavPagedList<NavTypedLeg> emptyTrace=null;
                 try{result.geometry=NavPhysicalMacro.Acquire(result,frame.GeometryPin);result.profile=NavPhysicalMacro.Acquire(result,frame.ProfilePin);
-                    if(previous!=null&&!previous.MatchesFrame(frame,r))previous=null;
+                    if(previous!=null&&!previous.MatchesFrame(frame,r,shareEmptyTraces))previous=null;
                     using var batch=shareEmptyTraces?NavTranscriptTraceBatch.Prepare(frame,r):null;
                     for(int i=0;i<result.Count;i++){
                         var sweep=frame.RecastReceipts[i];
@@ -229,17 +229,18 @@ namespace Spacewars.Simulation
         private NavCrowd source;private NavOwnedStorage geometry,profile;private NavMotionTranscript transcript;
         private readonly NavRetainedArray<NavPoint>[] globals;
         private NavMotionProofMemo(int count):base(checked(Bytes+32+8L*count)){globals=new NavRetainedArray<NavPoint>[count];}
-        internal static bool Eligible(NavPreparedCrowdStep f)
+        private static bool Eligible(NavPreparedCrowdStep frame, bool compareHeld)
         {
-            if(!f.Working.StableSelectClearance)return false;
-            // HOLD is dynamic. Until it has an independently versioned static
-            // proof, any held actor forces the complete conservative path.
-            for(int i=0;i<f.After.Length;i++)if(f.Before[i].Held||f.After[i].Held)return false;
+            if (!frame.Working.StableSelectClearance) return false;
+            if (compareHeld) return true;
+            for (int i = 0; i < frame.After.Length; i++)
+                if (frame.Before[i].Held || frame.After[i].Held) return false;
             return true;
         }
-        internal static NavMotionProofMemo TryCreate(NavPreparedCrowdStep f,NavMotionTranscript t,INavStorageReservation r)
+
+        internal static NavMotionProofMemo TryCreate(NavPreparedCrowdStep f,NavMotionTranscript t,INavStorageReservation r,bool compareHeld=false)
         {
-            if(!Eligible(f))return null;
+            if(!Eligible(f,compareHeld))return null;
             bool useful=false;for(int i=0;i<t.Count;i++)if(t[i].Continuation==NavMotionContinuation.Ready&&t[i].TailStart>=0&&t[i].TailStart<t[i].Remaining.Count&&f.Globals[i]!=null&&ReferenceEquals(f.After[i].route,f.Globals[i].ReadOnlyBacking)){useful=true;break;}
             long bytes=checked(Bytes+32+8L*t.Count);
             if(!useful||!r.TryReserve(NavStorageLayout.Charge(bytes)))return null;
@@ -253,9 +254,29 @@ namespace Spacewars.Simulation
                 }catch{value.Release();throw;}
             }
         }
-        internal bool MatchesFrame(NavPreparedCrowdStep f,INavStorageReservation r)
-            =>r is INavStorageLedgerIdentity ledger&&ledger.Owns(this)&&Eligible(f)&&
-              ReferenceEquals(source,f.SourceCrowd)&&ReferenceEquals(geometry,f.GeometryPin)&&ReferenceEquals(profile,f.ProfilePin);
+        internal bool MatchesFrame(NavPreparedCrowdStep frame, INavStorageReservation reservation, bool compareHeld)
+        {
+            if (!(reservation is INavStorageLedgerIdentity ledger) || !ledger.Owns(this) ||
+                !ReferenceEquals(source,frame.SourceCrowd) || !ReferenceEquals(geometry,frame.GeometryPin) ||
+                !ReferenceEquals(profile,frame.ProfilePin) || !Eligible(frame,compareHeld)) return false;
+
+            // A fixed suffix was swept against the previous final frame. HeldSegmentFree
+            // reads the held peers' team, center and radius and excludes the receiver.
+            // Both lists use the same actor order. Any changed blocker forces fresh sweeps.
+            int previous = 0;
+            foreach (var actor in frame.After) {
+                if (!actor.Held) continue;
+                while (previous < transcript.Count && !transcript[previous].After.Held) previous++;
+                if (previous == transcript.Count) return false;
+                var blocker = transcript[previous++].After;
+                if (actor.Id != blocker.Entity || actor.Incarnation != blocker.Incarnation ||
+                    actor.Team != blocker.Team || actor.Radius != blocker.Radius ||
+                    !actor.Position.Equals(blocker.Position)) return false;
+            }
+            while (previous < transcript.Count)
+                if (transcript[previous++].After.Held) return false;
+            return true;
+        }
         internal bool TryTail(NavPreparedCrowdStep f,int row,NavMotionReceiver current,INavStorageReservation r,out NavMotionReceiver proof)
         {
             proof=null;int prior=-1;
@@ -265,7 +286,7 @@ namespace Spacewars.Simulation
             var old=transcript[prior];var a=current.After;var b=old.After;var actor=f.After[row];
             if(old.Continuation!=NavMotionContinuation.Ready||old.TailStart<0||old.TailStart>=old.Remaining.Count||globals[prior]==null||
                !ReferenceEquals(current.AcceptedRoute,old.AcceptedRoute)||!ReferenceEquals(actor.route,globals[prior].ReadOnlyBacking)||
-               a.RouteIndex!=b.RouteIndex||a.Entity!=b.Entity||a.Incarnation!=b.Incarnation||a.Mobility!=b.Mobility||
+               a.Team!=b.Team||a.RouteIndex!=b.RouteIndex||a.Entity!=b.Entity||a.Incarnation!=b.Incarnation||a.Mobility!=b.Mobility||
                a.Request!=b.Request||a.Order!=b.Order||a.Group!=b.Group||a.Revision!=b.Revision||a.Radius!=b.Radius||
                !a.Endpoint.Equals(b.Endpoint)||!a.Goal.Equals(b.Goal)||current.TailCursor!=old.TailCursor||!current.TailAnchor.Equals(old.TailAnchor))return false;
             // Append retains each immutable typed/name/provider leg in the new

@@ -21,7 +21,7 @@ namespace Spacewars.Simulation
         public NavObstacle Bounds{get;} public string Material{get;}
     }
     // Immutable authored map content, not new global balance or camera tuning.
-    public sealed class MossHighlandMap : IPlayableTerrain, INavArrivalPointTerrain
+    public sealed class MossHighlandMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public string Id=>"moss-highland-native-v1";
         public int Revision{get;}
@@ -77,7 +77,10 @@ namespace Spacewars.Simulation
             }
             OriginalRidges=solids.ToArray();solids.AddRange(BorderMountains);
             Supports=supports.AsReadOnly();Solids=solids.AsReadOnly();
-            var blockers=new List<NavObstacle>(solids);blockers.AddRange(BorderRivers);
+            var blockers=TerrainObstacleClearance.MovementSolids(solids,HalfExtent);
+            // Keep the authored perimeter contours alongside the ground reserve.
+            blockers.AddRange(BorderMountains);
+            blockers.AddRange(BorderRivers);
             // The central cliffs are visible support edges. Zero-thickness segments
             // use a numerical width solely for the geometry's polygon contract.
             const double epsilon=.00001; // NavPolygon now compares squared lengths to squared tolerance.

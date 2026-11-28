@@ -20,6 +20,26 @@ public sealed class TacticalMapTerrainTests
     static PlayableProfile Profile(string key) =>
         (PlayableProfile)Authoring.GetMethod("Profile").Invoke(null, new object[] { key });
 
+    [Test]
+    public void PackagedOverheadsSupplyEveryMapWithoutAnActiveWorld()
+    {
+        var maps = (string[])Authoring.GetField("Maps").GetValue(null);
+        foreach (string key in maps.Where(key => key != "Nereida"))
+        {
+            var profile = Profile(key);
+            using var detailed = new PlayableTacticalMapTerrain(profile);
+            using var compact = new PlayableMapTerrain(profile);
+            Assert.IsTrue(detailed.IsOverhead, key);
+            Assert.IsTrue(detailed.PreparationCacheHit, key);
+            Assert.GreaterOrEqual(detailed.Texture.width, PlayableVision.RasterResolution, key);
+            Assert.IsTrue(compact.PreparationCacheHit, key);
+            using var expected = new PlayableMapTerrain(profile, overheadTerrain: detailed.CompactTerrain);
+            expected.ShowPublicTerrain();
+            compact.ShowPublicTerrain();
+            CollectionAssert.AreEqual(expected.Texture.GetRawTextureData(), compact.Texture.GetRawTextureData(), key);
+        }
+    }
+
     [UnityTest, Timeout(180000)]
     public IEnumerator EveryPackagedMatchMapRendersDetailedTerrainAndAlignedMarkers()
     {

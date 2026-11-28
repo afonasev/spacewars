@@ -26,6 +26,28 @@ namespace Spacewars.Runtime
         private long chosenTick;
         public AiDoctrinePolicy(PlayableAiOpeningCompositionState opening,long generation){this.opening=opening;this.generation=generation;}
         public bool Ready=>chosen;
+        internal bool ExplorerCore => chosen ? doctrine is AiDoctrine.Explorers or AiDoctrine.HawksExplorers :
+            executor?.GroundCore==AiDoctrine.Explorers;
+        private AiOpeningExecutor executor;
+        private int productionTier;
+        private double artilleryShare, sniperShare;
+        internal void WriteTier(System.IO.BinaryWriter w)
+        {
+            w.Write(productionTier);
+            WorldWire.Number(w,artilleryShare);
+            WorldWire.Number(w,sniperShare);
+        }
+        internal void ReadTier(System.IO.BinaryReader r)
+        {
+            productionTier=r.ReadInt32();
+            artilleryShare=WorldWire.Number(r);
+            sniperShare=WorldWire.Number(r);
+            AiStateWire.Require(productionTier>=0&&productionTier<=3&&artilleryShare>=0&&sniperShare>=0,"doctrine technology tier");
+        }
+        internal PlayableEntityKind FirstTechTarget=>airOpening?PlayableEntityKind.Skat:PlayableEntityKind.Shkval;
+        internal bool FastScienceCover(PlayableAiObservation o,AiProfile ai)=>executor?.FastTrack(ai)==true&&
+            o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind!=PlayableEntityKind.Skat&&
+                u.Id!=executor.GroundScout&&u.Id!=executor.ProtectedUnit&&(CombatCountable==null||CombatCountable(u.Id)))>=ai.Value("plans.techCover");
         private static double V(AiProfile p,string key)=>p.Value("openingsMidgame."+key);
         private double Roll(string key,long ordinal=0)=>AiRandom.Key(opening.MatchSeed,opening.OwnerId,opening.ProfileIdentity,key,ordinal)/4294967296d;
         private AiDoctrine Pick(AiProfile p,bool combined,string key,long ordinal=0)
@@ -40,9 +62,15 @@ namespace Spacewars.Runtime
         public void Observe(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiOpeningExecutor executor,AiDifficulty difficulty)
         {
             if(o.OwnerId!=opening.OwnerId||o.Generation!=generation)throw new ArgumentException("Doctrine observation binding");
+            this.executor=executor;
             factoryAllowed=executor.AllowsPostAirFactory(o,ai);
             ObservePersonality(o,p,ai,difficulty);
             enemyAirSeen|=o.Entities.Any(u=>o.IsHostile(u.Owner)&&u.Health>0&&u.Kind==PlayableEntityKind.Hawk);
+            if(ai.OpeningPlans)
+            {
+                SelectTierComposition(o,ai,executor);
+                return;
+            }
             bool allies=o.Participants.Any(x=>x.Team==o.Team&&x.Id!=o.OwnerId);
             if(!chosen&&executor.Capture().InitialForceFulfilled)
             {
@@ -58,6 +86,35 @@ namespace Spacewars.Runtime
                 {mixed=true;doctrine=Pick(ai,true,"ground-support-lost");}
             }
             ObserveAdaptation(o,p,ai);
+        }
+
+        private void SelectTierComposition(PlayableAiObservation o,AiProfile ai,AiOpeningExecutor openingPlan)
+        {
+            if(!openingPlan.Capture().InitialForceFulfilled)return;
+            int tier=1;
+            foreach(var center in o.Buildings.Where(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&
+                b.Phase==ConstructionPhase.Ready&&Alive(b)))
+                tier=Math.Max(tier,center.ScientificCenterUpgraded?3:2);
+            if(tier<=productionTier)return;
+            if(!chosen){chosen=true;chosenTick=o.Tick;}
+            airOpening=openingPlan.Air;
+            mixed=airOpening||openingPlan.SecondHangar(ai);
+            var core=openingPlan.GroundCore;
+            if(core==AiDoctrine.Tanks&&tier>=2&&Roll("armor-at-tech")<V(ai,"openingExplorerShare"))core=AiDoctrine.Heavy;
+            doctrine=mixed?core switch {
+                AiDoctrine.Explorers=>AiDoctrine.HawksExplorers,
+                AiDoctrine.Tanks=>AiDoctrine.HawksTanks,
+                AiDoctrine.Heavy=>AiDoctrine.HeavySmallAir,
+                _=>AiDoctrine.BalancedSmallAir
+            }:core;
+            productionTier=tier;
+            if(tier>=2)
+            {
+                var target=Targets(o,ai,legacySiege:false).Concat(new[]{0d}).ToArray();
+                ApplyObservedSupport(o,ai,target);
+                artilleryShare=target[ArtillerySlot];
+                sniperShare=target[SniperSlot];
+            }
         }
         public double[] Targets(PlayableAiObservation o,AiProfile ai) => Targets(o,ai,legacySiege:true);
 
@@ -106,6 +163,16 @@ namespace Spacewars.Runtime
             var target = Targets(o, ai, legacySiege:false).Concat(new[] { 0d }).ToArray();
             if (target[0] + target[1] == 0) return target;
 
+            if(ai.OpeningPlans&&productionTier>=2)
+            {
+                target[ArtillerySlot]=artilleryShare;
+                target[SniperSlot]=sniperShare;
+            }
+            else ApplyObservedSupport(o,ai,target);
+            return target;
+        }
+        private void ApplyObservedSupport(PlayableAiObservation o,AiProfile ai,double[] target)
+        {
             var enemies = o.Entities.Where(unit => o.IsHostile(unit.Owner) && unit.Health > 0 &&
                 o.Vision?.IsVisible(unit.Position) == true).ToArray();
             int armor = enemies.Count(unit => unit.Kind is PlayableEntityKind.Tank or PlayableEntityKind.Cerberus);
@@ -120,7 +187,6 @@ namespace Spacewars.Runtime
                 support = Math.Max(support, ai.Value("activeStrategy.siegeShare") * (target[0] + target[1]));
             target[ArtillerySlot] = support * shares.artillery;
             target[SniperSlot] = support * shares.sniper;
-            return target;
         }
 
         private int Committed(PlayableAiObservation o, PlayableEntityKind kind) =>
@@ -153,7 +219,7 @@ namespace Spacewars.Runtime
         public AiCompositionAssessment Assess(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState ledger,int scoutBudget=0,bool usefulScouting=false,bool massAirThreat=false,bool relayGroundSupport=false)
         {
             var kinds=CompositionKinds;var target=ProductionTargets(o,ai);var counts=new double[kinds.Length];
-            bool relayArmor=relayGroundSupport&&(doctrine==AiDoctrine.Explorers||doctrine==AiDoctrine.HawksExplorers);
+            bool relayArmor=!ai.OpeningPlans&&relayGroundSupport&&(doctrine==AiDoctrine.Explorers||doctrine==AiDoctrine.HawksExplorers);
             if(relayArmor)
                 target[0]=target[1]*V(ai,"balanced.tank")/V(ai,"balanced.explorer");
             if(massAirThreat)
@@ -259,6 +325,7 @@ namespace Spacewars.Runtime
         public int ResearchRank(PlayableResearchKind kind)
         {
             if(!chosen)return int.MaxValue;
+            if(productionTier>0&&airOpening&&kind==PlayableResearchKind.HawkSalvoSystems)return -1;
             bool heavy=doctrine==AiDoctrine.Heavy||doctrine==AiDoctrine.HeavySmallAir;
             bool tanks=doctrine==AiDoctrine.Tanks||doctrine==AiDoctrine.HawksTanks;
             bool explorers=doctrine==AiDoctrine.Explorers||doctrine==AiDoctrine.HawksExplorers;

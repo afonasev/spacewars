@@ -22,10 +22,10 @@ namespace Spacewars.Presentation
         }
         LineRenderer Line(string name)
         {
-            var child=new GameObject(name);child.transform.SetParent(transform,false);var line=child.AddComponent<LineRenderer>();line.positionCount=2;line.useWorldSpace=true;line.textureMode=LineTextureMode.Stretch;line.numCapVertices=6;
+            var child=new GameObject(name){layer=gameObject.layer};child.transform.SetParent(transform,false);var line=child.AddComponent<LineRenderer>();line.positionCount=2;line.useWorldSpace=true;line.textureMode=LineTextureMode.Stretch;line.numCapVertices=6;
             line.shadowCastingMode=ShadowCastingMode.Off;line.receiveShadows=false;line.sharedMaterial=Resources.Load<Material>("GaussEnergy");line.enabled=false;return line;
         }
-        public void Drive(PlayableBuildingSnapshot b,PlayableProfile profile)
+        public void Drive(PlayableBuildingSnapshot b,PlayableProfile profile,Camera camera=null)
         {
             Initialize();var s=b.Turret;rig.Pitch.localPosition=restPitch;if(s!=null){rig.SetWorldAngles(s.Heading,s.Pitch);rig.Pitch.localPosition=restPitch-rig.Pitch.parent.InverseTransformDirection(rig.Forward)*(float)s.Recoil;}
             bool active=b.Phase==ConstructionPhase.Ready&&b.Health>0&&b.PrivateState?.Lifecycle?.Selling!=true&&s!=null;
@@ -37,7 +37,7 @@ namespace Spacewars.Presentation
             // Shot endpoints stay fixed in world space; recoil never sweeps the damage path.
             Vector3 start=active?Point(s.BeamStart):default,end=active?Point(s.BeamEnd):default;
             bool shot=active&&s.BeamSeconds>0;
-            Draw(beam,shot,start,end,width*Mathf.Lerp(.3f,1,Envelope),new Color(1,1,1,Envelope)*new Color(energy,energy,energy,1),t,0);
+            Draw(beam,shot,start,end,PlayableWorld.VisibleEffectWidth(camera,width*Mathf.Lerp(.3f,1,Envelope)),new Color(1,1,1,Envelope)*new Color(energy,energy,energy,1),t,0);
             Draw(halo,shot,start,end,width*(float)profile.GaussBeamGlowWidth*Mathf.Lerp(.6f,1,Envelope),new Color(.58f,.82f,1,Envelope*.4f),t,0);
             Draw(filament,shot,start,end,width*2,new Color(.8f,.93f,1,Envelope*.6f),t,1);
             Vector3 forward=rig.Forward;float scale=transform.lossyScale.x;

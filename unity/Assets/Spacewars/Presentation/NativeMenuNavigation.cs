@@ -34,6 +34,14 @@ namespace Spacewars.Presentation
         public bool UsingGamepad { get; private set; }
         public bool Active => scope!=null;
         public VisualElement Scope => scope;
+        internal bool EditingText
+        {
+            get
+            {
+                var focused=root.focusController?.focusedElement as VisualElement;
+                return editingField!=null&&focused!=null&&(focused==editingField||editingField.Contains(focused));
+            }
+        }
         // A route may consume Start for its own ready action instead of treating it as Back.
         public Func<Gamepad,bool> Start;
         public Func<Gamepad,bool> North;
@@ -54,7 +62,7 @@ namespace Spacewars.Presentation
         {
             if(dropdownOverlay!=null)CloseDropdown(false);
             if(scope!=null)foreach(var label in scope.Query<NativeControllerGlyph>(name:"menu-pad-glyph").ToList())label.RemoveFromHierarchy();
-            scope=element;back=onBack;hints=hintLabel;armed=false;held=Vector2.zero;
+            scope=element;back=onBack;hints=hintLabel;armed=false;held=Vector2.zero;editingField=null;
             if(scope==null)return;
             Focus(Visible(preferred)?preferred:Controls().FirstOrDefault());UpdateHints();
         }
@@ -76,7 +84,13 @@ namespace Spacewars.Presentation
             bool north=pad.buttonNorth.isPressed;
             bool confirm=pad.buttonSouth.isPressed,cancel=pad.buttonEast.isPressed||pad.startButton.isPressed;
             if(axis!=Vector2.zero||pad.buttonNorth.wasPressedThisFrame||pad.buttonSouth.wasPressedThisFrame||pad.buttonEast.wasPressedThisFrame||pad.startButton.wasPressedThisFrame||pad.leftShoulder.wasPressedThisFrame||pad.rightShoulder.wasPressedThisFrame||pad.rightStick.ReadValue().sqrMagnitude>.1f){UseGamepad();}
-            if(!armed){if(axis==Vector2.zero&&!confirm&&!cancel&&!north)armed=true;return;}
+            if(!armed)
+            {
+                // A fresh Start can launch the lobby even while a previous submit is still held.
+                if(pad.startButton.wasPressedThisFrame&&!pad.buttonEast.isPressed&&Start?.Invoke(pad)==true)return;
+                if(axis==Vector2.zero&&!confirm&&!cancel&&!north)armed=true;
+                return;
+            }
             bool ownsDirection=ScopeNavigation?.ReadGamepad(pad,now)??false;
             if(!ownsDirection&&axis!=Vector2.zero&&(axis!=held||now>=repeatAt))
             {Move(axis);repeatAt=now+(axis!=held?.35f:.10f);}
@@ -209,6 +223,8 @@ namespace Spacewars.Presentation
             if(ScopeNavigation!=null){if(show)ScopeNavigation.Hints(pad);else if(ScopeNavigation is PostMatchResultsView result)result.HideGamepadHints();}
             if(hints!=null)hints.text="";
         }
+        internal const string CompactDropdownClass="menu-dropdown-compact";
+
         private void OpenDropdown(DropdownField field)
         {
             if(dropdownAnchor==field||field.choices.Count==0)return;
@@ -219,7 +235,8 @@ namespace Spacewars.Presentation
             root.Add(overlay);
             var popup=new VisualElement();popup.AddToClassList("unity-base-dropdown");popup.style.position=Position.Absolute;
             float availableWidth=root.resolvedStyle.width,availableHeight=root.resolvedStyle.height;
-            float width=Mathf.Min(Mathf.Max(field.worldBound.width,240),availableWidth);
+            float minimumWidth=field.ClassListContains(CompactDropdownClass)?120:240;
+            float width=Mathf.Min(Mathf.Max(field.worldBound.width,minimumWidth),availableWidth);
             float height=Mathf.Min(field.choices.Count*38+12,availableHeight-16);
             var anchor=root.WorldToLocal(field.worldBound);
             popup.style.left=Mathf.Clamp(anchor.xMin,0,Mathf.Max(0,availableWidth-width));
@@ -235,15 +252,23 @@ namespace Spacewars.Presentation
                 var label=new Label(field.choices[i]){pickingMode=PickingMode.Ignore};label.AddToClassList("unity-base-dropdown__label");label.style.whiteSpace=WhiteSpace.Normal;option.Add(label);
                 void Apply(){if(dropdownOverlay!=overlay)return;CloseDropdown(true);field.index=index;}
                 option.clicked+=Apply;
-                option.RegisterCallback<PointerUpEvent>(evt=>{if(evt.button==0){Apply();evt.StopImmediatePropagation();}});
                 option.RegisterCallback<FocusInEvent>(_=>option.style.backgroundColor=new Color(.08f,.22f,.28f));
                 option.RegisterCallback<FocusOutEvent>(_=>option.style.backgroundColor=new Color(.05f,.08f,.1f));
                 scroll.Add(option);if(i==field.index)selected=option;
             }
             dropdownRestore=()=>SetScope(oldScope,oldBack,field,oldHints);
-            overlay.RegisterCallback<PointerDownEvent>(evt=>{if(evt.target==overlay){CloseDropdown(true);evt.StopImmediatePropagation();}});
+            DismissPopupOnOutsidePress(overlay,field,()=>CloseDropdown(true));
             // SetScope cancels an older popup, so establish this popup's identity afterwards.
             SetScope(overlay,()=>CloseDropdown(true),selected);dropdownOverlay=overlay;dropdownAnchor=field;
+        }
+        internal static void DismissPopupOnOutsidePress(VisualElement overlay,VisualElement anchor,Action close)
+        {
+            overlay.RegisterCallback<PointerDownEvent>(evt=>
+            {
+                if(evt.target!=overlay)return;
+                if(!anchor.worldBound.Contains(evt.position))close();
+                evt.StopImmediatePropagation();
+            });
         }
         private Action dropdownRestore;
         private void CloseDropdown(bool restore)

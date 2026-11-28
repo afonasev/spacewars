@@ -8,7 +8,8 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PlayableWorld
     {
-        private sealed class PadView { public GameObject Root,Fill,ReserveBar; public Transform ReserveFill; public Transform[] ReserveDividers; public float ReserveFraction; public Renderer ReserveFillRenderer,ReserveBackground; public Quaternion Facing; public Mesh Mesh; public MeshFilter Surface; public Vector2 Half; public bool IntegratedMine,PublicFallback; public double Progress=double.NaN; public Color Color=Color.clear; }
+        private readonly HashSet<Vector2> occupiedPadPoints=new();
+        private sealed class PadView { public TerritorySite Site; public int Slot; public MeshRenderer Deck; public GameObject Root,Fill,ReserveBar; public Transform ReserveFill; public Transform[] ReserveDividers; public float ReserveFraction; public Renderer ReserveFillRenderer,ReserveBackground; public Quaternion Facing; public Mesh Mesh; public MeshFilter Surface; public Vector2 Half; public double Progress=double.NaN; public Color Color=Color.clear; }
         private readonly Dictionary<string,PadView> territoryPads=new Dictionary<string,PadView>();
         private readonly HashSet<int> readyPadSites=new HashSet<int>();
         private readonly Dictionary<string,Vector2> apronModelBounds=new Dictionary<string,Vector2>();
@@ -23,7 +24,7 @@ namespace Spacewars.Presentation
         private readonly MaterialPropertyBlock reserveBarPaint=new MaterialPropertyBlock();
         private EnvironmentArtProfile ApronArt=>apronArt??(apronArt=EnvironmentArtProfile.Load());
         private static void DestroyPad(PadView p){UnityEngine.Object.Destroy(p.Surface.sharedMesh);UnityEngine.Object.Destroy(p.Mesh);UnityEngine.Object.Destroy(p.Root);}
-        public void ClearPads(){ClearVacantMirrorSites();ClearRelayViews();foreach(var p in territoryPads.Values)DestroyPad(p);territoryPads.Clear();readyPadSites.Clear();apronModelBounds.Clear();padView=null;}
+        public void ClearPads(){ClearPadPreview();ClearVacantMirrorSites();ClearRelayViews();foreach(var p in territoryPads.Values)DestroyPad(p);territoryPads.Clear();readyPadSites.Clear();apronModelBounds.Clear();padView=null;}
         private Material ApronMaterial
         {
             get
@@ -31,9 +32,15 @@ namespace Spacewars.Presentation
                 if(apronMaterial)return apronMaterial;
                 var shader=Resources.Load<Shader>("ConstructionApron");if(!shader)throw new InvalidOperationException("Missing construction apron shader");
                 apronMaterial=new Material(shader);apronMaterial.SetTexture("_ConcreteTex",Resources.Load<Texture2D>("Environment/NaturalFrontier/Concrete"));
-                apronMaterial.SetTexture("_FogMask",Fog.Texture);apronMaterial.SetColor("_FogColor",material.GetColor("_FogColor"));apronMaterial.SetVector("_FogBounds",material.GetVector("_FogBounds"));
+                BindConstructionFog(apronMaterial);
                 return apronMaterial;
             }
+        }
+        private void BindConstructionFog(Material target)
+        {
+            target.SetTexture("_FogMask",Fog.Texture);
+            target.SetVector("_FogBounds",material.GetVector("_FogBounds"));
+            target.SetColor("_FogColor",material.GetColor("_FogColor"));
         }
         private Material CapturePadMaterial
         {
@@ -110,7 +117,7 @@ namespace Spacewars.Presentation
             {
                 if(state.Site.Kind==PlayableBuildingKind.RelayTower)continue;
                 var center=view.Buildings.FirstOrDefault(b=>b.Id==state.CenterId&&b.Phase!=ConstructionPhase.Pending);
-                UpdatePad(state.Site.Id+":0",state.Site.Position,ObservedSupportHalf(state.Site.Id+":0",state.Site.Position,state.Site.Kind,center,view),state.Owner??state.Claimant,center==null?state.Progress:0,state.Contested,view.Tick,SiteFacing(state.Site.Position,camera,state.Site.Kind==PlayableBuildingKind.Mine),live,profile.AuthoredMap is WhiteMeridianMap&&state.Site.Kind!=PlayableBuildingKind.Mine,profile.AuthoredMap is FoundryMap&&state.Site.Kind==PlayableBuildingKind.Mine,lunarMine:profile.AuthoredMap is DeafMirrorMap&&state.Site.Kind==PlayableBuildingKind.Mine);
+                UpdatePad(state.Site,0,state.Site.Id+":0",state.Site.Position,ObservedSupportHalf(state.Site.Id+":0",state.Site.Position,state.Site.Kind,center,view),state.Owner??state.Claimant,center==null?state.Progress:0,state.Contested,view.Tick,SiteFacing(state.Site.Position,camera,state.Site.Kind==PlayableBuildingKind.Mine),live,profile.AuthoredMap is WhiteMeridianMap&&state.Site.Kind!=PlayableBuildingKind.Mine,lunarMine:profile.AuthoredMap is DeafMirrorMap&&state.Site.Kind==PlayableBuildingKind.Mine);
                 if(state.Site.Kind==PlayableBuildingKind.Mine)
                     UpdateMineSite(territoryPads[state.Site.Id+":0"],state.MineReserve,state.MineReserveCapacity,center!=null||RememberedMine(view,state.Site.Position),camera);
                 if(state.Ready)readyPadSites.Add(state.Site.Id);else readyPadSites.Remove(state.Site.Id);
@@ -119,19 +126,19 @@ namespace Spacewars.Presentation
                 {
                     var observed=view.Buildings.FirstOrDefault(b=>b.SiteId==state.Site.Id&&b.SlotId==slot.Id&&b.Phase!=ConstructionPhase.Pending);
                     string key=state.Site.Id+":"+slot.Id;
-                    UpdatePad(key,slot.Position,ObservedSupportHalf(key,slot.Position,TerritoryRules.DefenseSlot(slot.Id)?PlayableBuildingKind.SentryTurret:PlayableBuildingKind.Factory,observed,view),state.Owner,0,false,view.Tick,SitePadFacing(slot.Position,camera),live,profile.AuthoredMap is WhiteMeridianMap&&state.Site.Kind!=PlayableBuildingKind.Mine);
+                    UpdatePad(state.Site,slot.Id,key,slot.Position,ObservedSupportHalf(key,slot.Position,TerritoryRules.DefenseSlot(slot.Id)?PlayableBuildingKind.SentryTurret:PlayableBuildingKind.Factory,observed,view),state.Owner,0,false,view.Tick,SitePadFacing(slot.Position,camera),live,profile.AuthoredMap is WhiteMeridianMap&&state.Site.Kind!=PlayableBuildingKind.Mine);
                 }
             }
             foreach(var site in view.DiscoveredSites)
             {
                 if(site.Kind==PlayableBuildingKind.RelayTower||view.Sites.Any(s=>s.Site.Id==site.Id))continue;
                 // Static discovered ground is safe to remember; never inspect hidden live buildings here.
-                UpdatePad(site.Id+":0",site.Position,ObservedSupportHalf(site.Id+":0",site.Position,site.Kind,null,view),null,0,false,view.Tick,SiteFacing(site.Position,camera,site.Kind==PlayableBuildingKind.Mine),live,profile.AuthoredMap is WhiteMeridianMap&&site.Kind!=PlayableBuildingKind.Mine,profile.AuthoredMap is FoundryMap&&site.Kind==PlayableBuildingKind.Mine,lunarMine:profile.AuthoredMap is DeafMirrorMap&&site.Kind==PlayableBuildingKind.Mine);
+                UpdatePad(site,0,site.Id+":0",site.Position,ObservedSupportHalf(site.Id+":0",site.Position,site.Kind,null,view),null,0,false,view.Tick,SiteFacing(site.Position,camera,site.Kind==PlayableBuildingKind.Mine),live,profile.AuthoredMap is WhiteMeridianMap&&site.Kind!=PlayableBuildingKind.Mine,lunarMine:profile.AuthoredMap is DeafMirrorMap&&site.Kind==PlayableBuildingKind.Mine);
                 if(site.Kind==PlayableBuildingKind.Mine)
                     UpdateMineSite(territoryPads[site.Id+":0"],null,0,RememberedMine(view,site.Position),camera);
                 // Last observed readiness only: discovered ground must not disclose hidden construction.
                 if(!readyPadSites.Contains(site.Id))continue;
-                foreach(var slot in site.Slots.Concat(site.DefenseSlots(profile)))UpdatePad(site.Id+":"+slot.Id,slot.Position,ObservedSupportHalf(site.Id+":"+slot.Id,slot.Position,TerritoryRules.DefenseSlot(slot.Id)?PlayableBuildingKind.SentryTurret:PlayableBuildingKind.Factory,null,view),null,0,false,view.Tick,SitePadFacing(slot.Position,camera),live,profile.AuthoredMap is WhiteMeridianMap&&site.Kind!=PlayableBuildingKind.Mine);
+                foreach(var slot in site.Slots.Concat(site.DefenseSlots(profile)))UpdatePad(site,slot.Id,site.Id+":"+slot.Id,slot.Position,ObservedSupportHalf(site.Id+":"+slot.Id,slot.Position,TerritoryRules.DefenseSlot(slot.Id)?PlayableBuildingKind.SentryTurret:PlayableBuildingKind.Factory,null,view),null,0,false,view.Tick,SitePadFacing(slot.Position,camera),live,profile.AuthoredMap is WhiteMeridianMap&&site.Kind!=PlayableBuildingKind.Mine);
             }
             // Match the public map geography without reading live state or revealing child slots.
             foreach(var site in view.PublicSites)
@@ -139,12 +146,22 @@ namespace Spacewars.Presentation
                 string key=site.Id+":0";
                 if(site.Kind==PlayableBuildingKind.RelayTower||live.Contains(key))continue;
                 bool mine=site.Kind==PlayableBuildingKind.Mine;
-                UpdatePad(key,site.Position,ApronHalf(site.Kind),null,0,false,view.Tick,SiteFacing(site.Position,camera,mine),live,
+                UpdatePad(site,0,key,site.Position,ApronHalf(site.Kind),null,0,false,view.Tick,SiteFacing(site.Position,camera,mine),live,
                     lightPad:profile.AuthoredMap is WhiteMeridianMap&&!mine,
-                    integratedMine:profile.AuthoredMap is FoundryMap&&mine,publicFallback:true,lunarMine:profile.AuthoredMap is DeafMirrorMap&&mine);
+                    lunarMine:profile.AuthoredMap is DeafMirrorMap&&mine);
                 if(mine)UpdateMineSite(territoryPads[key],null,0,false,camera);
             }
-            foreach(var key in territoryPads.Keys.ToArray())if(!live.Contains(key)){DestroyPad(territoryPads[key]);territoryPads.Remove(key);}
+            occupiedPadPoints.Clear();
+            foreach(var building in view.Buildings)
+                if(building.Phase!=ConstructionPhase.Pending)occupiedPadPoints.Add(SiteFrameKey(building.Position));
+            if(view.Vision!=null)foreach(var known in view.Vision.KnownBuildings)
+                if(!view.Vision.IsVisible(known.Position))occupiedPadPoints.Add(SiteFrameKey(known.Position));
+            foreach(var key in territoryPads.Keys.ToArray()){
+                var pad=territoryPads[key];
+                if(!live.Contains(key)){DestroyPad(pad);territoryPads.Remove(key);continue;}
+                var pos=pad.Root.transform.localPosition;
+                pad.Deck.enabled=!occupiedPadPoints.Contains(new Vector2(pos.x,pos.z));
+            }
         }
         public void UpdateBuildingHealth(Actor actor, PlayableBuildingSnapshot building, Camera camera, float ratio)
             => UpdateBuildingHealth(actor, building, new HealthBarView(camera), ratio);
@@ -252,35 +269,29 @@ namespace Spacewars.Presentation
             }
         }
 
-        private void UpdatePad(string key,NavPoint point,Vector2 half,PlayableOwner? owner,double progress,bool contested,long tick,Quaternion facing,HashSet<string> live,bool lightPad=false,bool integratedMine=false,bool publicFallback=false,bool lunarMine=false)
+        private void UpdatePad(TerritorySite site,int slot,string key,NavPoint point,Vector2 half,PlayableOwner? owner,double progress,bool contested,long tick,Quaternion facing,HashSet<string> live,bool lightPad=false,bool lunarMine=false)
         {
+            var kind=slot==0?site.Kind:TerritoryRules.DefenseSlot(slot)?PlayableBuildingKind.SentryTurret:PlayableBuildingKind.Factory;
             live.Add(key);
             if(!territoryPads.TryGetValue(key,out var pad))
             {
                 var obj=new GameObject("Site pad "+key);obj.transform.SetParent(root,false);obj.transform.localPosition=Point(point);obj.transform.rotation=facing;
-                var surface=new GameObject("Technical apron");surface.transform.SetParent(obj.transform,false);var filter=surface.AddComponent<MeshFilter>();filter.sharedMesh=integratedMine?new Mesh{name="Integrated mine yard - no duplicate apron"}:ConstructionApronMesh.Build(half,SiteApronArt(lightPad),lunarMine);surface.AddComponent<MeshRenderer>().sharedMaterial=ApronMaterial;
+                var surface=new GameObject("Technical apron");surface.transform.SetParent(obj.transform,false);var filter=surface.AddComponent<MeshFilter>();filter.sharedMesh=ConstructionApronMesh.Build(half,SiteApronArt(lightPad),lunarMine,kind);surface.AddComponent<MeshRenderer>().sharedMaterial=ApronMaterial;
                 var fill=new GameObject("Capture");fill.transform.SetParent(obj.transform,false);var mesh=new Mesh{name="Capture pad fill"};fill.AddComponent<MeshFilter>().sharedMesh=mesh;fill.AddComponent<MeshRenderer>().sharedMaterial=CapturePadMaterial;
-                Layer(obj);pad=new PadView{Root=obj,Fill=fill,Facing=facing,Mesh=mesh,Surface=filter,Half=half,IntegratedMine=integratedMine};territoryPads.Add(key,pad);
+                Layer(obj);pad=new PadView{Site=site,Slot=slot,Deck=surface.GetComponent<MeshRenderer>(),Root=obj,Fill=fill,Facing=facing,Mesh=mesh,Surface=filter,Half=half};territoryPads.Add(key,pad);
             }
             pad.Facing=facing;pad.Root.transform.rotation=facing;
-            if(pad.Half!=half||pad.IntegratedMine!=integratedMine)
+            if(pad.Half!=half)
             {
                 // Resize the same physical support only from an observed model; keep its lifecycle identity.
-                ReleaseWorldObject(pad.Surface.sharedMesh);pad.Surface.sharedMesh=integratedMine?new Mesh{name="Integrated mine yard - no duplicate apron"}:ConstructionApronMesh.Build(half,SiteApronArt(lightPad),lunarMine);
-                pad.Half=half;pad.IntegratedMine=integratedMine;pad.Progress=double.NaN;
-            }
-            if(pad.PublicFallback!=publicFallback)
-            {
-                var surfaceBlock=new MaterialPropertyBlock();
-                surfaceBlock.SetFloat("_FogLimit",publicFallback?(float)profile.FogExploredOpacity:1f);
-                pad.Surface.GetComponent<Renderer>().SetPropertyBlock(surfaceBlock);
-                pad.PublicFallback=publicFallback;
+                ReleaseWorldObject(pad.Surface.sharedMesh);pad.Surface.sharedMesh=ConstructionApronMesh.Build(half,SiteApronArt(lightPad),lunarMine,kind);
+                pad.Half=half;pad.Progress=double.NaN;
             }
             if(pad.Progress!=progress)
             {
                 // Sweep the entire inset apron continuously, following its chamfered contour.
-                var polygon=ConstructionApronMesh.CapturePolygon(pad.Half,ApronArt,(float)progress);
-                SetMesh(pad.Mesh,polygon);pad.Fill.transform.localPosition=Vector3.up*(ApronArt.apronHeight+(lunarMine?ConstructionApronMesh.MineCurbHeight:0)+.006f);pad.Progress=progress;
+                var polygon=ConstructionApronMesh.CapturePolygon(pad.Half,ApronArt,(float)progress,lunarMine?PlayableBuildingKind.Factory:kind);
+                SetMesh(pad.Mesh,polygon);pad.Fill.transform.localPosition=Vector3.up*((kind==PlayableBuildingKind.Mine?pad.Surface.sharedMesh.bounds.max.y:ApronArt.apronHeight)+.006f);pad.Progress=progress;
             }
             var color=OwnerPaint!=null&&owner.HasValue?OwnerPaint(owner):owner==PlayableOwner.Enemy?Enemy:Ally;
             if(contested)color*=.65f+.35f*(float)(.5+.5*Math.Sin(tick/30d*Math.PI*2*profile.CapturePulseHz));

@@ -20,7 +20,7 @@ namespace Spacewars.Presentation
         {
             public readonly PlayableOrderMarkers Orders=new PlayableOrderMarkers();public PlayableOrderMarkerLayer OrderLayer;
             public Camera Camera;public OfflinePadCamera CameraState; public PlayableWorld World;public Transform Root;
-            public VisualElement Hud,MapPanel;public Label Status,Notice;public VisualElement CursorMarker;public Button BuildFactory,QueueExplorer;public int Site,Slot,Parent;
+            public VisualElement Hud,MapPanel;public Label Status,Notice,BuildingHint;public VisualElement CursorMarker;public Button BuildFactory,QueueExplorer;public int Site,Slot,Parent;
             public PlayableTacticalMapFog Terrain; public PlayableMapSurface Map;
             public readonly HashSet<int> Selection=new HashSet<int>();
             public PlayableSnapshot View; public NavPoint Cursor;public readonly OfflinePadGroups Groups=new OfflinePadGroups();public int OriginalHq,BasePage;public int? GroupSlots;public int Anchor;
@@ -99,7 +99,7 @@ namespace Spacewars.Presentation
             var v=views[index]=new Viewport();v.Root=new GameObject("LocalSeat "+index+" presentation").transform;v.Root.SetParent(transform);
             v.World=new PlayableWorld(v.Root,profile){OwnerPaint=Paint};
             tacticalTerrain ??= new PlayableTacticalMapTerrain(profile, overheadSource: v.World);
-            v.Terrain=new PlayableTacticalMapFog(profile,tacticalTerrain.Texture,tacticalTerrain.IsOverhead);
+            if(tacticalTerrain.Texture)v.Terrain=new PlayableTacticalMapFog(profile,tacticalTerrain.Texture,tacticalTerrain.IsOverhead);
             v.Camera=new GameObject("LocalSeat "+index+" camera").AddComponent<Camera>();v.Camera.orthographic=false;OfflineCameraMirrorFeature.Register(v.Camera);
             // Source renderer rects(count=2): full-height equal left/right halves.
             v.Camera.rect=new Rect(index*.5f,0,.5f,1);v.Camera.cullingMask=1<<(8+index);v.Camera.backgroundColor=new Color(.045f,.075f,.1f);v.Camera.clearFlags=CameraClearFlags.SolidColor;
@@ -108,11 +108,11 @@ namespace Spacewars.Presentation
             v.OrderLayer=new PlayableOrderMarkerLayer(location=>{var point=PlayableOrderMarkerLayer.WorldPoint(root,v.Camera,profile,location,true);return point.HasValue?(Vector2?)(point.Value-new Vector2(index*root.contentRect.width*.5f,0)):null;});v.OrderLayer.style.left=Length.Percent(index*50);v.OrderLayer.style.right=StyleKeyword.Auto;v.OrderLayer.style.width=Length.Percent(50);v.OrderLayer.style.overflow=Overflow.Hidden;root.Insert(0,v.OrderLayer);
             v.Hud=new VisualElement();v.Hud.style.position=Position.Absolute;v.Hud.style.left=Length.Percent(index*50);v.Hud.style.width=Length.Percent(50);v.Hud.style.top=0;v.Hud.style.backgroundColor=new Color(.04f,.07f,.09f,.92f);root.Add(v.Hud);
             v.CursorMarker=new VisualElement();v.CursorMarker.pickingMode=PickingMode.Ignore;v.CursorMarker.style.position=Position.Absolute;v.CursorMarker.style.borderLeftColor=Color.white;v.CursorMarker.style.borderRightColor=Color.white;v.CursorMarker.style.borderTopColor=Color.white;v.CursorMarker.style.borderBottomColor=Color.white;root.Add(v.CursorMarker);var queuePreview=new Label("+"){name="pad-queue-preview",pickingMode=PickingMode.Ignore};queuePreview.style.position=Position.Absolute;queuePreview.style.left=Length.Percent(100);queuePreview.style.top=-12;queuePreview.style.fontSize=20;queuePreview.style.color=Color.cyan;queuePreview.style.display=DisplayStyle.None;v.CursorMarker.Add(queuePreview);if(index==0)v.CursorMarker.style.display=DisplayStyle.None;
-            v.Status=new Label();v.Hud.Add(v.Status);v.Notice=new Label();v.Hud.Add(v.Notice);
+            v.Status=new Label();v.Hud.Add(v.Status);v.Notice=new Label();v.Hud.Add(v.Notice);v.BuildingHint=new Label();v.Hud.Add(v.BuildingHint);
             v.Hud.Add(new Label(index==0?"ЛКМ выбор · ПКМ приказ · A атака · Tab карта":"A выбор · B приказ · Y атака в движении · удержание B/Y очередь · X стоп / удержание HOLD · View карта"));
             if(index==0){var row=new VisualElement();row.style.flexDirection=FlexDirection.Row;v.Hud.Add(row);v.BuildFactory=new Button(()=>Build(0)){text="Фабрика · выбранная своя площадка"};row.Add(v.BuildFactory);v.QueueExplorer=new Button(()=>Submit(0,PlayableCommandKind.QueueExplorer)){text="Исследователь · выбранная фабрика"};row.Add(v.QueueExplorer);}
             v.MapPanel=new VisualElement();v.MapPanel.style.position=Position.Absolute;v.MapPanel.style.left=Length.Percent(index*50+25);v.MapPanel.style.width=Math.Min((float)profile.MinimapTacticalSize,Screen.width/2f);v.MapPanel.style.marginLeft=-Math.Min((float)profile.MinimapTacticalSize,Screen.width/2f)/2;v.MapPanel.style.top=Length.Percent(20);v.MapPanel.style.height=Math.Min((float)profile.MinimapTacticalSize,Screen.width/2f);v.MapPanel.style.display=DisplayStyle.None;root.Add(v.MapPanel);
-            v.Map=new PlayableMapSurface(profile,v.Terrain.Texture){OwnerPaint=Paint};v.Map.style.width=Length.Percent(100);v.Map.style.height=Length.Percent(100);v.MapPanel.Add(v.Map);
+            v.Map=new PlayableMapSurface(profile,v.Terrain?.Texture){OwnerPaint=Paint};v.Map.style.width=Length.Percent(100);v.Map.style.height=Length.Percent(100);v.MapPanel.Add(v.Map);
         }
         private void BindKeyboard(){assignedKeyboard=Keyboard.current;assignedMouse=Mouse.current;TryBind();}
         private void PollPadLobby()
@@ -168,7 +168,7 @@ namespace Spacewars.Presentation
         {
             var display = open ? DisplayStyle.Flex : DisplayStyle.None;
             if (view.MapPanel.style.display == display) return;
-            if (open) view.Terrain.Update(view.World.Fog);
+            if (open) view.Terrain?.Update(view.World.Fog);
             view.MapPanel.style.display = display;
         }
         private void Pause(){session?.Pause();keyboard?.ClearMode();gestures.Cancel();}
@@ -176,7 +176,7 @@ namespace Spacewars.Presentation
         private void PollPad()
         {
             if(runtime.Result!=null&&assignedPad?.startButton.wasPressedThisFrame==true){ShowOfflineResult();return;}
-            var v=views[1];if(!assignedPad.added){gestures.Cancel();padRing.style.display=DisplayStyle.None;return;}
+            var v=views[1];if(!assignedPad.added){gestures.Cancel();padRing.style.display=DisplayStyle.None;v.BuildingHint.style.display=DisplayStyle.None;return;}
             if(v.Anchor!=0&&!v.View.Buildings.Any(b=>b.Id==v.Anchor&&b.Owner==v.View.Owner)){v.Anchor=0;gestures.SetMode("world");}
             bool wheel=gestures.Mode=="buildingWheel"||gestures.Mode=="groupWheel"||gestures.Mode=="groupAssign"||gestures.Mode=="baseWheel";
             if(!wheel&&!gestures.Blocked&&(!session.Paused||offlineResultOverview)&&focused)
@@ -205,11 +205,22 @@ namespace Spacewars.Presentation
                     v.Cursor=Center(1);
                 }
             }
-            var actions=PadMenuActions(v,out int pages);var stick=assignedPad.leftStick.ReadValue();var index=OfflinePadWorldActions.RingSector(actions,stick.x,-stick.y,padProfile.radialDeadzone);var sector=index.HasValue?actions[index.Value].Sector:null;
+            var actions=PadMenuActions(v,out int pages);var stick=assignedPad.leftStick.ReadValue();var index=OfflinePadWorldActions.RingSector(actions,stick.x,-stick.y,padProfile.radialDeadzone);var focusedAction=index.HasValue?actions[index.Value]:null;
             int mask=(assignedPad.buttonSouth.isPressed?1:0)|(assignedPad.buttonEast.isPressed?2:0)|(assignedPad.buttonWest.isPressed?4:0)|(assignedPad.selectButton.isPressed?8:0)|(assignedPad.startButton.isPressed?16:0)|(assignedPad.rightShoulder.isPressed?32:0)|(assignedPad.leftShoulder.isPressed?64:0)|(assignedPad.rightTrigger.isPressed?128:0)|(assignedPad.buttonNorth.isPressed?256:0);
-            var intents=gestures.StepDetailed(Time.unscaledTimeAsDouble*1000,mask,assignedPad.added,focused&&!session.Paused,padProfile,gestures.Map||PadEntity(1,v.Cursor)==0,sector);
+            var buildingX=OfflinePadWorldActions.BuildingX(v.View,v.Selection.Count==1?v.Selection.First():0,
+                gestures.Mode,actions,focusedAction);
+            var intents=gestures.StepDetailed(Time.unscaledTimeAsDouble*1000,mask,assignedPad.added,
+                focused&&!session.Paused,padProfile,gestures.Map||PadEntity(1,v.Cursor)==0,focusedAction?.Sector,
+                buildingX?.BuildingId??0,buildingX?.RepeatSector);
             foreach(var intent in intents){
                 if(intent.Kind=="pause"){Pause();break;}
+                if(intent.Kind=="buildingXStart"){startedBuildingX=buildingX;continue;}
+                if(intent.Kind=="buildingXTap"||intent.Kind=="buildingXHold")
+                {
+                    var command=intent.Kind=="buildingXHold"?startedBuildingX?.Hold:startedBuildingX?.Tap;
+                    if(command!=null)command.Submit(session,session.Seats[1].Id);
+                    continue;
+                }
                 if(PadMenuIntent(intent,actions,v))continue;
                 if(intent.Kind=="cameraJump"){if(v.Anchor!=0){new OfflinePadActionCommand{Kind=PlayableCommandKind.SetRally,Entities=new[]{v.Anchor},Point=v.Cursor}.Submit(session,session.Seats[1].Id);gestures.SetMode("buildingWheel");}else Focus(1,v.Cursor);continue;}
                 if(intent.Kind=="select")SelectPadPoint(Time.unscaledTimeAsDouble*1000);
@@ -225,7 +236,11 @@ namespace Spacewars.Presentation
             SetMapOpen(v, gestures.Map);
 
             actions=PadMenuActions(v,out pages);index=OfflinePadWorldActions.RingSector(actions,stick.x,-stick.y,padProfile.radialDeadzone);
-            padRing.Set(gestures.Mode=="groupWheel"&&!gestures.AuxiliaryWheelVisible?Array.Empty<OfflinePadAction>():actions,gestures.Added?gestures.AddedSectorId:index.HasValue?actions[index.Value].Sector.Id:null,gestures.Mode,v.BasePage,pages,gestures.Added,gestures.Progress,padProfile.radialRadius);if(actions.Length>0&&(gestures.Mode!="groupWheel"||gestures.AuxiliaryWheelVisible)){padRing.BringToFront();v.CursorMarker.style.display=DisplayStyle.None;}
+            buildingX=OfflinePadWorldActions.BuildingX(v.View,v.Selection.Count==1?v.Selection.First():0,
+                gestures.Mode,actions,index.HasValue?actions[index.Value]:null);
+            v.BuildingHint.text=!session.Paused&&actions.Length==0?buildingX?.Hint??string.Empty:string.Empty;
+            v.BuildingHint.style.display=string.IsNullOrEmpty(v.BuildingHint.text)?DisplayStyle.None:DisplayStyle.Flex;
+            padRing.Set(gestures.Mode=="groupWheel"&&!gestures.AuxiliaryWheelVisible?Array.Empty<OfflinePadAction>():actions,gestures.EditedSectorId??(index.HasValue?actions[index.Value].Sector.Id:null),gestures.Mode,v.BasePage,pages,gestures.GroupEdited,gestures.Progress,padProfile.radialRadius,buildingX,gestures.RepeatCancelProgress,gestures.GroupRemovalProgress);if(actions.Length>0&&(gestures.Mode!="groupWheel"||gestures.AuxiliaryWheelVisible)){padRing.BringToFront();v.CursorMarker.style.display=DisplayStyle.None;}
             if(session.Paused)padRing.style.display=DisplayStyle.None;
         }
         private static double Distance(NavPoint a,NavPoint b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
@@ -251,6 +266,7 @@ namespace Spacewars.Presentation
             var v=views[index];var candidates=v.View.Entities.Where(e=>e.Health>0&&Distance(e.Position,point)<=PlayableUnitRules.Radius(profile,e.Kind)).Select(e=>new{e.Id,e.Position}).Concat(v.View.Buildings.Where(b=>b.Health>0&&b.Phase!=ConstructionPhase.Pending&&Distance(b.Position,point)<=TerritoryRules.Radius(profile,b.Kind)).Select(b=>new{b.Id,b.Position}));
             return candidates.OrderBy(e=>Distance(e.Position,point)).ThenBy(e=>e.Id.ToString(),StringComparer.Ordinal).Select(e=>e.Id).FirstOrDefault();
         }
+        private OfflinePadBuildingX startedBuildingX;
         private void SelectPadPoint(double now){try{SelectPadPointCore(now);}finally{SelectionMarkerEvent(1);}}
         private void SelectPadPointCore(double now)
         {
@@ -386,7 +402,7 @@ namespace Spacewars.Presentation
                 v.World.RenderUnitWrecks(v.View);v.World.RenderGroundTrails(v.View,v.Camera);
                 // Reserved presentation layers are a technical camera isolation bound.
                 foreach(var t in v.Root.GetComponentsInChildren<Transform>(true))t.gameObject.layer=8+i;
-                if (v.MapPanel.style.display == DisplayStyle.Flex) v.Terrain.Update(v.World.Fog);
+                if (v.MapPanel.style.display == DisplayStyle.Flex) v.Terrain?.Update(v.World.Fog);
                 var rect=v.Camera.pixelRect;v.Map.Set(v.View,v.Selection,new[]{Ground(i,rect.min),Ground(i,new Vector2(rect.xMax,rect.yMin)),Ground(i,rect.max),Ground(i,new Vector2(rect.xMin,rect.yMax))});
                 v.BuildFactory?.SetEnabled(v.Site>0&&v.Slot>0&&v.View.Sites.Any(s=>s.Site.Id==v.Site&&s.Owner==v.View.Owner&&s.Ready)&&!v.View.BuildingDestructions.Any(d=>d.SiteId==v.Site&&d.SlotId==v.Slot)&&!v.View.Buildings.Any(b=>b.SiteId==v.Site&&b.SlotId==v.Slot));
                 var orderReceipts=session!=null&&session.OwnerReceipts.TryGetValue(v.View.OwnerId,out var ownReceipts)?ownReceipts:Array.Empty<PlayableCommandReceipt>();v.Orders.Observe(v.View,orderReceipts,Time.unscaledTimeAsDouble);var orderMarks=v.Orders.Visible(v.View,v.Selection,Time.unscaledTimeAsDouble);v.OrderLayer?.Set(orderMarks);v.Map.SetOrderMarkers(orderMarks);

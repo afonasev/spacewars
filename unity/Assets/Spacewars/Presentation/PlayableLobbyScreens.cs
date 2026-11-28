@@ -42,7 +42,7 @@ namespace Spacewars.Presentation
                 popup.style.left=Mathf.Clamp(anchor.xMax-260,0,Mathf.Max(0,width-260));
                 popup.style.top=Mathf.Clamp(anchor.yMax+h<=height?anchor.yMax:anchor.yMin-h,0,Mathf.Max(0,height-h));}
             popup.RegisterCallback<GeometryChangedEvent>(_=>PositionPopup());lobbyScreenOverlay.RegisterCallback<GeometryChangedEvent>(_=>PositionPopup());PositionPopup();
-            lobbyScreenOverlay.RegisterCallback<PointerDownEvent>(e=>{if(e.target==lobbyScreenOverlay){CloseLobbyScreenPicker();e.StopPropagation();}});
+            NativeMenuNavigation.DismissPopupOnOutsidePress(lobbyScreenOverlay,lobbyScreenAnchor,()=>CloseLobbyScreenPicker());
             menuNavigation?.SetScope(lobbyScreenOverlay,()=>CloseLobbyScreenPicker(),selected??choices.Q<Button>());(selected??choices.Q<Button>())?.Focus();
         }
         private void CloseLobbyScreenPicker(bool restoreFocus=true)

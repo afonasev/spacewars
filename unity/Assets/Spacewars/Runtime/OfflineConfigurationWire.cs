@@ -15,6 +15,11 @@ namespace Spacewars.Runtime
             if(budget!=null){using(var profileBinding=WorldWire.BindingOwned(effective??c.Profile,budget)){w.Write(profileBinding.Bytes.Length);w.Write(profileBinding.Bytes);}}
             else{var profileBinding=legacyMarch&&!legacyQueue?WorldWire.BindingLegacyMarch(effective??c.Profile):WorldWire.Binding(effective??c.Profile,legacyQueue);w.Write(profileBinding.Length);w.Write(profileBinding);}
             if(c.Domination)w.Write(0x444F4D31);
+            // Keep pre-handicap save bindings byte-identical for ordinary rosters.
+            if(System.Linq.Enumerable.Any(c.Roster,p=>p.HealthBonusPercent!=0)){
+                w.Write(0x485031);
+                foreach(var participant in c.Roster)w.Write(participant.HealthBonusPercent);
+            }
         }
     }
 }

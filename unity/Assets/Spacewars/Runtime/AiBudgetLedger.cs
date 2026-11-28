@@ -251,10 +251,10 @@ namespace Spacewars.Runtime
     internal sealed partial class PlayableDomain
     {
         internal int AiLiquidCredits(string ownerId)=>(int)Math.Floor(Balance(OwnerFor(ownerId)));
-        internal void ReconcileAiPayments(AiBudgetLedger ledger)
+        internal void ReconcileAiPayments(AiBudgetLedger ledger,AiBudgetEntry[] payments=null)
         {
             var owner=OwnerFor(ledger.OwnerId);
-            foreach(var entry in ledger.AwaitingPayments)
+            foreach(var entry in payments??ledger.AwaitingPayments)
             {
                 if(entry.Action.Kind==PlayableCommandKind.StartBuildingRepair)
                 {
@@ -264,7 +264,7 @@ namespace Spacewars.Runtime
                     ledger.SettleRepair(entry,paid,r==null?0:Math.Max(0,r.TotalCost-paid),active);continue;
                 }
                 if(entry.Action.Kind!=PlayableCommandKind.QueueResearch)throw new InvalidOperationException("Unknown deferred payment.");
-                var order=Research(owner).SingleOrDefault(x=>ResearchInvoice(x,entry.Action));
+                var order=research.TryGetValue(owner,out var orders)?orders.SingleOrDefault(x=>ResearchInvoice(x,entry.Action)):null;
                 ledger.SettlePayment(entry.Id,entry.Receipt,order!=null,(int)Math.Ceiling(order?.PaidCost??0),
                     (int)Math.Ceiling(ResearchCost(entry.Action.ResearchKind)),profile.ProfileId+"@"+profile.Revision,order!=null&&(order.Active||order.Complete));
             }

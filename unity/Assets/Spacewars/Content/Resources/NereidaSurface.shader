@@ -20,6 +20,7 @@ Shader "Spacewars/NereidaSurface"
   #pragma fragment frag
   #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
   #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+ #include "MapDetailProjection.hlsl"
   TEXTURE2D(_DetailTex);TEXTURE2D(_DetailTexB);TEXTURE2D(_DetailTexC);SAMPLER(sampler_DetailTex);
   CBUFFER_START(UnityPerMaterial)
   float4 _BaseColor,_DetailVariantGain,_DetailSettings,_SnowSettings,_SnowFinish;
@@ -38,7 +39,7 @@ Shader "Spacewars/NereidaSurface"
    float3 n=normalize(v.n);
    // Flush artwork samples the exact underlying plane, including macro/variant phase.
    if(_Role>4.5)v.p.y=0;
-   float2 uv=float2(dot(v.p,float3(.70710678,0,-.70710678)),dot(v.p,float3(.40824829,-.81649658,.40824829)))/_DetailSettings.x;
+   float2 uv=MapDetailPlane(v.p,n)/_DetailSettings.x;
    float3 w=weights(v.p.xz);
    float3 tex=SAMPLE_TEXTURE2D(_DetailTex,sampler_DetailTex,uv).rgb*_DetailVariantGain.x*w.x
     +SAMPLE_TEXTURE2D(_DetailTexB,sampler_DetailTex,uv).rgb*_DetailVariantGain.y*w.y
@@ -57,7 +58,7 @@ Shader "Spacewars/NereidaSurface"
       float t=saturate(dot(v.p.xz-a,ab)/max(dot(ab,ab),.0001));distance=min(distance,length(v.p.xz-a-ab*t));}
      float drift=smoothstep(0,_SnowFinish.y,distance);snow=max(snow,drift);
     }
-    color=lerp(color,_SnowFinish.x*float3(.89,.97,1.03)*lerp(.85,1.15,saturate(grain)),snow);
+    color=lerp(color,_SnowFinish.x*float3(.89,.97,1.03)*(1.1+.3*(grain-1)/(1+abs(grain-1))),snow);
     float layer=noise(float2(v.p.y/_SnowSettings.z+noise(v.p.xz/6)*2,dot(v.p.xz,float2(.31,.67))/11));
     color*=1-side*_SnowSettings.w*layer;
     if(_Role<1.5)color=lerp(color,color*float3(.45,.82,.94),side*.6);

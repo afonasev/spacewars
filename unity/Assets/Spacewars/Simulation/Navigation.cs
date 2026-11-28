@@ -77,16 +77,16 @@ namespace Spacewars.Simulation
         {owned=storage;HalfExtent=source.HalfExtent;Revision=source.Revision;obstacles=storage.Obstacles.ReadOnlyBacking;obstacleView=storage.Obstacles;}
         private sealed class OwnedCopySource : IReadOnlyList<NavObstacle>
         {
-            private readonly NavGeometry source;private readonly INavStorageReservation reservation;private readonly Func<NavPolygon,NavPolygon> canonicalPolygon;
+            private readonly NavGeometry source;private readonly Func<long,bool> reserve;private readonly Func<NavPolygon,NavPolygon> canonicalPolygon;
             private readonly Dictionary<NavPolygon,NavPolygon> polygons=new Dictionary<NavPolygon,NavPolygon>();
-            internal OwnedCopySource(NavGeometry source,INavStorageReservation reservation,Func<NavPolygon,NavPolygon> canonicalPolygon){this.source=source;this.reservation=reservation;this.canonicalPolygon=canonicalPolygon;}
+            internal OwnedCopySource(NavGeometry source,INavStorageReservation reservation,Func<NavPolygon,NavPolygon> canonicalPolygon){this.source=source;reserve=reservation.TryReserve;this.canonicalPolygon=canonicalPolygon;}
             public int Count=>source.obstacles.Length;
             public NavObstacle this[int index]{get{
                 var obstacle=source.obstacles[index];if(obstacle.Polygon==null)return obstacle;
                 var polygon=obstacle.Polygon;
                 if(canonicalPolygon!=null)return new NavObstacle(canonicalPolygon(polygon),obstacle.Bottom,obstacle.Top);
                 if(!polygons.TryGetValue(polygon,out var copy)){
-                    copy=NavPolygon.CopyOwned(polygon,reservation);polygons.Add(polygon,copy);
+                    copy=NavPolygon.CopyOwnedUsing(polygon,reserve);polygons.Add(polygon,copy);
                     // The scope birth keeps the borrowed copy live until the
                     // destination array acquires its owning element edge.
                     copy.StorageRoot.ReleaseOwner();

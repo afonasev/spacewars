@@ -13,10 +13,53 @@ namespace Spacewars.Presentation
         private void UpdateSpectatorTableViewport()
         {
             if(spectatorTableScroll==null||!(root.resolvedStyle.width>0))return;
-            float available=root.resolvedStyle.width-16;
-            if(spectatorPerspective.HasValue)available-=Mathf.Max(0,top.resolvedStyle.width)+8;
-            float maxWidth=Mathf.Max(220,available);
+
+            const float gutter=8;
+            const float gap=6;
+            float width=root.resolvedStyle.width;
+            float rightEdge=width-gutter;
+            if(spectatorPerspective.HasValue)rightEdge-=Mathf.Max(0,top.resolvedStyle.width)+gutter;
+            float maxWidth=Mathf.Max(220,rightEdge-gutter);
+            float scale=(ownedPanelSettings??localCoordinator?.ownedPanelSettings)?.scale??1f;
+            if(width*scale>=1600)maxWidth=Mathf.Min(maxWidth,Mathf.Floor(width*.49f));
+
+            float tableTop=gutter;
+            if(localHumanCount==1&&dominationFlag!=null)
+            {
+                var flagLeft=new Length(50,LengthUnit.Percent);
+                if(spectatorPanel.style.display.value!=DisplayStyle.None&&dominationFlag.style.display.value!=DisplayStyle.None)
+                {
+                    float flagWidth=dominationFlag.style.width.value.value;
+                    float center=width*.5f;
+                    float rightmostCenter=Mathf.Min(center+flagWidth*1.5f,rightEdge-flagWidth*.5f);
+                    float widthBesideFlag=rightmostCenter-flagWidth*.5f-gap-gutter;
+                    float controlsWidth=SpectatorControlsWidth+
+                        (NativeDevicePreferences.ShowFps||NativeDevicePreferences.ShowTps?SpectatorDiagnosticsWidth:0);
+
+                    float widthBeforeCenteredFlag=center-flagWidth*.5f-gap-gutter;
+                    if(spectatorTableMode==SpectatorTableMode.Collapsed&&
+                        Mathf.Min(maxWidth,widthBeforeCenteredFlag)>=SpectatorPrimaryControlsWidth+SpectatorColorCounterWidth)
+                    {
+                        maxWidth=Mathf.Min(maxWidth,widthBeforeCenteredFlag);
+                    }
+                    else if(rightmostCenter>=center&&Mathf.Min(maxWidth,widthBesideFlag)>=controlsWidth)
+                    {
+                        maxWidth=Mathf.Min(maxWidth,widthBesideFlag);
+                        float tableRight=gutter+Mathf.Min(spectatorPanel.style.width.value.value,maxWidth);
+                        float shiftedCenter=Mathf.Max(center,tableRight+gap+flagWidth*.5f);
+                        if(shiftedCenter>center)flagLeft=new Length(shiftedCenter);
+                    }
+                    else
+                    {
+                        tableTop=dominationFlag.style.height.value.value+gutter;
+                    }
+                }
+                dominationFlag.style.left=flagLeft;
+            }
+
+            spectatorPanel.style.top=tableTop;
             spectatorPanel.style.maxWidth=maxWidth;
+            LayoutSpectatorColorButton(Mathf.Min(maxWidth,spectatorPanel.style.width.value.value));
             bool overflow=spectatorTable.style.width.value.value>maxWidth;
             spectatorTableScroll.horizontalScrollerVisibility=overflow?ScrollerVisibility.AlwaysVisible:ScrollerVisibility.Hidden;
             float visibleRowsHeight=spectatorRows.Children()
@@ -35,8 +78,8 @@ namespace Spacewars.Presentation
         }
         private VisualElement CreateSpectatorEscalation()
         {
-            var cell=SpectatorIcons(SpectatorEscalationWidth);cell.name="spectator-escalation";cell.style.paddingLeft=8;
-            var level=new VisualElement{name="spectator-escalation-level"};level.style.width=level.style.height=28;level.style.flexShrink=0;level.style.marginRight=6;RegisterSpectatorTooltip(level);cell.Add(level);
+            var cell=SpectatorIcons(SpectatorEscalationWidth);cell.name="spectator-escalation";cell.style.paddingLeft=4;
+            var level=new VisualElement{name="spectator-escalation-level"};level.style.width=level.style.height=26;level.style.flexShrink=0;level.style.marginRight=4;RegisterSpectatorTooltip(level);cell.Add(level);
             var ring=new OrbitalProgressRing{name="spectator-escalation-progress",LineWidth=2};AbsoluteFill(ring);level.Add(ring);
             var text=new Label{name="spectator-escalation-number",pickingMode=PickingMode.Ignore};AbsoluteFill(text);text.style.unityTextAlign=TextAnchor.MiddleCenter;text.style.unityFontStyleAndWeight=FontStyle.Bold;text.style.marginLeft=text.style.marginRight=text.style.marginTop=text.style.marginBottom=0;text.style.paddingLeft=text.style.paddingRight=0;level.Add(text);
             var slots=new VisualElement{name="spectator-escalation-abilities"};slots.style.flexDirection=FlexDirection.Row;slots.style.flexShrink=0;cell.Add(slots);return cell;
@@ -54,7 +97,7 @@ namespace Spacewars.Presentation
                 slots.Clear();slots.userData=signature;
                 foreach(var ability in state.Abilities)
                 {
-                    var tile=new VisualElement{name="spectator-ability-"+ability.Id};tile.style.width=tile.style.height=24;tile.style.flexShrink=0;tile.style.marginRight=3;tile.style.backgroundColor=PanelColor;tile.style.overflow=Overflow.Hidden;
+                    var tile=new VisualElement{name="spectator-ability-"+ability.Id};tile.style.width=tile.style.height=22;tile.style.flexShrink=0;tile.style.marginRight=2;tile.style.backgroundColor=PanelColor;tile.style.overflow=Overflow.Hidden;
                     tile.style.borderLeftWidth=tile.style.borderRightWidth=tile.style.borderTopWidth=tile.style.borderBottomWidth=1;RegisterSpectatorTooltip(tile);
                     var sweep=new OrbitalCooldownSweep{name="cooldown"};AbsoluteFill(sweep);tile.Add(sweep);
                     var art=new OrbitalPlaceholderImage(ability.Id){name="ability-artwork",pickingMode=PickingMode.Ignore};AbsoluteFill(art);tile.Add(art);

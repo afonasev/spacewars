@@ -192,8 +192,13 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(p.FactoryBuildSeconds,data.factoryBuildSeconds);Assert.AreEqual(p.ProducerUpgradeSeconds(PlayableBuildingKind.Hangar),data.hangarUpgradeSeconds);
             var speed=PlayableProfileMetadata.Fields.Single(f=>f.Path=="production.upgradedProducerSpeedMultiplier");Assert.Throws<ArgumentOutOfRangeException>(()=>NativeBalanceFields.Write(speed,data,.5));
             int f=Build(PlayableBuildingKind.Factory,1);Build(PlayableBuildingKind.ScientificCenter,2);Send(PlayableCommandKind.UpgradeProducer,f);
-            var action=OfflinePadWorldActions.Building(View(),p,f).Single(a=>a.Sector.Id.EndsWith(":producer-upgrade"));
-            Assert.AreEqual(PlayableCommandKind.CancelProductionOrder,action.Command.Kind);Assert.AreEqual(State(f).Orders[0].Id,action.Command.ProductionOrderId);
+            var view=View();var actions=OfflinePadWorldActions.Building(view,p,f);
+            Assert.False(actions.Any(a=>a.Sector.Id.EndsWith(":producer-upgrade")));
+            var cancel=OfflinePadWorldActions.BuildingX(view,f,"buildingWheel",actions,null).Tap;
+            Assert.AreEqual(PlayableCommandKind.CancelProductionOrder,cancel.Kind);
+            Assert.AreEqual(State(f).Orders[0].Id,cancel.ProductionOrderId);
+            var tank=actions.Single(a=>a.ProductionUnit==PlayableEntityKind.Tank);
+            Assert.IsNull(OfflinePadWorldActions.BuildingX(view,f,"buildingWheel",actions,tank).Tap);
         }
     }
 }

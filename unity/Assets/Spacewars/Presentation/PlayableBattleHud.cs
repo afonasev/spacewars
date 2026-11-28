@@ -162,7 +162,7 @@ namespace Spacewars.Presentation
             {
                 if(view.Sites.Any(s=>s.Site.Id==selectedSite&&s.Site.Kind==PlayableBuildingKind.RelayTower))
                     return OfflinePadWorldActions.RelayTransfer(view,selectedSite,
-                        i=>matchSetup?.ParticipantName(i)??view.Participants[i].Id,o=>LobbyPaint(o));
+                        i=>matchSetup?.ParticipantName(i)??view.Participants[i].Id,o=>MatchPaint(o));
                 return OfflinePadWorldActions.Build(view,profile,selectedSite,selectedSlot,freeEconomy:provingGround!=null);
             }
             if(selection.Count!=1)return Array.Empty<OfflinePadAction>();
@@ -215,9 +215,12 @@ namespace Spacewars.Presentation
             if(w>=diameter+254){float reserve=Mathf.Min(battleRing.PreferredDetailWidth+12,w-diameter-12);bool cardLeft=left>w-left-diameter;left=cardLeft?Mathf.Max(left,reserve):Mathf.Min(left,w-diameter-reserve);battleRing.style.left=left;}
             battleRing.ConfigureInput(battleController,SeatPad);
             bool relayMenu=battleActions[0].Command?.Kind==PlayableCommandKind.TransferRelay;
+            var focusedAction=battleActions.FirstOrDefault(a=>a.Sector.Id==battleSector);
+            var buildingX=battleController?OfflinePadWorldActions.BuildingX(view,building?.Id??0,
+                "buildingWheel",battleActions,focusedAction):null;
             battleRing.Set(battleActions,relayMenu?"Вышка связи":building==null?"Строительство":BuildingName(building.Kind),
                 battleController?battleSector:null,battleGestures.Progress,
-                relayMenu?"relay-tower":building==null?"building":OrbitalPrecision.BuildingArtwork(building));battleRing.PositionDetail(left>w-left-diameter,left>w-left-diameter?left:w-left-diameter,deck-6,battleRing.style.top.value.value,minY);
+                relayMenu?"relay-tower":building==null?"building":OrbitalPrecision.BuildingArtwork(building),buildingX,battleGestures.RepeatCancelProgress);battleRing.PositionDetail(left>w-left-diameter,left>w-left-diameter?left:w-left-diameter,deck-6,battleRing.style.top.value.value,minY);
             if(!MouseBuildingMenuVisible(at,new Rect(left,battleRing.style.top.value.value,diameter,diameter)))battleRing.style.display=DisplayStyle.None;
         }
         private int primarySelection;

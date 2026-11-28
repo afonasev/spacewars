@@ -73,7 +73,7 @@ public sealed class NullDockArtTests
     {
         var map=new NullDockMap();var p=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
         var art=NullDockArtProfile.Load();
-        using(var terrain=new PlayableMapTerrain(p))using(var fog=new PlayableFogMask(p)){
+        using(var terrain=PlayableMapTerrain.CreateDiagnosticRaster(p))using(var fog=new PlayableFogMask(p)){
             terrain.ShowPublicTerrain();
             Color Sample(double x,double z)=>terrain.Texture.GetPixel((int)((x/p.ArenaHalfExtent+1)*.5*terrain.Texture.width),(int)((z/p.ArenaHalfExtent+1)*.5*terrain.Texture.height));
             void Same(Color expected,double x,double z){var actual=Sample(x,z);Assert.AreEqual(expected.r,actual.r,.005f);Assert.AreEqual(expected.g,actual.g,.005f);Assert.AreEqual(expected.b,actual.b,.005f);}
@@ -277,12 +277,16 @@ public sealed class NullDockArtTests
     private static IEnumerator AssertRelayPavingOnMaps(
         PlayableProfile profile, PlayableFogMask fog, string output, string scenario)
     {
-        using var compact = new PlayableMapTerrain(profile, staged:true);
+        using var compact = PlayableMapTerrain.CreateDiagnosticRaster(profile, staged:true);
         yield return compact.Preparation;
         compact.ShowPublicTerrain();
-        using var terrain = new PlayableTacticalMapTerrain(profile, staged:true);
-        yield return terrain.Preparation;
-        using var tab = new PlayableTacticalMapFog(profile, terrain.Texture);
+        int size = PlayableTacticalMapTerrain.Resolution(profile);
+        var colors = new Color[size * size];
+        yield return PlayableMapTerrain.Rasterize(profile, size, colors);
+        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, true);
+        texture.SetPixels(colors);
+        texture.Apply(false, true);
+        using var tab = new PlayableTacticalMapFog(profile, texture);
         fog.ShowPublic();
         tab.Update(fog);
 
@@ -328,6 +332,7 @@ public sealed class NullDockArtTests
         {
             RenderTexture.active = active;
             UnityEngine.Object.Destroy(image);
+            UnityEngine.Object.Destroy(texture);
         }
     }
 

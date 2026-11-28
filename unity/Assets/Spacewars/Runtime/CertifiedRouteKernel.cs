@@ -412,7 +412,7 @@ namespace Spacewars.Runtime
                 NavNameKey key;
                 if(!NavStorageScratch.TryReserve(reservation,construction,out var constructionLease))return false;
                 using(constructionLease){
-                    ILayeredNavigationProvider provider=observed.AuthoredTerrain is StackedRampQualificationMap physical?physical.ForGeometry(ingress.Geometry,ingress.HeldIdentity):observed.AuthoredTerrain==null?
+                    ILayeredNavigationProvider provider=observed.AuthoredTerrain is IRecastPhysicalTerrain physical?physical.ForGeometry(ingress.Geometry,ingress.HeldIdentity):observed.AuthoredTerrain==null?
                         NavigationAdmission.CertifiedFlatProvider(ingress.Geometry):
                         new PartitionNavigationProvider(observed.AuthoredTerrain,
                             ingress.Geometry,ingress.HeldIdentity);
@@ -837,7 +837,7 @@ namespace Spacewars.Runtime
             var key=ProviderKey(request);
             if(providers.TryGetValue(key,out var existing))return existing.Provider;
             ILayeredNavigationProvider provider;
-            if(terrain is StackedRampQualificationMap physical)provider=physical.ForGeometry(request.Geometry,request.HeldIdentity);
+            if(terrain is IRecastPhysicalTerrain physical)provider=physical.ForGeometry(request.Geometry,request.HeldIdentity);
             else if(terrain!=null)provider=new PartitionNavigationProvider(terrain,request.Geometry,request.HeldIdentity);
             else if(admission.SurfaceProviderId==NavLocation.FlatSurface)provider=NavigationAdmission.CertifiedFlatProvider(request.Geometry);
             else throw new InvalidOperationException("Unsupported authored route provider.");

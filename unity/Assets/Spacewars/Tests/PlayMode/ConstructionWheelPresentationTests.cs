@@ -68,7 +68,7 @@ public sealed class ConstructionWheelPresentationTests
     public void EveryMissingConstructionConditionIsVisible(string science)
     {
         var action=Actions(150,science).Single(a=>a.Sector.Id.EndsWith(":GaussTower"));
-        Assert.AreEqual("Нужен исследовательский центр\nНе хватает 150 кредитов",action.Presentation.Note);
+        Assert.AreEqual("Нужен научный центр\nНе хватает 150 кредитов",action.Presentation.Note);
         StringAssert.EndsWith(action.Presentation.Note,action.Detail);Assert.False(action.Sector.Enabled);Assert.IsNull(action.Command);
         var card=new RadialActionCard();card.Set(action,true,null);
         Assert.AreEqual(action.Presentation.Note,card.Q<Label>("radial-note").text);Assert.AreEqual(DisplayStyle.None,card.Q("radial-actions").style.display.value);
@@ -83,10 +83,10 @@ public sealed class ConstructionWheelPresentationTests
     [Test] public void ConditionsResolveIndependentlyAndFreeEconomyKeepsScience()
     {
         OfflinePadAction Gauss(double deficit,string science,bool free=false)=>Actions(deficit,science,free).Single(a=>a.Sector.Id.EndsWith(":GaussTower"));
-        Assert.AreEqual("Нужен исследовательский центр",Gauss(0,"none").Presentation.Note);
+        Assert.AreEqual("Нужен научный центр",Gauss(0,"none").Presentation.Note);
         Assert.AreEqual("Не хватает 150 кредитов",Gauss(150,"ready").Presentation.Note);
         var available=Gauss(0,"ready");Assert.True(available.Sector.Enabled);Assert.NotNull(available.Command);Assert.IsNull(available.Presentation.Note);
-        var freeLocked=Gauss(400,"none",true);Assert.AreEqual("Нужен исследовательский центр",freeLocked.Presentation.Note);Assert.IsNull(freeLocked.Price);Assert.IsNull(freeLocked.Command);
+        var freeLocked=Gauss(400,"none",true);Assert.AreEqual("Нужен научный центр",freeLocked.Presentation.Note);Assert.IsNull(freeLocked.Price);Assert.IsNull(freeLocked.Command);
         var freeReady=Gauss(400,"ready",true);Assert.True(freeReady.Sector.Enabled);Assert.NotNull(freeReady.Command);Assert.IsNull(freeReady.Price);Assert.IsNull(freeReady.Presentation.Note);
         Assert.AreEqual("Не хватает 300 кредитов",Actions(400,"none",defense:false).Single(a=>a.Sector.Id.EndsWith(":Factory")).Presentation.Note);
     }

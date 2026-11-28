@@ -45,6 +45,7 @@ namespace Spacewars.Simulation.Ai
 
             const string expert="difficulty.expert.";
             const string groupName="ИИ / Контроль / Эксперт";
+            yield return new AiProfileField(expert+"majorArmies",groupName,"Максимум маневрирующих групп","Предел одновременных ударных, рейдовых и мобильных оборонительных групп. Гарнизоны объектов учитываются отдельно. Значение −1 наследует настройку Ветерана.","groups",-1,7,1,-1,true,1);
             yield return new AiProfileField(expert+"control.ordersPerMinute",groupName,"Полезных приказов в минуту","Общий темп приказов Эксперта по всей карте.","orders/min",1,300,1,240,true);
             yield return new AiProfileField(expert+"control.burst",groupName,"Короткая серия","Максимум накопленных полезных приказов Эксперта.","orders",1,8,1,8,true);
             yield return new AiProfileField(expert+"incomeBonusPercent",groupName,"Прежний бонус к доходу","Надбавка Эксперта в прежних версиях профиля.","%",0,100,1,50,true);

@@ -30,6 +30,96 @@ namespace Spacewars.Tests.EditMode
         internal static void Step(OfflineParticipantAuthority a,int ticks){for(int t=0;t<ticks;t++){Deliver(a,t);a.Step(1d/30);}}
         internal static PlayableCommand Send(OfflineParticipantAuthority a,long seq,string id,PlayableCommandKind kind,int entity=0,NavPoint target=default(NavPoint),int site=0,int slot=0,int parent=0,PlayableBuildingKind building=PlayableBuildingKind.Factory,PlayableResearchKind research=PlayableResearchKind.TankChassis)
             =>new PlayableCommand(a.Navigation.Generation,seq,id,kind,new[]{entity},target,siteId:site,slotId:slot,parentId:parent,buildingKind:building,researchKind:research);
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DamagedSurvivorRetainsExactHealthAfterLossOfLastHeadquarters(bool tankChassis)
+        {
+            var config = Config(3, allies: false);
+            var authority = new OfflineParticipantAuthority(config, 71);
+            OfflineParticipantAuthority restored = null;
+            var player = config.Roster[0].Id;
+            var owner = PlayableOwner.Player;
+            PlayableSnapshot View() => authority.View(player);
+            long sequence = 0;
+            var hq = View().Buildings.Single(b => b.Owner == owner);
+            int Build(PlayableBuildingKind kind, int slot)
+            {
+                var command = Send(authority, ++sequence, player, PlayableCommandKind.BuildAt,
+                    site: hq.SiteId, slot: slot, parent: hq.Id, building: kind);
+                var receipt = authority.Apply(command);
+                Assert.AreEqual(PlayableCommandStatus.Applied, receipt.Status, receipt.Message);
+                Call(authority, "AdvanceFoundations");
+                Call(authority, "AdvanceBuildings", 100d);
+                return View().Buildings.Single(b => b.Owner == owner && b.Kind == kind && b.Phase == ConstructionPhase.Ready).Id;
+            }
+            try
+            {
+                Call(authority, "AddCredits", owner, 30000d);
+                Build(PlayableBuildingKind.Factory, 2);
+                int center = Build(PlayableBuildingKind.ScientificCenter, 1);
+                var scout = View().Entities.Single(u => u.Owner == owner);
+                int id = scout.Id;
+                void Complete(PlayableResearchKind kind)
+                {
+                    var command = Send(authority, ++sequence, player, PlayableCommandKind.QueueResearch, center, research: kind);
+                    Assert.AreEqual(PlayableCommandStatus.Applied, authority.Apply(command).Status);
+                    Call(authority, "AdvanceResearch", PlayableResearchRules.Duration(config.Profile, kind));
+                    Assert.True(View().OwnerResearch.Any(r => r.Kind == kind && r.Complete));
+                }
+                if (tankChassis)
+                {
+                    id = (int)Call(authority, "SpawnUnit", new NavPoint(scout.Position.X + 3, scout.Position.Z),
+                        owner, PlayableEntityKind.Tank);
+                    Complete(PlayableResearchKind.TankChassis);
+                }
+                var units = (IDictionary)D.GetField("units", F).GetValue(authority.Domain);
+                var unit = units[id];
+                var health = unit.GetType().GetField("Health");
+                void RejectHealth(double invalid)
+                {
+                    var original = health.GetValue(unit);
+                    health.SetValue(unit, invalid);
+                    try
+                    {
+                        var bytes = authority.CaptureBytes();
+                        StringAssert.Contains("unit identity/health/crowd",
+                            Assert.Throws<ArgumentException>(() => OfflineParticipantAuthority.Restore(bytes, config)).Message);
+                    }
+                    finally { health.SetValue(unit, original); }
+                }
+
+                RejectHealth(View().Entities.Single(u => u.Id == id).MaxHealth + 0.01);
+                Complete(PlayableResearchKind.ImprovedDefensiveSystems);
+                Complete(PlayableResearchKind.ScientificCenterUpgrade);
+                Complete(PlayableResearchKind.AdvancedDefensiveSystems);
+                Complete(PlayableResearchKind.UltimateDefensiveSystems);
+                var legalMaximum = View().Entities.Single(u => u.Id == id).MaxHealth;
+                Call(authority, "DamageFromProjectile", id, 1.25d, 0);
+                double damaged = View().Entities.Single(u => u.Id == id).ExactHealth.Value;
+                Assert.AreEqual(legalMaximum - 1.25, damaged);
+
+                Call(authority, "Damage", hq.Id, 10000);
+                authority.Step(1d / 30);
+                Assert.True(View().OwnerEliminated);
+                Assert.IsEmpty(View().OwnerResearch);
+                Assert.Less(View().Entities.Single(u => u.Id == id).MaxHealth, damaged);
+                RejectHealth(legalMaximum + 0.01);
+                RejectHealth(0);
+                var captured = authority.CaptureBytes();
+                restored = OfflineParticipantAuthority.Restore(captured, config);
+                Assert.AreEqual(damaged, restored.View(player).Entities.Single(u => u.Id == id).ExactHealth.Value);
+                CollectionAssert.AreEqual(captured, restored.CaptureBytes());
+            }
+            finally
+            {
+                foreach (var world in new[] { restored, authority }.Where(w => w != null))
+                {
+                    world.Navigation.ReleaseCommittedHostRoot();
+                    world.Domain.DestroyOwnedNavigation();
+                }
+            }
+        }
+
         [TestCase(2,false)][TestCase(3,false)][TestCase(4,false)][TestCase(5,false)][TestCase(6,false)][TestCase(7,false)][TestCase(8,false)]
         [TestCase(2,true)][TestCase(3,true)][TestCase(4,true)][TestCase(5,true)][TestCase(6,true)][TestCase(7,true)][TestCase(8,true)]
         public void SourceAssignmentsAndGenesisUseOneWorld(int count,bool allies)

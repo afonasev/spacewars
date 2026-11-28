@@ -19,7 +19,7 @@ namespace Spacewars.Simulation
     }
     // Original v03 polygons are immutable authored content, not global balance tuning.
     // Independent implementation: no geometry, art or evidence from another attempt.
-    public sealed class WhiteMeridianMap:IPlayableTerrain,INavArrivalPointTerrain
+    public sealed class WhiteMeridianMap:IBoundedSupportTerrain,INavArrivalPointTerrain
     {
         public const string DisplayName="Белый меридиан (4)";
         public static readonly IReadOnlyList<WhiteMeridianField> Fields=Array.AsReadOnly(new[]{
@@ -74,7 +74,7 @@ namespace Spacewars.Simulation
             // TerrainLocations validates height incidence. Export denied seams as visible
             // cliff boundaries to the flat broad-phase too; epsilon is numeric thickness.
             var partition=new TerrainLocations(new NavGeometry(HalfExtent,solids,Revision),Supports,links);
-            var blockers=solids.ToList();const double epsilon=.0001; // Width must exceed NavPolygon squared-edge tolerance.
+            var blockers=TerrainObstacleClearance.MovementSolids(solids,HalfExtent);const double epsilon=.0001; // Width must exceed NavPolygon squared-edge tolerance.
             foreach(var seam in partition.Seams.Where(s=>!s.Allowed)){
                 var a=seam.From;var b=seam.To;double dx=b.X-a.X,dz=b.Z-a.Z,len=Math.Sqrt(dx*dx+dz*dz);if(len<epsilon)continue;
                 double nx=-dz/len*epsilon,nz=dx/len*epsilon;

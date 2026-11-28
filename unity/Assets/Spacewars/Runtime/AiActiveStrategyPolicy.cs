@@ -40,8 +40,8 @@ namespace Spacewars.Runtime
         internal static bool HoldForDevelopment(PlayableAiObservation o,PlayableProfile p,AiProfile ai,IReadOnlyDictionary<string,long> memo)=>
             memo.TryGetValue(DevelopmentWindow,out var started)&&o.Tick-started<AiProfile.SecondsToTicks(ai.Value("activeStrategy.developmentSeconds"),30)&&MaterialDevelopment(o,p,ai);
 
-        internal static double Force(PlayableEntitySnapshot[] units,PlayableProfile p,AiProfile ai)=>AiDefensePlanner.Force(units,p,ai)+
-            units.Where(u=>u.Kind==PlayableEntityKind.Hawk).Sum(u=>PlayableUnitRules.DamagePerSecond(p,u.Kind,u.Upgraded)*ai.Value("utility.forceHorizonSeconds")*Math.Min(1,PlayableUnitRules.HealthRatio(p,u)));
+        internal static double Force(PlayableEntitySnapshot[] units,PlayableProfile p,AiProfile ai,DamageTarget target=DamageTarget.Ground)=>
+            AiDefensePlanner.ForceAgainst(units,p,ai,target);
 
         internal static PlayableBuildingSnapshot[] KnownTowers(PlayableAiObservation o,AiKnowledgeState knowledge,IReadOnlyDictionary<string,long> memo=null)
         {
@@ -63,8 +63,8 @@ namespace Spacewars.Runtime
                 double exposed=units.Count(u=>{
                     if(u.Kind==PlayableEntityKind.Hawk&&tower.Kind==PlayableBuildingKind.GaussTower)return false;
                     var r=o.RouteProofs.FirstOrDefault(r=>r.UnitId==u.Id&&r.TargetId==target);
-                    double range=PlayableUnitRules.Range(p,u.Kind,u.Upgraded);
-                    bool Exposed(NavPoint q)=>AiPositionDevelopmentPlanner.Covers(o,p,tower.Position,tower.Kind,q,u.Kind==PlayableEntityKind.Hawk,tower.Id,u.Id);
+                    double range=PlayableUnitRules.Weapon(p,u,DamageTarget.Building).Range;
+                    bool Exposed(NavPoint q)=>AiPositionDevelopmentPlanner.Covers(o,p,tower.Position,tower.Kind,q,PlayableUnitRules.Aircraft(u.Kind),tower.Id,u.Id);
                     var at=u.Position;
                     foreach(var waypoint in r?.Path??new[]{point})
                     {
@@ -84,28 +84,35 @@ namespace Spacewars.Runtime
                     }
                     return Exposed(at);
                 })/(double)units.Length;
-                double dps=tower.Kind==PlayableBuildingKind.GaussTower?p.TankHealth*p.GaussTankDamageFraction/p.GaussReloadSeconds:
-                    p.ExplorerDamage*p.ExplorerAssaultBurstSize*1000d/(p.ExplorerBurstPauseMs+(p.ExplorerAssaultBurstSize-1)*p.ExplorerBurstShotIntervalMs);
-                power+=dps*ai.Value("utility.forceHorizonSeconds")*exposed*Math.Min(1,tower.Health/Math.Max(1,TerritoryRules.MaximumHealth(p,tower)));
+                double dps=tower.SystemsDisabled?0:PlayableUnitRules.DefenseWeapon(p,tower.Kind,
+                    DamageTarget.Ground,tower.WeaponSystemsLevel).Dps;
+                power+=dps*ai.Value("utility.forceHorizonSeconds")*exposed*(tower.Health/PlayableStatRounding.MaximumHealth(p,TerritoryRules.Health(p,tower.Kind)));
             }
             return power;
         }
         internal static double CompatibleResistance(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableEntitySnapshot[] members,NavPoint point)
         {
             var local=o.Entities.Where(e=>e.Health>0&&o.IsHostile(e.Owner)&&AiOpponentSelector.Distance(e.Position,point)<=p.TankVisionRange).ToArray();
-            var compatible=local.Where(e=>members.Any(u=>AiRosterCatalog.Initial.Targets(e.Kind,u.Kind==PlayableEntityKind.Hawk?"air":"ground"))).ToArray();
+            var compatible=local.Where(e=>members.Any(u=>PlayableUnitRules.Weapon(p,e,PlayableUnitRules.TargetFor(u.Kind)).Dps>0)).ToArray();
             // Unanswered hostile weapons remain a threat even when the larger
             // army has a higher aggregate ground damage estimate.
-            double unanswered=Force(compatible.Where(e=>!members.Any(u=>AiRosterCatalog.Initial.Targets(u.Kind,e.Kind==PlayableEntityKind.Hawk?"air":"ground"))).ToArray(),p,ai);
-            return Force(compatible,p,ai)+unanswered;
+            var targetClasses=AiDefensePlanner.TargetClasses(members);
+            var unanswered=compatible.Where(e=>!members.Any(u=>PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(e.Kind)).Dps>0));
+            return AiDefensePlanner.ForceAgainst(compatible,p,ai,targetClasses)+
+                AiDefensePlanner.ForceAgainst(unanswered,p,ai,targetClasses);
         }
+        internal static DamageTarget TargetClass(PlayableAiObservation o,int targetId)=>
+            o.Entities.FirstOrDefault(u=>u.Id==targetId) is PlayableEntitySnapshot unit?
+                PlayableUnitRules.TargetFor(unit.Kind):DamageTarget.Building;
+
         internal static bool ViableApproach(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableEntitySnapshot[] units,int target,NavPoint point,PlayableRouteTargetKind kind,AiKnowledgeState knowledge=null,IReadOnlyDictionary<string,long> memo=null)
         {
             double fortification=FortificationPower(o,p,ai,units,target,point,knowledge,memo);
             if(fortification==0)return true; // No global veto from remote/incompatible towers.
             int team=AiOpponentSelector.TargetTeam(o,target);
             var local=o.Entities.Where(e=>e.Health>0&&o.IsHostile(e.Owner)&&(team<0||AiOpponentSelector.Team(o,e.Owner)==team)&&AiOpponentSelector.Distance(e.Position,point)<=p.TankVisionRange).ToArray();
-            return Force(units,p,ai)*ai.Value("activeStrategy.maximumEncounterRatio")>=fortification+Force(local,p,ai);
+            return Force(units,p,ai,TargetClass(o,target))*ai.Value("activeStrategy.maximumEncounterRatio")>=
+                fortification+AiDefensePlanner.ForceAgainst(local,p,ai,AiDefensePlanner.TargetClasses(units));
         }
     }
 }

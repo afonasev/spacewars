@@ -208,15 +208,32 @@ namespace Spacewars.Runtime
             Providers.Add(identity,provider);NextProviderIdentity++;
             return identity;
         }
+        private const int DeliveredPartitionSearchLimit = 8;
+        private PartitionNavigationProvider SharedPartition(ILayeredNavigationProvider provider)
+        {
+            if (!(provider is PartitionNavigationProvider partition) || partition.StorageRoot != null) return null;
+            foreach (var entry in Providers)
+                if (((NavigationHostProvider)entry.Value).Provider is PartitionNavigationProvider candidate && partition.SameArrangement(candidate))
+                    return candidate;
+
+            // Delivery removes the active entry, but the row still owns its provider.
+            // Traverse live tree entries so retired insertion keys cannot extend the search.
+            if (Delivered.Count == 0) return null;
+            var key = Delivered.Min;
+            Delivered.TryGetValue(key, out var value);
+            for (int inspected = 1; inspected <= DeliveredPartitionSearchLimit; inspected++)
+            {
+                if (value is NavigationHostRow row && row.Provider is PartitionNavigationProvider candidate && partition.SameArrangement(candidate))
+                    return candidate;
+                if (inspected == DeliveredPartitionSearchLimit || !Delivered.TrySuccessor(key, out var next)) break;
+                key = next.Key;
+                value = next.Value;
+            }
+            return null;
+        }
         // The caller owns a fork and discards its scope on any exception. A
         // successful call stages scheduler, request, provider, row and scan
         // together before the short Session publication boundary.
-        private PartitionNavigationProvider SharedPartition(ILayeredNavigationProvider provider)
-        {
-            if(!(provider is PartitionNavigationProvider partition))return null;
-            foreach(var entry in Providers)if(((NavigationHostProvider)entry.Value).Provider is PartitionNavigationProvider candidate&&partition.SameArrangement(candidate))return candidate;
-            return null;
-        }
         internal NavNameKey RegisterOrdinary(NavigationRequest request,NavScheduledRequest prepared,
             string surfaceProviderId,INavStorageReservation reservation,NavGeometry currentAuthority=null)
         {
@@ -448,7 +465,7 @@ namespace Spacewars.Runtime
             try{
                 if(Delivered.ContainsKey(key))throw new ArgumentException("Duplicate delivered physical answer.");
                 Delivered.Add(Completion.First,row);
-                Rows.Remove(key);Requests.Remove(key);Providers.Remove(row.ProviderIdentity);
+                RemoveActiveRow(key,row);
                 Completion.RemoveFirst();
             }catch{faulted=true;throw;}
         }
@@ -462,7 +479,12 @@ namespace Spacewars.Runtime
             if(key.Value!=canonical.Value||!row.MatchesDelivered(canonical))
                 throw new ArgumentException("Delivered physical name owner changed.");
             NavStorageAdmission.RequireOwned(reservation,this);
-            try{Delivered.Remove(canonical);}catch{faulted=true;throw;}
+            try
+            {
+                Delivered.Remove(canonical);
+                Delivered.PruneRetiredInsertionKeys();
+            }
+            catch { faulted=true; throw; }
         }
         internal void SetOperation(OperationDescriptor operation)
         {
@@ -526,7 +548,15 @@ namespace Spacewars.Runtime
         {
             NavStorageAdmission.RequireOwned(reservation,this);
             if(sealedRoot||!Rows.TryGetValue(key,out var value)||!(value is NavigationHostRow row)||row.ArrivalToken==0)throw new ArgumentException("Missing retiring arrival row.");
-            Rows.Remove(key);Requests.Remove(key);Providers.Remove(row.ProviderIdentity);
+            RemoveActiveRow(key,row);
+        }
+        private void RemoveActiveRow(NavNameKey key, NavigationHostRow row)
+        {
+            Rows.Remove(key);
+            Requests.Remove(key);
+            Providers.Remove(row.ProviderIdentity);
+            Rows.PruneRetiredInsertionKeys();
+            Requests.PruneRetiredInsertionKeys();
         }
         private void ValidateCatalog()
         {
@@ -666,7 +696,8 @@ namespace Spacewars.Runtime
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.AuthorityCatalogRoutes))?NavigationAuthorityOwners.ReadPhysicalBody(reader,true,true,true):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.InstalledGeometryMemberV2))?InstalledGeometryMemberV2.Read(reader):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.WreckGeometryMemberV1))?InstalledGeometryMemberV2.Read(reader,true):
-              tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.WreckGeometryCertificateV1))?InstalledGeometryCertificateV2.Read(reader,true):
+              tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.WreckGeometryCertificateV1))?InstalledGeometryCertificateV2.Read(reader,tag.Value):
+              tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.FoundationMarchCertificateV1))?InstalledGeometryCertificateV2.Read(reader,tag.Value):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.InstalledGeometryCertificateV2))?InstalledGeometryCertificateV2.Read(reader):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.InstalledExecutionV2))?NavigationInstalledExecutionOwner.ReadPhysicalBody(reader,true):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution))?NavigationInstalledExecutionOwner.ReadPhysicalBody(reader):

@@ -230,7 +230,7 @@ public sealed class NativeDisplaySettingsTests
             var root=document.rootVisualElement;
             OrbitalTheme.ConfigurePanel(panel,root);
             navigation=new NativeMenuNavigation(root,()=>pad);
-            var page=NativeSettingsView.Open(root,navigation,()=>{},openHistory:_=>{});
+            var page=NativeSettingsView.Open(root,navigation,()=>{});
             yield return null;
             yield return null;
             Assert.AreEqual(1.25f,panel.scale);

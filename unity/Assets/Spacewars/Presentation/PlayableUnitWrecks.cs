@@ -8,7 +8,7 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableWorld
     {
         sealed class UnitWreck
-        {public ModelDetailLod Detail;public GameObject Model,Flash,Smoke,Hit;public PlayableWreckSnapshot State;public Transform[] Debris;public Vector3[] Velocities;}
+        {public ModelDetailLod Detail;public GameObject Model,Flash,Smoke,Hit;public PlayableWreckSnapshot State;public Transform[] Debris;public Vector3[] Velocities;public Color? DebrisPaint;}
         readonly Dictionary<int,UnitWreck> unitWrecks=new Dictionary<int,UnitWreck>();
         readonly WebProjectileVisuals wreckFlashVisuals=new WebProjectileVisuals();
         readonly WreckSmokeVisuals wreckSmokeVisuals=new WreckSmokeVisuals();
@@ -23,24 +23,25 @@ namespace Spacewars.Presentation
         readonly Dictionary<string,UnityEngine.Object> wreckResources=new Dictionary<string,UnityEngine.Object>();
         System.Collections.IEnumerator PrepareWreckResources()
         {
+            var budget=new LoadingFrameBudget();
             foreach(string kind in new[]{"Skat","Igla"})for(int variant=1;variant<=3;variant++)foreach(string tier in new[]{"close","normal","far"}){
                 string key="StyleA/"+kind+"/wreck-"+variant+"-"+tier;
                 var asset=Resources.Load<GameObject>(key);if(!asset)throw new InvalidOperationException("Missing wreck "+key);
-                wreckResources[key]=asset;yield return null;
+                wreckResources[key]=asset;
+                if(budget.Expired){yield return null;budget.Restart();}
             }
             foreach(string kind in new[]{"tank","explorer","shkval","hawk"})foreach(bool upgraded in new[]{false,true})
                 for(int variant=1;variant<=(kind=="hawk"?4:3);variant++){
                     string key=kind+(upgraded?"-upgraded-":"-")+variant;
                     foreach(string prefix in new[]{"Wrecks/","ModelDetail/Wrecks/"}){
-                        // Synchronous Drain tooling and staged loading use the same path;
-                        // yield between resources, never depend on an ignored async request.
+                        // Drain tooling and staged loading use the same resource path.
                         var asset=Resources.Load<UnityEngine.Object>(prefix+key);
                         if(asset)wreckResources[prefix+key]=asset;
-                        yield return null;
+                        if(budget.Expired){yield return null;budget.Restart();}
                     }
                     if(wreckResources.TryGetValue("Wrecks/"+key,out var prefab)&&prefab is GameObject model)
                         wreckDetailBindings[key]=DescribeWreckDetail(model,key);
-                    yield return null;
+                    if(budget.Expired){yield return null;budget.Restart();}
                 }
         }
         public void RenderUnitWrecks(PlayableSnapshot view)
@@ -76,8 +77,8 @@ namespace Spacewars.Presentation
                     }
                     if(state.IsAirborneKind&&!state.HasGround){
                         w.Model=new GameObject("Air destruction "+state.Id);w.Model.transform.SetParent(root,false);Layer(w.Model);
-                        int count=(int)profile.HawkDebrisCount;w.Debris=new Transform[count];w.Velocities=new Vector3[count];var color=OwnerPaint?.Invoke(state.Owner)??(state.Owner==PlayableOwner.Player?Ally:Enemy);
-                        for(int i=0;i<count;i++){double angle=state.Heading+i*2*Math.PI/count;var fragment=Part("Air fragment",w.Model.transform,Vector3.zero,Vector3.one*(float)(state.Radius/count),i%2==0?color:Dark).transform;var collider=fragment.GetComponent<Collider>();if(collider)collider.enabled=false;w.Debris[i]=fragment;w.Velocities[i]=new Vector3((float)Math.Cos(angle),1,(float)Math.Sin(angle))*(float)profile.HawkDebrisSpeed;}
+                        int count=(int)profile.HawkDebrisCount;w.Debris=new Transform[count];w.Velocities=new Vector3[count];
+                        for(int i=0;i<count;i++){double angle=state.Heading+i*2*Math.PI/count;var fragment=Part("Air fragment",w.Model.transform,Vector3.zero,Vector3.one*(float)(state.Radius/count),Dark).transform;var collider=fragment.GetComponent<Collider>();if(collider)collider.enabled=false;w.Debris[i]=fragment;w.Velocities[i]=new Vector3((float)Math.Cos(angle),1,(float)Math.Sin(angle))*(float)profile.HawkDebrisSpeed;}
                     }
                     w.Flash=wreckFlashVisuals.ImpactFlash(root);Layer(w.Flash);
                     w.Smoke=wreckSmokeVisuals.Create(root,state.Id);Layer(w.Smoke);
@@ -87,6 +88,14 @@ namespace Spacewars.Presentation
                 double fall=state.IsAirborneKind&&state.HasGround?Math.Max(0,Math.Min(1,(double)(view.Tick-state.DeathTick)/Math.Max(1,state.LandTick-state.DeathTick))):state.IsAirborneKind?0:1;
                 var at=ground+Vector3.up*(float)((state.DeathHeight-ground.y)*(1-fall*fall));
                 if(w.Debris!=null){
+                    var color=OwnerPaint?.Invoke(state.Owner)??(state.Owner==PlayableOwner.Player?Ally:Enemy);
+                    if(w.DebrisPaint!=color)
+                    {
+                        w.DebrisPaint=color;
+                        var block=new MaterialPropertyBlock();
+                        block.SetColor("_BaseColor",color);
+                        for(int i=0;i<w.Debris.Length;i+=2)w.Debris[i].GetComponent<Renderer>().SetPropertyBlock(block);
+                    }
                     w.Model.SetActive(visible&&age<profile.HawkDebrisSeconds);
                     for(int i=0;i<w.Debris.Length;i++){var fragment=w.Debris[i];var pos=at+w.Velocities[i]*(float)age+Vector3.down*(float)(profile.HawkDebrisGravity*age*age/2);double floor=profile.AuthoredMap?.SurfaceHeight(new NavPoint(pos.x,pos.z))??0;fragment.gameObject.SetActive(pos.y>floor+profile.HawkMissileRadius);fragment.position=pos;fragment.rotation=Quaternion.Euler((float)(age*profile.HawkRotorSpeed),(float)(i*360d/w.Debris.Length+age*profile.HawkRotorSpeed),0);}
                 }

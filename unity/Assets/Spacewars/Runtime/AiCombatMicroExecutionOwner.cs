@@ -65,7 +65,7 @@ namespace Spacewars.Runtime
             internal AiCombatMicroExecutionMatch Match;internal int Index;
             // Terminal diagnostic used by the same ground preparation turn.
             internal int RefusedReceiver;
-            internal (MotionExecutionBinding Binding,string Reason)? DeniedGroundRepairBranch;
+            internal (MotionExecutionBinding Binding,string Reason)? DeniedRepair;
             internal Issued Permit;internal Ticket ActiveTicket;internal IAiCombatMicroNativeCommittedRecord Receipt;internal IDisposable ReceiptPin;internal AiCombatMicroExecutionMatch ReceiptMatch;
             internal byte[] Cold;internal bool RestoredExecuting;internal AiCombatMicroExecutionStatus State;
             internal Submission(long id){Id=id;}
@@ -159,11 +159,19 @@ namespace Spacewars.Runtime
                 {
                     refusedReceiver=descriptor.Entity;
                     if(!after&&s.SourceIdentity==NavigationSession.GroundMotionSourceIdentity&&repairDenial!=null)
-                        s.DeniedGroundRepairBranch=(primitive.Binding,repairDenial);
+                        s.DeniedRepair=(primitive.Binding,repairDenial);
                 }
                 return false;
             }
             return true;
+        }
+        internal bool TryDescribeArrivedRepair(PlayableDomain expectedDomain, int entity, ref long grant,
+            out AiCombatMicroPolicy.ExecutionDescriptor descriptor, out bool admitted, out string repairDenial)
+        {
+            Bound();
+            if (!ReferenceEquals(domain, expectedDomain) || AwaitingNativeSources)
+                throw new PlayableDomain.AirMotionUnavailableException("Air repair has no current bound execution source.");
+            return owner.DescribeArrivedRepair(domain, entity, storage, ref grant, out descriptor, out admitted, out repairDenial);
         }
         internal bool TryDescribe(int entity,ref long grant,out AiCombatMicroPolicy.ExecutionDescriptor descriptor,out bool admitted)
         {
@@ -244,9 +252,12 @@ namespace Spacewars.Runtime
                 if(!path.Supported||!path.Allowed){
                     var descriptor=s.Descriptors[s.Index];
                     s.RefusedReceiver=descriptor.Entity;
+                    if(path.Supported && !path.Allowed && descriptor.Phase==AiCombatMicroPhase.Repair &&
+                        s.SourceIdentity==PlayableDomain.AirMotionSourceIdentity && s.Input.Proposal.Primitive(s.Index).Air.HasValue)
+                        s.DeniedRepair=(s.Input.Proposal.Primitive(s.Index).Binding,"unsafe-air-step");
                     if(s.SourceIdentity==NavigationSession.GroundMotionSourceIdentity&&
                         descriptor.Phase==AiCombatMicroPhase.Repair&&path.RejectedRemainingBranch)
-                        s.DeniedGroundRepairBranch=(s.Input.Proposal.Primitive(s.Index).Binding,"unsafe-remaining-route");
+                        s.DeniedRepair=(s.Input.Proposal.Primitive(s.Index).Binding,"unsafe-remaining-route");
 #if UNITY_EDITOR || UNITY_INCLUDE_TESTS
                     PaidPathDenialForQa?.Invoke(s.RefusedReceiver,path.RejectedRemainingBranch);
 #endif
@@ -409,6 +420,10 @@ namespace Spacewars.Runtime
         internal void BindExecutionDomain(PlayableDomain domain){if(executionRevoked||executionReviewClone)throw new InvalidOperationException("Former owner execution authority was transferred.");if(!domain.Authorizes(OwnerId)){ReleaseExecutionAuthority();return;}if(executionOwner==null)executionOwner=new AiCombatMicroExecutionOwner(this);executionOwner.Bind(this,domain);}
         void ReleaseExecutionAuthority(){executionOwner?.Dispose();executionOwner=null;}
         internal void AdoptExecutionAuthority(PlayableAiOwnerLoop original,PlayableDomain domain){executionReviewClone=false;executionOwner?.Dispose();executionOwner=original.executionOwner;original.executionOwner=null;original.executionRevoked=true;if(executionOwner==null)executionOwner=new AiCombatMicroExecutionOwner(this);executionOwner.Bind(this,domain);}
+        internal bool DescribeArrivedRepair(PlayableDomain domain, int entity, AiCombatMicroExecutionStorage storage, ref long grant,
+            out AiCombatMicroPolicy.ExecutionDescriptor descriptor, out bool admitted, out string repairDenial) =>
+            combatMicro.TryDescribeExecution(domain, OwnerId, profile, nativeProfile, Difficulty, armies, entity,
+                storage, ref grant, out descriptor, out admitted, out repairDenial, true);
         internal bool DescribeExecution(PlayableDomain domain,int entity,AiCombatMicroExecutionStorage storage,ref long grant,out AiCombatMicroPolicy.ExecutionDescriptor descriptor,out bool admitted)=>combatMicro.TryDescribeExecution(domain,OwnerId,profile,nativeProfile,nativeConfig.Difficulty,armies,entity,storage,ref grant,out descriptor,out admitted);
         internal bool ExecutionCurrent(PlayableDomain domain,AiCombatMicroPolicy.ExecutionDescriptor descriptor,MotionExecutionPrimitive primitive,bool committed,AiCombatMicroExecutionStorage storage,ref long grant,out PlayableEntitySnapshot patient,out bool admitted,out string repairDenial)=>combatMicro.ExecutionCurrent(domain,OwnerId,profile,nativeProfile,nativeConfig.Difficulty,armies,descriptor,primitive,committed,storage,ref grant,out patient,out admitted,out repairDenial);
         internal bool RetainsExecutionJob(int entity,long generation,string identity,PlayableOwner owner,PlayableOrderStamp stamp)=>combatMicro.RetainsExecutionJob(entity,generation,identity,OwnerId,owner,stamp);

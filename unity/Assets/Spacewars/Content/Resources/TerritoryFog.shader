@@ -17,7 +17,6 @@ Shader "Spacewars/TerritoryFog"
         _IndustrialFinish("Steel strength exponent concrete strength exponent",Vector)=(0,24,0,12)
         _FoundryPadBounds("Foundry pad center extent hex",Vector)=(0,0,1,0)
         _FoundryPadCenter("Foundry central foundation",Float)=0
-        _FoundryMineFogLimit("Maximum fog opacity on public Foundry mine yards",Float)=1
         _FoundryPadFinish("Foundry sand width scale foundation radius feather",Vector)=(2.25,3,3.5,.25)
         _FoundryPadPours("Foundry pour joint width contrast bay variation",Vector)=(.07,0,0,0)
         _FoundryPadAge("Foundry edge age width strength",Vector)=(2.5,0,0,0)
@@ -126,6 +125,7 @@ Shader "Spacewars/TerritoryFog"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "MapDetailProjection.hlsl"
             #if defined(SPACEWARS_QA_TERRAIN_CACHE_READ) && defined(SPACEWARS_QA_STOCK_YARD)
             #undef SPACEWARS_QA_TERRAIN_CACHE_READ
             #endif
@@ -177,7 +177,7 @@ Shader "Spacewars/TerritoryFog"
                 half4 _FoundryClimbTint,_FoundryConnectionTint;
                 float4 _FoundryPadBounds, _FoundryPadFinish, _FoundryPadPours, _FoundryPadAge;
                 half4 _FoundrySandTint;
-                float _FoundryPadCenter, _FoundryCenterValue, _FoundryMineFogLimit;
+                float _FoundryPadCenter, _FoundryCenterValue;
                 half4 _GroundTint, _RoadTint;
                 float4 _CrossingsRoadFinish, _CrossingsMinePad, _CrossingsRelayRoad, _CrossingsRelayRuts;
                 float4 _SurfaceNoise, _Concrete, _Metal, _SurfaceExtras;
@@ -250,11 +250,11 @@ Shader "Spacewars/TerritoryFog"
             // A fixed oblique detail plane collapses when tangent to a cliff.
             // Use the best-covered world plane, retaining a single crisp image
             // except near axis ties. Variant regions stay independent of that choice.
-            half3 crossingsRockSample(float3 p,float3 normal,float tile)
+            half3 slopeRockSample(float3 p,float3 normal,float tile,float blendWidth)
             {
                 float3 coverage=abs(normal);
                 float largest=max(coverage.x,max(coverage.y,coverage.z));
-                float3 weights=smoothstep(largest-_CrossingsRockProjection.y,largest,coverage);
+                float3 weights=smoothstep(largest-blendWidth,largest,coverage);
                 weights/=max(dot(weights,1),.0001);
                 float2 region=detailPosition(p).xz;
                 half3 rock=0;
@@ -355,9 +355,6 @@ Shader "Spacewars/TerritoryFog"
             {
                 float2 uv=input.positionWS.xz/(2*_FogBounds.xy)+.5;
                 half fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,uv).r;
-                // Foundry mine yards are the public pad surface; there is no separate overlay.
-                if(_SurfaceRole>7.5&&_SurfaceRole<8.5&&_FoundryPadBounds.w>1.5)
-                    fog=min(fog,_FoundryMineFogLimit);
                 float3 normal=normalize(input.normalWS);
                 float foundationReflection=0;
                 float matchTime=_MatchAnimationTime>=0?_MatchAnimationTime:_Time.y;
@@ -389,8 +386,25 @@ Shader "Spacewars/TerritoryFog"
                 #else
                 half3 surface=_BaseColor.rgb;
                 #endif
+                if(_SurfaceRole < -1.5)
+                {
+                    float3 p=input.positionWS;
+                    bool canyonRock=_SurfaceRole < -2.5;
+                    float3 albedo;
+                    float mean;
+                    if(canyonRock){
+                        float2 tile=MapDetailPlane(p,normal)/_ArtTiles.y;
+                        albedo=VARIANT_SAMPLE(Rock,sampler_RockTex,tile,p.xz);
+                        mean=_RockVariantGain.w;
+                    }else{
+                        albedo=VARIANT_SAMPLE(Earth,sampler_EarthTex,p.xz/_ArtTiles.x,p.xz);
+                        mean=_EarthVariantGain.w;
+                    }
+                    float grain=dot(albedo,float3(.2126,.7152,.0722))/mean-1;
+                    surface*=1+grain/(1+abs(grain));
+                }
                 // Open AI test field: exactly one albedo, without procedural dressing.
-                if(_SurfaceRole<-.5)surface*=SAMPLE_TEXTURE2D(_EarthTex,sampler_EarthTex,input.positionWS.xz/8).rgb;
+                else if(_SurfaceRole<-.5)surface*=SAMPLE_TEXTURE2D(_EarthTex,sampler_EarthTex,input.positionWS.xz/8).rgb;
                 #if !defined(SPACEWARS_QA_TERRAIN_CACHE_READ)
                 float highlight=0;
                 half3 emission=0;
@@ -453,7 +467,7 @@ Shader "Spacewars/TerritoryFog"
                         if(_CrossingsPalette.x>.5&&_SurfaceRole<1.5&&_Dressing<.5)infrastructure.g*=1-road;
                         half3 soil=lerp(_GroundTint.rgb*(1+broad*_SurfaceNoise.y*2),_RoadTint.rgb*(1+broad*_SurfaceNoise.y),road);
                         float3 texturePosition=detailPosition(p);
-                        half3 earth=NATURAL_SAMPLE(Earth,sampler_EarthTex,texturePosition,_ArtTiles.x);
+                        half3 earth=VARIANT_SAMPLE(Earth,sampler_EarthTex,p.xz/_ArtTiles.x,texturePosition.xz);
                         // One continuous geological field, shared by soil and cliffs. No corner masks.
                         float exposure=naturalNoise(p,_Geology.x)*.65+naturalNoise(p+float3(19,0,7),_Geology.x*.37)*.35;
                         float oxidation=smoothstep(.40,.60,exposure+(_Geology.y-.5)*.7);
@@ -484,7 +498,7 @@ Shader "Spacewars/TerritoryFog"
                             groundDetail*=groundReliefScale;
                             fineGrain*=_CrossingsGroundDetail.w;
                         }
-                        soil*=(1+grain*fineGrain)*lerp(1,clamp(earth/.18,.35,2),groundDetail*(1-road*.65));
+                        soil*=(1+grain*fineGrain)*lerp(1,clamp(earth/.18,.35,2),groundDetail*lerp(1,_CrossingsGroundDetail.y,road));
                         if (relayBlend > 0)
                         {
                             // Compacted warm earth retains fine gravel between the worn wheel beds.
@@ -496,7 +510,7 @@ Shader "Spacewars/TerritoryFog"
                         }
                         half3 rock=NATURAL_SAMPLE(Rock,sampler_RockTex,texturePosition,_ArtTiles.y);
                         if(_CrossingsPalette.x>.5&&_CrossingsRockProjection.x>.5&&_SurfaceRole>3.5)
-                            rock=crossingsRockSample(p,normal,_ArtTiles.y);
+                            rock=slopeRockSample(p,normal,_ArtTiles.y,_CrossingsRockProjection.y);
                         float rockDetail=dot(rock,half3(.2126,.7152,.0722));
                         rock=geology*lerp(1,clamp(rockDetail/.18,.45,1.65),_ArtDetail.x)*_SurfaceExtras.y;
                         float strata=sin((p.y+naturalNoise(p,5)*1.4+p.x*.055+p.z*.025)/_Geology.z*6.283);
@@ -584,7 +598,7 @@ Shader "Spacewars/TerritoryFog"
                             float edge=min(extent.x-local.x,extent.y-local.y);
                             float gravel=1-smoothstep(.15,_CrossingsYard.y,edge+naturalNoise(input.positionWS,3)*.65);
                             float lane=1-smoothstep(_CrossingsYard.z*.5,_CrossingsYard.z*.5+.06,min(local.x,local.y));
-                            float earth=dot(NATURAL_SAMPLE(Earth,sampler_EarthTex,detailPosition(input.positionWS),_ArtTiles.x),half3(.2126,.7152,.0722));
+                            float earth=dot(VARIANT_SAMPLE(Earth,sampler_EarthTex,input.positionWS.xz/_ArtTiles.x,detailPosition(input.positionWS).xz),half3(.2126,.7152,.0722));
                             half3 dust=_GroundTint.rgb*lerp(.9,1.12,saturate(earth*2));
                             surface=lerp(surface,dust,gravel*.88);
                             surface=lerp(surface,surface*(1-_CrossingsYard.w),lane*(1-gravel*.6));
@@ -756,16 +770,14 @@ Shader "Spacewars/TerritoryFog"
                     float broad=noise(p.xz/_FoundryGrain.x)-.5;
                     float grain=noise((p.xz+p.y)/_FoundryGrain.y)-.5;
                     float3 projected=detailPosition(p);
-                    float3 earth=NATURAL_SAMPLE(Earth,sampler_EarthTex,projected,_ArtTiles.x);
-                    float3 rockTexture=NATURAL_SAMPLE(Rock,sampler_RockTex,projected,_ArtTiles.y);
+                    // Horizontal surfaces keep equal texel density along both map axes.
+                    // The rotated coordinates still choose the same material variant.
+                    float3 earth=VARIANT_SAMPLE(Earth,sampler_EarthTex,p.xz/_ArtTiles.x,projected.xz);
+                    float3 rockTexture;
                     if(_SurfaceRole>=9.5&&_SurfaceRole<10.5)
-                    {
-                        // A single oblique plane becomes singular on some inclined
-                        // basalt feet. Upward faces use world XZ; vertical walls keep
-                        // the balanced projection, blending only the slope transition.
-                        float cap=smoothstep(.35,.65,normal.y);
-                        if(cap>0)rockTexture=lerp(rockTexture,NATURAL_SAMPLE(Rock,sampler_RockTex,p,_ArtTiles.y),cap);
-                    }
+                        rockTexture=slopeRockSample(p,normal,_ArtTiles.y,_TextureVariants.y);
+                    else
+                        rockTexture=VARIANT_SAMPLE(Rock,sampler_RockTex,p.xz/_ArtTiles.y,projected.xz);
                     float2 plane=abs(normal.y)>.5?p.xz:abs(normal.x)>abs(normal.z)?p.zy:p.xy;
                     surface=_BaseColor.rgb*(1+broad*_FoundryGrain.z+grain*_FoundryGrain.w);
                     float detail=dot(earth,float3(.299,.587,.114));
@@ -891,9 +903,15 @@ Shader "Spacewars/TerritoryFog"
                         float heat=SAMPLE_TEXTURE2D(_FoundryLavaHeat,sampler_FoundryLavaHeat,uv).r;
                         float2 flow=p.xz+float2(0,matchTime*_FoundryLavaFinish.w);
                         float2 q=flow/_FoundryLavaFinish.z;
-                        float crust=smoothstep(.48,.67,noise(q+noise(q*.37)*2)*.7+noise(q*2.7)*.3);
+                        // Break the crust along the basalt grain; keep the hot/cold boundary
+                        // one screen pixel wide as the camera changes distance.
+                        float cinder=dot(rockTexture,float3(.299,.587,.114))/_RockVariantGain.w;
+                        float crustField=noise(q+noise(q*.37)*2)*.7+noise(q*2.7)*.3;
+                        crustField+=clamp(cinder-1,-1,1)*.08;
+                        float aa=max(fwidth(crustField),.001);
+                        float crust=smoothstep(.575-aa,.575+aa,crustField);
                         float molten=heat*(1-saturate(crust+_FoundryCrustCoverage)*lerp(.92,.98,saturate(_FoundryCrustCoverage)));
-                        surface=_BasaltTint.rgb*(.4+noise(q*3)*.2)*(1-molten);
+                        surface=_BasaltTint.rgb*(.4+noise(q*3)*.2)*lerp(1,clamp(cinder,.45,1.8),crust*_ArtDetail.x)*(1-molten);
                         emission=_FoundryLavaTint.rgb*molten*_FoundryLavaFinish.y*(.65+heat*.65);
 
                     }

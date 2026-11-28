@@ -25,6 +25,17 @@ namespace Spacewars.Tests.EditMode
         void Until(Func<bool> condition,int limit=900){for(int i=0;i<limit&&!condition();i++)Tick();Assert.True(condition(),"Fixed combat horizon exhausted");}
         [SetUp] public void Setup(){p=PlayableProfile.Default;d=new PlayableDomain(p,1,false);foreach(int id in Units.Keys.Cast<int>().ToArray()){d.Navigation.Remove(id);Units.Remove(id);}}
         [TearDown] public void Cleanup(){d.Navigation.ReleaseCommittedHostRoot();d.DestroyOwnedNavigation();}
+        [Test] public void DistantHostileBuildingCreatesColdObserversVisionOnFirstBodyQuery()
+        {
+            var visions=(IDictionary)typeof(PlayableDomain).GetField("visions",Hidden).GetValue(d);
+            visions.Clear();
+            var far=new BallisticPoint(512,3,512);
+            object[] args={far,far,0d,0,PlayableOwner.Player,false,0,PlayableOwner.Player,0,double.PositiveInfinity};
+            Call("FindAirBodyContact",args);
+            Assert.AreEqual(0,args[8]);
+            Assert.AreEqual(double.PositiveInfinity,args[9]);
+            Assert.True(visions.Contains((int)PlayableOwner.Player));
+        }
         [Test] public void ResearchAppearanceAndLaunchFactsReachOwnerSnapshot()
         {
             int a=Spawn(PlayableOwner.Player,PlayableEntityKind.Hawk,-10,15),b=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Hawk,-3,15);
@@ -362,6 +373,90 @@ namespace Spacewars.Tests.EditMode
             var hq=View.Buildings.First(b=>b.Kind==PlayableBuildingKind.Headquarters);double x=hq.Position.X,z2=hq.Position.Z;int near=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Explorer,x-8,z2);
             args=new object[]{new BallisticPoint(x-10,.5,z2),new BallisticPoint(x+5,.5,z2),.07d,0,null,false,0,default(BallisticPoint),0d,0,null};Assert.True((bool)typeof(PlayableDomain).GetMethod("AirContact",Hidden).Invoke(d,args));Assert.AreEqual(near,(int)args[6],"First unit in front of the building receives physical contact");
             Call("Damage",near,10000);args[6]=0;Assert.True((bool)typeof(PlayableDomain).GetMethod("AirContact",Hidden).Invoke(d,args));Assert.AreEqual(hq.Id,(int)args[6],"Building stops the same 3D ray");
+        }
+        [Test]
+        public void HighRidgeDuelChecksActualTravelAndHawkAttackFindsFiringPosition()
+        {
+            d.Navigation.ReleaseCommittedHostRoot();
+            d.DestroyOwnedNavigation();
+            var data = p.CopyData();
+            // Weapon and air-clearance settings from the reported Three Crossings match.
+            data.hawkRange = 9;
+            data.explorerRange = 7;
+            data.hawkModelScale = .35;
+            p = PlayableProfile.Create(data, ThreeCrossingsMap.Default);
+            d = new PlayableDomain(p, 1, false);
+            foreach (int id in Units.Keys.Cast<int>().ToArray())
+            {
+                d.Navigation.Remove(id);
+                Units.Remove(id);
+            }
+
+            var high = new NavPoint(-30.752872485623044, -9.214177528959718);
+            var low = new NavPoint(-35.21228431683432, -4.69423111290062);
+            int hawk = Spawn(PlayableOwner.Player, PlayableEntityKind.Hawk, high.X, high.Z);
+            int explorer = Spawn(PlayableOwner.Enemy, PlayableEntityKind.Explorer, low.X, low.Z);
+            Assert.AreEqual(11, Entity(hawk).Altitude, 1e-9);
+            Call("RefreshVision");
+
+            var air = Get<object>(hawk, "Air");
+            var actor = (NavUnit)Read(air, "Actor");
+            actor.Heading = Math.Atan2(low.Z - high.Z, low.X - high.X);
+            Set(hawk, "StoppedSeconds", p.HawkPreparationSeconds);
+            Send(PlayableCommandKind.Attack, hawk, target: explorer);
+            AdvanceHawkCombat(hawk, 1d / 30);
+            Assert.Zero(View.Projectiles.Count, "The Hawk cannot reach the lower target from this altitude.");
+            Assert.True(actor.Moving, "An attack order seeks another firing position.");
+            Assert.AreNotEqual(high, actor.Goal);
+
+            Assert.False((bool)Call("ExplorerSpatialFireClear", Unit(explorer), low, hawk),
+                "The Explorer is in horizontal range but its shot expires below the Hawk.");
+            Tick(1);
+            Assert.False(View.Projectiles.Any(shot => shot.Kind == PlayableEntityKind.Explorer));
+            Until(() => Entity(explorer).Health < p.ExplorerHealth);
+
+            // The Hawk can pick a stance beyond the Explorer's shorter horizontal range.
+            // Move it onto the same open side of the ridge to exercise return fire.
+            Send(PlayableCommandKind.Move, hawk, new NavPoint(low.X - 4, low.Z));
+            Until(() => Entity(hawk).Health < p.HawkHealth);
+        }
+
+        [Test] public void SpatialAimMatchesFullContactForBodiesAndTerrain()
+        {
+            var wall=PlayableMap.SolidObstacles(p).First();
+            double z=(wall.MinZ+wall.MaxZ)/2;
+            var nearSide=new NavPoint(wall.MinX-5,z);
+            var farSide=new NavPoint(wall.MaxX+5,z);
+            int shooter=Spawn(PlayableOwner.Player,PlayableEntityKind.Explorer,nearSide.X,nearSide.Z);
+            int near=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Tank,wall.MinX-1.5,z);
+            int far=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Tank,wall.MaxX+1.5,z);
+            int clear=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Tank,nearSide.X,z+3);
+            Spawn(PlayableOwner.Player,PlayableEntityKind.Explorer,farSide.X,z+3);
+            Assert.Positive(shooter);Assert.Positive(near);Assert.Positive(far);Assert.Positive(clear);
+            Call("RefreshVision");
+
+            bool clearTarget=false,blockedByTerrain=false,blockedByBody=false;
+            foreach(var start in new[]{nearSide,farSide})
+            foreach(double height in new[]{.5d,1d,p.BallisticWallHeight+1})
+            foreach(int target in new[]{near,far,clear})
+            {
+                var destination=Entity(target).Position;
+                double targetHeight=(double)Call("TargetHeight",target,destination);
+                var args=new object[]{
+                    new BallisticPoint(start.X,height,start.Z),
+                    new BallisticPoint(destination.X,targetHeight,destination.Z),
+                    p.HawkMissileRadius,shooter,PlayableOwner.Player,false,0,default(BallisticPoint),0d,0,PlayableOwner.Player
+                };
+                bool contacted=(bool)Call("AirContact",args);
+                int first=(int)args[6];
+                bool expected=!contacted||first==target;
+                Assert.AreEqual(expected,Call("SpatialFireClear", Unit(shooter), new BallisticPoint(start.X, height, start.Z),
+                    target, p.HawkMissileRadius, double.PositiveInfinity));
+                clearTarget|=contacted&&first==target;
+                blockedByTerrain|=contacted&&first==0;
+                blockedByBody|=contacted&&first!=0&&first!=target;
+            }
+            Assert.True(clearTarget&&blockedByTerrain&&blockedByBody,"Cover clear shots, terrain and intervening bodies.");
         }
         [Test] public void VerticalMotionAndStationaryYawPreservePreparationButTranslationResetsIt()
         {

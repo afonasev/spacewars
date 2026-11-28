@@ -18,6 +18,7 @@ namespace Spacewars.Tests.PlayMode
     {
         private const int Seed = 7;
         private const int HorizonTicks = 18000;
+        private const int CurrentReleaseRevision = 25;
         private const double WallLimit = 600;
 
         [UnityTest, Explicit, Timeout(630000)]
@@ -34,6 +35,24 @@ namespace Spacewars.Tests.PlayMode
         public IEnumerator CrimsonGroveEightBots() => Run(
             new NativeLobbyConfiguration { CrimsonGrove = true },
             new CrimsonGroveMap(ReadResource<CrimsonGroveProfileData>("CrimsonGroveProfile")), 8);
+
+        [UnityTest, Explicit, Timeout(630000)]
+        public IEnumerator CrimsonGroveEightBotsCurrentRelease() => Run(
+            new NativeLobbyConfiguration { CrimsonGrove = true },
+            new CrimsonGroveMap(ReadResource<CrimsonGroveProfileData>("CrimsonGroveProfile")), 8,
+            currentRelease: true);
+
+        [UnityTest, Explicit, Timeout(150000)]
+        public IEnumerator CrimsonGroveEightBotsStrictCheckpoint() => Run(
+            new NativeLobbyConfiguration { CrimsonGrove = true },
+            new CrimsonGroveMap(ReadResource<CrimsonGroveProfileData>("CrimsonGroveProfile")), 8,
+            currentRelease: true, horizonTicks: 1800, wallLimit: 90, strictCheckpoint: true);
+
+        [UnityTest, Explicit, Timeout(1530000)]
+        public IEnumerator CrimsonGroveEightBotsLateMatch() => Run(
+            new NativeLobbyConfiguration { CrimsonGrove = true },
+            new CrimsonGroveMap(ReadResource<CrimsonGroveProfileData>("CrimsonGroveProfile")), 8,
+            currentRelease: true, horizonTicks: 36000, wallLimit: 1500);
 
         [UnityTest, Explicit, Timeout(90000)]
         public IEnumerator CrimsonTerracePocketFromJournal()
@@ -335,7 +354,8 @@ namespace Spacewars.Tests.PlayMode
 
         private static T ReadResource<T>(string name) => JsonUtility.FromJson<T>(Resources.Load<TextAsset>(name).text);
 
-        private static IEnumerator Run(NativeLobbyConfiguration setup, IPlayableTerrain map, int playerCount)
+        private static IEnumerator Run(NativeLobbyConfiguration setup, IPlayableTerrain map, int playerCount,
+            bool currentRelease = false, int horizonTicks = HorizonTicks, double wallLimit = WallLimit, bool strictCheckpoint = false)
         {
             var root = Environment.GetEnvironmentVariable("SPACEWARS_TPS_SOAK_OUTPUT");
             Assert.IsTrue(Path.IsPathRooted(root ?? ""), "Set SPACEWARS_TPS_SOAK_OUTPUT to a new absolute output directory.");
@@ -353,8 +373,9 @@ namespace Spacewars.Tests.PlayMode
             var basis = PlayableProfile.Create(ReadResource<PlayableProfileData>("PlayableProfile"), map);
             var store = NativeBalanceStore.ForApplication(basis, Path.Combine(output, "balance.json"));
             Assert.AreEqual(NativeBalanceStore.DefaultId, store.SelectedId);
-            store.Select(NativeBalanceStore.DefaultId,12);
-            Assert.AreEqual(12, store.SelectedVersion);
+            if (!currentRelease) store.Select(NativeBalanceStore.DefaultId, 12);
+            int expectedRevision = currentRelease ? CurrentReleaseRevision : 12;
+            Assert.AreEqual(expectedRevision, store.SelectedVersion);
             var profile = PlayableProfile.Create(store.Active.CopyData(), map, store.Active.DisplayName);
             Assert.IsNull(setup.Validate(profile, true, true));
             File.WriteAllText(Path.Combine(output, "profile.json"), JsonUtility.ToJson(profile.CopyData(), true));
@@ -380,7 +401,7 @@ namespace Spacewars.Tests.PlayMode
                 var start = runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Overview;
                 Assert.AreEqual(playerCount, start.Participants.Count);
                 Assert.AreEqual(0, start.Tick);
-                Assert.AreEqual(12, start.ProfileRevision);
+                Assert.AreEqual(expectedRevision, start.ProfileRevision);
                 Assert.AreEqual(Seed, start.Seed);
                 var origins = start.Entities.ToDictionary(e => e.Id, e => e.Position);
                 var movingOwners = new HashSet<PlayableOwner>();
@@ -389,7 +410,7 @@ namespace Spacewars.Tests.PlayMode
 
                 using var samples = new StreamWriter(Path.Combine(output, "ticks.csv")) { AutoFlush = true };
                 using var units = new StreamWriter(Path.Combine(output, "units.csv"));
-                samples.WriteLine("wall,tick,actors,buildings,tick_ms,max_tick_ms,nav_pending,barrier_polls,solver_epoch,pumps,gc0,gc1,max_gap,authority_geometry,wrecks,outcome");
+                samples.WriteLine("wall,tick,actors,buildings,tick_ms,max_tick_ms,nav_pending,barrier_polls,solver_epoch,pumps,gc0,gc1,max_gap,authority_geometry,wrecks,outcome,recast_cold,recast_warm,host_bytes");
                 units.WriteLine("tick,id,owner,kind,x,z,outcome,moving,held,departing,stasis,weapon,target,seq,stamp_source,order,goal_x,goal_z,altitude,active_seq,pending_seq,waiting_viable,order_target");
                 var clock = Stopwatch.StartNew();
                 var domain = GetDomain(runtime);
@@ -398,7 +419,7 @@ namespace Spacewars.Tests.PlayMode
                 double nextSample = 0, lastChange = 0, maxGap = 0;
                 long nextUnits = 0, lastTick = 0;
                 bool navReadoutEnabled = false;
-                long navReadoutStart = map is AntennaCityMap ? 8500 : HorizonTicks - QaPerformanceNavigationSteps.Capacity;
+                long navReadoutStart = map is AntennaCityMap ? 8500 : horizonTicks - QaPerformanceNavigationSteps.Capacity;
                 PlayableSnapshot view;
                 while (true)
                 {
@@ -419,7 +440,7 @@ namespace Spacewars.Tests.PlayMode
                     if (elapsed >= nextSample)
                     {
                         samples.WriteLine(FormattableString.Invariant(
-                            $"{elapsed:R},{view.Tick},{view.Entities.Count},{view.Buildings.Count},{view.Metrics.TickCpuMilliseconds:R},{view.Metrics.MaximumTickCpu:R},{view.Metrics.NavigationPending},{runtime.BarrierPolls},{publication?.Epoch},{publication?.Pumps},{GC.CollectionCount(0)},{GC.CollectionCount(1)},{Math.Max(maxGap, elapsed - lastChange):R},{runtime.NavigationGeometry.Revision},{view.Wrecks.Count},{view.Outcome}"));
+                            $"{elapsed:R},{view.Tick},{view.Entities.Count},{view.Buildings.Count},{view.Metrics.TickCpuMilliseconds:R},{view.Metrics.MaximumTickCpu:R},{view.Metrics.NavigationPending},{runtime.BarrierPolls},{publication?.Epoch},{publication?.Pumps},{GC.CollectionCount(0)},{GC.CollectionCount(1)},{Math.Max(maxGap, elapsed - lastChange):R},{runtime.NavigationGeometry.Revision},{view.Wrecks.Count},{view.Outcome},{publication?.RecastColdBuilds},{publication?.RecastWarmHits},{publication?.RetainedBytes}"));
                         nextSample = elapsed + .25;
                         maxGap = 0;
                     }
@@ -446,8 +467,8 @@ namespace Spacewars.Tests.PlayMode
                         domain.EnableNavigationStepsForQa();
                         navReadoutEnabled = true;
                     }
-                    if (view.Tick >= HorizonTicks || view.Outcome != PlayableMatchOutcome.Playing ||
-                        elapsed >= WallLimit || runtime.IsStopped)
+                    if (view.Tick >= horizonTicks || view.Outcome != PlayableMatchOutcome.Playing ||
+                        elapsed >= wallLimit || runtime.IsStopped)
                         break;
                     yield return null;
                 }
@@ -456,9 +477,25 @@ namespace Spacewars.Tests.PlayMode
                     $"TPS_SOAK map={map.Id} profile={store.ActiveIdentity} bots={playerCount} seed={Seed} rate=4 prepared={preparation.Elapsed.TotalSeconds:F3} tick={view.Tick} wall={clock.Elapsed.TotalSeconds:F3} outcome={view.Outcome} movedOwners={movingOwners.Count} log={TestMatchLogSession.CurrentDirectory}");
                 File.WriteAllText(Path.Combine(output, "result.txt"), summary + "\n");
                 TestContext.WriteLine(summary);
+                if(strictCheckpoint || horizonTicks>HorizonTicks&&Environment.GetEnvironmentVariable("SPACEWARS_TPS_LATE_CHECKPOINT")=="1")
+                {
+                    // Keep the measured interval closed. The optional save gives
+                    // the next diagnostic a real late world without a fresh opening.
+                    runtime.RequestPause(true);
+                    var save=runtime.RequestCaptureBytes();
+                    var captureTime=Stopwatch.StartNew();
+                    while(!save.IsCompleted&&!runtime.IsStopped&&captureTime.Elapsed.TotalSeconds<12)
+                    {
+                        routes.Service(runtime,profile.NavigationRequestsPerFrame);
+                        yield return null;
+                    }
+                    Assert.AreEqual(System.Threading.Tasks.TaskStatus.RanToCompletion, save.Status,
+                        save.Exception?.GetBaseException().ToString() ?? "Checkpoint did not complete.");
+                    File.WriteAllBytes(Path.Combine(output,strictCheckpoint ? "checkpoint.bin" : "late-world.bin"),save.Result);
+                }
                 Assert.IsNull(routes.LastProjectionFailure);
                 Assert.AreEqual(playerCount, movingOwners.Count, "Every starting scout must move under an AI command.");
-                Assert.GreaterOrEqual(view.Tick, HorizonTicks, "The complete load horizon must be measured.");
+                Assert.GreaterOrEqual(view.Tick, horizonTicks, "The complete load horizon must be measured.");
             }
             finally
             {
@@ -486,6 +523,49 @@ namespace Spacewars.Tests.PlayMode
             var result = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(journal));
             Assert.AreEqual("complete", (string)result["Status"]);
             Assert.AreEqual(0, (int)result["Dropped"]);
+
+            if (strictCheckpoint)
+            {
+                var bytes = File.ReadAllBytes(Path.Combine(output,"checkpoint.bin"));
+                var saved = PlayableWorldState.Decode(bytes);
+                Assert.GreaterOrEqual(saved.Tick,horizonTicks);
+                TestMatchLogSession.StartDefault(Path.Combine(output,"restore","TestLogs"));
+                PlayableRuntime restored = null;
+                var restoreRoutes = new UnityHostRouteService();
+                try
+                {
+                    restored = PlayableRuntime.RestoreBytes(bytes,NativeLobbyMatch.Create(profile,setup),store.ActiveAiProfile);
+                    Assert.AreEqual(saved.Tick,restored.Latest.Tick);
+                    Assert.True(restored.Latest.Paused);
+                    Assert.AreEqual(expectedRevision,restored.Latest.ProfileRevision);
+                    restored.RequestPause(false);
+                    var resume = Stopwatch.StartNew();
+                    while (restored.Latest.Tick < saved.Tick + 30 && !restored.IsStopped && resume.Elapsed.TotalSeconds < 12)
+                    {
+                        restoreRoutes.Service(restored,profile.NavigationRequestsPerFrame);
+                        yield return null;
+                    }
+                    Assert.IsNull(restored.Latest.Failure);
+                    Assert.GreaterOrEqual(restored.Latest.Tick,saved.Tick + 30);
+                    TestContext.WriteLine($"Strict restore profile={store.ActiveIdentity} savedTick={saved.Tick} resumedTick={restored.Latest.Tick}");
+                }
+                finally
+                {
+                    restored?.RequestStop();
+                    bool stopped = restored == null || SpinWait.SpinUntil(()=>restored.IsStopped,5000);
+                    restoreRoutes.Dispose();
+                    restored?.Dispose();
+                    TestMatchLogSession.Shutdown();
+                    Assert.True(stopped);
+                    if (restored != null)
+                    {
+                        var domain = GetDomain(restored);
+                        domain.Navigation.ReleaseCommittedHostRoot();
+                        domain.DestroyOwnedNavigation();
+                        Assert.Zero(domain.Navigation.PhysicalHostBudget.PhysicalBytes);
+                    }
+                }
+            }
         }
 
         private sealed class FollowTrace

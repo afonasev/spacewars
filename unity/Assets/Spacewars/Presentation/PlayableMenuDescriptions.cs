@@ -61,14 +61,32 @@ namespace Spacewars.Presentation
                     new[]{"Скорость: ×"+N(p.UpgradedProducerSpeedMultiplier)});
 
         internal static string[] ResearchCardStats(PlayableProfile p,PlayableResearchKind kind,
-            IEnumerable<PlayableResearchOrderSnapshot> research,bool freeEconomy=false)
-            =>ResearchStats(p,kind,research).Append("Исследование: "+
+            IEnumerable<PlayableResearchOrderSnapshot> research,bool freeEconomy=false,double healthMultiplier=1)
+            =>ResearchStats(p,kind,research,healthMultiplier).Append("Исследование: "+
                 N(freeEconomy?p.ProvingGroundActionSeconds:PlayableResearchRules.Duration(p,kind))+" с").ToArray();
 
-        internal static string ResearchDetail(PlayableProfile p,PlayableResearchKind kind,IEnumerable<PlayableResearchOrderSnapshot> research)
-            =>PlayableResearchRules.Description(p,kind)+"\n"+string.Join("\n",ResearchStats(p,kind,research));
+        internal static PlayableResearchKind ResearchFamily(PlayableResearchKind kind,bool foldExplorer=false)=>
+            PlayableResearchRules.Weapon(kind)?PlayableResearchKind.ImprovedWeaponSystems:
+            PlayableResearchRules.Defense(kind)?PlayableResearchKind.ImprovedDefensiveSystems:
+            PlayableResearchRules.Concrete(kind)?PlayableResearchKind.ReinforcedConcrete:
+            foldExplorer&&kind==PlayableResearchKind.ExplorerRocketLauncher?PlayableResearchKind.ExplorerAssaultGuns:kind;
 
-        internal static string[] ResearchStats(PlayableProfile p,PlayableResearchKind kind,IEnumerable<PlayableResearchOrderSnapshot> research)
+        internal static int ResearchFamilyPriority(PlayableResearchKind family)=>family switch
+        {
+            PlayableResearchKind.ImprovedWeaponSystems=>0,
+            PlayableResearchKind.ImprovedDefensiveSystems=>1,
+            PlayableResearchKind.ReinforcedConcrete=>2,
+            _=>3
+        };
+
+        internal static int ResearchDisplayLevel(PlayableResearchKind kind)=>
+            PlayableResearchRules.Global(kind)?PlayableResearchRules.Level(kind):
+            PlayableResearchRules.Previous(kind).HasValue?2:1;
+
+        internal static string ResearchDetail(PlayableProfile p,PlayableResearchKind kind,IEnumerable<PlayableResearchOrderSnapshot> research,double healthMultiplier=1)
+            =>PlayableResearchRules.Description(p,kind)+"\n"+string.Join("\n",ResearchStats(p,kind,research,healthMultiplier));
+
+        internal static string[] ResearchStats(PlayableProfile p,PlayableResearchKind kind,IEnumerable<PlayableResearchOrderSnapshot> research,double healthMultiplier=1)
         {
             string Change(string label,double before,double after,string unit="")
                 =>label+": "+N(before)+" → "+N(after)+unit;
@@ -84,7 +102,7 @@ namespace Spacewars.Presentation
                 case PlayableResearchKind.TankChassis:
                     var defense=research?.Where(r=>r.Complete&&PlayableResearchRules.Defense(r.Kind))
                         .OrderByDescending(r=>PlayableResearchRules.Level(r.Kind)).FirstOrDefault();
-                    double health=PlayableUnitRules.Health(p,PlayableEntityKind.Tank)*
+                    double health=PlayableUnitRules.Health(p,PlayableEntityKind.Tank)*healthMultiplier*
                         (1+(defense==null?0:PlayableResearchRules.Bonus(p,defense.Kind))/100);
                     return new[]{
                         Change("Скорость",PlayableUnitRules.Speed(p,PlayableEntityKind.Tank),PlayableUnitRules.Speed(p,PlayableEntityKind.Tank,true)," м/с"),
@@ -115,7 +133,10 @@ namespace Spacewars.Presentation
             }
         }
 
-        public static string Unit(PlayableProfile p,PlayableEntityKind kind,IEnumerable<PlayableResearchOrderSnapshot> research=null,PlayableEntitySnapshot entity=null,bool freeEconomy=false)
+        internal static double PlannedBuildingHealth(PlayableProfile p,PlayableBuildingKind kind,PlayableSnapshot view) =>
+            PlayableStatRounding.MaximumHealth(p,TerritoryRules.Health(p,kind)*(1+PlayableResearchRules.BuildingBonus(p,view.OwnerResearch)/100)*view.OwnerHealthMultiplier);
+
+        public static string Unit(PlayableProfile p,PlayableEntityKind kind,IEnumerable<PlayableResearchOrderSnapshot> research=null,PlayableEntitySnapshot entity=null,bool freeEconomy=false,double healthMultiplier=1)
         {
             bool Complete(PlayableResearchKind r)=>research?.Any(o=>o.Kind==r&&o.Complete)==true;
             double Systems(bool weapon,int level)=>1+(level>=3?PlayableResearchRules.Bonus(p,weapon?PlayableResearchKind.UltimateWeaponSystems:PlayableResearchKind.UltimateDefensiveSystems):level>=2?PlayableResearchRules.Bonus(p,weapon?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.AdvancedDefensiveSystems):level==1?PlayableResearchRules.Bonus(p,weapon?PlayableResearchKind.ImprovedWeaponSystems:PlayableResearchKind.ImprovedDefensiveSystems):0)/100;
@@ -137,7 +158,7 @@ namespace Spacewars.Presentation
                 _=>"Ударный вертолёт для внезапных атак по наземным и воздушным целям. В мирное время на нём доставляют срочные грузы в поселения, до которых трудно добраться по земле."};
             double damage=kind==PlayableEntityKind.Igla?p.IglaDamage:kind==PlayableEntityKind.Tank?p.TankWeaponDamage:kind==PlayableEntityKind.Explorer?(rocket?p.ExplorerRocketDamage:p.ExplorerDamage):kind==PlayableEntityKind.Shkval?p.ShkvalDamage:p.HawkDamage;
             damage=PlayableStatRounding.Damage(p,damage*Systems(true,entity?.WeaponSystemsLevel??Level(true)));
-            double health=entity==null?PlayableStatRounding.MaximumHealth(p,PlayableUnitRules.Health(p,kind)*Systems(false,Level(false))*(kind==PlayableEntityKind.Tank&&upgraded?1+p.TankChassisHealthBonusPercent/100:1)):PlayableUnitRules.MaximumHealth(p,entity);
+            double health=entity==null?PlayableStatRounding.MaximumHealth(p,PlayableUnitRules.Health(p,kind)*healthMultiplier*Systems(false,Level(false))*(kind==PlayableEntityKind.Tank&&upgraded?1+p.TankChassisHealthBonusPercent/100:1)):PlayableUnitRules.MaximumHealth(p,entity);
             if(kind==PlayableEntityKind.Skat)
                 return "Скат\nЛетающий ремонтный дрон, который берут в рейсы вдали от мастерских. В бою он идёт следом за колонной, чинит подбитые машины и помогает восстанавливать постройки под обстрелом.\n\nЗдоровье: "+N(health)+
                     "\nСкорость: "+N(p.SkatSpeed)+" м/с\nСкорость ремонта: "+N(p.SkatRepairRate)+" HP/с\nДальность ремонта: "+N(p.SkatRepairRange)+" м"+

@@ -175,7 +175,7 @@ namespace Spacewars.Runtime
             WriteCampaignState(w);WriteBuildingDestructions(w);WriteTeamSignals(w);WriteWrecks(w);WriteShkvalLaunches(w);WriteDefaultCombat(w);WriteOrbital(w);WriteShkvalDamage(w);WriteShkvalBlastTerms(w);WriteMines(w);WriteLingeringVision(w);WriteMineReserves(w);WriteProvingOpening(w);WriteDirectProjectileLaunches(w);WriteFlameHits(w);WriteAirMotionSources(w);
             },nav.CaptureBudget);
             state.Domain=state.CaptureDomain.Bytes;
-            state.CaptureNavigationBytes=WorldWire.PackOwned(w=>{WorldWire.Write(w,nav);w.Flush();nav.ReleasePrivateSerializedOutputs();},nav.CaptureBudget);state.Navigation=state.CaptureNavigationBytes.Bytes;
+            state.CaptureNavigationBytes=WorldWire.PackOwned(w=>{WorldWire.WriteOwnedWorldNavigation(w,nav);w.Flush();nav.ReleasePrivateSerializedOutputs();},nav.CaptureBudget);state.Navigation=state.CaptureNavigationBytes.Bytes;
             state.Seed=seed;state.Generation=navigation.Generation;state.Tick=Tick;state.SourceIdentity=sourceIdentity;
             state.CaptureBinding=WorldWire.BindingOwned(profile,nav.CaptureBudget);state.Binding=state.CaptureBinding.Bytes;
             if(offline==null)state.Participants=System.Array.Empty<byte>();
@@ -288,6 +288,15 @@ namespace Spacewars.Runtime
             candidate.ValidateWorld(validationNavigation);candidate.ValidateGroupOrders();candidate.ValidateSpatialCompletions(validationNavigation);candidate.ValidateTacticalQueues(validationNavigation);candidate.ValidateDomainLocationValues();complete=true;return candidate;
             }finally{nav.PreparedBank?.Release();nav.PreparedBank=null;nav.PreparedTraffic?.Release();nav.PreparedTraffic=null;nav.PreparedHost?.Release();nav.PreparedAuthority?.Release();nav.PreparedHost=null;nav.PreparedAuthority=null;if(!complete)detached?.DestroyOwnedNavigation();}
         }
+        private bool HasValidCenterOwner(SiteState site, Building building)
+        {
+            if (site.Locked == building.Owner) return true;
+            // Natural elimination clears the capture but keeps a materialized mine in its slot.
+            return building.Kind == PlayableBuildingKind.Mine && building.Phase != ConstructionPhase.Pending &&
+                eliminated.Contains(building.Owner) && !site.Locked.HasValue && !site.Claimant.HasValue &&
+                site.Progress == 0 && !site.Contested;
+        }
+
         private void ValidateWorld(NavigationSessionState privateNavigation)
         {
             void Require(bool condition,string reason){if(!condition)throw new ArgumentException("Invalid world: "+reason);}
@@ -299,7 +308,7 @@ namespace Spacewars.Runtime
             Require(nextAiSequence>offlineSequences.Values.DefaultIfEmpty(0).Max(),"authority sequence watermark");
             Require(nextOrderRevision>0&&nextId>0&&nextProjectile>0&&nextProductionSequence>0&&nextResearchSequence>0&&credits>=0&&enemyCredits>=0&&incomeClock>=-1e-9&&incomeClock<1+1e-9&&elapsed>=0,"allocators/economy");
             var ids=new System.Collections.Generic.HashSet<int>();
-            foreach(var u in units.Values){Require(u.Id>0&&u.Id<nextId&&ids.Add(u.Id)&&u.Health>0&&u.Health<=UnitMaximumHealth(u.Owner,u.Kind)+1e-9&&TryActor(u.Id,out _),"unit identity/health/crowd");Require(Ref(u.Target)&&Ref(u.BurstTarget)&&u.Reload>=0&&u.Repath>=0&&u.StoppedSeconds>=0&&u.BurstDelay>=0&&u.HawkBurstReload>=0&&(u.Kind!=PlayableEntityKind.Hawk||u.BurstRemaining==0||u.HawkBurstReload>0)&&u.BurstRemaining>=0&&u.BurstRemaining<=u.BurstSize&&u.BurstSequence>=0&&u.BurstSpread>=0,"combat continuation");
+            foreach(var u in units.Values){Require(u.Id>0&&u.Id<nextId&&ids.Add(u.Id)&&u.Health>0&&u.Health<=RestorableUnitHealthLimit(u.Owner,u.Kind)+1e-9&&TryActor(u.Id,out _),"unit identity/health/crowd");Require(Ref(u.Target)&&Ref(u.BurstTarget)&&u.Reload>=0&&u.Repath>=0&&u.StoppedSeconds>=0&&u.BurstDelay>=0&&u.HawkBurstReload>=0&&(u.Kind!=PlayableEntityKind.Hawk||u.BurstRemaining==0||u.HawkBurstReload>0)&&u.BurstRemaining>=0&&u.BurstRemaining<=u.BurstSize&&u.BurstSequence>=0&&u.BurstSpread>=0,"combat continuation");
                 // Proving recipes retain scenario lineage, but the live research
                 // toggles own their upgrades instead of an authored unit override.
                 bool proving=offline?.ProvingGround!=null;
@@ -318,9 +327,9 @@ namespace Spacewars.Runtime
             Require(navigation.Crowd.Units.Count==units.Values.Count(u=>u.Air==null),"foreign crowd actor");
             var productionIds=new System.Collections.Generic.HashSet<long>();var slots=new System.Collections.Generic.HashSet<string>();
             foreach(var b in buildings.Values){
-                Require(HasOwner(b.Owner)&&b.Id>0&&b.Id<nextId&&ids.Add(b.Id)&&sites.TryGetValue(b.SiteId,out _)&&b.TermsRevision>0&&b.PaidCost==TerritoryRules.Cost(Terms(b.TermsRevision),b.Kind)&&b.Health>=0&&b.Health<=BuildingMaximumHealth(b.Owner,b.Kind)+1e-9&&b.Build>=0&&b.Build<=TerritoryRules.Duration(Terms(b.TermsRevision),b.Kind)&&b.Ready==(b.Phase==ConstructionPhase.Ready)&&b.RetryAt>=0&&b.Orders.Count<=MaximumProductionOrders,"building identity/health/payment");
+                Require(HasOwner(b.Owner)&&b.Id>0&&b.Id<nextId&&ids.Add(b.Id)&&sites.TryGetValue(b.SiteId,out _)&&b.TermsRevision>0&&b.PaidCost==TerritoryRules.Cost(Terms(b.TermsRevision),b.Kind)&&b.Health>=0&&HasRestorableBuildingHealth(b)&&b.Build>=0&&b.Build<=TerritoryRules.Duration(Terms(b.TermsRevision),b.Kind)&&b.Ready==(b.Phase==ConstructionPhase.Ready)&&b.RetryAt>=0&&b.Orders.Count<=MaximumProductionOrders,"building identity/health/payment");
                 var site=sites[b.SiteId];Require(slots.Add(b.SiteId+":"+b.SlotId)&&b.SlotId>=0&&(b.SlotId<=site.Site.Slots.Count||TerritoryRules.DefenseSlot(b.SlotId)&&site.Site.DefenseSlots(profile).Any(x=>x.Id==b.SlotId)),"slot binding");
-                if(b.SlotId==0)Require(b.ParentId==0&&b.Kind==site.Site.Kind&&site.CenterId==b.Id&&site.Locked==b.Owner&&b.Position.Equals(site.Site.Position),"center binding");
+                if(b.SlotId==0)Require(b.ParentId==0&&b.Kind==site.Site.Kind&&site.CenterId==b.Id&&HasValidCenterOwner(site,b)&&b.Position.Equals(site.Site.Position),"center binding");
                 else{Require(TerritoryRules.DefenseSlot(b.SlotId)==(TerritoryRules.Defensive(b.Kind)),"defense slot kind");Require(buildings.TryGetValue(b.ParentId,out var parent)&&parent.SiteId==b.SiteId&&parent.SlotId==0&&parent.Owner==b.Owner&&b.Position.Equals((TerritoryRules.DefenseSlot(b.SlotId)?site.Site.DefenseSlots(profile).Single(x=>x.Id==b.SlotId):site.Site.Slots[b.SlotId-1]).Position)&&(b.Heading==TerritoryRules.BuildingHeading||(b.Kind==PlayableBuildingKind.Factory&&b.LaunchPhase>FactoryReleaseRules.Closed&&b.Heading==site.Site.Slots[b.SlotId-1].Heading)),"parent/slot binding");}
                 if(b.Gauss!=null)Require(b.Kind==PlayableBuildingKind.GaussTower&&b.Weapon!=null&&b.Gauss.VisibleSeconds>=0&&b.Gauss.Targets.Length==b.Gauss.Damage.Length&&b.Gauss.Next>=0&&b.Gauss.Next<=b.Gauss.Targets.Length&&b.Gauss.Targets.All(id=>id>0)&&b.Gauss.Targets.Distinct().Count()==b.Gauss.Targets.Length&&b.Gauss.Damage.All(x=>x>=0),"gauss continuation");
                 if(b.Healing!=null)Require(b.Kind==PlayableBuildingKind.RepairTower&&b.Healing.Target>=0&&Math.Abs(b.Healing.Pitch)<=Math.PI/2+1e-9,"repair tower continuation");
@@ -351,7 +360,7 @@ namespace Spacewars.Runtime
             }
             Require(!buildings.Values.Any(b=>b.Kind==PlayableBuildingKind.RelayTower),"relays are not buildings");
             foreach(var s in sites.Values.Where(s=>s.Site.Kind==PlayableBuildingKind.RelayTower))Require(s.CenterId==0&&s.Rallies.Count==0&&s.ControlledSeconds>=0&&!double.IsNaN(s.ControlledSeconds)&&!double.IsInfinity(s.ControlledSeconds)&&(!s.Locked.HasValue||s.Claimant==s.Locked&&s.Progress>0),"relay control binding");
-            foreach(var s in sites.Values)Require((!s.Claimant.HasValue||HasOwner(s.Claimant.Value))&&(!s.Locked.HasValue||HasOwner(s.Locked.Value))&&s.Progress>=0&&s.Progress<=1&&(s.CenterId==0||(buildings.TryGetValue(s.CenterId,out var b)&&b.SlotId==0&&b.SiteId==s.Site.Id&&s.Locked==b.Owner)),"territory binding");
+            foreach(var s in sites.Values)Require((!s.Claimant.HasValue||HasOwner(s.Claimant.Value))&&(!s.Locked.HasValue||HasOwner(s.Locked.Value))&&s.Progress>=0&&s.Progress<=1&&(s.CenterId==0||(buildings.TryGetValue(s.CenterId,out var b)&&b.SlotId==0&&b.SiteId==s.Site.Id&&HasValidCenterOwner(s,b))),"territory binding");
             var researchIds=new System.Collections.Generic.HashSet<long>();
             foreach(var pair in research)
             {
@@ -382,7 +391,7 @@ namespace Spacewars.Runtime
             foreach(var i in impacts)Require(i!=null&&HasOwner(i.Owner)&&i.Id>0&&i.Id<nextProjectile&&i.Tick>=0&&i.Tick<=Tick&&i.Radius>0&&i.VisibleMask>=0&&i.VisibleMask<=(1<<ownerCredits.Count)-1,"impact fact");
             foreach(var receipt in rallyReceipts)Require(receipt!=null&&receipt.Sequence>0&&receipt.AppliedTick>=0&&receipt.AppliedTick<=Tick&&receipt.Status!=PlayableCommandStatus.Accepted,"rally terminal receipt");
             var obstacles=new System.Collections.Generic.List<NavObstacle>(StaticObstacles());foreach(var b in buildings.Values)if(b.Phase!=ConstructionPhase.Pending){double r=BuildingRadius(b.Kind);obstacles.Add(new NavObstacle(b.Position.X-r,b.Position.Z-r,b.Position.X+r,b.Position.Z+r));}
-            obstacles.AddRange(WreckObstacles());
+            obstacles.AddRange(WreckObstacles(includePendingRetirement:true));
             Require(Geometry.HalfExtent==profile.ArenaHalfExtent&&obstacles.Count==Geometry.Obstacles.Count&&obstacles.Select((o,i)=>o.GeometryEquals(Geometry.Obstacles[i])).All(x=>x),"saved building geometry");
         }
     }

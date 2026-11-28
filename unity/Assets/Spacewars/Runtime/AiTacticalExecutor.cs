@@ -324,7 +324,7 @@ namespace Spacewars.Runtime
                     r.Status==PlayableAiDeliveryStatus.Applied&&r.RuntimeStatus==PlayableCommandStatus.Applied&&r.OwnerId==o.OwnerId&&r.SourceIdentity==stamp.Source&&
                     r.ActionId==stamp.ActionId&&r.CommandSequence==stamp.Sequence&&r.ApplicationTick==stamp.Tick&&r.ReceiptIdentity?.Generation==o.Generation&&r.ReceiptIdentity.OwnerId==o.OwnerId);
         }
-        public static void Observe(PlayableAiObservation o,AiArmyRegistry registry,long armyId,PlayableProfile p,IEnumerable<int> unavailable=null,string tacticalOwner=AiArmyPlanner.Policy,IEnumerable<PlayableAiTraceRecord> records=null,AiProfile ai=null,AiKnowledgeState knowledge=null,bool allowReinforcement=true)
+        public static void Observe(PlayableAiObservation o,AiArmyRegistry registry,long armyId,PlayableProfile p,IEnumerable<int> unavailable=null,string tacticalOwner=AiArmyPlanner.Policy,IEnumerable<PlayableAiTraceRecord> records=null,AiProfile ai=null,AiKnowledgeState knowledge=null,bool allowReinforcement=true,bool omitExplorerEscort=false)
         {
             var army=registry.CaptureArmy(armyId).FirstOrDefault(a=>a.Id==armyId&&a.TacticalOwner==tacticalOwner&&a.Phase!=AiArmyPhase.Disbanded);
             if(army==null)return;
@@ -333,11 +333,21 @@ namespace Spacewars.Runtime
                 AiRosterCatalog.Initial.LineWeight(u.Kind)+AiRosterCatalog.Initial.SupportWeight(u.Kind)>0;
             var core=AiReinforcementPolicy.ReceivingCore(o,army,p,ai??AiProfile.Initial,knowledge);
             bool rebuilding=army.Phase==AiArmyPhase.Regrouping||army.Phase==AiArmyPhase.Retreating||army.Phase==AiArmyPhase.Recovering;
-            var free=o.Entities.Where(u=>allowReinforcement&&Eligible(u)&&
+            // A field army with a viable core can receive one replacement wave at a time.
+            // The next production cycle stays available for independently routed missions.
+            bool fieldWave=AiArmyPlanner.CoordinatesStrikeGroups(o.Difficulty)&&AiArmyPlanner.IsArmyPolicy(tacticalOwner)&&
+                army.Role is AiArmyRole.Attack or AiArmyRole.Raid;
+            // When regrouping, first replace the lost line, then admit the usual wave.
+            int missingLine=fieldWave&&rebuilding?Math.Max(0,army.MinimumViableForce-AiReinforcementPolicy.Core(o,army).Length):0;
+            int waveSpace=fieldWave?Math.Max(0,army.MinimumViableForce+missingLine-army.Reinforcements.Length):int.MaxValue;
+            var candidates=o.Entities.Where(u=>waveSpace>0&&allowReinforcement&&Eligible(u)&&(!omitExplorerEscort||u.Kind!=PlayableEntityKind.Explorer)&&
                 (u.Kind!=PlayableEntityKind.Igla||AiArmyPlanner.IsArmyPolicy(tacticalOwner)&&
                     core.Any(c=>AiEconomyAdmission.IglaCover(c.Kind)>0))&&((u.Kind!=PlayableEntityKind.Cerberus&&(tacticalOwner==AiDefensePlanner.Policy||rebuilding))||
                 AiReinforcementPolicy.PreferredReceiver(o,registry,army,u,p,ai??AiProfile.Initial,knowledge)==army.Id)&&(core.Length>0||rebuilding&&o.RouteProofs.Any(r=>r.UnitId==u.Id&&AiReinforcementPolicy.Home(o,r)&&SafeRoute(o,r,p,knowledge)))&&(tacticalOwner!=AiDefensePlanner.Policy||!u.Held&&u.CurrentOrder==null&&u.Queue==null&&u.NavigationOutcome==NavigationOutcome.Idle&&
-                core.Any(c=>o.RouteProofs.Any(r=>r.UnitId==u.Id&&r.Kind==PlayableRouteTargetKind.FriendlyAnchor&&r.TargetId==c.Id&&SafeRoute(o,r,p))))).Select(u=>u.Id).ToArray();
+                core.Any(c=>o.RouteProofs.Any(r=>r.UnitId==u.Id&&r.Kind==PlayableRouteTargetKind.FriendlyAnchor&&r.TargetId==c.Id&&SafeRoute(o,r,p)))));
+            if(fieldWave&&waveSpace>0&&core.Length>0)
+                candidates=candidates.OrderBy(u=>core.Min(c=>AiOpponentSelector.Distance(u.Position,c.Position))).ThenBy(u=>u.Id);
+            var free=candidates.Take(waveSpace).Select(u=>u.Id).ToArray();
             if(free.Length>0)registry.TryReinforce(o,army.Id,army.TacticalOwner,free);
             army=registry.CaptureArmy(armyId).Single(a=>a.Id==armyId);
             // Arrival uses the existing follow spacing/tolerance, not a new AI balance value.

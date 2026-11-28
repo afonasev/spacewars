@@ -74,6 +74,11 @@ namespace Spacewars.Presentation
         public bool Update(TeamVisionSnapshot view,float seconds,PlayableFogMask rasterSource)
         {
             if(view==null)return false;
+            if(publicShown)
+            {
+                // A return to team vision must rebuild even if the match is still on the same tick.
+                Reset();
+            }
             bool dirty=false;
             if(revision!=view.FogRevision||team!=view.Team)
             {

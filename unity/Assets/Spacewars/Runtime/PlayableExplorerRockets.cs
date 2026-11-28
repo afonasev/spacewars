@@ -13,24 +13,31 @@ namespace Spacewars.Runtime
         private double ExplorerRocketRange(bool air) =>
             air ? profile.ExplorerRocketAirRange : profile.ExplorerRocketGroundRange;
 
+        private BallisticPoint ExplorerRocketMuzzle(Unit unit, NavPoint from, BallisticPoint endpoint,
+            double yaw, int side, out double offset)
+        {
+            double scale = ExplorerRocketGeometry.Scale(profile);
+            double pivotY = GroundHeight(from) + ExplorerRocketGeometry.PivotHeight * scale;
+            double pitch = Math.Atan2(endpoint.Y - pivotY, Distance(from, endpoint.Ground));
+            double hull = TryActor(unit.Id, out var self) ? self.Heading : yaw;
+            double rear = ExplorerRocketGeometry.PivotRear * scale;
+            var pivot = new NavPoint(from.X - Math.Cos(hull) * rear, from.Z - Math.Sin(hull) * rear);
+            var muzzle = ExplorerRocketGeometry.Muzzle(profile, pivot, pivotY, yaw, pitch, side);
+            offset = HawkRocketFlight.Length(HawkRocketFlight.Sub(muzzle, new BallisticPoint(from.X, pivotY, from.Z)));
+            return muzzle;
+        }
+
         private void FireExplorerRocket(Unit unit, NavPoint from, NavPoint target)
         {
             bool air = AirTarget(unit.Target);
             bool first = unit.BurstRemaining == 0;
             int side = first ? 0 : 1;
-            double yaw = unit.Turret;
             var endpoint = new BallisticPoint(target.X, TargetHeight(unit.Target, target), target.Z);
-            double pivotY = GroundHeight(from) + ExplorerRocketGeometry.PivotHeight * ExplorerRocketGeometry.Scale(profile);
-            double pitch = Math.Atan2(endpoint.Y - pivotY, Distance(from, target));
-            double hull = TryActor(unit.Id,out var self) ? self.Heading : yaw;
-            double rear = ExplorerRocketGeometry.PivotRear * ExplorerRocketGeometry.Scale(profile);
-            var pivot = new NavPoint(from.X - Math.Cos(hull) * rear, from.Z - Math.Sin(hull) * rear);
-            var muzzle = ExplorerRocketGeometry.Muzzle(profile, pivot, pivotY, yaw, pitch, side);
+            var muzzle = ExplorerRocketMuzzle(unit, from, endpoint, unit.Turret, side, out double offset);
             var direction = HawkRocketFlight.Normal(HawkRocketFlight.Sub(endpoint, muzzle));
             double speed = profile.ExplorerRocketSpeed;
             double turn = air ? profile.ExplorerRocketTurnDegrees * Math.PI / 180 : 0;
-            double path = ExplorerRocketRange(air) * (1 + profile.ProjectileExtraRangePercent / 100);
-            double offset = HawkRocketFlight.Length(HawkRocketFlight.Sub(muzzle,new BallisticPoint(from.X,pivotY,from.Z)));
+            double path = ProjectileTravel(ExplorerRocketRange(air));
             double lifetime = (path - offset) / speed;
             if (lifetime <= 0) return;
             if (first)

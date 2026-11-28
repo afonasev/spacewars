@@ -190,7 +190,12 @@ namespace Spacewars.Runtime
                         if(u.WreckObservedRevision==Geometry.Revision||u.Air!=null||!TryActor(id,out var actor)||actor.Held||navigation.IsPending(id)||!tacticalQueues.TryGetValue(id,out var q))continue;
                         var e=q.Pending??q.Active;
                         if(!NeedsWreckRouteCheck(u,actor,e)){u.WreckObservedRevision=Geometry.Revision;continue;}
-                        wreckActiveId=id;wreckActiveOrder=e.Stamp.Revision;wreckActiveSince=wreckScanSince;wreckActiveGeometry=Geometry.Revision;wreckActivePermanent=u.WreckFailureGeometry==Geometry.Revision&&e.TerminalFailure?.Outcome==NavigationOutcome.Unreachable&&actor.FailedRequest==e.AttemptRequest&&e.Assigned.Equals(e.AttemptLocation);break;
+                        // The scan can span many geometry changes. Each selected actor
+                        // gets its own bounded turn to finish the current field.
+                        wreckActiveId=id;wreckActiveOrder=e.Stamp.Revision;
+                        wreckActiveSince=Tick;wreckActiveGeometry=Geometry.Revision;
+                        wreckActivePermanent=u.WreckFailureGeometry==Geometry.Revision&&e.TerminalFailure?.Outcome==NavigationOutcome.Unreachable&&actor.FailedRequest==e.AttemptRequest&&e.Assigned.Equals(e.AttemptLocation);
+                        break;
                     }
                     if(wreckActiveId==0)break;
                 }
@@ -199,9 +204,11 @@ namespace Spacewars.Runtime
                 if(execution==null||execution.Stamp.Revision!=wreckActiveOrder||navigation.IsPending(unit.Id)||!NeedsWreckRouteCheck(unit,current,execution)){
                     wreckActiveId=0;continue;
                 }
-                if(wreckActiveGeometry!=Geometry.Revision){wreckActiveGeometry=Geometry.Revision;wreckActivePermanent=false;}
+                // A new scan already covers this actor. Its old reachability field
+                // cannot continue across geometry revisions. Give the cursor its turn.
+                if(wreckActiveGeometry!=Geometry.Revision){wreckActiveId=0;continue;}
                 queries--;PerformanceProfile.Add(ProfileWork.WreckQueries,1);
-                PerformanceProfile.Maximum(ProfileWork.WreckMaxQueueAge,Tick-wreckActiveSince);
+                PerformanceProfile.Maximum(ProfileWork.WreckMaxQueueAge,Tick-wreckScanSince);
                 var query=QueriesForCurrentWrecks();bool closed=false;
                 var assigned=execution.Assigned.Value;
                 int before=credits;bool done;
@@ -257,7 +264,7 @@ namespace Spacewars.Runtime
                 return id;
             });
             if(seen.Count!=units.Count)throw new ArgumentException("Missing wreck scheduling members.");
-            // Solver scratch restarts; queue position and first-service age are authority.
+            // Solver scratch restarts. The scan and active turn keep their saved start ticks.
             wreckActivePermanent=false;
         }
     }

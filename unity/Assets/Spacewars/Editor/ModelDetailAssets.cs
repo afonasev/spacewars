@@ -89,6 +89,11 @@ namespace Spacewars.Editor
                     // packed skin includes every tread and wheel and shares the
                     // original animated bones; seam-blind collapse erased it.
                     if(key.StartsWith("tankHybrid",StringComparison.Ordinal)&&(near is SkinnedMeshRenderer||near.name.StartsWith("modelRoot",StringComparison.Ordinal))){meshes[i]=MeshOf(near);continue;}
+                    // Normal-tier decimation opens the center of the thin reflector shell.
+                    if(key=="outpost-b"&&tier=="normal"&&near.name=="antennaYaw-neutral-metal"){
+                        meshes[i]=MeshOf(near);
+                        continue;
+                    }
                     var mesh=Object.Instantiate(MeshOf(reduced));mesh.name=key+"-"+tier+"-"+i;mesh.bounds=MeshOf(near).bounds;
                     if(near is SkinnedMeshRenderer skin){var other=(SkinnedMeshRenderer)reduced;if(!skin.bones.Select(t=>t.name).SequenceEqual(other.bones.Select(t=>t.name)))throw new InvalidOperationException("Skin bone order changed");var a=skin.sharedMesh.bindposes;var b=mesh.bindposes;if(a.Length!=b.Length)throw new InvalidOperationException("Bindpose count");for(int n=0;n<a.Length;n++)for(int j=0;j<16;j++)if(Mathf.Abs(a[n][j]-b[n][j])>.00002f)throw new InvalidOperationException("Bindpose frame");mesh.bindposes=a;}
                     meshes[i]=SaveMesh(mesh,folder+"mesh-"+i.ToString("D3")+".asset");

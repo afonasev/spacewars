@@ -27,6 +27,7 @@ namespace Spacewars.Runtime
         void BindCombatMicro(PlayableAiObservation view)
         {
             microAdmission=view;
+            combatMicro.AssaultingCenter=id=>id==armyPlanner.FinishingArmyId||id==flankPlanner.FinishingArmyId;
             combatMicro.GroupPassage=id=>(armyPlanner.Passing&&armies.ArmyFor(id)==armyPlanner.Capture().ArmyId)||(flankPlanner.Passing&&armies.ArmyFor(id)==flankPlanner.Capture().ArmyId);
             // Rebind from this owner on every review/delivery; clones and restored
             // owners never inherit a closure into a former owner or unsaved truth.

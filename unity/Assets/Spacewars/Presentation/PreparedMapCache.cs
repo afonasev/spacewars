@@ -38,7 +38,7 @@ namespace Spacewars.Presentation
         }
         static readonly JsonSerializerSettings geometrySettings=new JsonSerializerSettings{ContractResolver=new GeometryResolver()};
         public static string Key(IPlayableTerrain map,PlayableProfile profile,object extra=null)
-            =>Hash(Encoding.UTF8.GetBytes(FormatVersion+"|"+Application.unityVersion+"|"+QualitySettings.activeColorSpace+"|"+Stamp+"|"+JsonConvert.SerializeObject(map,geometrySettings)+"|"+(profile==null?"":JsonUtility.ToJson(profile.CopyData()))+"|"+JsonConvert.SerializeObject(extra)));
+            =>Hash(Encoding.UTF8.GetBytes(FormatVersion+"|"+Application.unityVersion+"|"+QualitySettings.activeColorSpace+"|"+Stamp+"|"+JsonConvert.SerializeObject(map,geometrySettings)+(map is FoundryMap?"|standard-mine-aprons-v1":"")+"|"+(profile==null?"":JsonUtility.ToJson(profile.CopyData()))+"|"+JsonConvert.SerializeObject(extra)));
         static string DirectoryPath=>DirectoryOverride??Path.Combine(Application.persistentDataPath,"PreparedMaps",Application.isEditor?Hash(Encoding.UTF8.GetBytes(Application.dataPath)).Substring(0,12):"player");
         public static string VariantPath(string group,string key)=>Path.Combine(DirectoryPath,group+"-"+key+".swmap");
         public static void RememberPixels(Texture2D texture)=>retainedPixels[texture.GetInstanceID()]=texture.GetRawTextureData();
@@ -84,6 +84,19 @@ namespace Spacewars.Presentation
                 if(candidate==null)continue;try{var data=Open(candidate,key);if(data!=null)return data;}catch(Exception e)when(e is IOException||e is InvalidDataException||e is FormatException||e is ArgumentException){Debug.LogWarning("Discarded invalid prepared map "+group+": "+e.Message);}
             }
             return null;
+        }
+        // The map selector shows the shipped static image for this map, regardless of
+        // gameplay profile values. Runtime caches still require the exact source key.
+        internal static byte[] ReadPackaged(string group)
+        {
+            var resource = Resources.Load<TextAsset>("PreparedMaps/" + group);
+            if (!resource) return null;
+            try { return Open(resource.bytes, "", true); }
+            catch (Exception e) when (e is IOException || e is InvalidDataException || e is FormatException || e is ArgumentException)
+            {
+                Debug.LogWarning("Discarded invalid prepared map " + group + ": " + e.Message);
+                return null;
+            }
         }
         internal static void PrimeResources(string group)
         {

@@ -1,0 +1,25 @@
+{
+  "id": "meridian-atmosphere-v1",
+  "revision": 1,
+  "cycleMinutes": 100,
+  "startMinutes": [20, 40, 0, 65],
+  "nightMinute": 82,
+  "meridianNight": {
+    "sunElevation": 54, "sunAzimuth": 93,
+    "sunHue": 0.61, "sunSaturation": 0.22, "sunIntensity": 0.64,
+    "ambientHue": 0.62, "ambientSaturation": 0.22, "ambientValue": 0.49,
+    "shadowStrength": 0.32
+  },
+  "morningWindowMinutes": [-5, 0, 9, 15],
+  "phaseCount": 48,
+  "clearSeconds": [205, 300],
+  "weatherSeconds": [180, 250],
+  "gustSeconds": [10, 30],
+  "gustRestSeconds": [3, 6],
+  "transitionSeconds": 12,
+  "dustWisps": 18,
+  "basinCenters": [
+    {"x": -26, "y": 52}, {"x": -13, "y": 48}, {"x": 16, "y": 54}, {"x": 30, "y": 50}
+  ],
+  "weatherVolume": 0.36
+}

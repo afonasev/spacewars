@@ -26,20 +26,34 @@ namespace Spacewars.Input
             if(!add)remembered=slot;else if(!new HashSet<int>(own).SetEquals(groups[slot]))remembered=null;
             return true;
         }
+        public int[] Members(int slot,IReadOnlyList<OfflinePadSelectable> units)
+            =>groups.TryGetValue(slot,out var ids)?Own(ids,units):Array.Empty<int>();
+        public bool Remove(int slot,IEnumerable<int> selection,IReadOnlyList<OfflinePadSelectable> units)
+        {
+            var prior=Members(slot,units);
+            var remaining=prior.Except(Own(selection,units)).ToArray();
+            if(remaining.Length==prior.Length)return false;
+            if(remaining.Length==0)groups.Remove(slot);else groups[slot]=remaining;
+            if(remembered==slot)remembered=null;
+            return true;
+        }
         public void ClearActive()=>remembered=null;
         public int SlotCount(IReadOnlyList<OfflinePadSelectable> units)
         {int last=groups.Where(g=>Own(g.Value,units).Length>0).Select(g=>g.Key).DefaultIfEmpty(0).Max();return Math.Min(MaximumSlots,Math.Max(3,last+1));}
         public OfflinePadSector[] Actions(IReadOnlyList<OfflinePadSelectable> units,IEnumerable<int> selection,bool assign,int slots)
         {
-            bool canAssign=Own(selection,units).Length>0;
+            var selected=Own(selection,units);
+            bool canAssign=selected.Length>0;
             return Enumerable.Range(1,slots).Select(index=>
             {
-                bool occupied=groups.TryGetValue(index,out var ids)&&Own(ids,units).Length>0;
+                var members=Members(index,units);
+                bool occupied=members.Length>0;
+                bool hasAdditions=selected.Except(members).Any();
                 return new OfflinePadSector(index.ToString(),assign?canAssign:occupied)
                 {
                     RecallEnabled=!assign&&occupied,
-                    CanAssign=canAssign,
-                    CanAdd=canAssign&&occupied
+                    CanAssign=hasAdditions,
+                    CanRemove=occupied&&selected.Intersect(members).Any()
                 };
             }).ToArray();
         }

@@ -78,10 +78,16 @@ namespace Spacewars.Presentation
         }
         private void Refresh()
         {
-            profiles.choices=store.Profiles.Select(p=>(string)p["name"]+" · "+((string)p["id"]).Substring(0,Math.Min(12,((string)p["id"]).Length))).ToList();profiles.SetValueWithoutNotify(profiles.choices[store.Profiles.Select(p=>(string)p["id"]).ToList().IndexOf(store.SelectedId)]);
-            revisions.choices=store.Versions.OrderBy(v=>(int)v["revision"]).Select(v=>((int)v["revision"])+((string)v["date"]==null?" · дата неизвестна":" · "+(string)v["date"])+(store.SelectedProfile["release"].Any(m=>(int)m==(int)v["revision"])?" · релиз":"")).ToList();
-            revisions.SetValueWithoutNotify(revisions.choices[store.Versions.OrderBy(v=>(int)v["revision"]).Select(v=>(int)v["revision"]).ToList().IndexOf(store.SelectedVersion)]);
-            rename.SetEnabled(store.CanEdit);delete.SetEnabled(store.CanEdit&&store.SelectedId!=NativeBalanceStore.DefaultId);mark.style.display=store.Authoring?DisplayStyle.Flex:DisplayStyle.None;mark.EnableInClassList("lab-release-selected",store.IsMarked);mark.text=store.IsMarked?"✓ В релиз":"В релиз";mark.tooltip=store.IsMarked?"Версия включена в релиз. Нажмите, чтобы снять отметку.":"Включить выбранную версию в релиз.";
+            var catalog=store.Profiles;
+            var current=catalog.Single(p=>(string)p["id"]==store.SelectedId);
+            var versions=current["versions"].OrderBy(v=>(int)v["revision"]).ToList();
+            var markedVersions=new HashSet<int>(current["release"].Select(mark=>(int)mark));
+            bool marked=markedVersions.Contains(store.SelectedVersion);
+            profiles.choices=catalog.Select(p=>(string)p["name"]+" · "+((string)p["id"]).Substring(0,Math.Min(12,((string)p["id"]).Length))).ToList();
+            profiles.SetValueWithoutNotify(profiles.choices[catalog.IndexOf(current)]);
+            revisions.choices=versions.Select(v=>((int)v["revision"])+((string)v["date"]==null?" · дата неизвестна":" · "+(string)v["date"])+(markedVersions.Contains((int)v["revision"])?" · релиз":"")).ToList();
+            revisions.SetValueWithoutNotify(revisions.choices[versions.FindIndex(v=>(int)v["revision"]==store.SelectedVersion)]);
+            rename.SetEnabled(store.CanEdit);delete.SetEnabled(store.CanEdit&&store.SelectedId!=NativeBalanceStore.DefaultId);mark.style.display=store.Authoring?DisplayStyle.Flex:DisplayStyle.None;mark.EnableInClassList("lab-release-selected",marked);mark.text=marked?"✓ В релиз":"В релиз";mark.tooltip=marked?"Версия включена в релиз. Нажмите, чтобы снять отметку.":"Включить выбранную версию в релиз.";
             status.text=(store.Problem??store.ReleaseProblem)??"Следующая игра: "+store.ActiveIdentity+". "+(store.Authoring?"Авторские файлы: "+store.StoragePath+"; запись файла не является commit.":store.CanEdit?"Ваш локальный эксперимент.":"Профиль поставки защищён — создайте копию.");
             save.SetEnabled(dirty&&store.CanEdit);
         }
@@ -194,11 +200,6 @@ namespace Spacewars.Presentation
                 objects.Insert(objects.IndexOf("Штурмовые орудия")+1,"Ракетная установка");
             return objects;
         }
-        private bool ObjectChanged(string category,string obj=null)
-        {
-            return PlayableProfileMetadata.Fields.Where(VisibleGameplayField).Any(f=>NativeBalanceLabels.Section(f)==category&&(obj==null||NativeBalanceLabels.Entity(f)==obj)&&Changed(f))||
-                category=="ИИ"&&NativeBalanceFields.AiLabFields.Any(f=>(obj==null||NativeBalanceLabels.AiEntity(f)==obj)&&Changed(f));
-        }
         private void OpenObject(string category,string obj,bool clearSearch=false)
         {
             section=expanded=category;entity=obj;
@@ -219,6 +220,12 @@ namespace Spacewars.Presentation
         }
         private void RenderTree()
         {
+            var dirtyObjects=new HashSet<(string,string)>();
+            void Mark(string category,string item){dirtyObjects.Add((category,item));dirtyObjects.Add((category,null));}
+            foreach(var f in PlayableProfileMetadata.Fields)
+                if(VisibleGameplayField(f)&&Changed(f))Mark(NativeBalanceLabels.Section(f),NativeBalanceLabels.Entity(f));
+            foreach(var f in NativeBalanceFields.AiLabFields)
+                if(Changed(f))Mark("ИИ",NativeBalanceLabels.AiEntity(f));
             groups.Clear();
             foreach(var category in Categories)
             {
@@ -229,7 +236,7 @@ namespace Spacewars.Presentation
                     RenderFields();navigation.SetScope(Page,Back,Page.Q<Button>("lab-section-"+choice));
                 },"lab-section-"+choice,choice==section);
                 header.AddToClassList("lab-tree-section");
-                header.EnableInClassList("lab-dirty",choice==Changes?ChangeCount>0:choice=="Звук"?GameplayAudioMetadata.Fields.Any(f=>f.Read(audioOriginal)!=f.Read(audioDraft)||invalid.ContainsKey(f.Path)):ObjectChanged(choice));
+                header.EnableInClassList("lab-dirty",choice==Changes?ChangeCount>0:choice=="Звук"?GameplayAudioMetadata.Fields.Any(f=>f.Read(audioOriginal)!=f.Read(audioDraft)||invalid.ContainsKey(f.Path)):dirtyObjects.Contains((choice,null)));
                 if(choice==Changes)header.style.fontSize=13;
                 header.tooltip=choice==Changes?"Все отличия черновика от выбранной сохранённой версии, включая название.":"Открыть раздел. Остальные ветви дерева свернутся.";groups.Add(header);
                 if(!branch||expanded!=choice)continue;
@@ -239,7 +246,7 @@ namespace Spacewars.Presentation
                     string obj=item;var action=OrbitalTheme.Action("",()=>OpenObject(choice,obj),"lab-object-"+obj.Replace('/','-').Replace(' ','-'),obj==entity&&choice==section);
                     string glyph=NativeBalanceLabels.Glyph(obj);
                     if(glyph!=null)action.Add(ObjectIcon(glyph));
-                    action.style.height=StyleKeyword.Auto;var label=new Label(obj){pickingMode=PickingMode.Ignore};label.AddToClassList("lab-tree-label");label.style.fontSize=14;label.style.flexShrink=1;label.style.whiteSpace=WhiteSpace.Normal;action.Add(label);action.EnableInClassList("lab-dirty",ObjectChanged(choice,obj));children.Add(action);
+                    action.style.height=StyleKeyword.Auto;var label=new Label(obj){pickingMode=PickingMode.Ignore};label.AddToClassList("lab-tree-label");label.style.fontSize=14;label.style.flexShrink=1;label.style.whiteSpace=WhiteSpace.Normal;action.Add(label);action.EnableInClassList("lab-dirty",dirtyObjects.Contains((choice,obj)));children.Add(action);
 
                 }
             }

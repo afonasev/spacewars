@@ -4,6 +4,24 @@ using System.Linq;
 
 namespace Spacewars.Simulation
 {
+    public enum DamageTarget { Ground, Air, Building }
+
+    public readonly struct DamageEstimate
+    {
+        internal DamageEstimate(double hit,double unitsPerCycle,double cycle,double range)
+        {
+            Hit=hit;
+            Volley=hit*unitsPerCycle;
+            Cycle=cycle;
+            Range=range;
+        }
+        public double Hit {get;}
+        public double Volley {get;}
+        public double Cycle {get;}
+        public double Range {get;}
+        public double Dps=>Cycle>0?Volley/Cycle:0;
+    }
+
     // Immutable kind dispatch shared by simulation and native presentation.
     public static class PlayableUnitRules
     {
@@ -25,27 +43,76 @@ namespace Spacewars.Simulation
             }
             return result;
         }
-        // Expected ground/building damage on the same horizon as the ordinary AI force
-        // estimate. Dispatch belongs to the mechanic adapter, never composition policies.
         public static double ExplorerRocketDamagePerSecond(PlayableProfile p,bool air)=>
-            2*p.ExplorerRocketDamage/(air?p.ExplorerRocketAirInterval+p.ExplorerRocketAirReload:p.ExplorerRocketGroundInterval+p.ExplorerRocketGroundReload);
+            Weapon(p,PlayableEntityKind.Explorer,air?DamageTarget.Air:DamageTarget.Ground,rocketLauncher:true).Dps;
 
-        public static double DamagePerSecond(PlayableProfile p,PlayableEntityKind k,bool assault=false)
+        public static double DamagePerSecond(PlayableProfile p,PlayableEntityKind k,bool assault=false)=>
+            Weapon(p,k,DamageTarget.Ground,assault).Dps;
+
+        public static DamageTarget TargetFor(PlayableEntityKind kind)=>Aircraft(kind)?DamageTarget.Air:DamageTarget.Ground;
+
+        // Physical compatibility. Tactical orders still apply their own targeting policy.
+        public static bool CanDamage(PlayableEntityKind kind,DamageTarget target)=>
+            kind!=PlayableEntityKind.Skat && (target!=DamageTarget.Air ||
+                kind==PlayableEntityKind.Explorer || kind==PlayableEntityKind.Hawk);
+
+        public static double WeaponMultiplier(PlayableProfile p,int level)=>1+(level switch
         {
-            switch(k)
+            3=>p.WeaponSystemsLevel3BonusPercent,
+            2=>p.WeaponSystemsLevel2BonusPercent,
+            1=>p.WeaponSystemsLevel1BonusPercent,
+            _=>0
+        })/100;
+
+        public static double WeaponHit(PlayableProfile p,double damage,int level)=>
+            PlayableStatRounding.Damage(p,damage*WeaponMultiplier(p,level));
+
+        public static DamageEstimate Weapon(PlayableProfile p,PlayableEntitySnapshot unit,DamageTarget target,
+            bool splash=false)=>Weapon(p,unit.Kind,target,unit.Upgraded,unit.RocketLauncher,unit.WeaponSystemsLevel,splash);
+
+        public static DamageEstimate Weapon(PlayableProfile p,PlayableEntityKind kind,DamageTarget target,
+            bool upgraded=false,bool rocketLauncher=false,int weaponLevel=0,bool splash=false)
+        {
+            if(!CanDamage(kind,target))return default;
+            double Hit(double damage)=>WeaponHit(p,damage,weaponLevel);
+            switch(kind)
             {
-                case PlayableEntityKind.Igla:return p.IglaDamage/p.IglaReload;
-                case PlayableEntityKind.Cerberus:return 2*p.CerberusDamage*p.CerberusFireTime/(p.CerberusFireTime+p.CerberusCooldown);
-                case PlayableEntityKind.Skat:return 0;
-                case PlayableEntityKind.Hawk:return 2*p.HawkDamage/HawkSalvoCycle(p,assault);
-                case PlayableEntityKind.Tank:return p.TankWeaponDamage/p.TankWeaponReloadSeconds;
+                case PlayableEntityKind.Igla:
+                    return new DamageEstimate(Hit(p.IglaDamage),1,p.IglaReload,p.IglaRange);
+                case PlayableEntityKind.Cerberus:
+                    // Flame damage is continuous. The simulation applies the multiplier per active second.
+                    double flame=p.CerberusDamage*WeaponMultiplier(p,weaponLevel);
+                    return new DamageEstimate(flame,2*p.CerberusFireTime,p.CerberusFireTime+p.CerberusCooldown,p.CerberusRange);
+                case PlayableEntityKind.Hawk:
+                    return new DamageEstimate(Hit(p.HawkDamage),2,HawkSalvoCycle(p,upgraded),p.HawkRange);
+                case PlayableEntityKind.Tank:
+                    return new DamageEstimate(Hit(p.TankWeaponDamage),1,p.TankWeaponReloadSeconds,p.TankRange);
+                case PlayableEntityKind.Explorer when rocketLauncher:
+                    bool air=target==DamageTarget.Air;
+                    return new DamageEstimate(Hit(p.ExplorerRocketDamage),2,
+                        air?p.ExplorerRocketAirInterval+p.ExplorerRocketAirReload:p.ExplorerRocketGroundInterval+p.ExplorerRocketGroundReload,
+                        air?p.ExplorerRocketAirRange:p.ExplorerRocketGroundRange);
                 case PlayableEntityKind.Explorer:
-                    int burst=assault?p.ExplorerAssaultBurstSize:p.ExplorerBurstSize;
-                    return p.ExplorerDamage*burst*1000d/(p.ExplorerBurstPauseMs+(burst-1)*p.ExplorerBurstShotIntervalMs);
-                case PlayableEntityKind.Shkval:return p.ShkvalDamage/ShkvalFireInterval(p,assault);
+                    int burst=upgraded?p.ExplorerAssaultBurstSize:p.ExplorerBurstSize;
+                    return new DamageEstimate(Hit(p.ExplorerDamage),burst,
+                        (p.ExplorerBurstPauseMs+(burst-1)*p.ExplorerBurstShotIntervalMs)/1000d,p.ExplorerRange);
+                case PlayableEntityKind.Shkval:
+                    return new DamageEstimate(Hit(splash?p.ShkvalDamage:p.ShkvalDirectHitDamage),1,
+                        ShkvalFireInterval(p,upgraded),Range(p,kind,upgraded));
                 default:throw new ArgumentException("Unknown damage mechanic");
             }
         }
+
+        public static DamageEstimate DefenseWeapon(PlayableProfile p,PlayableBuildingKind kind,DamageTarget target,int weaponLevel=0)
+        {
+            if(kind==PlayableBuildingKind.GaussTower && target!=DamageTarget.Air)
+                return new DamageEstimate(WeaponHit(p,p.GaussDamage,weaponLevel),1,p.GaussReloadSeconds,p.GaussRange);
+            if(kind==PlayableBuildingKind.SentryTurret)
+                return new DamageEstimate(WeaponHit(p,p.TurretDamage,weaponLevel),p.TurretBurstSize,
+                    (p.TurretBurstPauseMs+(p.TurretBurstSize-1)*p.TurretBurstShotIntervalMs)/1000d,p.TurretRange);
+            return default;
+        }
+
         // Single registration of the existing typed ordinary production adapters.
         // Strategy/admission/ledger paths decode this registry, never enumerate commands.
         private static readonly IReadOnlyDictionary<PlayableEntityKind,PlayableCommandKind> productionCommands=
@@ -93,6 +160,11 @@ namespace Spacewars.Simulation
         public static double ShkvalBlastRadius(PlayableProfile p,bool guidance)=>guidance?p.ShkvalBlastRadius:p.ShkvalBaseBlastRadius;
         public static double Vision(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Igla?p.IglaVision:k==PlayableEntityKind.Cerberus?p.CerberusVision:k==PlayableEntityKind.Skat?p.SkatVision:k==PlayableEntityKind.Hawk?p.HawkVision:k==PlayableEntityKind.Shkval?p.ShkvalVision:k==PlayableEntityKind.Explorer?p.ExplorerVision:p.TankVisionRange;
         public static double MaximumHealth(PlayableProfile p,PlayableEntitySnapshot u)=>u.MaxHealth>0?u.MaxHealth:PlayableStatRounding.MaximumHealth(p,Health(p,u.Kind));
+        // Combat strength compares remaining HP against a standard unit of the same kind.
+        public static double CombatEndurance(PlayableProfile p,PlayableEntitySnapshot u) =>
+            CombatEndurance(p,u.Kind,u.ExactHealth??u.Health);
+        public static double CombatEndurance(PlayableProfile p,PlayableEntityKind kind,double remainingHealth) =>
+            remainingHealth/PlayableStatRounding.MaximumHealth(p,Health(p,kind));
         public static double HealthRatio(PlayableProfile p,PlayableEntitySnapshot u)=>(u.ExactHealth??u.Health)/MaximumHealth(p,u);
         public static int Health(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Igla?p.IglaHealth:k==PlayableEntityKind.Cerberus?p.CerberusHealth:k==PlayableEntityKind.Skat?p.SkatHealth:k==PlayableEntityKind.Hawk?(int)p.HawkHealth:k==PlayableEntityKind.Shkval?p.ShkvalHealth:k==PlayableEntityKind.Explorer?p.ExplorerHealth:p.TankHealth;
         public static int Cost(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Igla?p.IglaCreditCost:k==PlayableEntityKind.Cerberus?p.CerberusCreditCost:k==PlayableEntityKind.Skat?p.SkatCreditCost:k==PlayableEntityKind.Hawk?(int)p.HawkCreditCost:k==PlayableEntityKind.Shkval?p.ShkvalCreditCost:k==PlayableEntityKind.Explorer?p.ExplorerCreditCost:p.TankCreditCost;

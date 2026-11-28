@@ -42,13 +42,20 @@ namespace Spacewars.Runtime
             if(catalog.Selector==AiCombatSupportSelector.Flat)return from.SurfaceId==NavLocation.FlatSurface;
             return point.HasResolvedSupport&&point.ResolvedSurface==from.SurfaceId&&(support==null||point.ResolvedSupport==support);
         }
+        bool HasInteriorInterval()
+        {
+            double start = cuts[interval - 1], end = cuts[interval];
+            return end > start && (catalog.Selector != AiCombatSupportSelector.FirstDeclared ||
+                TerrainLocations.IsTraversedInterval(start, end));
+        }
         bool Step()
         {
             if(catalog.Selector==AiCombatSupportSelector.Unsupported){Finish(false);return true;}
             if(phase==0||phase==2){if(!Begin(phase==0?from.Position:to.Position,true))return false;phase++;return true;}
             if(phase==1||phase==3||phase==7){
                 if(!point.Complete)return point.Advance(1)==1;
-                if(!PointValid()){Finish(false);return true;}point=null;pointMemory.Dispose();pointMemory=null;
+                // A restored cursor may already have begun checking this interval.
+                if ((phase != 7 || HasInteriorInterval()) && !PointValid()) { Finish(false);return true; }point=null;pointMemory.Dispose();pointMemory=null;
                 if(phase==1)phase=2;else if(phase==3)phase=4;else{interval++;phase=6;}return true;
             }
             if(phase==4){
@@ -59,15 +66,15 @@ namespace Spacewars.Runtime
                 AddCuts(Vertex(edge),Vertex((edge+1)%vertices));if(++edge==vertices){edge=0;region++;}return true;
             }
             if(phase==5){
-                // One insertion-sort comparison/swap per paid step. Preserve all
-                // distinct cut values; zero-width intervals are skipped below.
+                // One insertion-sort comparison/swap per paid step. Preserve
+                // distinct cuts for the existing save format.
                 if(sort>=count){phase=6;return true;}
                 if(swap>0&&cuts[swap]<cuts[swap-1]){double value=cuts[swap];cuts[swap]=cuts[swap-1];cuts[swap-1]=value;swap--;}
                 else{sort++;swap=sort;}return true;
             }
             if(phase==6){
                 if(interval==count){Finish(true);return true;}
-                if(cuts[interval]<=cuts[interval-1]){interval++;return true;}
+                if(!HasInteriorInterval()){interval++;return true;}
                 if(!Begin(At((cuts[interval-1]+cuts[interval])/2),false))return false;phase=7;return true;
             }
             throw new InvalidOperationException("Invalid paid support span phase.");

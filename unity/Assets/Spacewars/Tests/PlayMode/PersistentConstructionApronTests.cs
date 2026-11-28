@@ -73,7 +73,7 @@ public sealed class PersistentConstructionApronTests
     private PlayableSnapshot SceneView(bool occupied,bool upgraded=false)
     {
         var sites=new[]{
-            new TerritorySite(100,PlayableBuildingKind.Headquarters,new NavPoint(-7,7),new[]{new TerritorySlot(1,new NavPoint(-7,-1),.6),new TerritorySlot(2,new NavPoint(0,-1),1.8),new TerritorySlot(3,new NavPoint(7,-1),3.1)}),
+            new TerritorySite(100,PlayableBuildingKind.Headquarters,new NavPoint(-7,7),Enumerable.Range(0,3).Select(i=>{double angle=i*2*Math.PI/3;return new TerritorySlot(i+1,new NavPoint(-7+profile.SlotRingRadius*Math.Cos(angle),7+profile.SlotRingRadius*Math.Sin(angle)),angle);}).ToArray()),
             new TerritorySite(200,PlayableBuildingKind.Outpost,new NavPoint(0,7),Array.Empty<TerritorySlot>()),
             new TerritorySite(300,PlayableBuildingKind.Mine,new NavPoint(7,7),Array.Empty<TerritorySlot>())};
         var buildings=sites.Select((s,i)=>Building(10+i,s.Kind,s.Position,s.Id,0)).ToList();
@@ -95,17 +95,28 @@ public sealed class PersistentConstructionApronTests
         Assert.Less(Quaternion.Angle(pad.rotation,actor.Hull.rotation),.001f);
         // Replacement display meshes have different node names (the armored factory has no
         // separate concrete mesh). The retained StyleA prefab is the approved support datum.
-        string key=b.Kind==PlayableBuildingKind.ScientificCenter?"scientificCenter":b.Kind==PlayableBuildingKind.Refinery&&b.RefineryUpgraded?"refineryUpgraded":b.Kind.ToString().ToLowerInvariant();
+        string key=b.Kind==PlayableBuildingKind.ScientificCenter?"research-scanner":b.Kind==PlayableBuildingKind.Refinery&&b.RefineryUpgraded?"refineryUpgraded":b.Kind.ToString().ToLowerInvariant();
         var calibration=Resources.Load<GameObject>("StyleA/"+key);Assert.NotNull(calibration,key+" support calibration");
-        var foundation=calibration.GetComponentsInChildren<Renderer>(true).Where(r=>r.name.EndsWith(":foundation-concrete",StringComparison.Ordinal)).ToArray();Assert.AreEqual(1,foundation.Length,key+" calibrated lower platform");var half=Vector2.zero;
-        foreach(var renderer in foundation)for(int i=0;i<8;i++)
+        var half=Vector2.zero;
+        void Measure(Vector3 modelCorner)
         {
-            var bb=renderer.localBounds;var corner=bb.center+Vector3.Scale(bb.extents,new Vector3((i&1)==0?-1:1,(i&2)==0?-1:1,(i&4)==0?-1:1));
-            // Measure the independent calibration geometry in the live actor's scale/pose,
-            // rather than deriving an expected size from the pad or its production helper.
-            var modelCorner=calibration.transform.InverseTransformPoint(renderer.transform.TransformPoint(corner));
             var p=pad.InverseTransformPoint(actor.Hull.TransformPoint(modelCorner));
             half=Vector2.Max(half,new Vector2(Mathf.Abs(p.x),Mathf.Abs(p.z)));
+        }
+        if(b.Kind==PlayableBuildingKind.ScientificCenter)
+        {
+            var nodes=calibration.GetComponentsInChildren<Transform>(true);
+            foreach(var name in new[]{"footprintMin","footprintMax"})
+                Measure(calibration.transform.InverseTransformPoint(nodes.Single(t=>t.name==name).position));
+        }
+        else
+        {
+            var foundation=calibration.GetComponentsInChildren<Renderer>(true).Single(r=>r.name.EndsWith(":foundation-concrete",StringComparison.Ordinal));
+            for(int i=0;i<8;i++)
+            {
+                var bb=foundation.localBounds;var corner=bb.center+Vector3.Scale(bb.extents,new Vector3((i&1)==0?-1:1,(i&2)==0?-1:1,(i&4)==0?-1:1));
+                Measure(calibration.transform.InverseTransformPoint(foundation.transform.TransformPoint(corner)));
+            }
         }
         Assert.AreEqual(half.x+margin,bounds.extents.x,.001f,b.Kind+" exact lower-platform width");
         Assert.AreEqual(half.y+margin,bounds.extents.z,.001f,b.Kind+" exact lower-platform depth");
@@ -133,7 +144,7 @@ public sealed class PersistentConstructionApronTests
         var initial=SceneView(true);world.RenderSites(initial,camera);var original=Pad("100:0");var supportBounds=Pad("100:2").GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
         var discovered=initial.Sites.Select(s=>s.Site).ToArray();
         var hidden=new PlayableSnapshot(profile.ProfileId,profile.Revision,1,7,++tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,discoveredSites:discovered);
-        world.RenderSites(hidden,camera);Assert.AreSame(original,Pad("100:0"));Assert.AreEqual(supportBounds,Pad("100:2").GetComponentInChildren<MeshFilter>().sharedMesh.bounds,"Hidden plots retain observed support dimensions");Assert.AreEqual(6,host.GetComponentsInChildren<Transform>().Count(t=>t.name.StartsWith("Site pad ")));
+        world.RenderSites(hidden,camera);Assert.AreSame(original,Pad("100:0"));Assert.AreEqual(supportBounds,Pad("100:2").GetComponentInChildren<MeshFilter>().sharedMesh.bounds,"Hidden plots retain observed support dimensions");Assert.AreEqual(9,host.GetComponentsInChildren<Transform>().Count(t=>t.name.StartsWith("Site pad ")));
         foreach(var pad in host.GetComponentsInChildren<Transform>().Where(t=>t.name.StartsWith("Site pad ")))
         {
             var material=pad.GetComponentInChildren<MeshRenderer>().sharedMaterial;Assert.AreEqual("Spacewars/ConstructionApron",material.shader.name);Assert.IsTrue(material.shader.isSupported);Assert.AreSame(world.Fog.Texture,material.GetTexture("_FogMask"));
@@ -186,9 +197,9 @@ public sealed class PersistentConstructionApronTests
         {
             var pad=Pad(site.Id+":0");
             Assert.AreEqual(world.Point(site.Position),pad.position);
-            var block=new MaterialPropertyBlock();
-            pad.Find("Technical apron").GetComponent<MeshRenderer>().GetPropertyBlock(block);
-            Assert.AreEqual((float)profile.FogExploredOpacity,block.GetFloat("_FogLimit"));
+            var deck=pad.Find("Technical apron").GetComponent<MeshRenderer>();
+            Assert.AreSame(world.Fog.Texture,deck.sharedMaterial.GetTexture("_FogMask"));
+            Assert.IsFalse(deck.sharedMaterial.HasProperty("_FogLimit"),"Public pads use the full terrain fog mask");
             Assert.Zero(pad.Find("Capture").GetComponent<MeshFilter>().sharedMesh.vertexCount);
             Assert.IsNull(pad.Find("Mine reserve"));
         }
@@ -210,8 +221,8 @@ public sealed class PersistentConstructionApronTests
             world.RenderSites(State(null,true));yield return null;Count(1);
             foreach(ConstructionPhase? phase in new ConstructionPhase?[]{null,ConstructionPhase.Pending,ConstructionPhase.Constructing})
             {world.RenderSites(State(phase));yield return null;Count(1);}
-            world.RenderSites(State(ConstructionPhase.Ready));yield return null;Count(3);
-            world.RenderSites(State(null,true));yield return null;Count(3);
+            world.RenderSites(State(ConstructionPhase.Ready));yield return null;Count(5);
+            world.RenderSites(State(null,true));yield return null;Count(5);
             world.RenderSites(State(null));yield return null;Count(1);
             world.RenderSites(State(null,true));yield return null;Count(1);
         }

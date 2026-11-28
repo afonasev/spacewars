@@ -14,6 +14,15 @@ namespace Spacewars.Simulation
   public static double ModelScale(PlayableProfile p,PlayableBuildingKind k)=>TerritoryRules.Defensive(k)?p.TurretModelScale:k==PlayableBuildingKind.Hangar?p.HangarModelHeightMeters/1.25*p.HangarModelScale:k==PlayableBuildingKind.ScientificCenter?p.ScienceModelHeightMeters/1.6407*p.ScienceModelScale:k==PlayableBuildingKind.Factory?p.FactoryModelHeightMeters/2.06*p.FactoryModelScale:k==PlayableBuildingKind.Refinery?p.RefineryModelHeightMeters/2.545*p.RefineryModelScale:k==PlayableBuildingKind.Outpost?p.OutpostModelHeightMeters/4.5094*p.OutpostModelScale:k==PlayableBuildingKind.Mine?p.MineModelHeightMeters/1.9945*p.MineModelScale:p.HeadquartersModelHeightMeters/4.2*p.HeadquartersModelScale;
   // The existing construction presentation grows only the vertical axis.
   public static double ConstructionHeight(double progress)=>.2+.8*Math.Max(0,Math.Min(1,progress));
+  // Horizontal query bounds are independent of heading, pitch and construction height.
+  // Use the fully raised platform and a recoil bound to cover every release animation.
+  internal static double MaximumSegmentReach(PlayableProfile profile,PlayableBuildingKind kind,bool upgraded)
+  {
+   if(kind==PlayableBuildingKind.GaussTower)
+    // Recoil is meters*x*x*(3-2*x), with x in [0,1]. Bound the factors before rounding.
+    return new SentryCombatPose(default,0,profile.TurretModelScale,0,0,1,gauss:true,recoil:3*profile.GaussRecoilMeters).HorizontalReach;
+   return Pose(profile,kind,upgraded,default,0,platform:1).HorizontalReach;
+  }
   public static BuildingCombatPose Pose(PlayableProfile p,PlayableBuildingKind kind,bool upgraded,NavPoint at,double ground,double heading=TerritoryRules.BuildingHeading,double opening=0,double platform=0,double constructionProgress=1)
   {
    if(TerritoryRules.Defensive(kind))return new BuildingCombatPose(new SentryCombatPose(at,ground+ApronLift,p.TurretModelScale,Math.PI/2,0,constructionProgress,kind==PlayableBuildingKind.RepairTower,kind==PlayableBuildingKind.GaussTower));
@@ -22,13 +31,38 @@ namespace Spacewars.Simulation
    return new BuildingCombatPose(mesh,at,ground+ApronLift,ModelScale(p,kind),Math.PI/2-heading,Math.Max(0,Math.Min(1,opening)),(HawkHangarGeometry.RaisedPlatformTop-HawkHangarGeometry.RestPlatformTop-ApronLift/ModelScale(p,kind))*Math.Max(0,Math.Min(1,platform)),ConstructionHeight(constructionProgress));
   }
  }
+ // All buildings in a scan see the same directed segment and padded horizontal square.
+ internal readonly struct BuildingCombatSegment
+ {
+  internal readonly BallisticPoint From,To;
+  internal readonly double Radius;
+  internal readonly NavPoint Center;
+  internal readonly double PaddedHalfWidth;
+
+  internal BuildingCombatSegment(BallisticPoint from,BallisticPoint to,double radius)
+  {
+   From=from;To=to;Radius=radius;
+   Center=new NavPoint((from.X+to.X)/2,(from.Z+to.Z)/2);
+   PaddedHalfWidth=(Math.Max(Math.Abs(to.X-from.X),Math.Abs(to.Z-from.Z))/2+radius)+BuildingCombatPose.QueryPadding;
+  }
+
+  internal bool Outside(NavPoint at,double reach)
+  {
+#if UNITY_INCLUDE_TESTS
+   if(BuildingCombatPose.DisableQueryBroadPhaseForTests)return false;
+#endif
+   double bound=PaddedHalfWidth+reach;
+   return Math.Abs(Center.X-at.X)>bound||Math.Abs(Center.Z-at.Z)>bound;
+  }
+ }
  public readonly partial struct BuildingCombatPose
  {
 #if UNITY_INCLUDE_TESTS
   [ThreadStatic] internal static bool DisableQueryBroadPhaseForTests;
   [ThreadStatic] internal static long NarrowQueryCallsForTests;
 #endif
-  bool OutsideQuerySquare(NavPoint center,double halfWidth)
+  internal const double QueryPadding=1e-7;
+  bool OutsideQuerySquare(NavPoint center,double paddedHalfWidth)
   {
 #if UNITY_INCLUDE_TESTS
    if(DisableQueryBroadPhaseForTests)return false;
@@ -36,7 +70,7 @@ namespace Spacewars.Simulation
    // The authored animated bound includes doors, petals, turret articulation and
    // recoil. Reject only wholly disjoint horizontal squares; exact triangle
    // predicates and contact ordering remain unchanged for every candidate.
-   return OutsideBlastSquare(center,halfWidth+1e-7);
+   return OutsideBlastSquare(center,paddedHalfWidth);
   }
 
   readonly CombatMesh mesh;readonly V origin;readonly double scale,cos,sin,opening,platform,height;
@@ -46,27 +80,35 @@ namespace Spacewars.Simulation
   public double Reach=>sentry.HasValue?sentry.Value.Reach:mesh.Reach*scale;
   // A conservative horizontal bound for blast scoring, including animated parts.
   // Keep the established Reach used by flight interception independent.
+  internal double HorizontalReach=>sentry.HasValue?sentry.Value.HorizontalReach:
+   (mesh.BlastReach+mesh.HorizontalShift*Math.Max(BuildingCombatData.DoorTravel,Math.Abs(platform)))*scale;
   internal bool OutsideBlastSquare(NavPoint center,double halfWidth)
   {
    if(sentry.HasValue)return sentry.Value.OutsideBlastSquare(center,halfWidth);
-   double shift=mesh.HorizontalShift*Math.Max(BuildingCombatData.DoorTravel,Math.Abs(platform));
-   double bound=halfWidth+(mesh.BlastReach+shift)*scale;
+   double bound=halfWidth+HorizontalReach;
    return Math.Abs(center.X-origin.X)>bound||Math.Abs(center.Z-origin.Z)>bound;
   }
   V Local(BallisticPoint p){var d=new V(p.X,p.Y,p.Z)-origin;return new V(cos*d.X-sin*d.Z,d.Y,sin*d.X+cos*d.Z)/scale;}
   BallisticPoint World(V p){p=p*scale;return new BallisticPoint(origin.X+cos*p.X+sin*p.Z,origin.Y+p.Y,origin.Z-sin*p.X+cos*p.Z);}
   public bool Overlaps(BallisticPoint p,double radius)
   {
-   if(OutsideQuerySquare(p.Ground,radius))return false;
+   if(OutsideQuerySquare(p.Ground,radius+QueryPadding))return false;
 #if UNITY_INCLUDE_TESTS
    NarrowQueryCallsForTests++;
 #endif
    return sentry.HasValue?sentry.Value.Overlaps(p,radius):mesh.Overlaps(Local(p),radius/scale,opening,platform,height);
   }
-  public bool Segment(BallisticPoint from,BallisticPoint to,double radius,out double fraction,out BallisticPoint contact)
+  internal bool OutsideSegmentBounds(BallisticPoint from,BallisticPoint to,double radius)
   {
-   double halfWidth=Math.Max(Math.Abs(to.X-from.X),Math.Abs(to.Z-from.Z))/2+radius;
-   if(OutsideQuerySquare(new NavPoint((from.X+to.X)/2,(from.Z+to.Z)/2),halfWidth)){fraction=double.PositiveInfinity;contact=to;return false;}
+   var segment=new BuildingCombatSegment(from,to,radius);
+   return OutsideQuerySquare(segment.Center,segment.PaddedHalfWidth);
+  }
+  public bool Segment(BallisticPoint from,BallisticPoint to,double radius,out double fraction,out BallisticPoint contact)
+   =>Segment(new BuildingCombatSegment(from,to,radius),out fraction,out contact);
+  internal bool Segment(in BuildingCombatSegment segment,out double fraction,out BallisticPoint contact)
+  {
+   var from=segment.From;var to=segment.To;double radius=segment.Radius;
+   if(OutsideQuerySquare(segment.Center,segment.PaddedHalfWidth)){fraction=double.PositiveInfinity;contact=to;return false;}
 #if UNITY_INCLUDE_TESTS
    NarrowQueryCallsForTests++;
 #endif

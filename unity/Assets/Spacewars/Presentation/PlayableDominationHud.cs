@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -25,10 +24,11 @@ namespace Spacewars.Presentation
             }
             Color TeamColor(int team)
             {
-                var participant=view.Participants.Select((entry,slot)=>(entry.Team,slot)).FirstOrDefault(entry=>entry.Team==team);
-                return team==0?DominationFlag.Neutral:LobbyPaint((PlayableOwner)participant.slot);
+                int slot = FirstMatchTeamSlot(team);
+                return team == 0 || slot < 0 ? DominationFlag.Neutral : MatchPaint((PlayableOwner)slot);
             }
             dominationFlag.style.display=DisplayStyle.Flex;
+            if(!spectatorMode)dominationFlag.style.left=Length.Percent(50);
             dominationFlag.UpdateValue(state,TeamColor(state.ScoringTeam),TeamColor(state.LeadingTeam),view.Tick);
         }
 

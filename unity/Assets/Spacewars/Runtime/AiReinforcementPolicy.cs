@@ -127,6 +127,44 @@ namespace Spacewars.Runtime
                 .Where(cluster=>Viable(cluster,minimum,p,ai));
         }
 
+        // A fast member can outrun a viable column even on a clear certified path.
+        // Only wait for an actual cluster advancing toward the same objective.
+        internal static HashSet<int> AdvanceScreen(PlayableAiObservation o,AiArmyState army,NavPoint goal,AiProfile ai)
+        {
+            var waiting=new HashSet<int>();
+            var core=Core(o,army);
+            if(core.Length<=army.MinimumViableForce)return waiting;
+            double radius=ai.Value("safeReinforcements.coreRadius");
+            // Prefer the main body over a smaller viable pocket that happens to be farther forward.
+            int escort=army.MinimumViableForce;
+            if(AiArmyPlanner.CoordinatesStrikeGroups(o.Difficulty))
+                escort=Math.Max(escort,Math.Min(core.Length/2+1,core.Max(u=>core.Count(peer=>Distance(peer.Position,u.Position)<=radius))));
+            var column=core.Where(u=>core.Count(peer=>Distance(peer.Position,u.Position)<=radius)>=escort)
+                .OrderBy(u=>Distance(u.Position,goal)).FirstOrDefault();
+            if(column==null)return waiting;
+            double front=Distance(column.Position,goal)-radius;
+            foreach(var u in core)
+                if(Distance(u.Position,goal)<front&&core.Count(peer=>Distance(u.Position,peer.Position)<=radius)<escort)
+                    waiting.Add(u.Id);
+            return waiting;
+        }
+
+        internal static bool IsolatedVanguard(PlayableAiObservation o,AiArmyState army,PlayableProfile p,AiProfile ai)
+        {
+            var core=Core(o,army);
+            if(core.Length<army.MinimumViableForce)return false;
+            double radius=ai.Value("safeReinforcements.coreRadius");
+            bool NearEnemy(PlayableEntitySnapshot u)
+            {
+                double approach=PlayableUnitRules.Vision(p,u.Kind)+radius;
+                return o.Entities.Any(e=>o.IsHostile(e.Owner)&&e.Health>0&&Distance(e.Position,u.Position)<=approach)||
+                    o.Buildings.Any(b=>o.IsHostile(b.Owner)&&b.Health>0&&o.Vision?.IsVisible(b.Position)==true&&
+                        Distance(b.Position,u.Position)<=approach);
+            }
+            var front=core.Where(NearEnemy).ToArray();
+            return front.Length>0&&!front.Any(u=>core.Count(peer=>Distance(u.Position,peer.Position)<=radius)>=army.MinimumViableForce);
+        }
+
         internal static bool LostReceivingCore(PlayableAiObservation o,AiArmyState army,PlayableProfile p,
             AiProfile ai,AiKnowledgeState knowledge,bool checkSafety)
         {

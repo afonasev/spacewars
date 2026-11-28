@@ -56,6 +56,12 @@ namespace Spacewars.Simulation
             }
             Search(0);return best??throw new ArgumentException("No contiguous lobby team placement.");
         }
+        internal static bool CrossingsAllowsPair(NavPoint first,NavPoint second,bool sameTeam,bool duel)
+        {
+            bool sameBank=Math.Sign(first.X)==Math.Sign(second.X);
+            return sameBank==sameTeam&&(!duel||Math.Sign(first.Z)!=Math.Sign(second.Z));
+        }
+
         // Four corner seats, exactly two opposing banks. Exhaustive permutations are
         // bounded by the map's four-seat product contract, independent of route scoring.
         public static int[] ResolveCrossings(IReadOnlyList<OfflineStart> starts,IReadOnlyList<OfflineParticipant> roster,int seed)
@@ -69,8 +75,7 @@ namespace Spacewars.Simulation
                 if(index<roster.Count){for(int s=0;s<4;s++)if(!used[s]){used[s]=true;assigned[index]=s;Search(index+1);used[s]=false;}return;}
                 for(int a=0;a<roster.Count;a++)for(int b=a+1;b<roster.Count;b++){
                     var x=starts[assigned[a]].Position;var y=starts[assigned[b]].Position;
-                    if((Math.Sign(x.X)==Math.Sign(y.X))!=(roster[a].Team==roster[b].Team))return;
-                    if(roster.Count==2&&Math.Sign(x.Z)==Math.Sign(y.Z))return;
+                    if(!CrossingsAllowsPair(x,y,roster[a].Team==roster[b].Team,roster.Count==2))return;
                 }
                 uint tie=Tie(seed,string.Join("|",Enumerable.Range(0,roster.Count).OrderBy(i=>roster[i].LogicalPlayer).Select(i=>roster[i].LogicalPlayer+":"+starts[assigned[i]].Id)));
                 if(best==null||tie<bestTie){best=(int[])assigned.Clone();bestTie=tie;}

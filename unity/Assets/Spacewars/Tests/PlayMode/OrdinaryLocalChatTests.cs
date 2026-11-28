@@ -68,14 +68,14 @@ namespace Spacewars.Input.Tests
             Call(app,"SetSpectatorPerspective",PlayableOwner.Enemy);
             Call(app,"UpdateFrame");
             yield return null;
-            var fold=root.Q<Button>("spectator-collapse");
+            var fold=root.Q<Button>("spectator-table-mode");
             Assert.NotNull(fold);
             fold.Focus();
             Assert.AreSame(fold,root.focusController.focusedElement);
-            var collapsed=Get<bool>(app,"spectatorCollapsed");
+            var mode=Get<PlayableBootstrap.SpectatorTableMode>(app,"spectatorTableMode");
             yield return DeviceChatKey(Key.LeftShift,Key.Enter);
             Assert.True(Get<bool>(app,"chatOpen"),"Shift+Enter opens chat with a spectator HUD control focused");
-            Assert.AreEqual(collapsed,Get<bool>(app,"spectatorCollapsed"),"Opening chat must not activate the focused control");
+            Assert.AreEqual(mode,Get<PlayableBootstrap.SpectatorTableMode>(app,"spectatorTableMode"),"Opening chat must not activate the focused control");
             Assert.AreEqual(NativeMatchChat.Public,Get<int>(app,"chatChannel"));
             TypeChatText(app,"Всем привет");
             yield return Capture("observer-chat-composer",captureChecks:()=>

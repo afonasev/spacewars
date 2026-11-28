@@ -54,6 +54,67 @@ Shader "Spacewars/WhiteMeridianSurface" {
    float edge=second-first;
    return 1-smoothstep(.006,.022+fwidth(edge),edge);
  }
+ // Map-space coordinates are in layout metres, with north at positive z.
+ float3 saltworksGround(float3 ground, float2 q, float grain, float erosion, float up, float elevation)
+ {
+   float basin = (1-smoothstep(51,65,abs(q.x))) * smoothstep(.68,.96,up) * (1-smoothstep(.35,2.3,elevation));
+   float north = smoothstep(8,35,q.y + 4*sin(q.x*.09));
+   float grit = noise(q*3.1);
+   [branch] if(north*basin>0){
+     // Wind breaks the salt crust into broad islands with scalloped, pale rims.
+     float shore = fbm(q*float2(.075,.111) + float2(37,8)) + .19*(erosion-.5);
+     float crystal = smoothstep(.49,.57,shore + .035*(grit-.5));
+     float lip = 1-smoothstep(.008,.034,abs(shore-.534));
+     float3 sand = lerp(ground,_DustTint.rgb*grain,.18);
+     float3 saltIsland = _SaltTint.rgb*float3(1.015,1.08,1.17)*grain*(.92+.10*grit);
+     float3 saltFlat = lerp(sand,saltIsland,crystal) + lip*.045;
+     ground = lerp(ground,saltFlat,north*basin*_MineralPatches);
+   }
+
+   // The southern beds curve around the outposts and dissolve uphill into dust.
+   float contour = q.y + 4.3*sin(q.x*.078+.5) + 2.8*sin(q.x*.143+q.y*.067);
+   float south = (1-smoothstep(-17,-3,contour+(erosion-.5)*8)) * smoothstep(-77,-57,q.y);
+   float fold = contour + 1.6*sin(q.x*.23 + q.y*.12) + (erosion-.5)*3;
+   float broadLayer = .5+.5*sin(fold*.52 + sin(contour*.20));
+   float ribbons = fold*2.6 + 2.4*sin(fold*.58) + .65*sin(q.x*.38);
+   float fineLayer = .5+.5*sin(ribbons);
+   float ochre = smoothstep(.79,.97,fineLayer) * (1-saturate(fwidth(ribbons)*.45));
+   float3 tailings = lerp(float3(.295,.146,.174),float3(.47,.242,.181),broadLayer);
+   tailings = lerp(tailings,float3(.61,.335,.155),ochre*(.38+.54*erosion));
+   tailings *= .86+.17*erosion+.095*grit;
+   float dustVeil = smoothstep(.53,.76,erosion)*.27;
+   ground = lerp(ground,lerp(tailings*grain,ground,dustVeil),south*basin*_MineralPatches);
+
+   // The bow-to-stern axis comes from the three physical sections. Continue
+   // the older scrape southwest; wind-buried gaps interrupt the exposed furrows.
+   float2 scale = 80/_FogBounds.xy;
+   float2 bow = _ScorchSections[0].xy*scale, stern = _ScorchSections[2].xy*scale;
+   float2 heading = normalize(stern-bow+float2(.0001,0));
+   float along = dot(q-stern,heading);
+   float across = dot(q-stern,float2(-heading.y,heading.x));
+   across += pow(saturate(-along/111),3)*12 + (erosion-.5)*1.5;
+   float halfWidth = _SelectedStyle.w * lerp(.6,1,smoothstep(-110,-25,along));
+   float lateral = abs(across)/max(halfWidth,.1);
+   float scar = (1-smoothstep(.68,1.18,lateral))*(1-smoothstep(1,9,along))*smoothstep(.70,.94,up);
+   float exposed = smoothstep(.17,.62,erosion);
+   float groove = min(abs(lateral-.53),abs(lateral-.81));
+   float scraped = 1-smoothstep(.045,.13,groove);
+   float scuffs = .5+.5*sin(across*11 + sin(along*.24) + erosion*4);
+   scuffs = smoothstep(.60,.93,scuffs)*(1-saturate(fwidth(across)*3));
+   float3 rust = lerp(_DustTint.rgb,float3(.29,.135,.075),.22+.64*scraped);
+   float broken = smoothstep(.24,.59,erosion+(grit-.5)*.26);
+   ground = lerp(ground,rust*grain,scar*exposed*broken*(.39+.46*scraped+.14*scuffs));
+
+   float2 middle = (q-_ScorchSections[1].xy*scale) /
+                   max(_ScorchSections[1].zw*scale+float2(3,4),1);
+   float plates = 1-smoothstep(.72,1.15,length(middle)+(erosion-.5)*.2);
+   if(plates>0){
+     float fracture = mineralFracture(q*.45 + (erosion-.5)*.18);
+     float3 brokenSalt = lerp(_SaltTint.rgb*float3(.92,.875,.84),rust,.92*fracture);
+     ground = lerp(ground,brokenSalt*grain,plates*(.52+.42*fracture));
+   }
+   return ground;
+ }
  half4 frag(V v):SV_Target{
  float3 n=normalize(v.n);float3 axis=abs(n);float2 uv=(axis.y>=max(axis.x,axis.z)?v.p.xz:(axis.x>axis.z?v.p.zy:v.p.xy))/_Detail.x;float3 weights=variants(v.p.xz);
  float3 salt=FAMILY(Salt,sampler_SaltTex,uv,weights),rock=FAMILY(Rock,sampler_RockTex,uv,weights);
@@ -63,7 +124,8 @@ Shader "Spacewars/WhiteMeridianSurface" {
  float dust=smoothstep(.30,.70,fbm(v.p.xz/_Geology.x+float2(29,7)))*_Geology.y;
  float saltGrain=dot(salt,float3(.2126,.7152,.0722)),rockGrain=dot(rock,float3(.2126,.7152,.0722)),soilGrain=dot(soil,float3(.2126,.7152,.0722));
  float rawGrain=_Kind<.5?lerp(saltGrain,soilGrain,soilMask):(_Kind<2.5?rockGrain:saltGrain);
- float grain=lerp(1,clamp(rawGrain,.5,1.7),_Detail.w);
+ float relativeGrain=rawGrain-1;
+ float grain=1+_Detail.w*2*relativeGrain/(1+abs(relativeGrain));
  float3 sandTint=lerp(_SaltTint.rgb,_DustTint.rgb,.48);
  float wind=sin(dot(v.p.xz,float2(.65,.3))*8+noise(v.p.xz*.5)*5)*.5+.5;
  float3 albedo=lerp(_SaltTint.rgb,_DustTint.rgb,dust)*grain;
@@ -71,12 +133,8 @@ Shader "Spacewars/WhiteMeridianSurface" {
  float saltPatch=smoothstep(.49,.64,fbm(v.p.xz/13+float2(71,19)));
  if(_Kind<.5){
    float2 q=v.p.xz*80/_FogBounds.xy;
-   // Authored, deliberately unmirrored mineral districts with eroded boundaries.
-   float irregular=fbm(q*.13)*14;
-   float chalk=1-smoothstep(14,40,length((q-float2(-8,36))*float2(.55,1))+irregular*.45);
-   float compact=1-smoothstep(14,44,length((q-float2(15,-25))*float2(.65,1))+irregular*.4);
-   albedo=lerp(albedo,_SaltTint.rgb*grain,max(saltPatch*.65,chalk*_MineralPatches));
-   albedo=lerp(albedo,lerp(_SaltTint.rgb,_DustTint.rgb,.55)*grain,compact*_MineralPatches);
+   albedo=lerp(albedo,_SaltTint.rgb*grain,saltPatch*.65);
+   albedo=saltworksGround(albedo,q,grain,fbm(q*.31+float2(13,57)),n.y,v.p.y);
  }
  if(_Kind<.5&&n.y<.7)albedo=lerp(albedo,_RockTint.rgb*lerp(1,clamp(rockGrain,.5,1.7),_Detail.w),(1-smoothstep(.25,.7,n.y)));
  if(_Kind>.5)albedo=_RockTint.rgb*grain*lerp(.89,1.06,fbm(v.p.xz*.24));
@@ -101,15 +159,53 @@ Shader "Spacewars/WhiteMeridianSurface" {
    albedo=lerp(albedo,sandTint*grain,buried*.32);
  }
  if(_Kind>.5&&_Kind<1.5){
-   // Shallow branching mineral seams on the joined crown, not parallel stripes.
-   float seam=mineralFracture(v.p.xz/_SelectedStyle.x);
-   albedo*=1-seam*_SelectedStyle.y*smoothstep(.3,.8,n.y);
+   // Oblique beds continue across crowns and faces. Erosion exposes lower,
+   // warmer layers toward the tailings and leaves pale caps on northern ledges.
+   float2 q = v.p.xz*80/_FogBounds.xy;
+   float warp = fbm(q*.115+float2(7,23));
+   float bedHeight = v.p.y + dot(q,float2(.17,.32)) + 1.15*sin(q.x*.12+q.y*.08) + warp*.75;
+   float bed = bedHeight / max(_Geology.z,.1);
+   float phase = frac(bed);
+   float shelf = smoothstep(.05,.18,phase)*(1-smoothstep(.52,.94,phase));
+   float south = 1-smoothstep(-48,4,q.y);
+   float3 stone = lerp(_RockTint.rgb*float3(.96,.96,.94),
+                       _RockTint.rgb*float3(.82,.66,.60),south*.69);
+   float3 gypsum = lerp(stone, _SaltTint.rgb*float3(1,1.015,1.025),.39+.38*warp);
+   albedo = lerp(stone,gypsum,shelf)*grain*(.88+.18*warp);
+   float seam = mineralFracture(float2(q.x*.54+q.y*.18,q.y+q.x*.24)/_SelectedStyle.x);
+   float exposed = smoothstep(.32,.66,warp);
+   albedo *= 1-seam*_SelectedStyle.y*exposed;
+   float beddingLine = 1-smoothstep(.015,.07+fwidth(bed),min(phase,1-phase));
+   albedo *= 1-beddingLine*(_Geology.w+.14)*exposed;
+
  }
 
  if(_Kind<.5){
    albedo*=1-(1-soilMask)*dust*wind*.065;
    float dist=1000;[unroll]for(int i=0;i<8;i++)dist=min(dist,distance(v.p.xz,_Mines[i].xy));
    float deposit=(1-smoothstep(_CopperRadius*.45,_CopperRadius,dist+noise(v.p.xz*1.7)*.7))*smoothstep(.7,.9,n.y);albedo=lerp(albedo,_CopperTint.rgb*grain,deposit*.65);
+   // World-space pigment only: no mesh/depth/normal change, and the existing fog
+   // is applied afterwards. Unequal lobes and sand breaks avoid a uniform halo.
+   float2 leeOffset=float2(noise(v.p.xz*.23+17)-.5,noise(v.p.xz*.27+43)-.5)*_Scorch.y*.65;
+   float nearest=10000;
+   [unroll]for(int section=0;section<3;section++){
+     float4 bounds=_ScorchSections[section];
+     float2 local=v.p.xz-bounds.xy+leeOffset;
+     nearest=min(nearest,length(max(abs(local)-bounds.zw*.82,0))/max(_Scorch.y,.01));
+   }
+   // All sections share the same falloff and noise. Even the most negative
+   // edge offset (-.135) cannot expose pigment beyond this radius.
+   [branch] if(nearest<1.14){
+     float brokenEdge=fbm(v.p.xz*.39+float2(11,59));
+     float fire=1-smoothstep(1-_Scorch.z,1,nearest+(brokenEdge-.5)*.27);
+     float sandBreaks=smoothstep(.28,.72,fbm(v.p.xz*.67+float2(91,7)));
+     fire*=lerp(.48,1,brokenEdge)*(1-sandBreaks*.48)*smoothstep(.72,.94,n.y);
+     float3 soot=albedo*float3(.39,.37,.34);
+     float ash=fbm(v.p.xz*1.8+float2(37,13));
+     float3 ashTint=lerp(soot,albedo*float3(.67,.65,.61),smoothstep(.48,.72,ash)*.45);
+     albedo=lerp(albedo,ashTint,fire*_Scorch.x);
+   }
+
    float2 roadUv=v.p.xz/(2*_FogBounds.xy)+.5;
    float4 road=SAMPLE_TEXTURE2D(_RoadMask,sampler_RoadMask,roadUv);
    float2 texel=1.0/2048.0;
@@ -119,37 +215,23 @@ Shader "Spacewars/WhiteMeridianSurface" {
    float rz=SAMPLE_TEXTURE2D(_RoadMask,sampler_RoadMask,roadUv+float2(0,texel.y)).g-SAMPLE_TEXTURE2D(_RoadMask,sampler_RoadMask,roadUv-float2(0,texel.y)).g;
    n=normalize(n+float3(px+rx*.3,0,pz+rz*.3)*_PitRelief*4);
    albedo*=1-road.a*.13;
-   float windNoise=fbm(v.p.xz/5+float2(67,23));
-   float burial=smoothstep(.28,.7,windNoise)*_Landscape.z;
-   float exposed=1-smoothstep(.51,.78,windNoise+burial*.18);
-   albedo=lerp(albedo,float3(.62,.49,.35)*grain,road.r*(.12+burial*.30));
-   albedo=lerp(albedo,soil*grain,road.b*exposed*.55);
-   albedo*=1-road.g*exposed*_Landscape.w;
-   float2 crash=v.p.xz*80/_FogBounds.xy;
-   float along=dot(crash,normalize(float2(1,.24))),across=dot(crash,normalize(float2(-.24,1)));
-   float scar=(1-smoothstep(_SelectedStyle.w*.5,_SelectedStyle.w,abs(across)))*(1-smoothstep(31,40,abs(along)));
-   float erased=smoothstep(.38,.66,fbm(crash*.16+23));
-   albedo=lerp(albedo,lerp(_DustTint.rgb,_SaltTint.rgb,.5)*grain,scar*erased*.42);
-   // World-space pigment only: no mesh/depth/normal change, and the existing fog
-   // is applied afterwards. Unequal lobes and sand breaks avoid a uniform halo.
-   float fire=0;
-   float brokenEdge=fbm(v.p.xz*.39+float2(11,59));
-   float ash=fbm(v.p.xz*1.8+float2(37,13));
-   [unroll]for(int section=0;section<3;section++){
-     float4 bounds=_ScorchSections[section];
-     float2 local=v.p.xz-bounds.xy;
-     local+=float2(noise(v.p.xz*.23+17)-.5,noise(v.p.xz*.27+43)-.5)*_Scorch.y*.65;
-     float radius=length(max(abs(local)-bounds.zw*.82,0))/max(_Scorch.y,.01);
-     float patch=1-smoothstep(1-_Scorch.z,1,radius+(brokenEdge-.5)*.27);
-     fire=max(fire,patch);
+   float trackAA=max(fwidth(road.g),.001);
+   // A pixel just outside the imprint can still receive anti-aliased tread.
+   [branch] if(any(road.rgb>0) || trackAA>.32){
+     float windNoise=fbm(v.p.xz/5+float2(67,23));
+     float burial=smoothstep(.28,.7,windNoise)*_Landscape.z;
+     float exposed=1-smoothstep(.51,.78,windNoise+burial*.18);
+     albedo=lerp(albedo,float3(.62,.49,.35)*grain,road.r*(.12+burial*.30));
+     albedo=lerp(albedo,soil*grain,road.b*exposed*.55);
+     // The route mask locates the soft bed and the tread separately. Recover
+     // the rubber imprint inside the bed while retaining wind burial.
+     // Distance across the bilinear transition, in screen pixels. Keep
+     // a shallow channel between the raised impressions of individual lugs.
+     float rim=smoothstep(.32-trackAA,.32+trackAA,road.g);
+     float lug=smoothstep(.69-trackAA,.69+trackAA,road.g);
+     float tread=.24*road.g+.38*rim+.38*lug;
+     albedo*=1-tread*exposed*_Landscape.w;
    }
-   float sandBreaks=smoothstep(.28,.72,fbm(v.p.xz*.67+float2(91,7)));
-   fire*=lerp(.48,1,brokenEdge)*(1-sandBreaks*.48)*smoothstep(.72,.94,n.y);
-   float3 soot=albedo*float3(.39,.37,.34);
-   float3 ashTint=lerp(soot,albedo*float3(.67,.65,.61),smoothstep(.48,.72,ash)*.45);
-   albedo=lerp(albedo,ashTint,fire*_Scorch.x);
-
-
  }
  if(_Kind>2.5&&_Kind<3.5){
    float2 local=abs(v.p.xz-_SiteBounds.xy)/max(_SiteBounds.zw,.01);

@@ -18,13 +18,13 @@ namespace Spacewars.Tests.EditMode
         object Call(string method,params object[] args)=>type.GetMethod(method,F).Invoke(domain,args);
         PlayableSnapshot View()=>domain.Snapshot(1,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,71);
         TerritorySiteSnapshot Relay()=>View().Sites.Single(s=>s.Site.Id==4);
-        public static OfflineMatchConfiguration Configuration(PlayableProfile p,bool ai=false,bool includeMine=false,bool domination=false,bool freeForAll=false)
+        public static OfflineMatchConfiguration Configuration(PlayableProfile p,bool ai=false,bool includeMine=false,bool domination=false,bool freeForAll=false,bool thirdAi=false)
         {
             var points=new[]{new NavPoint(-16,-14),new NavPoint(16,14),new NavPoint(-16,14)};
             var sites=points.Select((v,i)=>new TerritorySite(i+1,PlayableBuildingKind.Headquarters,v,Array.Empty<TerritorySlot>())).Concat(new[]{new TerritorySite(4,PlayableBuildingKind.RelayTower,new NavPoint(0,0),Array.Empty<TerritorySlot>())}).ToArray();
             if(includeMine)sites=sites.Append(new TerritorySite(5,PlayableBuildingKind.Mine,new NavPoint(0,-7),Array.Empty<TerritorySlot>())).ToArray();
             var starts=points.Select((v,i)=>new OfflineStart("start-"+i,i+1,v,new NavPoint(v.X+5,v.Z),pin:i+1)).ToArray();
-            var roster=new[]{new OfflineParticipant("player-1",1,1,ai?OfflineControl.Ai:OfflineControl.Human),new OfflineParticipant("player-2",2,2,OfflineControl.Human),new OfflineParticipant("player-3",3,freeForAll?3:1,OfflineControl.Human)};
+            var roster=new[]{new OfflineParticipant("player-1",1,1,ai?OfflineControl.Ai:OfflineControl.Human),new OfflineParticipant("player-2",2,2,OfflineControl.Human),new OfflineParticipant("player-3",3,freeForAll?3:1,thirdAi?OfflineControl.Ai:OfflineControl.Human)};
             var costs=new double[3,3];for(int i=0;i<3;i++)for(int j=0;j<3;j++)costs[i,j]=i==j?0:40;
             return new OfflineMatchConfiguration(p,"relay-contract-v1","relay-contract-flat","authored test geometry",71,roster,starts,sites,Array.Empty<NavObstacle>(),costs,domination:domination);
         }
@@ -39,6 +39,48 @@ namespace Spacewars.Tests.EditMode
             Assert.True(domain.Navigation.Crowd.Locate(point,actor.Radius,out var location));
             actor.Position=point;actor.Location=location;
         }
+        [TestCase(true,true)]
+        [TestCase(true,false)]
+        [TestCase(false,false)]
+        public void FinalDominationTickPublishesOneLosingCommanderAndPrefersTheCapturingBot(bool bots,bool counterattack)
+        {
+            Cleanup();
+            var data=PlayableProfile.Default.CopyData();
+            data.dominationTarget=2;data.relayCaptureSeconds=1;
+            profile=PlayableProfile.Create(data);
+            domain=new PlayableDomain(profile,912,Configuration(profile,ai:bots,domination:true,thirdAi:bots));
+            var tower=new NavPoint(-3,0);
+            int winner=Spawn(PlayableOwner.Enemy,tower);
+            for(int i=0;i<80;i++)domain.Step(1d/30);
+            Assert.IsEmpty(domain.AiDefeats);
+            Place(winner,new NavPoint(-10,0));
+            if(counterattack)Spawn(PlayableOwner.Third,tower);
+            for(int i=0;i<13;i++)domain.Step(1d/30);
+            Assert.AreEqual(MatchVictoryReason.Domination,domain.Result.VictoryReason);
+            if(!bots){Assert.IsEmpty(domain.AiDefeats);return;}
+            var farewell=domain.AiDefeats.Single();
+            Assert.AreEqual(domain.Result.Tick,farewell.Tick);
+            Assert.AreEqual((int)(counterattack?PlayableOwner.Third:PlayableOwner.Player),farewell.Slot);
+            var facts=farewell.Domination.Value;
+            Assert.IsTrue(facts.WinnerOwnsAllRelays);
+            Assert.IsFalse(facts.Duel);Assert.IsFalse(facts.PreviouslyLed);
+            Assert.AreEqual(counterattack,facts.RetakingWinnerRelay);
+        }
+
+        [Test] public void CommanderEliminatedEarlierDoesNotSayGoodbyeAgainAtDomination()
+        {
+            Cleanup();
+            var data=PlayableProfile.Default.CopyData();data.dominationTarget=2;data.relayCaptureSeconds=1;
+            profile=PlayableProfile.Create(data);
+            domain=new PlayableDomain(profile,912,Configuration(profile,ai:true,domination:true));
+            Call("EliminateOwner",PlayableOwner.Player,false);
+            Assert.IsFalse(domain.AiDefeats.Single().Domination.HasValue);
+            Spawn(PlayableOwner.Enemy,new NavPoint(-3,0));
+            for(int i=0;i<95;i++)domain.Step(1d/30);
+            Assert.AreEqual(MatchVictoryReason.Domination,domain.Result.VictoryReason);
+            Assert.IsFalse(domain.AiDefeats.Single().Domination.HasValue);
+        }
+
         [Test] public void DominationCountsTeamRelayAndRestoresVictory()
         {
             Cleanup();
@@ -249,6 +291,118 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(hq+work*2.2,(double)Call("Balance",PlayableOwner.Player)-owner,1e-7);
             Assert.AreEqual(allyBalance,Call("Balance",ally));
         }
+        [TestCase(ConstructionPhase.Constructing)]
+        [TestCase(ConstructionPhase.Ready)]
+        public void MineSurvivesNaturalEliminationWithItsCaptureCleared(ConstructionPhase phase)
+        {
+            var config=BuildMineForElimination(phase);
+            AssertMineRoundTrip(config);
+            LoseLastHeadquarters();
+            var site=View().Sites.Single(s=>s.Site.Id==5);
+            var mine=View().Buildings.Single(b=>b.Id==site.CenterId);
+            Assert.AreEqual(phase,mine.Phase);
+            Assert.AreEqual(PlayableOwner.Player,mine.Owner);
+            Assert.IsNull(site.Owner);
+            Assert.IsNull(site.Claimant);
+            Assert.Zero(site.Progress);
+            AssertMineRoundTrip(config);
+        }
+
+        [TestCase("first",315d,true)]
+        [TestCase("first",303.75d,true)]
+        [TestCase("second",375d,true)]
+        [TestCase("first",315.01d,false)]
+        [TestCase("foreign",303d,false)]
+        [TestCase("late",303d,false)]
+        [TestCase("live",303d,false)]
+        public void SurvivingMineHealthUsesItsOwnersCompletedConcrete(string history,double health,bool valid)
+        {
+            var config=BuildMineForElimination(ConstructionPhase.Ready);
+            int id=View().Sites.Single(site=>site.Site.Id==5).CenterId;
+            var mine=((System.Collections.IDictionary)type.GetField("buildings",F).GetValue(domain))[id];
+            var owner=history=="foreign"?PlayableOwner.Enemy:PlayableOwner.Player;
+            void Completed(PlayableResearchKind kind)=>Call("Fact",owner,MatchFactKind.ResearchCompleted,200d,(int)kind,"");
+            if(history!="late")Completed(PlayableResearchKind.ReinforcedConcrete);
+            if(history=="second")Completed(PlayableResearchKind.AdvancedReinforcedConcrete);
+            mine.GetType().GetField("Health").SetValue(mine,health);
+            if(history!="live")LoseLastHeadquarters();
+            if(history=="late")Completed(PlayableResearchKind.ReinforcedConcrete);
+
+            if(valid)AssertMineRoundTrip(config);
+            else
+            {
+                var bytes=domain.CaptureWorldBytes(config.Seed,config.SourceIdentity);
+                var error=Assert.Throws<ArgumentException>(()=>PlayableDomain.RestoreConfiguredWorldBytes(bytes,profile,config.Seed,config.SourceIdentity,config));
+                StringAssert.Contains("building identity/health/payment",error.Message);
+            }
+        }
+
+        OfflineMatchConfiguration BuildMineForElimination(ConstructionPhase phase)
+        {
+            Cleanup();
+            var data=PlayableProfile.Default.CopyData();
+            data.mineBuildSeconds=1;
+            profile=PlayableProfile.Create(data);
+            var config=Configuration(profile,includeMine:true,freeForAll:true);
+            domain=new PlayableDomain(profile,912,config);
+            Spawn(PlayableOwner.Player,new NavPoint(-2,-7));
+            Capture(profile.MineCaptureSeconds+.1);
+            Call("AddCredits",PlayableOwner.Player,1000d);
+            var build=new PlayableCommand(912,1,"player-1",PlayableCommandKind.BuildAt,null,siteId:5,buildingKind:PlayableBuildingKind.Mine);
+            Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(build,out _));
+            Call("AdvanceFoundations");
+            if(phase==ConstructionPhase.Ready)
+                for(int i=0;i<36;i++) domain.Step(1d/30);
+            Assert.AreEqual(phase,View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Mine).Phase);
+            return config;
+        }
+
+        void LoseLastHeadquarters()
+        {
+            Remove(View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Headquarters&&b.Owner==PlayableOwner.Player).Id);
+            domain.Step(1d/30);
+            CollectionAssert.Contains(domain.EliminatedOwners,"player-1");
+            Assert.AreEqual(PlayableMatchOutcome.Playing,domain.Outcome);
+        }
+
+        void AssertMineRoundTrip(OfflineMatchConfiguration config)
+        {
+            var bytes=domain.CaptureWorldBytes(config.Seed,config.SourceIdentity);
+            var restored=PlayableDomain.RestoreConfiguredWorldBytes(bytes,profile,config.Seed,config.SourceIdentity,config);
+            try { CollectionAssert.AreEqual(bytes,restored.CaptureWorldBytes(config.Seed,config.SourceIdentity)); }
+            finally { restored.Navigation.ReleaseCommittedHostRoot();restored.DestroyOwnedNavigation(); }
+        }
+
+        [TestCase("live-owner")]
+        [TestCase("foreign-lock")]
+        [TestCase("claimant")]
+        [TestCase("progress")]
+        [TestCase("pending-mine")]
+        [TestCase("wrong-center")]
+        public void RestoreRejectsMalformedMineBinding(string fault)
+        {
+            var config=BuildMineForElimination(ConstructionPhase.Ready);
+            int mineId=View().Sites.Single(s=>s.Site.Id==5).CenterId;
+            if(fault!="live-owner") LoseLastHeadquarters();
+            object Entry(string field,int id)=>((System.Collections.IDictionary)type.GetField(field,F).GetValue(domain))[id];
+            void Set(object row,string field,object value)=>row.GetType().GetField(field).SetValue(row,value);
+            var site=Entry("sites",5);
+            switch(fault)
+            {
+                case "live-owner": Set(site,"Locked",null);Set(site,"Claimant",null);Set(site,"Progress",0d);break;
+                case "foreign-lock": Set(site,"Locked",PlayableOwner.Enemy);break;
+                case "claimant": Set(site,"Claimant",PlayableOwner.Enemy);break;
+                case "progress": Set(site,"Progress",0.5d);break;
+                case "pending-mine":
+                    var mine=Entry("buildings",mineId);
+                    Set(mine,"Phase",ConstructionPhase.Pending);Set(mine,"Ready",false);break;
+                case "wrong-center": Set(site,"CenterId",0);break;
+            }
+            var bytes=domain.CaptureWorldBytes(config.Seed,config.SourceIdentity);
+            var error=Assert.Throws<ArgumentException>(()=>PlayableDomain.RestoreConfiguredWorldBytes(bytes,profile,config.Seed,config.SourceIdentity,config));
+            StringAssert.Contains(fault=="pending-mine"?"eliminated inert actors":"center binding",error.Message);
+        }
+
         [TestCase(1d)][TestCase(1.5d)] public void MineReservePersistsAcrossDepletionRestoreAndRebuild(double incomeMultiplier)
         {
             Cleanup();

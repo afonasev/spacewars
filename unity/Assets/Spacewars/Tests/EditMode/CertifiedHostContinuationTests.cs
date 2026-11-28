@@ -1004,18 +1004,24 @@ namespace Spacewars.Tests.EditMode
             Assert.Zero(session.PendingCount);Assert.Zero(session.AllocationCount);Assert.True(session.Crowd.TryGet(moving,out var actor));Assert.True(actor.Moving);
             var initialPosition=actor.Position;for(int t=0;t<120&&actor.Position.Equals(initialPosition);t++)Call("Step",1d/30);Assert.AreNotEqual(initialPosition,actor.Position,"preflight requires actual motion, including normal steering/formation startup");var authority=new PlayableAuthorityTick((PlayableDomain)domain,new AiAuthorityScheduler(Array.Empty<PlayableAiOwnerLoop>()),7);
             if(legacyV1){typeof(PlayableAuthorityTick).GetField("tickQuanta",F).SetValue(authority,false);typeof(PlayableAuthorityTick).GetMethod("SetRouteDeliveryPolicy",F).Invoke(authority,new object[]{false});}
-            var idle=authority.CaptureBytes();Assert.AreEqual(15,BitConverter.ToInt32(PlayableWorldState.Decode(idle).AiAuthority,4),"ordinary authority uses current inner and outer schema v15");
+            var idle=authority.CaptureBytes();Assert.AreEqual(AiStateWire.Version,BitConverter.ToInt32(PlayableWorldState.Decode(idle).AiAuthority,4),"idle authority uses the current ordinary encoding");
             Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(new PlayableCommand(1,++command,"player-1",PlayableCommandKind.Hold,new[]{holder},origin:PlayableOrderOrigin.Human)).Status);
             var global=actor.StorageOwner.Global;var installed=(NavigationInstalledExecutions)typeof(NavigationSession).GetField("installedExecutions",F).GetValue(session);var old=installed.OwnerFor(moving);var position=actor.Position;long mobility=actor.MobilityRevision,tick=authority.Tick;var admission=session.Admission;var budget=session.PhysicalHostBudget;long physical=budget.PhysicalBytes;var gate=typeof(NavigationSession).GetField("transportGate",F).GetValue(session);int denied=0,underGate=0;
             try{budget.AllocationAdmission=_=>{if(Monitor.IsEntered(gate))underGate++;var frames=new System.Diagnostics.StackTrace().GetFrames();bool reject=frames.Any(f=>f.GetMethod().DeclaringType==(site=="request"?typeof(NavigationHostRequest):typeof(NavigationAdmissionStorage)));if(reject){denied++;return false;}return true;};Assert.False(authority.TryAdvance());}finally{budget.AllocationAdmission=null;}
             Assert.AreEqual(1,denied);Assert.Zero(underGate);Assert.True(authority.AwaitingRoutes);Assert.True(authority.MaintenancePendingFor(session));Assert.AreEqual(tick,authority.Tick);Assert.AreEqual(position,actor.Position);Assert.True(actor.Moving);Assert.AreEqual(mobility,actor.MobilityRevision);Assert.AreSame(global,actor.StorageOwner.Global);Assert.AreSame(old,installed.OwnerFor(moving));Assert.False(installed.IsDetached(moving));Assert.AreSame(admission,session.Admission);Assert.Zero(session.PendingCount);Assert.AreEqual(physical,budget.PhysicalBytes);Assert.Zero(budget.HeldBytes);Assert.Zero(budget.ActiveScopes);
-            byte[] pending=authority.CaptureBytes();Assert.AreEqual(14,BitConverter.ToInt32(PlayableWorldState.Decode(pending).AiAuthority,4));
+            byte[] pending=authority.CaptureBytes();Assert.AreEqual(15,BitConverter.ToInt32(PlayableWorldState.Decode(pending).AiAuthority,4),"maintenance pending retains the explicit phase encoding");
             void RestoreAuthority(byte[] bytes){kernel.Clear();session.ReleaseCommittedHostRoot();Call("DestroyOwnedNavigation");authority=PlayableAuthorityTick.RestoreBytes(bytes,activeProfile,7,PlayableAiOpeningComposition.SourceIdentity,null,AiProfile.Initial,Array.Empty<string>());domain=authority.Domain;session=authority.Domain.Navigation;kernel=new CertifiedRouteKernel();}
             byte[] Complete(){
                 Assert.True(session.Crowd.TryGet(moving,out var a));var start=a.Position;long m=a.MobilityRevision,op=(long)typeof(NavigationSession).GetField("authorityOperationIdentity",F).GetValue(session),publication=session.Admission.PublicationIdentity;var snapshot=session.Admission.Groups.Single(g=>g.Members.Any(member=>member.Entity==moving));long revision=snapshot.Members.Single(member=>member.Entity==moving).ActivationRevision;int requested=0,cancelled=0;byte[] callback=null;
-                void Requested(NavigationRequest r){if(r.Entity!=moving&&r.Entity!=second)return;requested++;if(r.Entity!=moving)return;Assert.False(Monitor.IsEntered(typeof(NavigationSession).GetField("transportGate",F).GetValue(session)));Assert.False(authority.MaintenancePendingFor(session));Assert.Zero(session.PhysicalHostBudget.ActiveScopes);Assert.AreEqual(start,r.Start);Assert.AreEqual(m+1,r.MemberIdentity.MobilityRevision);Assert.AreEqual(revision,r.MemberIdentity.OrderRevision);Assert.AreEqual(op+count+1,typeof(NavigationSession).GetField("authorityOperationIdentity",F).GetValue(session));Assert.AreEqual(publication+count,session.Admission.PublicationIdentity);Assert.Greater(r.Geometry.Obstacles.Count,session.Admission.Geometry.Obstacles.Count);callback=authority.CaptureBytes();}
+                void Requested(NavigationRequest r){if(r.Entity!=moving&&r.Entity!=second)return;requested++;if(r.Entity!=moving)return;Assert.False(Monitor.IsEntered(typeof(NavigationSession).GetField("transportGate",F).GetValue(session)));Assert.False(authority.MaintenancePendingFor(session));Assert.Zero(session.PhysicalHostBudget.ActiveScopes);Assert.AreEqual(start,r.Start);Assert.AreEqual(m+1,r.MemberIdentity.MobilityRevision);Assert.AreEqual(revision,r.MemberIdentity.OrderRevision);Assert.AreEqual(op+count+1,typeof(NavigationSession).GetField("authorityOperationIdentity",F).GetValue(session));Assert.AreEqual(publication+count,session.Admission.PublicationIdentity);Assert.True(session.Crowd.TryGet(holder,out var held));
+                    var footprint=new NavObstacle(held.Position,held.Radius);
+                    Assert.True(r.Geometry.Obstacles.Any(obstacle=>obstacle.GeometryEquals(footprint)),
+                        "The reissued route carries the holder's physical footprint.");
+                    Assert.False(r.BaseGeometry.Obstacles.Any(obstacle=>obstacle.GeometryEquals(footprint)),
+                        "The held footprint is local to the route, outside its authority base.");
+                    callback=authority.CaptureBytes();}
                 void Cancelled(int _){cancelled++;}session.RouteRequested+=Requested;session.MovementCancelled+=Cancelled;try{Assert.False(authority.TryAdvance());}finally{session.RouteRequested-=Requested;session.MovementCancelled-=Cancelled;}
-                Assert.AreEqual(count,requested);Assert.Zero(cancelled);Assert.NotNull(callback);Assert.AreEqual(tick,authority.Tick);Assert.True(authority.AwaitingRoutes);Assert.False(authority.MaintenancePendingFor(session));Assert.AreEqual(start,a.Position);Assert.False(a.Moving);Assert.AreEqual(m+1,a.MobilityRevision);Assert.Null(a.StorageOwner.Global);Assert.Zero(session.LastOwnedHeldMaintenancePublicationAllocatedBytes);Assert.AreEqual(count,session.PendingCount);Assert.AreEqual(count,session.Requests.Count);Assert.AreEqual(15,BitConverter.ToInt32(PlayableWorldState.Decode(callback).AiAuthority,4),"completed waiting uses current ordinary true encoding");
+                Assert.AreEqual(count,requested);Assert.Zero(cancelled);Assert.NotNull(callback);Assert.AreEqual(tick,authority.Tick);Assert.True(authority.AwaitingRoutes);Assert.False(authority.MaintenancePendingFor(session));Assert.AreEqual(start,a.Position);Assert.False(a.Moving);Assert.AreEqual(m+1,a.MobilityRevision);Assert.Null(a.StorageOwner.Global);Assert.Zero(session.LastOwnedHeldMaintenancePublicationAllocatedBytes);Assert.AreEqual(count,session.PendingCount);Assert.AreEqual(count,session.Requests.Count);Assert.AreEqual(AiStateWire.Version,BitConverter.ToInt32(PlayableWorldState.Decode(callback).AiAuthority,4),"completed waiting uses the current ordinary encoding");
                 long completedOp=(long)typeof(NavigationSession).GetField("authorityOperationIdentity",F).GetValue(session);Assert.False(authority.TryAdvance());Assert.AreEqual(completedOp,typeof(NavigationSession).GetField("authorityOperationIdentity",F).GetValue(session));return authority.CaptureBytes();
             }
             byte[] waiting=Complete();RestoreAuthority(pending);Assert.True(authority.MaintenancePendingFor(session));CollectionAssert.AreEqual(pending,authority.CaptureBytes(),"pending prefix");byte[] coldWaiting=Complete();CollectionAssert.AreEqual(waiting,coldWaiting,"waiting prefix");
@@ -1024,7 +1030,7 @@ namespace Spacewars.Tests.EditMode
                 else{int advanced=0;long progressedTick=tick;bool moved=false;for(int i=0;i<20000&&(!session.DeliveryBarrierReady||advanced==0||authority.AwaitingRoutes);i++){if(authority.TryAdvance()){advanced++;Assert.AreEqual(progressedTick+1,authority.Tick,"each current V2 grant advances one fixed world tick");progressedTick=authority.Tick;Assert.True(session.Crowd.TryGet(moving,out var stepped));moved|=!position.Equals(stepped.Position);}Pump(4);}Assert.True(session.DeliveryBarrierReady,"current V2 held continuation reaches its delivery barrier");Assert.Greater(advanced,0,"current V2 must progress through ordinary authority grants");Assert.True(moved,"current V2 continuation includes actual bounded movement");}
                 Assert.False(authority.AwaitingRoutes,"finish must leave the route-waiting phase before capturing the suffix");var suffix=authority.CaptureBytes();Pump(4);var next=authority.CaptureBytes();return WorldWire.Pack(w=>{w.Write(suffix.Length);w.Write(suffix);w.Write(next.Length);w.Write(next);});
             }
-            var hot=Finish();RestoreAuthority(waiting);Assert.False(authority.MaintenancePendingFor(session));Assert.True(authority.AwaitingRoutes);Assert.False(authority.TryAdvance());var cold=Finish();if(!hot.SequenceEqual(cold)){var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(CertifiedHostContinuationTests).Assembly.Location),"../../../.local/qa/held-diag-01a13b4c"));System.IO.Directory.CreateDirectory(folder);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"hot-"+site+"-"+legacyV1+".bin"),hot);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"cold-"+site+"-"+legacyV1+".bin"),cold);}CollectionAssert.AreEqual(hot,cold,legacyV1?"legacy V1 suffix and next Pump":"current V2 final suffix and next Pump");Assert.AreEqual(NavigationStorageOwnershipTests.UniqueWithSession(session),session.PhysicalHostBudget.PhysicalBytes);RestoreAuthority(idle);Assert.False(authority.AwaitingRoutes);CollectionAssert.AreEqual(idle,authority.CaptureBytes(),"old false phase decode");
+            var hot=Finish();RestoreAuthority(waiting);Assert.False(authority.MaintenancePendingFor(session));Assert.True(authority.AwaitingRoutes);Assert.False(authority.TryAdvance());var cold=Finish();if(!hot.SequenceEqual(cold)){var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(CertifiedHostContinuationTests).Assembly.Location),"../../../.local/qa/held-diag-01a13b4c"));System.IO.Directory.CreateDirectory(folder);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"hot-"+site+"-"+legacyV1+".bin"),hot);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"cold-"+site+"-"+legacyV1+".bin"),cold);}CollectionAssert.AreEqual(hot,cold,legacyV1?"legacy V1 suffix and next Pump":"current V2 final suffix and next Pump");AssertRetentionIncludingRecastWorker();RestoreAuthority(idle);Assert.False(authority.AwaitingRoutes);CollectionAssert.AreEqual(idle,authority.CaptureBytes(),"old false phase decode");
         }
         [TestCase(false,false)][TestCase(false,true)][TestCase(true,false)][TestCase(true,true)] public void ProducerBarrierHandoffKeepsTypedPayloadThroughReadBoundary(bool legacy,bool throwRead)
         {
@@ -3100,6 +3106,126 @@ namespace Spacewars.Tests.EditMode
             for(int i=0;i<2;i++){int id=i==0?a:b;Assert.NotNull(session.InstalledExecutionFor(id));Assert.AreEqual(requests[i],session.InstalledExecutionFor(id).Corridor.Request);Assert.True(session.Crowd.Units.Single(u=>u.Id==id).Moving);Assert.AreEqual(positions[i],session.Crowd.Units.Single(u=>u.Id==id).Position);}
             foreach(var m in group.Members){var now=session.GroupFor(a).Members.Single(n=>n.Entity==m.Entity);Assert.AreEqual(m.Progress,now.Progress);Assert.AreEqual(m.ProgressOffset,now.ProgressOffset);Assert.AreEqual(m.ProgressRequest,now.ProgressRequest);}
             var prefix=Bytes();session.Step(1d/30);var next=Bytes();Restore(prefix);CollectionAssert.AreEqual(prefix,Bytes());session.Step(1d/30);CollectionAssert.AreEqual(next,Bytes());
+            Assert.AreEqual(NavigationStorageOwnershipTests.UniqueWithSession(session),session.PhysicalHostBudget.PhysicalBytes);
+        }
+
+        [TestCase(false,false)]
+        [TestCase(true,false)]
+        [TestCase(false,true)]
+        public void V2FoundationRebindWithTwoStoppedMembersPreservesOnlyAnUnobstructedExecution(bool intersects,bool refuseProof)
+        {
+            var site=TerritoryRules.Sites(activeProfile).Single(row=>row.Id==2);
+            var pad=site.Slots.Single(slot=>slot.Id==1).Position;
+            var kind=PlayableBuildingKind.Refinery;
+            var radius=TerritoryRules.Radius(activeProfile,kind);
+            var start=intersects?new NavPoint(pad.X,pad.Z-7):new NavPoint(-18,-14);
+            var goal=intersects?new NavPoint(pad.X,pad.Z+7):new NavPoint(-10,-14);
+
+            // This reproduces the authority shape at Crimson Grove tick 5334.
+            // Stop changes the peers' mobility and execution, but retains the common issuance.
+            int first=Spawn(-18,-19),second=Spawn(-18,-10),moving=Spawn(start.X,start.Z);
+            Assert.True(session.MoveGroup(new[]{first,second,moving},
+                new[]{new NavPoint(-10,-19),new NavPoint(-10,-10),goal}));
+            for(int i=0;i<20000&&session.PendingCount>0;i++){Pump(4);session.ApplyResults();}
+            Assert.Zero(session.PendingCount);
+            session.Stop(first,false);
+            session.Stop(second,false);
+            for(int i=0;i<8;i++)session.Step(1d/30);
+
+            NavUnit Actor(int id)=>session.Crowd.Units.Single(unit=>unit.Id==id);
+            NavigationInstalledExecutionOwner Installed()=>(NavigationInstalledExecutionOwner)Actor(moving).StorageOwner.InstalledExecution;
+            var source=Installed();
+            Assert.NotNull(source);
+            var request=source.Request;
+            var corridor=source.Corridor;
+            var route=source.Route;
+            var originalRequest=request.Request.Request;
+            var oldGroup=session.GroupFor(moving);
+            Assert.AreEqual(2,oldGroup.MarchVersion);
+            Assert.AreEqual(3,oldGroup.Members.Length);
+            void AssertStoppedMembers()
+            {
+                var group=session.GroupFor(moving);
+                foreach(int id in new[]{first,second}){
+                    Assert.AreEqual(GroupMemberPhase.Stopped,group.Members.Single(member=>member.Entity==id).Phase);
+                    Assert.False(Actor(id).Moving);
+                    Assert.Null(session.InstalledExecutionFor(id));
+                    Assert.False(session.IsPending(id));
+                }
+            }
+            AssertStoppedMembers();
+            var actor=Actor(moving);
+            var position=actor.Position;
+            var oldGlobalIndex=actor.routeIndex;
+            var oldLocalIndex=actor.localIndex;
+            var footprint=new NavObstacle(pad.X-radius,pad.Z-radius,pad.X+radius,pad.Z+radius);
+            var remaining=actor.localRoute.Skip(oldLocalIndex).Concat(actor.route.Skip(oldGlobalIndex)).ToArray();
+            Assert.That(remaining.Length,Is.GreaterThan(0));
+            var control=new NavGeometry(session.AuthorityGeometry.HalfExtent,new[]{footprint},session.AuthorityGeometry.Revision+1);
+            var previous=position;
+            bool clear=true;
+            foreach(var point in remaining){
+                clear&=control.SegmentFree(previous,point,actor.Radius);
+                previous=point;
+            }
+            Assert.AreEqual(!intersects,clear,"The new foundation must discriminate on the actual remaining route.");
+
+            Call("AddCredits",PlayableOwner.Enemy,10000d);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",2,1,kind,2,PlayableOwner.Enemy,null));
+            var revision=session.AuthorityGeometry.Revision;
+            var budget=session.PhysicalHostBudget;
+            int refused=0;
+            if(refuseProof)budget.AllocationAdmission=_=>{
+                if(!new System.Diagnostics.StackTrace().GetFrames().Any(frame=>
+                    frame.GetMethod().Name=="TryCreateProof"&&frame.GetMethod().DeclaringType==typeof(InstalledGeometryCertificateV2)))return true;
+                refused++;
+                return false;
+            };
+            try{Call("AdvanceFoundations");}
+            finally{budget.AllocationAdmission=null;}
+            if(refuseProof)Assert.Greater(refused,0,"The mixed-group proof must reach its owned certificate allocation.");
+            Assert.AreEqual(revision+1,session.AuthorityGeometry.Revision);
+            Assert.AreEqual(position,actor.Position,"A geometry publication cannot move an actor.");
+            AssertStoppedMembers();
+
+            if(intersects||refuseProof){
+                Assert.Null(Installed());
+                Assert.True(session.IsPending(moving));
+                Assert.AreNotEqual(originalRequest,
+                    session.Requests.CopyItems().Single(pending=>pending.Entity==moving).Request);
+            }else{
+                var carried=Installed();
+                Assert.NotNull(carried,"A stopped peer has no execution to invalidate the moving member's route.");
+                Assert.AreSame(request,carried.Request);
+                Assert.AreSame(corridor,carried.Corridor);
+                Assert.AreSame(route,carried.Route);
+                Assert.AreSame(session.AuthorityGeometry,carried.CurrentGeometry);
+                Assert.AreEqual(oldGlobalIndex,actor.routeIndex);
+                Assert.AreEqual(oldLocalIndex,actor.localIndex);
+                Assert.True(actor.Moving);
+                Assert.Zero(session.PendingCount);
+                var nextGroup=session.GroupFor(moving);
+                Assert.AreEqual(oldGroup.GroupId,nextGroup.GroupId);
+                Assert.AreEqual(oldGroup.MembershipRevision,nextGroup.MembershipRevision);
+                Assert.AreEqual(oldGroup.MarchAnchor,nextGroup.MarchAnchor);
+                Assert.AreEqual(oldGroup.MarchInitialized,nextGroup.MarchInitialized);
+                var oldMember=oldGroup.Members.Single(member=>member.Entity==moving);
+                var nextMember=nextGroup.Members.Single(member=>member.Entity==moving);
+                Assert.AreEqual(oldMember.Progress,nextMember.Progress);
+                Assert.AreEqual(oldMember.ProgressOffset,nextMember.ProgressOffset);
+                Assert.AreEqual(oldMember.ProgressRequest,nextMember.ProgressRequest);
+                Assert.AreEqual(oldMember.Reservation,nextMember.Reservation);
+            }
+
+            var saved=Bytes();
+            session.Step(1d/30);
+            if(!intersects&&!refuseProof)Assert.AreNotEqual(position,Actor(moving).Position);
+            var next=Bytes();
+            Restore(saved);
+            CollectionAssert.AreEqual(saved,Bytes());
+            session.Step(1d/30);
+            CollectionAssert.AreEqual(next,Bytes());
+            AssertStoppedMembers();
             Assert.AreEqual(NavigationStorageOwnershipTests.UniqueWithSession(session),session.PhysicalHostBudget.PhysicalBytes);
         }
 

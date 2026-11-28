@@ -173,6 +173,15 @@ namespace Spacewars.Runtime
             AddCredits(owner,Math.Floor(order.PaidCost*(order.IsUpgrade?1:profile.UnitCancellationRefundRatio)));
             Sound(PlayableSoundKind.ProductionCancelled,b.Position,order.Kind,owner,true);message="Order cancelled.";return PlayableCommandStatus.Applied;
         }
+        private PlayableCommandStatus StopRepeat(int id,PlayableOwner owner,PlayableEntityKind kind,out string message)
+        {
+            var building=Producer(id,owner);
+            message="Repeat no longer active.";
+            if(building==null||!building.RepeatTank||building.RepeatKind!=kind)return PlayableCommandStatus.InvalidTarget;
+            building.RepeatTank=false;
+            message="Repeat stopped.";
+            return PlayableCommandStatus.Applied;
+        }
         private PlayableCommandStatus ToggleRepeat(int id,PlayableOwner owner,out string message,PlayableEntityKind kind=PlayableEntityKind.Tank)
         {
             var b=Producer(id,owner);message="Select a ready factory.";

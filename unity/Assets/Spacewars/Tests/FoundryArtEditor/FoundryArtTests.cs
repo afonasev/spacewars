@@ -37,7 +37,7 @@ namespace Spacewars.Tests.EditMode
         [Test] public void CompactTerrainUsesHeightWithoutReplacingRoadRockOrLava()
         {
             var profile=FoundryGreybox.LoadProfile();var map=(FoundryMap)profile.AuthoredMap;
-            var terrain=new PlayableMapTerrain(profile);
+            var terrain=PlayableMapTerrain.CreateDiagnosticRaster(profile);
             try
             {
                 terrain.ShowPublicTerrain();
@@ -82,7 +82,7 @@ namespace Spacewars.Tests.EditMode
                 {
                     var material=parent.GetComponentsInChildren<MeshRenderer>().First(r=>r.name=="Lava river / fissure").sharedMaterial;
                     var mask=(Texture2D)material.GetTexture("_FoundryRouteMask");Assert.NotNull(mask);
-                    var pads=map.Sites(profile).Select(site=>FoundryTerrainMesh.SitePad(site,profile,settings)).ToArray();
+                    var pads=map.Sites(profile).Where(site=>site.Kind!=PlayableBuildingKind.Mine).Select(site=>FoundryTerrainMesh.SitePad(site,profile,settings)).ToArray();
                     var pixels=mask.GetPixels();int padSamples=0,climbSamples=0,connectionSamples=0;
                     for(int z=0;z<mask.height;z++)for(int x=0;x<mask.width;x++)
                     {
@@ -369,9 +369,11 @@ namespace Spacewars.Tests.EditMode
                     var settings=FoundrySurfaceProfile.Load();
                     Assert.Less(material.GetFloat("_FoundryCenterValue"),Mathf.GammaToLinearSpace(settings.concreteValue),"Central foundation must be darker in the shader color space");
                     var pads=parent.GetComponentsInChildren<MeshRenderer>().Where(r=>r.name.StartsWith("Hexagonal steel home ")||r.name.StartsWith("Complete concrete site ")||r.name.StartsWith("Steel mine work yard ")).ToArray();
-                    Assert.AreEqual(24,pads.Length);int centers=0;
-                    foreach(var pad in pads){var block=new MaterialPropertyBlock();pad.GetPropertyBlock(block);if(block.GetFloat("_FoundryPadCenter")>0)centers++;}
-                    Assert.AreEqual(10,centers,"Six headquarters and four outposts, no mine centers");
+                    var staticSites=map.Sites(profile).Where(site=>site.Kind!=PlayableBuildingKind.Mine).ToArray();
+                    CollectionAssert.AreEquivalent(staticSites.Select(site=>
+                        (site.Kind==PlayableBuildingKind.Headquarters?"Hexagonal steel home ":"Complete concrete site ")+site.Id),
+                        pads.Select(pad=>pad.name),"Static foundations remain at headquarters, outposts and relays");
+                    foreach(var pad in pads){var block=new MaterialPropertyBlock();pad.GetPropertyBlock(block);Assert.AreEqual(1,block.GetFloat("_FoundryPadCenter"),pad.name);}
                 }
             }
             finally{UnityEngine.Object.DestroyImmediate(parent);}

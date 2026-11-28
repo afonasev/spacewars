@@ -161,7 +161,7 @@ namespace Spacewars.Runtime
             =>AiIncomeSiteSelection.Select(o,p,ai,expansion.Knowledge,
                 o.Sites.Where(s=>(excludedSites==null||!excludedSites.Contains(s.Site.Id))&&(justExpired==null||!justExpired.Same(Finger(s)))&&
                     TerritoryRules.Cost(p,s.Site.Kind)>0&&Witness(o,p,ai,s,expansion,caller)&&(!m.Expired.TryGetValue(s.Site.Id,out var expired)||!expired.Same(Finger(s)))),
-                AiIncomeSiteSelection.DrawRemote(o,ai,m.NextSelectionOrdinal));
+                AiIncomeSiteSelection.DrawRemote(o,ai,m.NextSelectionOrdinal),preferredMine:expansion.PreferredMineSite);
         internal bool HasOutpostProspect(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiDecisionArbiter a,AiExpansionPlanner expansion)
         {
             if(o.Sites.Any(s=>s.Site.Kind==PlayableBuildingKind.Outpost&&s.Owner==o.Owner&&s.Ready&&!s.Contested&&s.Site.Slots.Count>0))return true;
@@ -174,7 +174,7 @@ namespace Spacewars.Runtime
         {
             var m=Load(a);
             return AiIncomeSiteSelection.Select(o,p,ai,expansion.Knowledge,o.Sites.Where(s=>Witness(o,p,ai,s,expansion,"LocalSite")&&
-                (m==null||!m.Expired.TryGetValue(s.Site.Id,out var expired)||!expired.Same(Finger(s)))),false)?.Site.Id??0;
+                (m==null||!m.Expired.TryGetValue(s.Site.Id,out var expired)||!expired.Same(Finger(s)))),false,preferredMine:expansion.PreferredMineSite)?.Site.Id??0;
         }
         private static void RecordSelection(Memo m,PlayableAiObservation o,AiProfile ai)
         {m.PreferRemote=AiIncomeSiteSelection.DrawRemote(o,ai,m.NextSelectionOrdinal);m.NextSelectionOrdinal=checked(m.NextSelectionOrdinal+1);m.HasSelection=true;}
@@ -220,6 +220,15 @@ namespace Spacewars.Runtime
         {
             var m=Load(a);if(m==null||!allowed||expansion.Capture().SiteId!=0||available<=0)return 0;
             int cost=CurrentGrowthCost(o,p,ai,m,expansion,previous);return cost<=available?cost:0;
+        }
+        internal int LocalMineQuote(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiDecisionArbiter a,AiExpansionPlanner expansion)
+        {
+            int siteId=expansion.PreferredMineSite;
+            if(siteId==0||BootstrapActive(a))return 0;
+            int fundedSite=ActiveSite(a);
+            if(fundedSite!=0&&fundedSite!=siteId)return 0;
+            var site=o.Sites.FirstOrDefault(s=>s.Site.Id==siteId);
+            return Witness(o,p,ai,site,expansion,"LocalMineQuote")?TerritoryRules.Cost(p,PlayableBuildingKind.Mine):0;
         }
         private static int CurrentGrowthCost(PlayableAiObservation o,PlayableProfile p,AiProfile ai,Memo m,AiExpansionPlanner expansion,AiBudgetEntry previous)
         {
@@ -436,6 +445,15 @@ namespace Spacewars.Runtime
             foreach(var pair in m.Dormant.Where(p=>tick>=p.Value.Expires).ToArray())
             {m.Expired[pair.Key]=pair.Value.Target;m.Dormant.Remove(pair.Key);changed=true;}
             if(changed)Save(a,m);
+        }
+        internal void ReconcileCheckpointClocks(PlayableProfile profile,AiProfile ai,AiBudgetLedger ledger,
+            AiDecisionArbiter arbiter,long observedTick,long savedTick,int seed,IReadOnlyList<TerritorySite> catalog,int owners)
+        {
+            // An owner may still be between reviews at the capture tick. Prove
+            // the complete binding on its saved observation before retiring it.
+            AiStateWire.Require(observedTick>=0&&observedTick<=savedTick,"site finance checkpoint observation clock");
+            Validate(profile,ai,ledger,arbiter,observedTick,seed,catalog,owners);
+            ReconcileReviewClocks(ledger,arbiter,savedTick);
         }
         internal bool Ready(PlayableProfile p,AiBudgetLedger b,AiDecisionArbiter a,long tick)
         {var m=Load(a);if(m?.Active==null)return false;var e=b.ReservationEntry(Id(m.Active));return e!=null&&tick<e.ExpiresTick&&e.Amount==TerritoryRules.Cost(p,(PlayableBuildingKind)m.Active.Kind);}

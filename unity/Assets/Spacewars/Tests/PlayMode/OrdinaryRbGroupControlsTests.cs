@@ -13,7 +13,7 @@ namespace Spacewars.Input.Tests
     public sealed partial class OrdinaryLocalPadTests
     {
         private float RadialHoldWait(PlayableBootstrap seat)=>(float)Get<NativeLocalInputProfile>(seat,"battleInputProfile").RadialHoldMs/1000f+.05f;
-        [UnityTest] public IEnumerator RbAssignXAddRecallAndTriggerMenusStayLocal()
+        [UnityTest] public IEnumerator RbAddsWithAAndRemovesWithXWithoutChangingOtherSeats()
         {
             yield return StartOrdinary(2,false,true);
             var seat=Seats[0];var other=Seats[1];var pad=pads[0];var v=Get<PlayableSnapshot>(seat,"view");
@@ -28,20 +28,54 @@ namespace Spacewars.Input.Tests
             ButtonFrame(pad,pad.buttonSouth,true);yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
             Assert.IsEmpty(groups.Members(1,entities),"release of A confirms the hold");ButtonFrame(pad,pad.buttonSouth,false);
             CollectionAssert.AreEqual(new[]{ids[0]},groups.Members(1,entities));ButtonFrame(pad,pad.rightShoulder,false);Set(pad.leftStick,Vector2.zero);InputSystem.Update();Call(app,"UpdateFrame");
+            var building=v.Buildings.First(b=>b.Owner==v.Owner&&b.Health>0);
+            groups.Apply(1,true,0,new[]{building.Id},entities,300,out _);
             Selection(seat).Clear();Selection(seat).Add(ids[0]);Call(app,"UpdateFrame");ButtonFrame(pad,pad.rightShoulder,true);Set(pad.leftStick,Vector2.up);InputSystem.Update();Call(app,"UpdateFrame");
             yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
             yield return Capture("rb-group-actions",captureWidth:1600,captureHeight:1000,captureChecks:()=>
             {
                 var ring=Get<OrbitalBattleRing>(seat,"padAuxiliaryRing");Inside(Get<VisualElement>(seat,"root").worldBound,ring.Q<RadialActionCard>().worldBound,"group action card");
-                Assert.True(ring.Query<Label>().ToList().Any(l=>l.text.Contains("Добавить")));Assert.True(ring.Query<Label>().ToList().Any(l=>l.text=="Выбрать"));Assert.False(ring.Query<Label>().ToList().Any(l=>l.text.Contains("RT")));
+                Assert.True(ring.Query<Label>().ToList().Any(l=>l.text=="Удержать — добавить выбранных (1)"));
+                Assert.False(ring.Query<Label>().ToList().Any(l=>l.text.StartsWith("Добавить +")));Assert.True(ring.Query<Label>().ToList().Any(l=>l.text=="Выбрать"));Assert.False(ring.Query<Label>().ToList().Any(l=>l.text.Contains("RT")));
             });
-            Tap(pad,pad.buttonWest);CollectionAssert.AreEquivalent(ids,groups.Members(1,entities));CollectionAssert.AreEqual(new[]{ids[0]},Selection(seat));
-            yield return Capture("rb-group-added",captureWidth:1600,captureHeight:1000,captureChecks:()=>
-            {
-                var ring=Get<OrbitalBattleRing>(seat,"padAuxiliaryRing");var root=Get<VisualElement>(seat,"root");Inside(root.worldBound,ring.Q<RadialActionCard>().worldBound,"group card");
-                Assert.True(ring.Query<Label>().ToList().Any(l=>l.text.Contains("Сохранено")));Assert.False(ring.Query<Label>().ToList().Any(l=>l.text.Contains("RT")));
-            });
+            Tap(pad,pad.buttonWest);
+            CollectionAssert.AreEqual(new[]{building.Id},groups.Members(1,entities),"Short X leaves an eligible addition untouched");
+            ButtonFrame(pad,pad.buttonSouth,true);
+            yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
+            CollectionAssert.AreEqual(new[]{building.Id},groups.Members(1,entities),"A adds on release");
+            ButtonFrame(pad,pad.buttonSouth,false);
+            CollectionAssert.AreEquivalent(ids,groups.Members(1,entities));CollectionAssert.AreEqual(new[]{ids[0]},Selection(seat));
             ButtonFrame(pad,pad.rightShoulder,false);Set(pad.leftStick,Vector2.zero);InputSystem.Update();Call(app,"UpdateFrame");CollectionAssert.AreEqual(new[]{ids[0]},Selection(seat));
+            ButtonFrame(pad,pad.rightShoulder,true);Set(pad.leftStick,Vector2.up);InputSystem.Update();Call(app,"UpdateFrame");
+            yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
+            var removalRing=Get<OrbitalBattleRing>(seat,"padAuxiliaryRing");
+            Assert.True(removalRing.Query<Label>().ToList().Any(l=>l.text=="Удержать — убрать выбранных (1)"));
+            Assert.False(removalRing.Query<Label>().ToList().Any(l=>l.text.Contains("добавить выбранных")||l.text.StartsWith("Добавить")));
+            yield return Capture("rb-group-remove-hold",context:()=>
+            {
+                // The render fixture starts with one real unit. Add a selectable ID to
+                // the HUD projection so the same card shows both available actions.
+                const int additionalUnit=1000000;
+                var mixedEntities=entities.Append(new KeyboardSelectable(additionalUnit,0,true,false,0,0)).ToArray();
+                var actions=AuxiliaryWheelPresentation.Groups(groups,ids.Append(additionalUnit),mixedEntities,Get<PlayableSnapshot>(seat,"view"),
+                    false,AuxiliaryWheelPresentation.GroupSlots(groups,mixedEntities));
+                removalRing.Set(actions,"Группы","1",contextGlyph:"army",groupRemoval:.6);
+            },captureWidth:1600,captureHeight:1000,captureChecks:()=>
+            {
+                var card=removalRing.Q<RadialActionCard>();
+                Inside(Get<VisualElement>(seat,"root").worldBound,card.worldBound,"group edit card");
+                var hints=card.Query<Label>().ToList().Select(l=>l.text).ToArray();
+                Assert.Contains("Удержать — добавить выбранных (1)",hints);
+                Assert.Contains("Удержать — убрать выбранных (1)",hints);
+                Assert.False(hints.Any(h=>h.StartsWith("Добавить +")));
+            });
+            Tap(pad,pad.buttonWest);
+            CollectionAssert.AreEquivalent(ids,groups.Members(1,entities),"Short X leaves an eligible removal untouched");
+            ButtonFrame(pad,pad.buttonWest,true);yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
+            Assert.IsEmpty(groups.Members(1,entities));CollectionAssert.AreEquivalent(ids,Selection(seat));
+            ButtonFrame(pad,pad.buttonWest,false);ButtonFrame(pad,pad.rightShoulder,false);Set(pad.leftStick,Vector2.zero);
+            InputSystem.Update();Call(app,"UpdateFrame");
+            groups.Apply(1,true,0,ids,entities,300,out _);
             Selection(seat).Clear();Call(app,"UpdateFrame");ButtonFrame(pad,pad.rightShoulder,true);Set(pad.leftStick,Vector2.up);InputSystem.Update();Call(app,"UpdateFrame");yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
             var camera=Get<Camera>(seat,"cameraView");
             var beforeRecall=camera.transform.position;
