@@ -23,6 +23,7 @@ namespace Spacewars.Simulation.Ai
             new AiProfileField("plans.version","ИИ / Дебюты и мидгейм","Схема дебютов","Выбор производства отдельно от дебюта.","version",0d,1d,1d,0d,true),
             new AiProfileField("plans.fastTechWeight","ИИ / Дебюты и мидгейм","Быстрый Т2","Вес перехода в науку после первой группы прикрытия.","weight",0d,100d,1d,20d,true),
             new AiProfileField("plans.hangarShare","ИИ / Дебюты и мидгейм","Шанс ангара","Шанс начать с ангара или выбрать его вторым после фабрики.","ratio",0d,1d,0.01d,0.25d,false),
+            new AiProfileField("plans.hawkAllInFirstWave","ИИ / Дебюты и мидгейм","Первая волна воздушного ва-банка","Готовых Ястребов для первого боевого приказа при ва-банке с ангаром.","units",1d,3d,1d,3d,true),
             new AiProfileField("plans.techCover","ИИ / Дебюты и мидгейм","Прикрытие быстрого Т2","Живые бойцы перед быстрым научным центром.","units",1d,20d,1d,3d,true),
             new AiProfileField("plans.fightersPerScout","ИИ / Дебюты и мидгейм","Бойцов на дополнительного разведчика","Сколько бойцов должно оставаться в армии на каждое дополнительное разведывательное назначение.","units",1d,32d,1d,8d,true),
             new AiProfileField("plans.fightersPerSkat","ИИ / Дебюты и мидгейм","Прикрытие ремонтника","Живых бойцов в сопровождаемой группе на одного раннего Ската.","units",1d,20d,1d,4d,true),

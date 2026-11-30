@@ -97,19 +97,23 @@ namespace Spacewars.Tests.EditMode
             Call("Damage",visible,10000);Call("Step",1d/30);Assert.True(nav.TryForwardResume(1,a,group.GroupId,group.OrderRevision,group.Members[0].Incarnation,out var from,out var goal));Assert.AreEqual(new NavPoint(-10,-12),goal);Assert.AreEqual(nav.Crowd.Units.Single(u=>u.Id==a).Position,from);
             Send(PlayableCommandKind.Stop,new[]{a});Assert.False(nav.TryForwardResume(1,a,group.GroupId,group.OrderRevision,group.Members[0].Incarnation,out _,out _));Assert.False(nav.TryForwardResume(2,a,group.GroupId,group.OrderRevision,group.Members[0].Incarnation,out _,out _));
         }
-        [Test] public void PendingMembershipAndReleasedHookRoundTripInsideV9WithoutLosingStatistics()
+        [Test] public void PendingMembershipAndReleasedHookRoundTripInCurrentWorldWithoutLosingStatistics()
         {
             int a=Spawn(-12,-12),b=Spawn(-14,-12);Send(PlayableCommandKind.AttackMove,new[]{a,b},new NavPoint(-10,-12));Contact(a,true);var original=nav.GroupFor(a);
-            var bytes=Save();var envelope=PlayableWorldState.Decode(bytes);Assert.AreEqual(9,envelope.Version);var restored=Restore(bytes);var restoredNav=Nav(restored);var group=restoredNav.GroupFor(a);
+            var bytes=Save();var envelope=PlayableWorldState.Decode(bytes);Assert.AreEqual(PlayableWorldState.CurrentVersion,envelope.Version);var restored=Restore(bytes);var restoredNav=Nav(restored);var group=restoredNav.GroupFor(a);
             Assert.AreEqual(original.GroupId,group.GroupId);Assert.AreEqual(original.CommandSequence,group.CommandSequence);Assert.True(group.Members[0].FormationReleased);Assert.AreEqual(2,restoredNav.PendingCount);
             var recaptured=(byte[])D.GetMethod("CaptureWorldBytes",F).Invoke(restored,new object[]{19092026,"a1-world"});CollectionAssert.AreEqual(bytes,recaptured);
             var next=Activator.CreateInstance(D,F,null,new object[]{PlayableProfile.Default,2L,false},null);Assert.IsEmpty(Nav(next).GroupOrders);Assert.False(Nav(next).TryForwardResume(1,a,group.GroupId,group.OrderRevision,group.Members[0].Incarnation,out _,out _));
         }
-        [Test] public void LegacyV9AbsentExtensionUpgradesSingletonsAndMalformedPresentExtensionFails()
+        [Test] public void MalformedGroupExtensionFailsInCurrentWorld()
         {
-            int a=Spawn(-12,-12),b=Spawn(-14,-12);Send(PlayableCommandKind.Move,new[]{a,b},new NavPoint(-10,-12));var envelope=PlayableWorldState.Decode(QueueLegacyLayout.Convert(Save(),PlayableProfile.Default,true,nav.Crowd.Units.Count));
-            var restored=Nav(Restore(envelope.Encode()));Assert.AreNotEqual(restored.GroupFor(a).GroupId,restored.GroupFor(b).GroupId);Assert.AreEqual(2,restored.PendingCount);
-            envelope.Navigation=envelope.Navigation.Concat(new byte[]{1,2,3,4,1,0,0,0}).ToArray();Assert.Throws<TargetInvocationException>(()=>Restore(envelope.Encode()));
+            int a=Spawn(-12,-12),b=Spawn(-14,-12);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.Move,new[]{a,b},new NavPoint(-10,-12)));
+            using var envelope=PlayableWorldState.Decode(Save());
+            Assert.DoesNotThrow(()=>Restore(envelope.Encode()));
+            envelope.Navigation=envelope.Navigation.Concat(new byte[]{1,2,3,4,1,0,0,0}).ToArray();
+            var error=Assert.Throws<TargetInvocationException>(()=>Restore(envelope.Encode()));
+            Assert.IsInstanceOf<ArgumentException>(error.InnerException);
         }
         [Test] public void InvalidGroupIncarnationOrCommandBindingIsRejectedOnRestore()
         {

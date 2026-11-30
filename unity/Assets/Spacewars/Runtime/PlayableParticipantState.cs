@@ -61,7 +61,7 @@ namespace Spacewars.Runtime
         private void ResynchronizeTankMobility(PlayableOwner owner)
         {
             foreach(var unit in units.Values.Where(unit=>unit.Owner==owner&&unit.Kind==PlayableEntityKind.Tank))
-                navigation.Crowd.SetSpeed(unit.Id,PlayableUnitRules.Speed(profile,unit.Kind,UnitUpgraded(unit)));
+                navigation.Crowd.SetSpeed(unit.Id,PlayableUnitRules.Speed(profile,unit.Kind,UnitChassis(unit)));
         }
         internal IEnumerable<string> OwnerIds=>Owners.Select(OwnerName);
         private bool HasOwner(PlayableOwner owner)=>Owners.Contains(owner);
@@ -111,11 +111,24 @@ namespace Spacewars.Runtime
             // Private consumers only read this array; public snapshots clone it.
             return value;
         }
-        private PlayablePublicScoutObjective[] BuildPublicObjectives(PlayableOwner owner)=>StartObjectives(owner).Concat(
-            sites.Values.Where(s=>s.Site.Kind==PlayableBuildingKind.Mine||s.Site.Kind==PlayableBuildingKind.Outpost||s.Site.Kind==PlayableBuildingKind.RelayTower)
-            .OrderBy(s=>s.Site.Id).Select(s=>new PlayablePublicScoutObjective(s.Site.Id,
-                new NavPoint(s.Site.Position.X+TerritoryRules.CaptureRadius(profile,s.Site.Kind)-PlayableUnitRules.Radius(profile,PlayableEntityKind.Explorer),s.Site.Position.Z),
-                s.Site.Kind==PlayableBuildingKind.RelayTower?PlayablePublicScoutObjectiveRole.Relay:s.Site.Kind!=PlayableBuildingKind.Outpost?PlayablePublicScoutObjectiveRole.ExpansionIncome:PlayablePublicScoutObjectiveRole.ExpansionOutpost,true))).ToArray();
+        private PlayablePublicScoutObjective[] BuildPublicObjectives(PlayableOwner owner)
+        {
+            var home=sites[HomeSite(owner)].Site.Position;
+            double explorerRadius=PlayableUnitRules.Radius(profile,PlayableEntityKind.Explorer);
+            return StartObjectives(owner).Concat(sites.Values.Select(state=>state.Site)
+                .Where(site=>site.Kind is PlayableBuildingKind.Mine or PlayableBuildingKind.Outpost or PlayableBuildingKind.RelayTower)
+                .OrderBy(site=>site.Id).Select(site=>
+                {
+                    // Place the public approach on the home-facing edge. The same point is
+                    // used whether the ground hides a finished center or a vacant site.
+                    double bearing=Math.Atan2(home.Z-site.Position.Z,home.X-site.Position.X);
+                    double offset=TerritoryRules.CaptureRadius(profile,site.Kind)-explorerRadius;
+                    var target=new NavPoint(site.Position.X+Math.Cos(bearing)*offset,site.Position.Z+Math.Sin(bearing)*offset);
+                    var role=site.Kind==PlayableBuildingKind.RelayTower?PlayablePublicScoutObjectiveRole.Relay:
+                        site.Kind==PlayableBuildingKind.Outpost?PlayablePublicScoutObjectiveRole.ExpansionOutpost:PlayablePublicScoutObjectiveRole.ExpansionIncome;
+                    return new PlayablePublicScoutObjective(site.Id,target,role,true);
+                })).ToArray();
+        }
         private NavObstacle[] StaticObstacles()=>RelayObstacles().Concat(OrdinaryStaticObstacles()).ToArray();
         private NavObstacle[] OrdinaryStaticObstacles()=>offline==null?PlayableMap.StaticObstacles(profile):offline.CampaignOpening&&!campaignGate?offline.Obstacles.Concat(new[]{CampaignReconOpening.Gate}).ToArray():offline.Obstacles.ToArray();
         private IReadOnlyList<NavObstacle> SolidObstacles()=>profile.AuthoredMap?.Solids??offline?.Obstacles??PlayableMap.StaticObstacles(profile);
@@ -145,16 +158,23 @@ namespace Spacewars.Runtime
             UpdateSurvivingTeams();
         }
 
-        internal bool Surrender(string ownerId)
+        internal bool Surrender(string ownerId)=>RemoveHumanOwners(new[]{ownerId},false);
+        internal bool RemoveLanDevice(string[] owners)=>RemoveHumanOwners(owners,true);
+        private bool RemoveHumanOwners(string[] ownerIds,bool disconnected)
         {
-            if(Outcome!=PlayableMatchOutcome.Playing||offline==null||offline.CampaignOpening||offline.ProvingGround!=null||
-                !TryOwner(ownerId,out var owner)||eliminated.Contains(owner)||offline.Roster[(int)owner].Control!=OfflineControl.Human)return true;
+            if(Outcome!=PlayableMatchOutcome.Playing||offline==null||offline.CampaignOpening||offline.ProvingGround!=null)
+                return true;
+            var owners=new HashSet<PlayableOwner>();
+            foreach(var id in ownerIds)
+                if(TryOwner(id,out var owner)&&!eliminated.Contains(owner)&&offline.Roster[(int)owner].Control==OfflineControl.Human)
+                    owners.Add(owner);
+            if(owners.Count==0)return true;
 
-            var ownedBuildings=buildings.Values.Where(building=>building.Owner==owner).ToArray();
+            var ownedBuildings=buildings.Values.Where(building=>owners.Contains(building.Owner)).ToArray();
             if(ownedBuildings.Any(building=>building.Phase!=ConstructionPhase.Pending)&&
                 !TryRebuildGeometry(removals:ownedBuildings))return false;
             foreach(var building in ownedBuildings)RemoveBuilding(building,false);
-            EliminateOwner(owner,true);
+            foreach(var owner in owners.OrderBy(owner=>owner))EliminateOwner(owner,true,disconnected);
             UpdateSurvivingTeams();
             if(Outcome!=PlayableMatchOutcome.Playing)FreezeResult();
             return true;
@@ -163,9 +183,9 @@ namespace Spacewars.Runtime
         private void PublishAiDefeat(AiDefeat defeat)=>
             Volatile.Write(ref aiDefeats,Array.AsReadOnly(aiDefeats.Append(defeat).ToArray()));
 
-        private void EliminateOwner(PlayableOwner owner,bool surrendered)
+        private void EliminateOwner(PlayableOwner owner,bool surrendered,bool disconnected=false)
         {
-            eliminated.Add(owner);RecordPlayerExit(owner,surrendered);
+            eliminated.Add(owner);RecordPlayerExit(owner,surrendered,disconnected);
             if(offline.Roster[(int)owner].Control==OfflineControl.Ai)
             {
                 int living=units.Values.Where(u=>u.Owner==owner).Sum(u=>PlayableUnitRules.Population(profile,u.Kind));

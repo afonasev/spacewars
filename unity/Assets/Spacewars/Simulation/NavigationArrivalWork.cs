@@ -100,7 +100,7 @@ namespace Spacewars.Simulation
                 Remaining=allocationRemaining,Member=memberIndex,CandidateCursor=candidateCursor,OccupancyCursor=occupantCursor,
                 Counters=scheduler.Counters,Quota=scheduler.RemainingQuota,Proposals=assignments.ToArray(),Outcomes=memberOutcomes.OrderBy(p=>p.Key).ToArray()};
         }
-        internal static NavigationArrivalWork RestoreReady(NavArrivalInput input,ReadyCheckpoint saved)
+        internal static void ValidateReadyCheckpoint(NavArrivalInput input,ReadyCheckpoint saved)
         {
             if(saved==null||saved.InputKey!=input.StableKey||saved.Continuation==null||saved.Continuation.Length!=64||saved.Epoch<0||
                 saved.Allocation<0||saved.Candidate<0||saved.Occupancy<0||saved.Direct<0||saved.Allocation!=saved.Candidate+saved.Occupancy||
@@ -110,6 +110,10 @@ namespace Spacewars.Simulation
             var keys=saved.Proposals.Select(p=>p.Member.EntityId).Concat(saved.Outcomes.Select(p=>p.Key)).ToArray();
             if(keys.Distinct().Count()!=keys.Length||!keys.OrderBy(k=>k).SequenceEqual(input.Members.Select(m=>m.EntityId).OrderBy(k=>k))||
                 saved.Proposals.Any(p=>!p.Proof.ValidateAgainst(input,p.Member,p.Endpoint))||saved.Outcomes.Any(p=>p.Value!=NavArrivalStatus.NoAvailableSlot&&p.Value!=NavArrivalStatus.UnreachableInGraph&&p.Value!=NavArrivalStatus.CapacityExceeded&&p.Value!=NavArrivalStatus.InvalidInput))throw new ArgumentException("Invalid completed arrival owners/proofs.");
+        }
+        internal static NavigationArrivalWork RestoreReady(NavArrivalInput input,ReadyCheckpoint saved)
+        {
+            ValidateReadyCheckpoint(input,saved);
             var work=new NavigationArrivalWork(input){Status=NavArrivalStatus.Ready,phase=Phase.Finished,restoredReady=saved,
                 lastEpoch=saved.Epoch,allocationRemaining=saved.Remaining,memberIndex=saved.Member,candidateCursor=saved.CandidateCursor,occupantCursor=saved.OccupancyCursor,
                 AllocationWorkConsumed=saved.Allocation,CandidateWorkConsumed=saved.Candidate,OccupancyWorkConsumed=saved.Occupancy,DirectWorkConsumed=saved.Direct};

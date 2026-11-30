@@ -20,7 +20,7 @@ namespace Spacewars.Presentation
         public static readonly Color Line = new Color(.23f,.33f,.39f);
         // One scale authority for installed menu routes and HUD, including Retina backing pixels.
         public static float ReadableScale(int width,int height)=>Mathf.Max(1f,Mathf.Min(width/1280f,height/800f));
-        private const float DeviceFpsWidth=64, DeviceTpsWidth=88;
+        private const float DeviceFpsWidth=64, DeviceTpsWidth=88, DevicePingWidth=80;
         internal static float SplitDiagnosticsInset()=>
             ((NativeDevicePreferences.ShowFps?DeviceFpsWidth:0)+(NativeDevicePreferences.ShowTps?DeviceTpsWidth:0))/2;
         private static Label DeviceCounter(VisualElement root,string name,float width)
@@ -40,11 +40,13 @@ namespace Spacewars.Presentation
             return label;
         }
         public static void ConfigurePanel(PanelSettings panel,VisualElement root,
-            Func<(PlayableSnapshot snapshot,double target)> tickSource=null)
+            Func<(PlayableSnapshot snapshot,double target)> tickSource=null,
+            Func<(bool active,int? milliseconds)> pingSource=null)
         {
             panel.scaleMode=PanelScaleMode.ConstantPixelSize;
             var fps=DeviceCounter(root,"device-fps",DeviceFpsWidth);
             var tps=DeviceCounter(root,"device-tps",DeviceTpsWidth);
+            var ping=pingSource==null?null:DeviceCounter(root,"device-ping",DevicePingWidth);
             void Resize()
             {
                 var target=panel.targetTexture;
@@ -90,10 +92,16 @@ namespace Spacewars.Presentation
                     sampleAt=now;
                     sampleTick=snapshot.Tick;
                 }
+                if(ping!=null)
+                {
+                    var (active,milliseconds)=NativeDevicePreferences.ShowPing?pingSource():default;
+                    ping.text=active?(milliseconds.HasValue?milliseconds.Value+" PING":"— PING"):"";
+                }
                 LayoutDeviceDiagnostics(root);
                 if(!root.ClassListContains("local-split-screen")){
                     fps.BringToFront();
                     tps.BringToFront();
+                    ping?.BringToFront();
                 }
             }
             root.schedule.Execute(ReadCounters).Every(500);
@@ -107,13 +115,17 @@ namespace Spacewars.Presentation
             if(root==null)return;
             var fps=root.Q<Label>("device-fps");
             var tps=root.Q<Label>("device-tps");
+            var ping=root.Q<Label>("device-ping");
             if(fps==null||tps==null){divider?.BringToFront();map?.BringToFront();return;}
             bool showFps=NativeDevicePreferences.ShowFps;
             bool showTps=NativeDevicePreferences.ShowTps&&!string.IsNullOrEmpty(tps.text);
             fps.style.display=showFps?DisplayStyle.Flex:DisplayStyle.None;
             tps.style.display=showTps?DisplayStyle.Flex:DisplayStyle.None;
             float fpsWidth=showFps?DeviceFpsWidth:0;
-            float countersWidth=fpsWidth+(showTps?DeviceTpsWidth:0);
+            float localCountersWidth=fpsWidth+(showTps?DeviceTpsWidth:0);
+            bool showPing=NativeDevicePreferences.ShowPing&&!string.IsNullOrEmpty(ping?.text);
+            if(ping!=null)ping.style.display=showPing?DisplayStyle.Flex:DisplayStyle.None;
+            float countersWidth=localCountersWidth+(showPing?DevicePingWidth:0);
             const float gutter=8;
             bool split=root.ClassListContains("local-split-screen");
             void Place(Label label,float offset)
@@ -128,14 +140,15 @@ namespace Spacewars.Presentation
             }
             Place(fps,0);
             Place(tps,fpsWidth);
+            if(ping!=null)Place(ping,localCountersWidth);
             if(split){
                 // Keep the same overlay order without removing/reinserting
                 // the same elements on each rendered frame.
-                int last=root.childCount-1;
-                bool ordered=root[last]==tps&&root[last-1]==fps;
+                int last=root.childCount-1-(ping==null?0:1);
+                bool ordered=(ping==null||root[last+1]==ping)&&root[last]==tps&&root[last-1]==fps;
                 if(ordered&&map!=null)ordered=root[last-2]==map;
                 if(ordered&&divider!=null)ordered=root[last-(map!=null?3:2)]==divider;
-                if(!ordered){divider?.BringToFront();map?.BringToFront();fps.BringToFront();tps.BringToFront();}
+                if(!ordered){divider?.BringToFront();map?.BringToFront();fps.BringToFront();tps.BringToFront();ping?.BringToFront();}
                 return;
             }
             var table=root.Q("spectator-summary");if(table==null||table.resolvedStyle.display==DisplayStyle.None||table.parent==null)return;

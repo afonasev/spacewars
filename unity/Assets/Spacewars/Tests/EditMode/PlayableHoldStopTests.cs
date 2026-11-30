@@ -95,9 +95,20 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void HeldGeometryChangePreservesHoldAndGenerationAnswerCannotRevive()
         {
-            var s=Open();s.Move(1,new NavPoint(4,0));var old=Take(s);s.ChangeGeometry(new NavGeometry(20,Array.Empty<NavObstacle>(),2));Assert.True(s.Crowd.Units.Single(u=>u.Id==2).Held);Assert.AreEqual(NavigationOutcome.Held,s.Crowd.Units.Single(u=>u.Id==2).Outcome);
-            s.Answers.TryEnqueue(new NavigationAnswer(old,new[]{old.Goal}));s.ApplyResults();Assert.AreEqual(1,s.RejectedResults);
-            var next=new NavigationSession(2,new NavGeometry(20,Array.Empty<NavObstacle>(),2),NavigationProfile.Default);next.Crowd.Add(1,new NavPoint(-4,0));next.Stop(1,true);next.Answers.TryEnqueue(new NavigationAnswer(old,new[]{old.Goal}));next.ApplyResults();Assert.True(next.Crowd.Units[0].Held);Assert.AreEqual(1,next.RejectedResults);
+            var s=Open();s.Move(1,new NavPoint(4,0));var old=Take(s);
+            // The first mailbox consumes its owned request. Model a separate
+            // stale external answer without borrowing that generation's ledger.
+            var oldGeometry = new NavGeometry(old.Geometry.HalfExtent, old.Geometry.Obstacles.ToArray(), old.Geometry.Revision);
+            var oldProfile = old.Profile.ForUnit(old.Profile.Radius, old.Profile.TankSpeed, old.Profile.TankTurnSpeed);
+            var previousGeneration = new NavigationRequest(old.Session, old.Request, old.Entity, old.Order,
+                oldProfile, oldGeometry, old.Start, old.Goal);
+            s.ChangeGeometry(new NavGeometry(20,Array.Empty<NavObstacle>(),2));Assert.True(s.Crowd.Units.Single(u=>u.Id==2).Held);Assert.AreEqual(NavigationOutcome.Held,s.Crowd.Units.Single(u=>u.Id==2).Outcome);
+            Assert.True(s.Answers.TryEnqueue(new NavigationAnswer(old,new[]{old.Goal})));
+            s.ApplyResults();Assert.AreEqual(1,s.RejectedResults);
+            var next=new NavigationSession(2,new NavGeometry(20,Array.Empty<NavObstacle>(),2),NavigationProfile.Default);
+            next.Crowd.Add(1,new NavPoint(-4,0));next.Stop(1,true);
+            Assert.True(next.Answers.TryEnqueue(new NavigationAnswer(previousGeneration,new[]{previousGeneration.Goal})));
+            next.ApplyResults();Assert.True(next.Crowd.Units[0].Held);Assert.AreEqual(1,next.RejectedResults);
         }
         private static bool Until(Func<bool> predicate){var until=DateTime.UtcNow.AddSeconds(5);while(DateTime.UtcNow<until){if(predicate())return true;Thread.Sleep(10);}return predicate();}
         [Test] public void HoldPauseQueuedReplacementAndRestartKeepGenerationSafety()

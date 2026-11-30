@@ -128,7 +128,7 @@ namespace Spacewars.Presentation
             EnsureAbilityTargetingHud();
             if(scanTargeting)noticeLabel.style.display=DisplayStyle.None; // Avoid a second instruction below the controls.
             bool completed=!scanTargeting&&Time.unscaledTimeAsDouble<abilityCompletionUntil;
-            bool show=(scanTargeting||completed)&&CanOrbital&&!orbitalOpen&&!ResultsVisible;
+            bool show=(scanTargeting||completed)&&CanOrbital&&!orbitalOpen&&!ResultsVisible&&!TacticalRosterOnly;
             abilityTargetHeader.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             abilityTargetControls.style.display=show&&scanTargeting?DisplayStyle.Flex:DisplayStyle.None;
             if(!show){abilityHoveredTarget=0;return;}

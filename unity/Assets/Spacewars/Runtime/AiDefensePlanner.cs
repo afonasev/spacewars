@@ -27,6 +27,10 @@ namespace Spacewars.Runtime
         private bool emergencyObserved;
         private double previousDistance=double.MaxValue,previousTargetHealth=-1;
         internal bool EmergencyObserved=>emergencyObserved;
+        internal bool Recovering => Active && targetId == 0;
+        private const int RecoverySlot = 30004;
+        internal static bool RecoveryOrder(PlayableAiAction action) =>
+            action.SlotId == RecoverySlot && (action.Kind == PlayableCommandKind.Move || action.Kind == PlayableCommandKind.AttackMove);
         public long ArmyId=>armyId;
         public long PendingId=>pendingId;
         internal long PendingGeneration=>pendingGeneration;
@@ -67,9 +71,14 @@ namespace Spacewars.Runtime
             params DamageTarget[] targets)=>units.Sum(u=>targets.Select(t=>PlayableUnitRules.Weapon(p,u,t).Dps)
                 .DefaultIfEmpty().Max()*ai.Value("utility.forceHorizonSeconds")*PlayableUnitRules.CombatEndurance(p,u));
 
-        internal static DamageTarget[] TargetClasses(IEnumerable<PlayableEntitySnapshot> units)=>
-            units.Select(u=>PlayableUnitRules.TargetFor(u.Kind)).Distinct().ToArray();
-        public bool Observe(PlayableAiObservation o,AiArmyRegistry registry,PlayableProfile p)
+        internal static double ForceAgainst(IEnumerable<PlayableEntitySnapshot> units,PlayableProfile p,AiProfile ai,
+            (DamageTarget Class,TargetArmour Armour)[] targets)=>units.Sum(u=>targets
+                .Select(t=>PlayableUnitRules.Weapon(p,u,t.Class,armour:t.Armour).Dps)
+                .DefaultIfEmpty().Max()*ai.Value("utility.forceHorizonSeconds")*PlayableUnitRules.CombatEndurance(p,u));
+
+        internal static (DamageTarget Class,TargetArmour Armour)[] TargetClasses(IEnumerable<PlayableEntitySnapshot> units)=>
+            units.Select(u=>(PlayableUnitRules.TargetFor(u.Kind),PlayableUnitRules.Armour(u.Kind))).Distinct().ToArray();
+        public bool Observe(PlayableAiObservation o,AiArmyRegistry registry,PlayableProfile p,AiProfile ai=null)
         {
             Bind(o);var threats=Threats(o,p);bool entered=threats.Length>0&&!emergencyObserved;
             if(!Active){emergencyObserved=threats.Length>0;return entered;}
@@ -77,11 +86,22 @@ namespace Spacewars.Runtime
             if(a==null){armyId=0;targetId=0;emergencyObserved=threats.Length>0;return entered;}
             if(threats.Length==0||LastHeadquartersAttackers(o).Length==0&&AiPositionDevelopmentPlanner.StaticDefenseCovers(o,p,threats))
             {
-                // The emergency has ended. Releasing registry ownership includes
-                // unjoined members; their physical orders remain authoritative until
-                // a subsequent plan replaces them. A stranded follower must not hold
-                // every defender in a permanent emergency.
-                registry.Disband(armyId);armyId=0;targetId=0;emergencyObserved=threats.Length>0;return entered;
+                if (!Recovering)
+                {
+                    // A proposal that never reached the units has no active march to recover.
+                    if (a.Anchor == null && !RecoveryMembers(o,a).Any(u =>
+                        u.OrderStamp?.Origin == PlayableOrderOrigin.Ai && u.OrderStamp.Kind == PlayableCommandKind.Attack))
+                    {
+                        registry.Disband(armyId);
+                        armyId=0;
+                    }
+                    else
+                        registry.UpdateMission(armyId,Policy,AiArmyPhase.Regrouping,o.Tick,a.Objective,anchor:a.Anchor);
+                    targetId=0;
+                }
+                emergencyObserved=threats.Length>0;
+                if (Recovering) ObserveRecovery(o,registry,ai??AiProfile.Initial);
+                return entered;
             }
             emergencyObserved=true;
             var target=threats.FirstOrDefault(e=>e.Id==targetId);
@@ -90,9 +110,156 @@ namespace Spacewars.Runtime
             double distance=members.Average(u=>Distance(u.Position,target.Position));
             bool progressed=distance<previousDistance&&previousDistance!=double.MaxValue||previousTargetHealth>=0&&target.Health<previousTargetHealth;
             previousDistance=Math.Min(previousDistance,distance);previousTargetHealth=target.Health;
-            registry.UpdateMission(armyId,Policy,a.Members.Any(id=>o.Entities.Any(u=>u.Id==id&&u.TargetId==targetId))?AiArmyPhase.Engaging:AiArmyPhase.Advancing,o.Tick,"defend:"+targetId,rally:target.Position,progressed:progressed);
+            registry.UpdateMission(armyId,Policy,a.Members.Any(id=>o.Entities.Any(u=>u.Id==id&&u.TargetId==targetId))?AiArmyPhase.Engaging:AiArmyPhase.Advancing,o.Tick,a.Objective,anchor:a.Anchor,rally:target.Position,progressed:progressed);
             return entered;
         }
+        private static PlayableEntitySnapshot[] RecoveryMembers(PlayableAiObservation o,AiArmyState army) =>
+            o.Entities.Where(u=>u.Owner==o.Owner && army.Members.Contains(u.Id) &&
+                AiReinforcementPolicy.Available(u)).OrderBy(u=>u.Id).ToArray();
+
+        private void ObserveRecovery(PlayableAiObservation o,AiArmyRegistry registry,AiProfile ai)
+        {
+            var army=registry.CaptureArmy(armyId).Single();
+            var members=RecoveryMembers(o,army);
+            var unavailable=army.Members.Except(members.Select(u=>u.Id)).ToArray();
+            if (unavailable.Length>0)
+                registry.ReleaseMembers(armyId,Policy,unavailable);
+            if (members.Length==0)
+            {
+                ReconcileRegistry(registry);
+                return;
+            }
+            if (pendingId!=0 || army.Phase!=AiArmyPhase.Recovering || !army.Rally.HasValue ||
+                !SettledAt(members,army.Rally.Value,ai) ||
+                members.Any(u=>u.OrderStamp?.Kind!=PlayableCommandKind.AttackMove || u.OrderStamp.Tick<army.ProgressTick) ||
+                members.Select(u=>u.OrderStamp.Sequence).Distinct().Count()!=1)
+                return;
+
+            // The regrouped force has executed its common assignment. A friendly
+            // post can remain a normal guard, where later strategy may redeploy it.
+            if (TryObjective(army.Objective,out var kind,out _) &&
+                (kind==PlayableRouteTargetKind.FriendlyAnchor || kind==PlayableRouteTargetKind.TerritorialPosition))
+            {
+                registry.UpdateMission(armyId,Policy,AiArmyPhase.Staging,o.Tick,army.Objective,rally:army.Rally);
+                registry.TryClaim(armyId,Policy,AiArmyPlanner.Policy);
+            }
+            else
+                registry.Disband(armyId);
+            armyId=0;
+            targetId=0;
+        }
+
+        private static bool SettledAt(PlayableEntitySnapshot[] members,NavPoint point,AiProfile ai) =>
+            members.All(u=>!u.Moving && u.CurrentOrder==null && u.Queue?.Pending==null &&
+                Distance(u.Position,point)<=ai.Value("safeReinforcements.coreRadius"));
+
+        private static string Objective(PlayableRouteTargetKind kind,int id) => ((int)kind)+":"+id;
+
+        private static bool TryObjective(string text,out PlayableRouteTargetKind kind,out int id)
+        {
+            kind=default;
+            id=0;
+            var parts=text?.Split(':');
+            if (parts?.Length!=2 || !int.TryParse(parts[0],out var value) ||
+                !Enum.IsDefined(typeof(PlayableRouteTargetKind),value) || !int.TryParse(parts[1],out id) || id<=0)
+                return false;
+            kind=(PlayableRouteTargetKind)value;
+            return true;
+        }
+
+        private static bool OnRecoveryLeg(PlayableEntitySnapshot unit,AiArmyState army,PlayableTacticalOrderKind kind)
+        {
+            var order=unit.CurrentOrder;
+            var stamp=unit.OrderStamp;
+            var command=kind==PlayableTacticalOrderKind.Move?PlayableCommandKind.Move:PlayableCommandKind.AttackMove;
+            // Air formations expose the individual slot as Destination. The common
+            // dispatch is identified by its authority stamp, not the slot location.
+            return order?.Kind==kind && stamp?.Origin==PlayableOrderOrigin.Ai && stamp.Kind==command &&
+                stamp.Sequence==order.CommandSequence && stamp.Tick>=army.ProgressTick;
+        }
+
+        private PlayableAiAction ProposeRecovery(PlayableAiObservation o,AiArmyState army,PlayableProfile p,
+            AiProfile ai,AiKnowledgeState knowledge)
+        {
+            var members=RecoveryMembers(o,army);
+            if (members.Length==0 || members.Length!=army.Members.Length ||
+                members.Any(u=>u.Queue?.Pending!=null))
+                return null;
+            var ids=members.Select(u=>u.Id).ToArray();
+            bool Covers(IEnumerable<PlayableRouteProof> routes) => routes.Select(r=>r.UnitId).Distinct().Count()==ids.Length;
+            var proofs=o.RouteProofs.Where(r=>ids.Contains(r.UnitId)).ToArray();
+
+            PlayableAiAction Order(PlayableCommandKind command, NavPoint point, int objective, PlayableRouteTargetKind kind) =>
+                new PlayableAiAction(nextId,owner,o.ProfileId,o.ProfileRevision,generation,o.SnapshotSequence,
+                    command,ids,point,siteId:kind==PlayableRouteTargetKind.TerritorialPosition || kind==PlayableRouteTargetKind.PublicObjective?objective:0,
+                    slotId:RecoverySlot,parentId:kind==PlayableRouteTargetKind.FriendlyAnchor || kind==PlayableRouteTargetKind.TerritorialPosition?objective:0,
+                    targetId:kind==PlayableRouteTargetKind.VisibleEnemy?objective:0,
+                    seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+
+            if (army.Phase==AiArmyPhase.Recovering)
+            {
+                if (!army.Rally.HasValue || members.Any(u=>OnRecoveryLeg(u,army,PlayableTacticalOrderKind.AttackMove)))
+                    return null;
+                // Re-evaluate an interrupted or refused common order from fresh proofs.
+            }
+            if (army.Anchor.HasValue && TryObjective(army.Objective,out var previousKind,out var previousId))
+            {
+                bool useful=previousKind switch
+                {
+                    PlayableRouteTargetKind.PublicObjective => AiRelayObjectives.IsRelay(o,previousId)
+                        ? AiRelayObjectives.Needed(o,p,previousId) : AiPublicEnemyStarts.CanAttack(o,knowledge,previousId),
+                    PlayableRouteTargetKind.FriendlyAnchor => o.Buildings.Any(b=>b.Id==previousId && b.Owner==o.Owner &&
+                        b.Health>0 && b.Phase==ConstructionPhase.Ready),
+                    PlayableRouteTargetKind.TerritorialPosition => true, // Every member must still have a current territorial proof.
+                    PlayableRouteTargetKind.VisibleEnemy => o.Entities.Any(e=>e.Id==previousId && e.Health>0 && o.IsHostile(e.Owner)) ||
+                        o.Buildings.Any(b=>b.Id==previousId && b.Health>0 && o.IsHostile(b.Owner) && o.Vision?.IsVisible(b.Position)==true),
+                    _ => false
+                };
+                var routes=proofs.Where(r=>r.Kind==previousKind && r.TargetId==previousId &&
+                    (previousKind==PlayableRouteTargetKind.VisibleEnemy ||
+                        (previousKind==PlayableRouteTargetKind.PublicObjective ? AiTacticalExecutor.SafeOffensiveRoute(o,r,p,knowledge) :
+                            AiTacticalExecutor.SafeRoute(o,r,p,knowledge)))).ToArray();
+                if (useful && Covers(routes))
+                {
+                    var point=routes.OrderByDescending(r=>r.Radius).ThenBy(r=>r.UnitId).First().Goal;
+                    return Order(PlayableCommandKind.AttackMove,point,previousId,previousKind);
+                }
+            }
+
+            var homes=proofs.Where(r=>r.Kind==PlayableRouteTargetKind.FriendlyAnchor &&
+                o.Buildings.Any(b=>b.Id==r.TargetId && AiReinforcementPolicy.Home(o,b)) &&
+                AiTacticalExecutor.SafeRoute(o,r,p,knowledge)).GroupBy(r=>r.TargetId).Where(Covers)
+                .OrderBy(g=>g.GroupBy(r=>r.UnitId).Sum(u=>u.Min(AiTacticalExecutor.RouteLength))).ThenBy(g=>g.Key).ToArray();
+            if (army.Rally.HasValue && SettledAt(members,army.Rally.Value,ai))
+            {
+                var post=proofs.Where(r=>r.Kind==PlayableRouteTargetKind.TerritorialPosition &&
+                    AiTacticalExecutor.SafeRoute(o,r,p,knowledge)).GroupBy(r=>(r.TargetId,r.Goal)).Where(Covers)
+                    .OrderBy(g=>g.Sum(AiTacticalExecutor.RouteLength)).ThenBy(g=>g.Key.TargetId).FirstOrDefault();
+                if (post!=null)
+                    return Order(PlayableCommandKind.AttackMove,post.Key.Goal,post.Key.TargetId,PlayableRouteTargetKind.TerritorialPosition);
+                if (homes.Length>0)
+                {
+                    var home=homes.First();
+                    var point=home.OrderByDescending(r=>r.Radius).ThenBy(r=>r.UnitId).First().Goal;
+                    return Order(PlayableCommandKind.AttackMove,point,home.Key,PlayableRouteTargetKind.FriendlyAnchor);
+                }
+            }
+            if (army.Rally.HasValue && members.Any(u=>OnRecoveryLeg(u,army,PlayableTacticalOrderKind.Move)))
+                return null;
+            if (homes.Length==0) return null;
+            var regroup=homes[0];
+            var regroupPoint=regroup.OrderByDescending(r=>r.Radius).ThenBy(r=>r.UnitId).First().Goal;
+            return Order(PlayableCommandKind.Move,regroupPoint,regroup.Key,PlayableRouteTargetKind.FriendlyAnchor);
+        }
+
+        internal bool OwnsRecoveryOrder(PlayableAiObservation o,AiArmyRegistry registry,PlayableAiAction action)
+        {
+            if (!Recovering || !RecoveryOrder(action)) return false;
+            var army=registry.CaptureArmy(armyId).SingleOrDefault(a=>a.TacticalOwner==Policy && a.Phase!=AiArmyPhase.Disbanded);
+            return army!=null && army.Members.SequenceEqual(action.EntityIds) &&
+                RecoveryMembers(o,army).Select(u=>u.Id).SequenceEqual(action.EntityIds);
+        }
+
         private sealed class Choice {public long ArmyId;public PlayableEntitySnapshot[] Units;public PlayableEntitySnapshot Target;public double Distance;}
         private static PlayableRouteProof Route(PlayableAiObservation o,PlayableEntitySnapshot u,PlayableEntitySnapshot target)=>
             !PlayableUnitRules.CanDamage(u.Kind,PlayableUnitRules.TargetFor(target.Kind)) ? null :
@@ -125,7 +292,7 @@ namespace Spacewars.Runtime
                 return CoversTechnologyThreatsReadback(o,p,ai,registry,records,threats);
 #endif
             if(!Active||pendingId!=0||registry.OwnerId!=owner||registry.Generation!=generation)return false;
-            var army=registry.Capture().Armies.SingleOrDefault(a=>a.Id==armyId&&a.OwnerId==owner&&a.TacticalOwner==Policy&&a.Role==AiArmyRole.MobileDefense&&a.Phase!=AiArmyPhase.Disbanded&&a.Objective=="defend:"+targetId);
+            var army=registry.Capture().Armies.SingleOrDefault(a=>a.Id==armyId&&a.OwnerId==owner&&a.TacticalOwner==Policy&&a.Role==AiArmyRole.MobileDefense&&a.Phase!=AiArmyPhase.Disbanded);
             var target=threats.FirstOrDefault(t=>t.Id==targetId);if(army==null||target==null)return false;
             var members=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&army.Members.Contains(u.Id)&&!army.Reinforcements.Contains(u.Id)).OrderBy(u=>u.Id).ToArray();
             if(members.Length<army.MinimumViableForce||members.Any(u=>!AppliedDefenseOrder(o,u,targetId,records)||requireRoutes&&!CertifiedDefenseRoute(o,u,target,p)))return false;
@@ -148,7 +315,7 @@ namespace Spacewars.Runtime
             if(!Guard("Pending",pendingId==0,new{PendingId=pendingId,PendingGeneration=pendingGeneration}))return CoverageResult(false,guards,o);
             if(!Guard("Owner",registry.OwnerId==owner,new{Expected=owner,Actual=registry.OwnerId}))return CoverageResult(false,guards,o);
             if(!Guard("Generation",registry.Generation==generation,new{Expected=generation,Actual=registry.Generation}))return CoverageResult(false,guards,o);
-            var captured=registry.Capture();var army=captured.Armies.SingleOrDefault(a=>a.Id==armyId&&a.OwnerId==owner&&a.TacticalOwner==Policy&&a.Role==AiArmyRole.MobileDefense&&a.Phase!=AiArmyPhase.Disbanded&&a.Objective=="defend:"+targetId);
+            var captured=registry.Capture();var army=captured.Armies.SingleOrDefault(a=>a.Id==armyId&&a.OwnerId==owner&&a.TacticalOwner==Policy&&a.Role==AiArmyRole.MobileDefense&&a.Phase!=AiArmyPhase.Disbanded);
             if(!Guard("ArmyBinding",army!=null,new{ArmyId=armyId,TargetId=targetId,RegistryOwner=captured.OwnerId,RegistryGeneration=captured.Generation,Army=army==null?null:new{army.Id,army.OwnerId,army.TacticalOwner,army.Role,army.Phase,army.Objective,Members=army.Members.ToArray(),Reinforcements=army.Reinforcements.ToArray(),army.MinimumViableForce}}))return CoverageResult(false,guards,o);
             var target=threats.FirstOrDefault(t=>t.Id==targetId);
             if(!Guard("VisibleTarget",target!=null,new{TargetId=targetId,ThreatIds=threats.Select(t=>t.Id).ToArray(),Target=target==null?null:new{target.Id,target.Owner,target.Health,target.Position}}))return CoverageResult(false,guards,o);
@@ -285,7 +452,7 @@ namespace Spacewars.Runtime
             {
                 var reachable=g.Units.Where(u=>Route(o,u,t)!=null&&(g.Id!=0||!registry.CanYieldScoutToDefense(u.Id)||LocalScout(o,p,registry,u,t))).OrderBy(u=>RouteDistance(Route(o,u,t))).ThenBy(u=>u.Id).ToArray();
                 var local=LocalThreats(o,p,t);
-                var targetClass=PlayableUnitRules.TargetFor(t.Kind);
+                var targetClass=TargetClasses(new[]{t});
                 if(g.Id!=0&&reachable.Length!=g.Units.Length)return null; // Whole-group atomic ownership.
                 if(g.Id==0)
                 {
@@ -341,15 +508,24 @@ namespace Spacewars.Runtime
         {
             Bind(o);if(!Active||pendingId!=0||registry.OwnerId!=owner||registry.Generation!=generation)return null;
             var army=registry.Capture().Armies.FirstOrDefault(a=>a.Id==armyId&&a.TacticalOwner==Policy&&a.Phase!=AiArmyPhase.Disbanded);
-            return army==null?null:AiTacticalExecutor.Propose(o,army,p,nextId,assemblyOnly:true,records:records,knowledge:knowledge,ai:ai);
+            return army==null?null:Recovering?ProposeRecovery(o,army,p,ai??AiProfile.Initial,knowledge):
+                AiTacticalExecutor.Propose(o,army,p,nextId,assemblyOnly:true,records:records,knowledge:knowledge,ai:ai);
         }
         internal void CommitAssembly(PlayableAiObservation o,PlayableAiAction action,AiArmyRegistry registry,PlayableProfile p,IEnumerable<PlayableAiTraceRecord> records)
         {
             Bind(o);if(action==null||action.ActionId!=nextId||pendingId!=0||!Active||action.PlayerId!=owner||action.Generation!=generation||
                 action.SnapshotSequence!=o.SnapshotSequence||registry.OwnerId!=owner||registry.Generation!=generation||
-                action.Kind!=PlayableCommandKind.Move&&action.Kind!=PlayableCommandKind.Follow&&action.Kind!=PlayableCommandKind.Stop)
+                action.Kind!=PlayableCommandKind.Move&&action.Kind!=PlayableCommandKind.Follow&&action.Kind!=PlayableCommandKind.Stop&&!RecoveryOrder(action))
                 throw new InvalidOperationException("Defense assembly commit binding");
             var army=registry.Capture().Armies.FirstOrDefault(a=>a.Id==armyId&&a.TacticalOwner==Policy&&a.Phase!=AiArmyPhase.Disbanded);
+            if (RecoveryOrder(action))
+            {
+                if (!OwnsRecoveryOrder(o,registry,action))
+                    throw new InvalidOperationException("Defense recovery membership");
+                pendingId=nextId++;
+                pendingGeneration=generation;
+                return;
+            }
             if(army==null||action.EntityIds.Count==0||action.EntityIds.Any(id=>!army.Members.Contains(id)||!army.Reinforcements.Contains(id)))
                 throw new InvalidOperationException("Defense assembly membership");
             bool route=action.Kind==PlayableCommandKind.Stop?
@@ -382,6 +558,9 @@ namespace Spacewars.Runtime
             }
             else if(assigned.Length>1)throw new InvalidOperationException("Defense crosses army ownership");
             var id=Active?armyId:assigned.FirstOrDefault();
+            var interrupted=registry.CaptureArmy(id).SingleOrDefault();
+            var priorGoal=interrupted?.TacticalOwner==Policy?interrupted.Anchor:interrupted?.Rally;
+            var priorObjective=priorGoal.HasValue&&TryObjective(interrupted.Objective,out _,out _)?interrupted.Objective:null;
             foreach(var donor in donors)registry.Disband(donor);
             foreach(var scout in yielded)registry.Disband(registry.ArmyFor(scout));
             if(id==0){if(!registry.TryCreate(o,AiArmyRole.MobileDefense,Policy,action.EntityIds,out id))throw new InvalidOperationException("Defense slot admission");}
@@ -395,9 +574,27 @@ namespace Spacewars.Runtime
             registry.JoinReinforcements(id,Policy,action.EntityIds);
             armyId=id;targetId=action.TargetId;emergencyObserved=true;
             previousDistance=o.Entities.Where(u=>u.Owner==o.Owner&&action.EntityIds.Contains(u.Id)).Average(u=>Distance(u.Position,action.Target));previousTargetHealth=o.Entities.Single(e=>e.Id==targetId&&o.IsHostile(e.Owner)).Health;
-            registry.UpdateMission(id,Policy,AiArmyPhase.Staging,o.Tick,"defend:"+targetId,rally:action.Target);
+            registry.UpdateMission(id,Policy,AiArmyPhase.Staging,o.Tick,priorObjective??"defend:"+targetId,anchor:priorObjective==null?null:priorGoal,rally:action.Target);
             pendingId=nextId++;pendingGeneration=generation;
         }
+        internal void ApplyRecoveryReceipt(PlayableAiAction action,PlayableAiTraceRecord receipt,AiArmyRegistry registry)
+        {
+            if (receipt.Status!=PlayableAiDeliveryStatus.Applied || receipt.ActionId!=pendingId || !Recovering)
+                return;
+
+            // A scheduled intent can expire while navigation is preparing. Only
+            // a delivered order replaces the last effective rendezvous or task.
+            var army=registry.CaptureArmy(armyId).Single();
+            var kind=action.ParentId>0
+                ? action.SiteId>0?PlayableRouteTargetKind.TerritorialPosition:PlayableRouteTargetKind.FriendlyAnchor
+                : action.SiteId>0?PlayableRouteTargetKind.PublicObjective:PlayableRouteTargetKind.VisibleEnemy;
+            var id=action.ParentId>0?action.ParentId:action.SiteId>0?action.SiteId:action.TargetId;
+            bool gathering=action.Kind==PlayableCommandKind.Move;
+            registry.UpdateMission(armyId,Policy,gathering?AiArmyPhase.Regrouping:AiArmyPhase.Recovering,
+                receipt.ApplicationTick,gathering?"rally:"+id:Objective(kind,id),
+                anchor:gathering?null:army.Anchor,rally:action.Target,progressed:true);
+        }
+
         public void ObserveReceipt(PlayableAiTraceRecord r)
         {
             if(r==null||r.ActionId!=pendingId||r.OwnerId!=owner||!AiStateWire.CallbackGenerationMatches(r,pendingGeneration)||r.SourceIdentity!=PlayableAiOpeningComposition.SourceIdentity||r.Status==PlayableAiDeliveryStatus.Scheduled||r.Status==PlayableAiDeliveryStatus.Accepted)return;
@@ -410,7 +607,8 @@ namespace Spacewars.Runtime
         internal void ReadState(BinaryReader r,long tick,AiArmyRegistry registry)
         {
             armyId=r.ReadInt64();targetId=r.ReadInt32();nextId=r.ReadInt64();pendingId=r.ReadInt64();pendingGeneration=r.ReadInt64();emergencyObserved=WorldWire.Boolean(r);previousDistance=WorldWire.Number(r);previousTargetHealth=WorldWire.Number(r);
-            AiStateWire.Require(previousDistance>=0&&previousTargetHealth>=-1&&registry.Capture().Armies.Count(a=>a.TacticalOwner==Policy&&a.Phase!=AiArmyPhase.Disbanded)==(Active?1:0)&&armyId>=0&&nextId>pendingId&&pendingId>=0&&(pendingId==0?pendingGeneration==0:pendingGeneration==generation&&Active)&&(Active?emergencyObserved&&targetId>0&&registry.Capture().Armies.Any(a=>a.Id==armyId&&a.TacticalOwner==Policy&&a.Role==AiArmyRole.MobileDefense&&a.Phase!=AiArmyPhase.Disbanded&&a.Objective=="defend:"+targetId):targetId==0),"defense state/army/callback binding");
+            AiStateWire.Require(previousDistance>=0&&previousTargetHealth>=-1&&registry.Capture().Armies.Count(a=>a.TacticalOwner==Policy&&a.Phase!=AiArmyPhase.Disbanded)==(Active?1:0)&&armyId>=0&&nextId>pendingId&&pendingId>=0&&(pendingId==0?pendingGeneration==0:pendingGeneration==generation&&Active)&&(Active?registry.Capture().Armies.Any(a=>a.Id==armyId&&a.TacticalOwner==Policy&&a.Role==AiArmyRole.MobileDefense&&a.Phase!=AiArmyPhase.Disbanded&&
+                    (targetId>0&&emergencyObserved || targetId==0&&(a.Phase==AiArmyPhase.Regrouping||a.Phase==AiArmyPhase.Recovering))):targetId==0),"defense state/army/callback binding");
         }
     }
 }

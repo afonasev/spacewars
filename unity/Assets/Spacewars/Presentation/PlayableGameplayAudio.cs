@@ -14,7 +14,7 @@ namespace Spacewars.Presentation
         private GameplayAudioPlayer SharedAudio=>(localCoordinator??this).gameplayAudio;
         private void InitializeGameplayAudio()
         {
-            if(NativeSilentStartup.IsSilent||localCoordinator!=null||gameplayAudio)return;
+            if(NativeSilentStartup.SuppressPlayback||localCoordinator!=null||gameplayAudio)return;
             gameplayAudio=gameObject.AddComponent<GameplayAudioPlayer>();gameplayAudio.Initialize();
         }
         private void AudioCommand(PlayableCommand command,bool accepted,GameplayAudioPlayer.RadioOrder order)=>SharedAudio?.Command(command,accepted,order);
@@ -27,7 +27,7 @@ namespace Spacewars.Presentation
                 if(gameplayAudio.Speech?.FarewellPlaying(Time.unscaledTimeAsDouble)==true)
                     gameplayAudio.Speech.ResetSpeech();
             }
-            bool active=!inLobby&&!preparing&&!returningToLobby&&!restarting&&!quitting&&!paused&&runtime!=null&&!runtime.IsStopped&&runtime.Result==null&&view!=null&&!view.Paused&&string.IsNullOrEmpty(view.Failure);
+            bool active=!inLobby&&!preparing&&!returningToLobby&&!restarting&&!quitting&&!paused&&(RemoteMatch||runtime!=null&&!runtime.IsStopped&&runtime.Result==null)&&view!=null&&!view.Paused&&string.IsNullOrEmpty(view.Failure);
             audioScreens.Clear();
             if(active)
             {
@@ -49,7 +49,7 @@ namespace Spacewars.Presentation
         {
             if(seat.view==null||!seat.cameraView)return;
             var right=seat.cameraView.transform.right;
-            audioScreens.Add(new GameplayAudioScreen(seat.view,seat.Ground(seat.SeatScreenCenter),new NavPoint(right.x,right.z),seat.selection,seat.IsChatSpectator&&!seat.spectatorPerspective.HasValue?Array.Empty<AiCommunication>():runtime.AiCommunications(seat.view.OwnerId),seat.spectatorMode&&!seat.spectatorPerspective.HasValue));
+            audioScreens.Add(new GameplayAudioScreen(seat.view,seat.Ground(seat.SeatScreenCenter),new NavPoint(right.x,right.z),seat.selection,seat.IsChatSpectator&&!seat.spectatorPerspective.HasValue?Array.Empty<AiCommunication>():runtime?.AiCommunications(seat.view.OwnerId)??Array.Empty<AiCommunication>(),seat.spectatorMode&&!seat.spectatorPerspective.HasValue));
         }
     }
     public sealed partial class OfflineTwoLocalBootstrap

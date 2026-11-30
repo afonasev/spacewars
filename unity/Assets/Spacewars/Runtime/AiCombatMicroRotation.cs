@@ -19,7 +19,7 @@ namespace Spacewars.Runtime
         static double WithdrawalSeconds(PlayableProfile p,AiProfile ai,AiDifficulty d,PlayableEntitySnapshot unit,NavPoint goal)
         {
             double length=Distance(unit.Position,goal);
-            double speed=PlayableUnitRules.Speed(p,unit.Kind,unit.Upgraded);
+            double speed=PlayableUnitRules.Speed(p,unit);
             if(unit.Kind==PlayableEntityKind.Tank&&length<=Math.Max(p.TankReverseDistance,
                 WithdrawalStepLength(p,ai,d,unit)+p.Navigation.ArrivalTolerance))
             {

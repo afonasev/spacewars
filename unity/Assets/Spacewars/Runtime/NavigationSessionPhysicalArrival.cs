@@ -85,6 +85,9 @@ namespace Spacewars.Runtime
                 });return true;
             }finally{retiredRequest?.Release();retiredRecipe?.Release();next?.ReleaseStorage();scope?.Discard();source.Release();}
         }
+#if UNITY_EDITOR
+        internal bool ShareInitialArrivalProviderForQa;
+#endif
         internal bool PreparePhysicalArrivalAttempt()
         {
             bool ready=PreparePhysicalArrivalAttemptCore(out bool refused,out bool resolvingRefusal);
@@ -163,6 +166,14 @@ namespace Spacewars.Runtime
                     using(NavStorageScratch.Reserve(reservation,construction)){
                         for(int n=0;n<rows.Length;n++)bindings[n]=new NavArrivalWorkingBinding(rows[n].Entity,ArrivalProvider(canonical[n].Geometry,canonical[n].HeldIdentity),
                             new NavGraphProfile(NavigationAdmission.ExactProfileBinding(canonical[n].Profile),"distance",1,rows[n].Profile.GridCell));
+#if UNITY_EDITOR
+                        if(ShareInitialArrivalProviderForQa)
+                            for(int n=1;n<bindings.Length;n++){
+                                if(bindings[n].Provider.Binding!=bindings[0].Provider.Binding)
+                                    throw new InvalidOperationException("Fixture providers must have equal bindings before aliasing.");
+                                bindings[n]=new NavArrivalWorkingBinding(rows[n].Entity,bindings[0].Provider,bindings[n].Profile);
+                            }
+#endif
                         using(EnterTransport()){
                             if(!ObservationCurrent()){
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

@@ -19,8 +19,8 @@ namespace Spacewars.Tests.PlayMode
     {
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
         GameObject host;PlayableBootstrap app;PlayableRuntime runtime;
-        static readonly string[] Names={"Нулевой док","Базальтовый венец","Забытое нагорье","Белый меридиан","Огненный разлом","Нова-Сити","Рубиновая котловина","Полигон","Переправа","Море Молчания"};
-        static readonly int[] Counts={2,1,4,2,2,3,4,4,2,3};
+        static readonly string[] Names={"Нулевой док","Базальтовый венец","Забытое нагорье","Белый меридиан","Огненный разлом","Нова-Сити","Рубиновая котловина","Полигон","Переправа","Море Молчания",NereidaMap.DisplayName};
+        static readonly int[] Counts={2,1,4,2,2,3,4,4,2,3,4};
         T Get<T>(string name)=>(T)typeof(PlayableBootstrap).GetField(name,F).GetValue(app);
         void Call(string name)=>typeof(PlayableBootstrap).GetMethod(name,F).Invoke(app,null);
         IEnumerator Wait(Func<bool> ready,double seconds,string label){double until=Time.realtimeSinceStartupAsDouble+seconds;while(!ready()&&Time.realtimeSinceStartupAsDouble<until)yield return null;Assert.True(ready(),label);}
@@ -38,6 +38,7 @@ namespace Spacewars.Tests.PlayMode
         public IEnumerator PreparedRelayGroundLoadsFromLobbyTwice([ValueSource(nameof(Cases))] int i)
         {
             string output=Environment.GetEnvironmentVariable("RELAY_PAVING_EVIDENCE");
+            if(!string.IsNullOrEmpty(output))Directory.CreateDirectory(output);
             string oldCache=PreparedMapCache.DirectoryOverride;
             string cache=Path.Combine(Application.temporaryCachePath,"relay-paving-"+Guid.NewGuid().ToString("N"));
             PreparedMapCache.DirectoryOverride=cache;
@@ -91,7 +92,7 @@ namespace Spacewars.Tests.PlayMode
             using var log=new StreamWriter(Path.Combine(output,"basalt-human.txt")){AutoFlush=true};
             var author=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("Spacewars.Editor.PreparedMapsAuthoring")).First(t=>t!=null);
             var p=(PlayableProfile)author.GetMethod("Profile").Invoke(null,new object[]{"BasaltCrown"});
-            Assert.AreEqual(11,p.Revision);
+            Assert.AreEqual(27,p.Revision);
             Assert.AreEqual(15,p.RelayCaptureSeconds);
             log.WriteLine("Default @"+p.Revision+" relay.captureSeconds="+p.RelayCaptureSeconds);
             var setup=new NativeLobbyConfiguration{BasaltCrown=true,HasExplicitSeed=true,ExplicitSeed=3112026,Participants=new List<NativeLobbyParticipant>{
@@ -118,7 +119,11 @@ namespace Spacewars.Tests.PlayMode
                 Assert.True(moved,"ordinary command first motion");Assert.True(captured,"ordinary player command must finish relay capture");
             }finally{r.RequestStop();Assert.True(System.Threading.SpinWait.SpinUntil(()=>r.IsStopped,5000));}
         }
-        [UnityTest,Timeout(240000)] public IEnumerator OrdinaryLobbyLayoutsLoadMoveAndCaptureWithNativeAi([ValueSource(nameof(Cases))] int i)
+        static IEnumerable<int> CaptureCases=>Cases.Where(i=>i!=1);
+        [UnityTest,Timeout(240000)] public IEnumerator OrdinaryLobbyLayoutsLoadAndAiReachesRelayObjective([ValueSource(nameof(CaptureCases))] int i)
+            =>ObserveOrdinaryRelay(i);
+        [UnityTest,Timeout(240000)] public IEnumerator BasaltAiReachesAndContestsCentralRelay()=>ObserveOrdinaryRelay(1);
+        private IEnumerator ObserveOrdinaryRelay(int i)
         {
             string output=Environment.GetEnvironmentVariable("RELAY_MAPS_EVIDENCE");Assert.IsNotEmpty(output);Directory.CreateDirectory(output);
             using var log=new StreamWriter(Path.Combine(output,"ordinary-"+i+".txt")){AutoFlush=true};
@@ -129,7 +134,8 @@ namespace Spacewars.Tests.PlayMode
             try{
                 host=new GameObject("All relay maps ordinary lobby");app=host.AddComponent<PlayableBootstrap>();
                 yield return Wait(()=>Get<VisualElement>("lobbyScreen")!=null,120,"lobby startup");Call("ShowLobby");
-                var choices=Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice");Assert.AreEqual(Names.Length,choices.choices.Count);
+                var choices=Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice");
+                CollectionAssert.AreEquivalent(Names,choices.choices.Select(choice=>Names.Single(choice.Contains)).ToArray());
                 {
                     choices.value=choices.choices.Single(s=>s.Contains(Names[i]));var draft=Get<NativeLobbyConfiguration>("lobbySetup");draft.HasExplicitSeed=true;draft.ExplicitSeed=3112026;
                     foreach(var seat in draft.Participants)seat.Human=false;
@@ -154,22 +160,41 @@ namespace Spacewars.Tests.PlayMode
                             }
                         }
                         if(pass==0){
-                            var starts=frame.Entities.ToDictionary(u=>u.Id,u=>u.Position);long initial=frame.Tick,departure=-1;bool captured=false;double deadline=Time.realtimeSinceStartupAsDouble+150;
+                            bool basalt=draft.BasaltCrown;
+                            if(basalt)Assert.AreEqual(2,draft.Participants.Select(seat=>seat.Team).Distinct().Count());
+                            double radius=Get<PlayableProfile>("profile").RelayCaptureRadius;
+                            var starts=frame.Entities.ToDictionary(u=>u.Id,u=>u.Position);
+                            long initial=frame.Tick,departure=-1,contestStart=-1;
+                            bool captured=false,contested=false;
+                            double contestProgress=0,deadline=Time.realtimeSinceStartupAsDouble+150;
                             runtime.RequestPause(false);
                             while(runtime.Latest.Tick-initial<1800&&Time.realtimeSinceStartupAsDouble<deadline){
                                 var v=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Overview;Assert.IsNull(runtime.Latest.Failure);
                                 if(departure<0&&v.Entities.Any(u=>starts.TryGetValue(u.Id,out var p)&&Math.Sqrt(Math.Pow(p.X-u.Position.X,2)+Math.Pow(p.Z-u.Position.Z,2))>.75))departure=v.Tick-initial;
                                 captured|=v.Sites.Any(s=>s.Site.Kind==PlayableBuildingKind.RelayTower&&s.Owner.HasValue);
-                                if(departure>=0&&captured)break;yield return null;
+                                if(basalt){
+                                    var relay=v.Sites.Single(s=>s.Site.Kind==PlayableBuildingKind.RelayTower);
+                                    var enemiesInZone=v.Entities
+                                        .Where(u=>u.Health>0&&Math.Pow(u.Position.X-relay.Site.Position.X,2)+Math.Pow(u.Position.Z-relay.Site.Position.Z,2)<=radius*radius)
+                                        .Select(u=>u.Owner).Distinct().Count();
+                                    if(relay.Contested&&!relay.Owner.HasValue&&enemiesInZone==2){
+                                        if(contestStart<0){contestStart=v.Tick;contestProgress=relay.Progress;}
+                                        Assert.AreEqual(contestProgress,relay.Progress,"Contest must suspend capture progress.");
+                                        contested|=v.Tick-contestStart>=30;
+                                    }else contestStart=-1;
+                                }
+                                if(departure>=0&&(basalt?contested:captured))break;
+                                yield return null;
                             }
                             log.WriteLine("END_UNITS "+string.Join(";",runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Overview.Entities.Select(u=>u.Id+":"+u.Position.X+","+u.Position.Z+":"+u.NavigationOutcome)));
-                            log.WriteLine("AI map="+Names[i]+" departure="+departure+" captured="+captured+" ticks="+(runtime.Latest.Tick-initial));
-                            if(i==1&&!captured){
+                            log.WriteLine("AI map="+Names[i]+" departure="+departure+" captured="+captured+" contested="+contested+" contestStart="+contestStart+" contestProgress="+contestProgress+" ticks="+(runtime.Latest.Tick-initial));
+                            if(basalt&&!contested){
                                 log.WriteLine("RECEIPTS "+string.Join(";",runtime.ReceiptsAfter(0).Select(x=>x.Sequence+":"+x.Status+":"+x.Message)));
                                 var saved=runtime.RequestCaptureBytes();while(!saved.IsCompleted&&Time.realtimeSinceStartupAsDouble<deadline)yield return null;
                                 if(saved.IsCompletedSuccessfully)File.WriteAllBytes(Path.Combine(output,"basalt-ai.world"),saved.Result);
                             }
-                            Assert.That(departure,Is.GreaterThanOrEqualTo(0).And.LessThan(300),Names[i]+" early ordinary movement");Assert.True(captured,Names[i]+" ordinary relay capture");
+                            Assert.That(departure,Is.GreaterThanOrEqualTo(0).And.LessThan(300),Names[i]+" early ordinary movement");if(basalt)Assert.True(contested,"Both AI sides must hold the neutral relay in contest for at least 30 ticks.");
+                            else Assert.True(captured,Names[i]+" ordinary relay capture");
                         }
                         Call("ReturnToLobby");yield return Wait(()=>Get<bool>("inLobby")&&Get<PlayableRuntime>("runtime")==null,30,"return to lobby");runtime=null;
                     }

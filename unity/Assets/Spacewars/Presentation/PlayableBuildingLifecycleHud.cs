@@ -12,7 +12,7 @@ namespace Spacewars.Presentation
         private PlayableBuildingLifecycleSnapshot lifecycleState;
         private void CreateBuildingLifecycleHud(VisualElement parent)
         {
-            sellBuilding=Button((provingGround!=null?"Убрать здание":"$ Продать"),ConfirmBuildingSale);sellBuilding.name="sell-building";parent.Add(sellBuilding);
+            sellBuilding=Button("$ Продать",ConfirmBuildingSale);sellBuilding.name="sell-building";parent.Add(sellBuilding);
             repairBuilding=Button("Ремонт",()=>
             {
                 if(lifecycleBuilding!=0)Submit(lifecycleState?.Repairing==true?PlayableCommandKind.CancelBuildingRepair:PlayableCommandKind.StartBuildingRepair,new[]{lifecycleBuilding});
@@ -33,9 +33,9 @@ namespace Spacewars.Presentation
             bool available=id!=0&&lifecycleState!=null&&!paused&&!restarting&&view.Outcome==PlayableMatchOutcome.Playing;
             var state=lifecycleState;
             if(!available||state.SaleBlockedReason!=null)confirmSaleBuilding=0;
-            sellBuilding.text=confirmSaleBuilding==id&&id!=0?"✓ Подтвердить продажу":(provingGround!=null?"Убрать здание":"$ Продать");
+            sellBuilding.text=confirmSaleBuilding==id&&id!=0?"✓ Подтвердить продажу":"$ Продать";
             sellBuilding.SetEnabled(available&&state.SaleBlockedReason==null);
-            sellBuilding.tooltip=state?.SaleBlockedReason??(provingGround!=null?"Убрать здание":"Возврат: "+(state?.Refund??0)+" · зданий: "+(state?.CascadeCount??0));
+            sellBuilding.tooltip=state?.SaleBlockedReason??(provingGround!=null?"Продать здание":"Возврат: "+(state?.Refund??0)+" · зданий: "+(state?.CascadeCount??0));
             repairBuilding.text=state?.Repairing==true?"Отменить ремонт":"Ремонт";
             repairBuilding.SetEnabled(available&&(state.Repairing||state.RepairBlockedReason==null));
             repairBuilding.style.backgroundColor=state?.Repairing==true?new Color(.55f,.15f,.12f):new Color(.12f,.25f,.28f);

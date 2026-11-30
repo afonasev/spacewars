@@ -101,7 +101,8 @@ namespace Spacewars.Tests.PlayMode
             CollectionAssert.Contains(Environment.GetCommandLineArgs(), "-noaudio");
             CollectionAssert.Contains(Environment.GetCommandLineArgs(), "-muted");
             string output = Environment.GetEnvironmentVariable("SPACEWARS_NEREIDA_EVIDENCE");
-            Assert.That(output, Is.Not.Null.And.Not.Empty);
+            if (string.IsNullOrWhiteSpace(output))
+                output = Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/qa/nereida-ordinary",Guid.NewGuid().ToString("N")));
             Directory.CreateDirectory(output);
             var oldCache = PreparedMapCache.DirectoryOverride;
             PreparedMapCache.DirectoryOverride = Path.Combine(output,"cache");
@@ -129,7 +130,7 @@ namespace Spacewars.Tests.PlayMode
                 runtime = Get<PlayableRuntime>("runtime");
                 Assert.That(runtime, Is.Not.Null);
                 Assert.That(View.ProfileId, Is.EqualTo("unity-owner-research-queue-u6-v1"));
-                Assert.That(View.ProfileRevision, Is.EqualTo(25));
+                Assert.That(View.ProfileRevision, Is.EqualTo(27));
                 var profile = Get<PlayableProfile>("profile");
                 var map = (NereidaMap)profile.AuthoredMap;
                 Assert.True(profile.UsesRecastGroundRoutes);

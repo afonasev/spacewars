@@ -22,10 +22,12 @@ namespace Spacewars.Presentation
         private VisualElement provingGroundLayer,provingLeft,provingRight;
         private Label provingStatus;
         private VisualElement provingUnitDetail;
+        private float provingDetailAnchorY;
         private int provingSide;
         private PlayableEntityKind? provingUnit;
         private VisualElement provingConstruction,provingMapParent;
-        private Button provingPhaseButton;
+        private Button provingPhaseButton, provingLandscapeButton;
+        private VisualElement provingLandscapeChoices;
         private int provingMapIndex;
         private bool ProvingPreparation=>provingGround!=null&&!provingGroundBattle&&!provingGroundBusy;
         private void RestoreProvingMap()
@@ -39,8 +41,8 @@ namespace Spacewars.Presentation
 
         private readonly string[] provingTabs={"Юниты","Юниты"};
         private static readonly PlayableResearchKind[][] ProvingResearchChains={
-            new[]{PlayableResearchKind.TankChassis},new[]{PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ExplorerRocketLauncher},
-            new[]{PlayableResearchKind.ShkvalGuidance},new[]{PlayableResearchKind.HawkSalvoSystems},
+            new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.TankHull},new[]{PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ExplorerRocketLauncher},
+            new[]{PlayableResearchKind.ShkvalGuidance},new[]{PlayableResearchKind.HawkSalvoSystems},new[]{PlayableResearchKind.HawkWarheads},new[]{PlayableResearchKind.IglaPiercing},
             new[]{PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.AdvancedWeaponSystems,PlayableResearchKind.UltimateWeaponSystems},
             new[]{PlayableResearchKind.ImprovedDefensiveSystems,PlayableResearchKind.AdvancedDefensiveSystems,PlayableResearchKind.UltimateDefensiveSystems},
             new[]{PlayableResearchKind.ReinforcedConcrete,PlayableResearchKind.AdvancedReinforcedConcrete}};
@@ -75,7 +77,7 @@ namespace Spacewars.Presentation
             var cameraPosition=cameraView.transform.position;var cameraRotation=cameraView.transform.rotation;float cameraZoom=cameraView.orthographicSize;
             StartSessionCore(false);paused=true;
             if(!terrain){cameraView.transform.SetPositionAndRotation(cameraPosition,cameraRotation);cameraView.orthographicSize=cameraZoom;}
-            if(terrain){loadingScreen.Q<Label>("loading-status").text="Подготовка полигона…";loadingScreen.style.display=DisplayStyle.Flex;loadingScreen.BringToFront();yield return PrepareMapPresentation();yield return PrepareLocalPresentations();}
+            if(terrain){loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка полигона…";loadingScreen.style.display=DisplayStyle.Flex;loadingScreen.BringToFront();yield return PrepareMapPresentation();yield return PrepareLocalPresentations();}
             while(!runtime.IsPrepared){if(runtime.IsStopped)throw new InvalidOperationException(runtime.Latest?.Failure??"Полигон остановлен.");yield return null;}
             ReadPresentationFrame();cameraView.enabled=true;
             if(terrain){
@@ -103,16 +105,19 @@ namespace Spacewars.Presentation
             provingGroundLayer?.RemoveFromHierarchy();provingGroundLayer=new VisualElement{name="proving-ground",pickingMode=PickingMode.Ignore};
             provingGroundLayer.style.position=Position.Absolute;provingGroundLayer.style.left=provingGroundLayer.style.right=provingGroundLayer.style.top=provingGroundLayer.style.bottom=0;root.Add(provingGroundLayer);
             provingLeft=provingRight=null;provingStatus=null;provingUnitDetail=null;
+            provingLandscapeButton=null;provingLandscapeChoices=null;
 
             provingLeft=ProvingPanel(0);provingRight=ProvingPanel(1);
             var phaseRow=new VisualElement{pickingMode=PickingMode.Ignore};phaseRow.style.position=Position.Absolute;phaseRow.style.left=Length.Percent(26);phaseRow.style.right=Length.Percent(26);phaseRow.style.top=8;phaseRow.style.alignItems=Align.Center;
             provingPhaseButton=Button(provingGroundBattle?"К расстановке":provingStartButton.text,()=>{if(provingGroundBattle)ResetProvingGround();else StartProvingGround();});
-            provingPhaseButton.name="proving-phase";provingPhaseButton.style.width=200;provingPhaseButton.style.height=40;phaseRow.Add(provingPhaseButton);provingGroundLayer.Add(phaseRow);
+            provingPhaseButton.name="proving-phase";provingPhaseButton.style.width=200;provingPhaseButton.style.height=40;phaseRow.Add(provingPhaseButton);
+            if (!provingGroundBattle) AddProvingLandscapeControl(phaseRow);
             ProvingMouseOnly(phaseRow);
             provingStatus=LobbyText("ПОЛИГОН · свободное управление",14);provingStatus.name="proving-status";
             provingStatus.pickingMode=PickingMode.Ignore;provingStatus.style.position=Position.Absolute;
             provingStatus.style.left=Length.Percent(26);provingStatus.style.right=Length.Percent(26);provingStatus.style.top=70;
             provingStatus.style.whiteSpace=WhiteSpace.Normal;provingStatus.style.unityTextAlign=TextAnchor.UpperCenter;provingGroundLayer.Add(provingStatus);
+            provingGroundLayer.Add(phaseRow);
             if(provingGroundBattle){provingStatus.text="ПОЛИГОН · общие вложения в армию и исследования";return;}
             // The live sandbox uses the ordinary HUD row, which reserves space for
             // the minimap beside construction/production/research context cards.
@@ -141,11 +146,18 @@ namespace Spacewars.Presentation
             var list=OrbitalTheme.Scroll();list.style.flexShrink=1;list.style.minHeight=0;panel.Add(list);
             if(provingTabs[side]=="Юниты"){
                 var units=Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>()
-                    .Where(PlayableUnitRules.Supported).OrderBy(RadialActionPresentation.UnitDisplaysLast).ThenBy(PlayableUnitRules.Aircraft);
+                    .Where(PlayableUnitRules.RangePlaceable).OrderBy(RadialActionPresentation.UnitDisplaysLast).ThenBy(PlayableUnitRules.Aircraft);
                 foreach(var kind in units){
                     var b=Button(UnitName(kind),()=>{provingUnit=provingSide==side&&provingUnit==kind?null:(PlayableEntityKind?)kind;provingSide=side;provingStatus.text="Игрок "+(side+1)+": "+UnitName(kind)+" — укажите точку на своей половине";});b.name="proving-unit-"+side+"-"+kind;b.style.flexShrink=0;b.style.height=b.style.minHeight=34;b.style.fontSize=14;b.style.marginBottom=4;
                     b.style.paddingLeft=36;b.style.unityTextAlign=TextAnchor.MiddleLeft;
-                    var icon=new OrbitalGlyph(kind.ToString().ToLowerInvariant());icon.style.position=Position.Absolute;icon.style.left=6;icon.style.top=6;icon.style.width=24;icon.style.height=20;b.Add(icon);
+                    var iconFrame=new VisualElement{pickingMode=PickingMode.Ignore};
+                    iconFrame.style.position=Position.Absolute;iconFrame.style.left=6;iconFrame.style.top=4;
+                    iconFrame.style.width=iconFrame.style.height=24;
+                    var icon=new ModelPortrait("proving-unit-portrait");
+                    icon.style.position=Position.Absolute;
+                    icon.Set(RadialActionPresentation.UnitArtwork(kind,false));
+                    icon.FitSquareContent(0);
+                    iconFrame.Add(icon);b.Add(iconFrame);
                     b.RegisterCallback<PointerEnterEvent>(_=>ShowProvingUnitDetail(b,side,kind));
                     b.RegisterCallback<PointerLeaveEvent>(_=>{if(provingUnitDetail!=null)provingUnitDetail.style.display=DisplayStyle.None;});list.Add(b);}
                 foreach(var action in new[]{Button("Убрать последний юнит",()=>runtime.RemoveProvingGroundUnits(side,false)),Button("Очистить юнитов стороны",()=>runtime.RemoveProvingGroundUnits(side,true))}){
@@ -153,8 +165,10 @@ namespace Spacewars.Presentation
                 }
             }else{
                 BindProvingResearchRuntime();
-                foreach(var chain in ProvingResearchChains)
+                foreach(var options in ProvingResearchChains)
                 {
+                    var chain=options.Where(kind=>PlayableResearchRules.AvailableIn(profile,kind)).ToArray();
+                    if(chain.Length==0)continue;
                     var rootKind=chain[0];
                     if(rootKind==PlayableResearchKind.ImprovedWeaponSystems){var groupHeading=LobbyText("Общие улучшения",11,OrbitalTheme.Muted);groupHeading.style.marginTop=3;groupHeading.style.marginBottom=1;list.Add(groupHeading);}
                     var row=new VisualElement{name="proving-research-row-"+side+"-"+rootKind};row.style.marginBottom=2;row.style.flexShrink=0;row.style.width=Length.Percent(100);list.Add(row);
@@ -173,14 +187,23 @@ namespace Spacewars.Presentation
             return panel;
         }
         private static string ProvingResearchTitle(PlayableResearchKind root)=>root switch {
-            PlayableResearchKind.ExplorerAssaultGuns=>"Исследователь",PlayableResearchKind.ShkvalGuidance=>"Шквал: наведение",PlayableResearchKind.HawkSalvoSystems=>"Ястреб: залп",PlayableResearchKind.ImprovedWeaponSystems=>"Урон",
-            PlayableResearchKind.ImprovedDefensiveSystems=>"Здоровье",PlayableResearchKind.ReinforcedConcrete=>"Усиленный бетон",_=>ProvingResearchName(root)};
-        private static string ProvingStageLabel(int stage)=>stage==0?"—":stage==1?"I":stage==2?"II":"III";
+            PlayableResearchKind.TankChassis=>UnitName(PlayableEntityKind.Tank),
+            PlayableResearchKind.ExplorerAssaultGuns=>UnitName(PlayableEntityKind.Explorer),
+            PlayableResearchKind.ShkvalGuidance=>UnitName(PlayableEntityKind.Shkval),
+            PlayableResearchKind.HawkSalvoSystems=>UnitName(PlayableEntityKind.Hawk)+" I",
+            PlayableResearchKind.HawkWarheads=>UnitName(PlayableEntityKind.Hawk)+" II",
+            PlayableResearchKind.IglaPiercing=>UnitName(PlayableEntityKind.Igla),
+            PlayableResearchKind.ImprovedWeaponSystems=>"Урон",
+            PlayableResearchKind.ImprovedDefensiveSystems=>"Здоровье",
+            PlayableResearchKind.ReinforcedConcrete=>"Усиленный бетон",
+            _=>PlayableResearchRules.Name(root)};
+        private static string ProvingStageLabel(PlayableResearchKind root,int stage)=>
+            stage==0?"—":stage==3?"III":stage==2||root==PlayableResearchKind.HawkWarheads?"II":"I";
         private static string ProvingResearchArtwork(PlayableResearchKind kind)=>kind switch {
-            PlayableResearchKind.TankChassis=>RadialActionPresentation.UnitArtwork(PlayableEntityKind.Tank,true),
+            PlayableResearchKind.TankChassis or PlayableResearchKind.TankHull or PlayableResearchKind.HawkWarheads=>RadialActionPresentation.ResearchArtwork(kind),
             PlayableResearchKind.ExplorerAssaultGuns=>RadialActionPresentation.UnitArtwork(PlayableEntityKind.Explorer,true),
             PlayableResearchKind.ShkvalGuidance=>RadialActionPresentation.UnitArtwork(PlayableEntityKind.Shkval,true),
-            PlayableResearchKind.HawkSalvoSystems=>RadialActionPresentation.UnitArtwork(PlayableEntityKind.Hawk,true),_=>OrbitalPrecision.ResearchGlyph(kind)};
+            PlayableResearchKind.HawkSalvoSystems=>RadialActionPresentation.ResearchArtwork(kind),_=>OrbitalPrecision.ResearchGlyph(kind)};
         private void CycleProvingResearch(int side,PlayableResearchKind[] chain)
         {
             if(runtime==null||provingGroundBusy||provingGroundBattle)return;
@@ -201,43 +224,157 @@ namespace Spacewars.Presentation
             provingResearchStages[key]=stage;
             if(button.userData is int shown&&shown==stage)return;
             button.userData=stage;
-            var badge=button.Q<Label>("proving-research-stage-"+side+"-"+chain[0]);badge.text=ProvingStageLabel(stage);badge.style.color=stage>0?OrbitalTheme.Cyan:OrbitalTheme.Muted;badge.style.backgroundColor=stage>0?PanelColor:Color.clear;
+            var badge=button.Q<Label>("proving-research-stage-"+side+"-"+chain[0]);badge.text=ProvingStageLabel(chain[0],stage);badge.style.color=stage>0?OrbitalTheme.Cyan:OrbitalTheme.Muted;badge.style.backgroundColor=stage>0?PanelColor:Color.clear;
             button.Q<RadialArtwork>().Set(ProvingResearchArtwork(chain[Math.Max(0,stage-1)]),upgraded:true,available:stage>0);
-            button.tooltip=ProvingResearchTitle(chain[0])+" · "+ProvingStageLabel(stage)+"\nНажмите для следующей ступени; после последней цепочка выключается.";
+            button.tooltip=PlayableResearchRules.Name(chain[Math.Max(0,stage-1)])+" · "+ProvingStageLabel(chain[0],stage)+"\nНажмите для следующей ступени; после последней цепочка выключается.";
         }
         private string ProvingResearchDescription(int side,PlayableResearchKind[] chain)
         {
             int stage=provingResearchStages.TryGetValue((side,chain[0]),out var current)?current:0;
-            var kind=chain[Math.Max(0,stage-1)];string cycle=chain.Length==2&&chain[0]==PlayableResearchKind.ExplorerAssaultGuns?"выкл. → орудия → ракеты → выкл.":"выкл. → "+string.Join(" → ",Enumerable.Range(1,chain.Length).Select(ProvingStageLabel))+" → выкл.";
-            return PlayableResearchRules.Name(kind)+" · "+ProvingStageLabel(stage)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,kind,ProvingView(side)?.OwnerResearch)+"\n\nНажатие по строке: "+cycle+"\nПредыдущие ступени включаются автоматически. Применяется сразу, без зданий.";
+            var kind=chain[Math.Max(0,stage-1)];string cycle=chain.Length==2&&chain[0]==PlayableResearchKind.ExplorerAssaultGuns?"выкл. → орудия → ракеты → выкл.":"выкл. → "+string.Join(" → ",Enumerable.Range(1,chain.Length).Select(level=>ProvingStageLabel(chain[0],level)))+" → выкл.";
+            return PlayableResearchRules.Name(kind)+" · "+ProvingStageLabel(chain[0],stage)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,kind,ProvingView(side)?.OwnerResearch)+"\n\nНажатие по строке: "+cycle+"\nПредыдущие ступени включаются автоматически. Применяется сразу, без зданий.";
         }
-        private static string ProvingResearchName(PlayableResearchKind kind)=>kind switch {
-            PlayableResearchKind.TankChassis=>PlayableResearchRules.Name(kind),PlayableResearchKind.ExplorerAssaultGuns=>"Исследователь: орудия",
-            PlayableResearchKind.ShkvalGuidance=>PlayableResearchRules.Name(kind),PlayableResearchKind.HawkSalvoSystems=>"Ястреб: залповый огонь",
-            PlayableResearchKind.UltimateWeaponSystems=>"Урон III",PlayableResearchKind.UltimateDefensiveSystems=>"Здоровье III",
-            PlayableResearchKind.ImprovedWeaponSystems=>"Урон I",PlayableResearchKind.AdvancedWeaponSystems=>"Урон II",
-            PlayableResearchKind.ImprovedDefensiveSystems=>"Здоровье I",PlayableResearchKind.AdvancedDefensiveSystems=>"Здоровье II",_=>PlayableResearchRules.Name(kind)
-        };
-        private void ShowProvingUnitDetail(VisualElement button,int side,PlayableEntityKind kind)=>ShowProvingDetail(button,side,PlayableMenuDescriptions.Unit(profile,kind,ProvingView(side)?.OwnerResearch,freeEconomy:true));
-        private void ShowProvingDetail(VisualElement button,int side,string description)
+        private void ShowProvingUnitDetail(VisualElement button,int side,PlayableEntityKind kind)=>ShowProvingDetail(button,side,PlayableMenuDescriptions.Unit(profile,kind,ProvingView(side)?.OwnerResearch,freeEconomy:true),RadialActionPresentation.UnitArtwork(kind,false));
+        private void ShowProvingDetail(VisualElement button,int side,string description,string portraitKey=null)
         {
+            const int portraitSize=76;
+            const int portraitTopMargin=5;
             if(provingUnitDetail==null){
                 provingUnitDetail=new VisualElement{name="proving-unit-detail",pickingMode=PickingMode.Ignore};
                 provingUnitDetail.style.position=Position.Absolute;OrbitalPrecision.Frame(provingUnitDetail);provingGroundLayer.Add(provingUnitDetail);
+                provingUnitDetail.RegisterCallback<GeometryChangedEvent>(evt=>ClampProvingDetailTop(evt.newRect.height));
+                var portrait=new ModelPortrait(){name="proving-detail-portrait"};
+                portrait.style.width=portrait.style.height=portraitSize;portrait.style.marginLeft=8;portrait.style.marginTop=portraitTopMargin;
+                provingUnitDetail.Add(portrait);
                 var text=new Label{name="proving-unit-description",pickingMode=PickingMode.Ignore};
                 text.style.whiteSpace=WhiteSpace.Normal;text.style.color=OrbitalTheme.Ink;text.style.fontSize=13;
                 text.style.paddingLeft=text.style.paddingRight=10;text.style.paddingTop=text.style.paddingBottom=6;provingUnitDetail.Add(text);
             }
-            var label=provingUnitDetail.Q<Label>();label.text=description;
+            var artwork=provingUnitDetail.Q<ModelPortrait>();artwork.Set(portraitKey);
+            bool hasPortrait=artwork.Texture!=null;
+            if(hasPortrait)artwork.FitSquareContent(0);
+            artwork.style.display=hasPortrait?DisplayStyle.Flex:DisplayStyle.None;
+            var label=provingUnitDetail.Q<Label>("proving-unit-description");
+            label.text=description;
+            provingUnitDetail.Q("proving-armour-detail")?.RemoveFromHierarchy();
             float width=Mathf.Min(320,root.contentRect.width-24);
-            float height=label.MeasureTextSize(label.text,width-20,VisualElement.MeasureMode.Exactly,0,VisualElement.MeasureMode.Undefined).y+16;
+            float height=label.MeasureTextSize(description,width-20,VisualElement.MeasureMode.Exactly,0,VisualElement.MeasureMode.Undefined).y+16+(hasPortrait?portraitSize+portraitTopMargin:0);
+            int health=description.IndexOf("\nЗдоровье: ",StringComparison.Ordinal);
+            if(health>=0)
+            {
+                int next=description.IndexOf('\n',health+1);
+                if(next<0)next=description.Length;
+                string stat=description.Substring(health+1,next-health-1);
+                string tag=ArmourStat.Split(ref stat,out var armour,out _);
+                if(tag!=null)
+                {
+                    label.text=description.Substring(0,health).TrimEnd();
+                    var details=new VisualElement{name="proving-armour-detail",pickingMode=PickingMode.Ignore};
+                    details.style.paddingLeft=details.style.paddingRight=10;
+                    details.style.paddingBottom=6;
+                    var row=new VisualElement{pickingMode=PickingMode.Ignore};
+                    row.style.flexDirection=FlexDirection.Row;row.style.alignItems=Align.Center;
+                    var healthLabel=new Label(stat){pickingMode=PickingMode.Ignore};
+                    healthLabel.style.fontSize=13;healthLabel.style.color=OrbitalTheme.Ink;
+                    row.Add(healthLabel);
+                    ArmourStat.Append(row,tag,armour,null,13);details.Add(row);
+                    var suffix=new Label{pickingMode=PickingMode.Ignore,text=description.Substring(next).TrimStart()};
+                    suffix.style.whiteSpace=WhiteSpace.Normal;suffix.style.color=OrbitalTheme.Ink;suffix.style.fontSize=13;
+                    details.Add(suffix);provingUnitDetail.Add(details);
+                }
+            }
             var anchor=provingGroundLayer.WorldToLocal(button.worldBound.position);
             float left=side==0?provingLeft.layout.x+provingLeft.layout.width+8:provingRight.layout.x-width-8;
             provingUnitDetail.style.width=width;provingUnitDetail.style.left=Mathf.Clamp(left,6,Mathf.Max(6,root.contentRect.width-width-6));
-            provingUnitDetail.style.top=Mathf.Clamp(anchor.y,6,Mathf.Max(6,root.contentRect.height-height-6));
+            provingDetailAnchorY=anchor.y;
+            ClampProvingDetailTop(height);
             provingUnitDetail.style.display=DisplayStyle.Flex;provingUnitDetail.BringToFront();
         }
-        private bool ProvingGroundOverUi(Vector2 point)=>provingGround!=null&&(provingLeft?.worldBound.Contains(point)==true||provingRight?.worldBound.Contains(point)==true||provingConstruction?.worldBound.Contains(point)==true||provingPhaseButton?.worldBound.Contains(point)==true);
+        private void ClampProvingDetailTop(float height)
+        {
+            float top=Mathf.Clamp(provingDetailAnchorY,6,Mathf.Max(6,root.contentRect.height-height-6));
+            if(!Mathf.Approximately(provingUnitDetail.style.top.value.value,top))
+                provingUnitDetail.style.top=top;
+        }
+        private static string ProvingLandscapeLabel(ProvingGroundLandscape landscape) => landscape switch
+        {
+            ProvingGroundLandscape.OpenField => "Открытое поле",
+            ProvingGroundLandscape.Narrow => "Узкий проход · 12 м",
+            ProvingGroundLandscape.Medium => "Средний проход · 24 м",
+            ProvingGroundLandscape.Wide => "Широкий проход · 36 м",
+            _ => throw new ArgumentOutOfRangeException(nameof(landscape))
+        };
+
+        private void AddProvingLandscapeControl(VisualElement row)
+        {
+            row.style.flexDirection=FlexDirection.Row;
+            row.style.justifyContent=Justify.Center;
+            provingPhaseButton.style.width=Length.Percent(38);
+            var control=new VisualElement { pickingMode=PickingMode.Ignore };
+            control.style.width=Length.Percent(62);
+            row.Add(control);
+
+            provingLandscapeChoices=new VisualElement { name="proving-landscape-choices" };
+            provingLandscapeChoices.style.position=Position.Absolute;
+            provingLandscapeChoices.style.top=42;
+            provingLandscapeChoices.style.left=0;
+            provingLandscapeChoices.style.right=0;
+            provingLandscapeChoices.style.paddingTop=4;
+            provingLandscapeChoices.style.paddingBottom=4;
+            provingLandscapeChoices.style.backgroundColor=OrbitalTheme.Background;
+            provingLandscapeChoices.style.display=DisplayStyle.None;
+
+            provingLandscapeButton=Button("", () =>
+                SetProvingLandscapeChoices(provingLandscapeChoices.style.display.value!=DisplayStyle.Flex));
+            provingLandscapeButton.name="proving-landscape";
+            provingLandscapeButton.style.height=40;
+            var title="Ландшафт · "+ProvingLandscapeLabel(provingGround.Landscape);
+            provingLandscapeButton.tooltip=title+"\nСмена ландшафта сбросит обе стороны";
+            provingLandscapeButton.style.flexDirection=FlexDirection.Row;
+            provingLandscapeButton.style.alignItems=Align.Center;
+            var caption=new Label(title) { pickingMode=PickingMode.Ignore };
+            caption.style.flexGrow=1;
+            caption.style.flexShrink=1;
+            caption.style.minWidth=0;
+            caption.style.overflow=Overflow.Hidden;
+            caption.style.textOverflow=TextOverflow.Ellipsis;
+            caption.style.whiteSpace=WhiteSpace.NoWrap;
+            var arrow=new Label("▾") { pickingMode=PickingMode.Ignore };
+            arrow.style.flexShrink=0;
+            provingLandscapeButton.Add(caption);
+            provingLandscapeButton.Add(arrow);
+            control.Add(provingLandscapeButton);
+            control.Add(provingLandscapeChoices);
+
+            foreach (ProvingGroundLandscape landscape in Enum.GetValues(typeof(ProvingGroundLandscape)))
+            {
+                string label=ProvingLandscapeLabel(landscape);
+                var choice=Button((landscape==provingGround.Landscape?"✓ ":"")+label,()=>SelectProvingLandscape(landscape));
+                choice.name="proving-landscape-"+landscape;
+                choice.style.height=30;
+                provingLandscapeChoices.Add(choice);
+            }
+            var hint=LobbyText("Смена ландшафта сбросит обе стороны",12);
+            hint.style.paddingLeft=4;
+            hint.style.whiteSpace=WhiteSpace.Normal;
+            provingLandscapeChoices.Add(hint);
+        }
+
+        private void SetProvingLandscapeChoices(bool open)
+        {
+            provingLandscapeChoices.style.display=open?DisplayStyle.Flex:DisplayStyle.None;
+            provingStatus.style.visibility=open?Visibility.Hidden:Visibility.Visible;
+        }
+
+        private void SelectProvingLandscape(ProvingGroundLandscape landscape)
+        {
+            if (!ProvingPreparation) return;
+            SetProvingLandscapeChoices(false);
+            if (landscape!=provingGround.Landscape) RestoreProvingPreparation(landscape);
+        }
+
+        private bool ProvingGroundOverUi(Vector2 point)=>provingGround!=null&&(provingLeft?.worldBound.Contains(point)==true||provingRight?.worldBound.Contains(point)==true||provingConstruction?.worldBound.Contains(point)==true||provingPhaseButton?.worldBound.Contains(point)==true||provingLandscapeButton?.worldBound.Contains(point)==true||
+            (provingLandscapeChoices?.style.display.value==DisplayStyle.Flex&&provingLandscapeChoices.worldBound.Contains(point)));
         private static void ProvingMouseOnly(VisualElement panel)
         {
             // Keep pointer callbacks, but never let Toolkit focus/submit navigation capture camera keys.
@@ -320,7 +457,7 @@ namespace Spacewars.Presentation
                         .Where(k=>PlayableUnitRules.Supported(k)&&PlayableUnitRules.Aircraft(k)==hangar).OrderBy(RadialActionPresentation.UnitDisplayOrder))
                     {
                         var order=Button(UnitName(kind)+" · произвести",()=>ProvingCommand(side,PlayableUnitRules.ProductionCommand(kind),new[]{building.Id}));
-                        if(kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Skat||kind==PlayableEntityKind.Cerberus)
+                        if(kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Skat||PlayableUnitRules.RequiresTierThree(kind))
                         {
                             order.name="proving-produce-"+kind;
                             order.text=UnitName(kind)+" · бесплатно";
@@ -348,9 +485,10 @@ namespace Spacewars.Presentation
             var hangar=perspective?.Buildings.FirstOrDefault(b=>b.Id==id);
             bool ready=hangar?.Phase==ConstructionPhase.Ready&&!hangar.SystemsDisabled&&hangar.PrivateState?.Lifecycle?.Selling!=true;
             bool cerberus=order.name=="proving-produce-Cerberus";
-            bool science=perspective!=null&&(cerberus?OfflinePadWorldActions.CerberusAvailable(perspective):OfflinePadWorldActions.ShkvalAvailable(perspective));
+            bool tierThree=cerberus||order.name=="proving-produce-Leviathan";
+            bool science=perspective!=null&&(tierThree?OfflinePadWorldActions.TierThreeAvailable(perspective):OfflinePadWorldActions.ShkvalAvailable(perspective));
             order.SetEnabled(ready&&science);
-            order.tooltip=!ready?(cerberus||order.name=="proving-produce-Igla"?"Нужна готовая фабрика":"Нужен готовый ангар"):!science?(cerberus?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр"):"Бесплатно";
+            order.tooltip=!ready?(cerberus||order.name=="proving-produce-Igla"?"Нужна готовая фабрика":"Нужен готовый ангар"):!science?(tierThree?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр"):"Бесплатно";
         }
         private PlayableSnapshot ProvingView(int side)=>runtime?.ParticipantView(side==0?"player-1":"enemy-1");
         private void ProvingCommand(int side,PlayableCommandKind kind,int[] ids=null,int site=0,int slot=0,PlayableBuildingKind buildingKind=PlayableBuildingKind.Headquarters,int parent=0,PlayableResearchKind research=PlayableResearchKind.TankChassis)
@@ -384,6 +522,8 @@ namespace Spacewars.Presentation
             if(iglaOrder!=null)UpdateProvingGatedOrder(iglaOrder);
             var cerberusOrder=provingConstruction?.Q<Button>("proving-produce-Cerberus");
             if(cerberusOrder!=null)UpdateProvingGatedOrder(cerberusOrder);
+            var cruiserOrder=provingConstruction?.Q<Button>("proving-produce-Leviathan");
+            if(cruiserOrder!=null)UpdateProvingGatedOrder(cruiserOrder);
             if(runtime.ProvingGroundEditStatus!=null&&provingStatus!=null)provingStatus.text=runtime.ProvingGroundEditStatus;
         }
         private static double ProvingDistance(NavPoint a,NavPoint b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
@@ -394,12 +534,18 @@ namespace Spacewars.Presentation
             CloseProvingMenu();provingGroundBattle=true;paused=menuPaused=false;provingUnit=null;
             CloseMap();RestoreProvingMap();SetMatchUi(true);CreateProvingGroundUi();menuNavigation.SetScope(null);root.Focus();
         }
-        private void ResetProvingGround()
+        private void ResetProvingGround() => RestoreProvingPreparation();
+
+        private void RestoreProvingPreparation(ProvingGroundLandscape? landscape = null)
         {
             if(provingGroundBusy||provingGround==null)return;
+            bool terrainChanged=landscape.HasValue&&landscape.Value!=provingGround.Landscape;
+            var setup=provingGroundBattle&&!terrainChanged
+                ? runtime.ProvingGroundResetSetup??provingGround
+                : new ProvingGroundSetup(provingGround.Profile,landscape);
             CloseProvingMenu();
-            provingGround=provingGroundBattle?runtime.ProvingGroundResetSetup??provingGround:new ProvingGroundSetup(provingGround.Profile);
-            provingGroundBattle=false;provingUnit=null;CloseOrbital();CancelScanTarget();paused=true;RebuildProvingGround();
+            provingGround=setup;
+            provingGroundBattle=false;provingUnit=null;CloseOrbital();CancelScanTarget();paused=true;RebuildProvingGround(terrainChanged);
         }
         private void ExitProvingGround()
         {

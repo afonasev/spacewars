@@ -10,6 +10,8 @@ namespace Spacewars.Runtime
     public sealed class NavigationRoutePort
     {
         private readonly NavigationSession session;
+        private LanHostRouteInbox lanRoutes;
+        internal LanHostRouteInbox LanRoutes { get => Volatile.Read(ref lanRoutes); set => Volatile.Write(ref lanRoutes, value); }
         internal NavigationRoutePort(NavigationSession session)
         { this.session = session ?? throw new ArgumentNullException(nameof(session)); }
 

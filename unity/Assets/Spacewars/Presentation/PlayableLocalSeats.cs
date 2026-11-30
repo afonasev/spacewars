@@ -22,7 +22,7 @@ namespace Spacewars.Presentation
         private PanelSettings ownedPanelSettings;
         private PlayableMapTerrain sharedMapTerrain;
         private PlayableMapSurface sharedLocalMap;
-        private Label sharedMapClock;
+        private Button sharedMapClock;
         private OfflinePresentationFrame sharedMapProjection;
         private bool sharedMapHasOpposingTeams;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -41,6 +41,8 @@ namespace Spacewars.Presentation
                 sharedMapBackdrop.style.backgroundColor=new Color(.035f,.05f,.055f,1);panelRoot.Add(sharedMapBackdrop);
             }
             splitDividers=new SplitScreenDividers();panelRoot.Add(splitDividers);
+            // LAN opponents share a device but keep their own fog and minimap.
+            if(LanMatch&&localPresentations.Select(seat=>seat.view.Team).Distinct().Skip(1).Any())return;
             sharedMapTerrain=new PlayableMapTerrain(profile, overheadTerrain: tacticalTerrain?.CompactTerrain);
             sharedMapFrame=new VisualElement{name="ordinary-shared-minimap"};sharedMapFrame.style.position=Position.Absolute;sharedMapFrame.style.left=Length.Percent(localPresentations.Count==3?(FreeScreenSlot%2==0?25:75):50);StyleRegion(sharedMapFrame);OrbitalPrecision.Frame(sharedMapFrame,MinimapOutline,localPresentations.Count==2);
             sharedMapFrame.style.paddingLeft=sharedMapFrame.style.paddingRight=sharedMapFrame.style.paddingTop=sharedMapFrame.style.paddingBottom=4;
@@ -48,11 +50,22 @@ namespace Spacewars.Presentation
             else sharedMapFrame.style.top=Length.Percent(localPresentations.Count==3?(FreeScreenSlot/2==0?25:75):50);
             panelRoot.Add(sharedMapFrame);sharedMapFrame.RegisterCallback<GeometryChangedEvent>(_=>UpdateLocalDividers());
             sharedLocalMap=new PlayableMapSurface(profile,sharedMapTerrain.Texture){OwnerPaint=owner=>spectatorMode?MatchMapPaint(owner):LobbyPaint(owner)};sharedLocalMap.style.flexShrink=0;sharedMapFrame.Add(sharedLocalMap);
-            sharedMapClock=new Label();sharedMapClock.style.fontSize=12;sharedMapClock.style.color=Ink;sharedMapClock.style.unityTextAlign=TextAnchor.MiddleCenter;sharedMapClock.style.height=20;sharedMapClock.style.flexShrink=0;sharedMapClock.style.marginTop=sharedMapClock.style.marginBottom=sharedMapClock.style.marginLeft=sharedMapClock.style.marginRight=0;sharedMapFrame.Add(sharedMapClock);
+            sharedMapClock=CreateMapClockButton();
+            var clockStyles=Resources.Load<StyleSheet>("OrbitalCommand");
+            if(clockStyles!=null)sharedMapClock.styleSheets.Add(clockStyles);
+            sharedMapFrame.Add(sharedMapClock);
             sharedMapLayoutCallback=_=>LayoutSharedLocalMap();panelRoot.RegisterCallback(sharedMapLayoutCallback);LayoutSharedLocalMap();
             foreach(var seat in localPresentations)seat.root.Q("tactical-minimap-frame").style.display=DisplayStyle.None;
         }
         private EventCallback<GeometryChangedEvent> sharedMapLayoutCallback;
+        private bool SharedMapClockAt(Vector2 point)
+        {
+            var coordinator=localCoordinator??this;
+            return coordinator.sharedMapFrame!=null&&coordinator.sharedMapClock!=null&&
+                coordinator.sharedMapFrame.resolvedStyle.display!=DisplayStyle.None&&
+                coordinator.sharedMapClock.worldBound.Contains(point);
+        }
+
         private void LayoutSharedLocalMap()
         {
             if(sharedLocalMap==null||sharedMapFrame==null)return;
@@ -113,7 +126,7 @@ namespace Spacewars.Presentation
             splitDividers.Set(localPresentations.Count,map);
             if(visible)OrbitalTheme.LayoutDeviceDiagnostics(panelRoot,splitDividers,map.HasValue?sharedMapFrame:null);
         }
-        private void DisposeSharedLocalMap(){panelRoot?.RemoveFromClassList("local-split-screen");OrbitalTheme.LayoutDeviceDiagnostics(panelRoot);splitDividers?.RemoveFromHierarchy();splitDividers=null;if(sharedMapLayoutCallback!=null){panelRoot.UnregisterCallback(sharedMapLayoutCallback);sharedMapLayoutCallback=null;}sharedMapBackdrop?.RemoveFromHierarchy();sharedMapBackdrop=null;sharedMapFrame?.RemoveFromHierarchy();sharedMapFrame=null;sharedLocalMap=null;sharedMapProjection=null;sharedMapTerrain?.Dispose();sharedMapTerrain=null;}
+        private void DisposeSharedLocalMap(){panelRoot?.RemoveFromClassList("local-split-screen");OrbitalTheme.LayoutDeviceDiagnostics(panelRoot);splitDividers?.RemoveFromHierarchy();splitDividers=null;if(sharedMapLayoutCallback!=null){panelRoot.UnregisterCallback(sharedMapLayoutCallback);sharedMapLayoutCallback=null;}sharedMapBackdrop?.RemoveFromHierarchy();sharedMapBackdrop=null;sharedMapFrame?.RemoveFromHierarchy();sharedMapFrame=null;sharedMapClock=null;sharedLocalMap=null;sharedMapProjection=null;sharedMapTerrain?.Dispose();sharedMapTerrain=null;}
         private void ExpandLocalMenu(bool expanded)
         {
             if(!expanded){ConfigureLocalViewport(localViewportIndex,localHumanCount);return;}
@@ -146,8 +159,12 @@ namespace Spacewars.Presentation
         private System.Collections.IEnumerator PrepareLocalPresentations()
         {
             DisposeLocalChildren();localPresentations.Add(this);
-            if(matchSetup!=null)NativeScreenLayout.Normalize(matchSetup);
-            var humans=matchSetup?.Participants?.Select((p,i)=>new{Participant=p,Index=i}).Where(p=>p.Participant.Human||p.Participant.ScreenSlot>=0).OrderByDescending(p=>p.Participant.Human).ThenBy(p=>p.Index).ToArray();
+            if(matchSetup!=null&&!LanMatch)NativeScreenLayout.Normalize(matchSetup);
+            var lanSeats=LanMatch?LanLocalSeats:Array.Empty<int>();
+            var humans=matchSetup?.Participants?.Select((p,i)=>new{Participant=p,Index=i})
+                .Where(p=>LanMatch?lanSeats.Contains(p.Index):p.Participant.Human||p.Participant.ScreenSlot>=0)
+                .OrderByDescending(p=>p.Participant.Human).ThenBy(p=>p.Index).ToArray();
+
             if(humans==null||humans.Length==0){localBinding=null;localHumanCount=1;ResetLocalViewport();yield break;}
             localHumanCount=humans.Length;
             for(int index=0;index<humans.Length;index++)
@@ -159,10 +176,11 @@ namespace Spacewars.Presentation
                     seat=host.AddComponent<PlayableBootstrap>();seat.enabled=false;seat.localCoordinator=this;seat.localInputFocused=localInputFocused;seat.profile=profile;seat.matchSetup=matchSetup;seat.generation=generation;seat.runtime=runtime;seat.localHumanCount=humans.Length;
                     localPresentations.Add(seat);
                 }
+                if(LanMatch){humans[index].Participant.DeviceId=LanDeviceId(index);humans[index].Participant.ScreenSlot=lanScreenSlots.TryGetValue(LanLocalControls[index],out var slot)?slot:index;}
                 seat.localBinding=humans[index].Participant;seat.localRosterIndex=humans[index].Index;seat.localViewportIndex=humans[index].Participant.ScreenSlot;
                 seat.spectatorMode=matchSetup.Spectator;
                 if(seat.spectatorMode){seat.spectatorPerspective=(PlayableOwner)seat.localRosterIndex;seat.spectatorFrame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);seat.spectatorTableMode=SpectatorTableMode.Collapsed;}
-                seat.view=runtime.ParticipantView(seat.LocalOwnerId);
+                seat.view=RemoteMatch?seat.ReadLanView(seat.LocalOwnerId):runtime.ParticipantView(seat.LocalOwnerId);
                 if(index>0){seat.CreateWorldCore(true);yield return seat.world.Preparation;
                     seat.mapTerrain=new PlayableMapTerrain(profile, staged:true, overheadTerrain: tacticalTerrain?.CompactTerrain);yield return seat.mapTerrain.Preparation;
                     seat.CreateHud();loadingScreen?.BringToFront();seat.input=seat.gameObject.AddComponent<PlayableInput>();seat.BindLocalKeyboardInput();}
@@ -191,9 +209,9 @@ namespace Spacewars.Presentation
         private void BindLocalKeyboardInput()
         {
             input.Select=Select;input.Order=Order;input.Stop=()=>Submit(PlayableCommandKind.Stop);input.Hold=()=>Submit(PlayableCommandKind.Hold);
-            input.CancelContext=()=>{if(CancelScanTarget())return true;if(CancelTeamSignal())return true;if(mapOpen){CloseMap();return true;}return CloseBattleContext();};input.TogglePause=()=>Pause(!paused);input.Restart=Restart;input.FocusLost=()=>{var coordinator=localCoordinator??this;if(!coordinator.battleHudUnattended&&!coordinator.routePerformanceEvidence)Pause(true);};
+            input.CancelContext=()=>{if(CancelScanTarget())return true;if(CancelTeamSignal())return true;if(mapOpen){CloseMap();return true;}return CloseBattleContext();};input.TogglePause=()=>Pause(LanMatch?!(localCoordinator??this).menuPaused:!paused);input.Restart=Restart;input.FocusLost=()=>{var coordinator=localCoordinator??this;if(!coordinator.LanMatch&&!coordinator.battleHudUnattended&&!coordinator.routePerformanceEvidence)Pause(true);};
             input.IsPointerOverUi=OverUi;input.IsKeyboardInUi=()=>MenuOwnsInput||root?.focusController?.focusedElement is VisualElement focused&&root.Contains(focused)&&(focused is Button||focused is TextField);
-            input.MapAt=MapAt;input.MapSelect=MapSelect;input.MapPan=PanMap;input.MapOrder=MapOrder;input.ToggleMap=ToggleMap;input.CloseMap=CloseMap;input.Pan=Pan;input.Zoom=Zoom;input.Drag=DrawDrag;BindKeyboardCommands();BindChatInput();
+            input.MapAt=MapAt;input.MapSelect=MapSelect;input.MapPan=PanMap;input.MapOrder=MapOrder;input.ToggleMap=ToggleMap;input.CloseMap=()=>{if(!lanSignalMap)CloseMap();};input.Pan=Pan;input.Zoom=Zoom;input.Drag=DrawDrag;BindKeyboardCommands();BindChatInput();
             input.AttackModeChanged=active=>{commandCursor?.Set(false);notice="";};
         }
         private void ConfigureLocalViewport(int index,int count)
@@ -291,7 +309,7 @@ namespace Spacewars.Presentation
             }
             return null;
         }
-        private void PauseFrom(PlayableBootstrap seat,bool value){localPauseOwner=value?this:null;Pause(value);}
+        private void PauseFrom(PlayableBootstrap seat,bool value){if(LanMatch){seat.SetLanLocalMenu(value);return;}localPauseOwner=value?this:null;Pause(value);}
         private void BroadcastPause(bool value)
         {
             if(value&&localPauseOwner==null)localPauseOwner=this;

@@ -206,15 +206,14 @@ namespace Spacewars.Presentation
             if(clearSearch)search.SetValueWithoutNotify("");
             RenderFields();navigation.SetScope(Page,Back,fields.Query<TextField>().First());
         }
-        private static bool UnitUpgradePortrait(string glyph)=>glyph is "tankHybridUpgraded" or "explorerUpgraded" or "shkval-guidance-3" or "hawkUpgraded";
-        private static VisualElement ObjectIcon(string glyph)
+        private static VisualElement ObjectIcon(string glyph,bool unitPortrait=false)
         {
             VisualElement icon;
-            if(UnitUpgradePortrait(glyph))
+            if(RadialArtwork.IsUnitUpgradePortrait(glyph))
             {
                 var artwork=new RadialArtwork();artwork.Set(glyph,upgraded:true);icon=artwork;
             }
-            else icon=new OrbitalGlyph(glyph);
+            else icon=new OrbitalGlyph(glyph,fitSquarePortrait:unitPortrait);
             icon.pickingMode=PickingMode.Ignore;icon.style.width=24;icon.style.height=24;icon.style.flexShrink=0;icon.style.marginRight=6;
             return icon;
         }
@@ -245,7 +244,7 @@ namespace Spacewars.Presentation
                 {
                     string obj=item;var action=OrbitalTheme.Action("",()=>OpenObject(choice,obj),"lab-object-"+obj.Replace('/','-').Replace(' ','-'),obj==entity&&choice==section);
                     string glyph=NativeBalanceLabels.Glyph(obj);
-                    if(glyph!=null)action.Add(ObjectIcon(glyph));
+                    if(glyph!=null)action.Add(ObjectIcon(glyph,choice=="Юниты"));
                     action.style.height=StyleKeyword.Auto;var label=new Label(obj){pickingMode=PickingMode.Ignore};label.AddToClassList("lab-tree-label");label.style.fontSize=14;label.style.flexShrink=1;label.style.whiteSpace=WhiteSpace.Normal;action.Add(label);action.EnableInClassList("lab-dirty",dirtyObjects.Contains((choice,obj)));children.Add(action);
 
                 }
@@ -267,6 +266,18 @@ namespace Spacewars.Presentation
             if(visible.Length==0&&aiVisible.Length==0&&audioVisible.Length==0)grid.Add(OrbitalTheme.Text(query.Length==0&&section==Changes?"Нет несохранённых изменений.":"Параметры не найдены. Попробуйте другое название.","orbital-muted"));
             if(query.Length==0&&(section=="Юниты"||section=="Здания"))
             {
+                foreach(var unit in Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().Where(k=>section=="Юниты" && OfflinePadWorldActions.Name(k)==entity))
+                {
+                    var card=new VisualElement{name="lab-"+unit.ToString().ToLowerInvariant()+"-card"};
+                    card.style.width=Length.Percent(100);card.style.flexDirection=FlexDirection.Row;
+                    card.style.alignItems=Align.Center;card.style.marginBottom=8;
+                    var portrait=new ModelPortrait();portrait.Set(RadialActionPresentation.UnitArtwork(unit,false));
+                    portrait.FitSquareContent(0);
+                    portrait.style.width=80;portrait.style.height=70;portrait.style.flexShrink=0;portrait.style.marginRight=10;
+                    var description=OrbitalTheme.Text(PlayableMenuDescriptions.UnitRole(selected,unit),"orbital-muted");
+                    description.style.whiteSpace=WhiteSpace.Normal;description.style.flexGrow=1;description.style.flexBasis=0;
+                    card.Add(portrait);card.Add(description);grid.Add(card);
+                }
                 var related=NativeBalanceLabels.RelatedResearch(entity);
                 if(related.Length>0)
                 {
@@ -275,7 +286,7 @@ namespace Spacewars.Presentation
                     {
                         string research=target;
                         string glyph=NativeBalanceLabels.Glyph(research);
-                        bool portraitLink=glyph==ModelPortrait.RocketLauncherArtwork||UnitUpgradePortrait(glyph);
+                        bool portraitLink=glyph==ModelPortrait.RocketLauncherArtwork||RadialArtwork.IsUnitUpgradePortrait(glyph);
                         string label="Исследования → "+research;
                         var link=OrbitalTheme.Action(portraitLink?"":label,()=>OpenObject(NativeBalanceLabels.Research,research,true),"lab-research-link-"+research.Replace(' ','-'));
                         if(portraitLink)

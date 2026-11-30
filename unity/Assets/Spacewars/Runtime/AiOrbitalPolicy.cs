@@ -426,7 +426,7 @@ namespace Spacewars.Runtime
             bool air = unit.Kind == PlayableEntityKind.Hawk;
             double range = AiPositionDevelopmentPlanner.Range(p, tower.Kind);
             double initial = D(tower.Position, unit.Position);
-            double speed = PlayableUnitRules.Speed(p, unit.Kind, unit.Upgraded);
+            double speed = PlayableUnitRules.Speed(p,unit);
             // Reserve the second half of the effect for the fight itself.
             double reach = speed * (Data(p).orbitalSystemFailureSeconds / 2 + reactionSeconds);
             double beforeDelivery = speed * reactionSeconds;
@@ -492,7 +492,7 @@ namespace Spacewars.Runtime
                 {
                     var ahead = new NavPoint(unit.Position.X + Math.Cos(unit.HullHeading) * range, unit.Position.Z + Math.Sin(unit.HullHeading) * range);
                     AddGroundApproach(p, approaches, unit.Position, ahead, radius, approachUtility + movementBonus,
-                        PlayableUnitRules.Speed(p, unit.Kind, unit.Upgraded));
+                        PlayableUnitRules.Speed(p,unit));
                 }
                 else
                     Infer(unit.Position, radius, 1);

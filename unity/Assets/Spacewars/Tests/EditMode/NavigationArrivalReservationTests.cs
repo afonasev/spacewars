@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -127,14 +128,14 @@ namespace Spacewars.Tests.EditMode
             var session = CreateInstalledSession(22, out var actor);
             var field = typeof(NavigationSession).GetField("reservations", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(field);
-            var reservations = (System.Collections.IDictionary)field.GetValue(session);
+            var reservations = (IDictionary<int, NavPoint>)field.GetValue(session);
             reservations[actor.Id] = new NavPoint(actor.Goal.X + 1, actor.Goal.Z);
             Assert.Throws<InvalidOperationException>(() => session.CaptureArrivalOccupancySnapshot());
         }
 
         [Test] public void LongStructuredPendingIdentityHashesAndSurvivesSessionWireRoundTrip()
         {
-            var profile = new NavigationProfile(new string('p', 320), 1, .72, 4, 4.5, .8, .15, 3.6, .08);
+            var profile = new NavigationProfile(new string('p', 256), 1, .72, 4, 4.5, .8, .15, 3.6, .08);
             var geometry = new NavGeometry(20, Array.Empty<NavObstacle>(), 1);
             var session = new NavigationSession(1, geometry, profile);
             session.Crowd.Add(23, new NavPoint(-5, 0));
@@ -143,8 +144,9 @@ namespace Spacewars.Tests.EditMode
             var pendingBefore = before.Occupants.Single(x => x.Kind == NavArrivalOccupantKind.PendingReservation);
             Assert.Less(pendingBefore.Identity.Length, 256);
 
-            var wire = WriteAndReadV7(session.CaptureState(), out var version);
-            Assert.AreEqual(8, version);
+            using var state = session.CaptureState();
+            using var wire = RoundTripSessionWire(state, out var version);
+            Assert.AreEqual(9, version);
             var restored = new NavigationSession(1, geometry, profile);
             restored.RestoreState(wire);
             var after = restored.CaptureArrivalOccupancySnapshot();
@@ -187,7 +189,7 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
-        [Test] public void V8SessionWireRoundTripPreservesOccupancyAndResumedAllocationOutcome()
+        [Test] public void CurrentSessionWireRoundTripPreservesOccupancyAndResumedAllocationOutcome()
         {
             var geometry = new NavGeometry(20, Array.Empty<NavObstacle>(), 1);
             var session = new NavigationSession(1, geometry, new NavigationProfile());
@@ -205,9 +207,9 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(NavArrivalStatus.BudgetExhausted, work.Advance(0, 1, new NavEpochQuota(0, 0, 0, 0, 0)));
             var checkpoint = work.Save();
 
-            var state = session.CaptureState();
-            var wire = WriteAndReadV7(state, out var version);
-            Assert.AreEqual(8, version);
+            using var state = session.CaptureState();
+            using var wire = RoundTripSessionWire(state, out var version);
+            Assert.AreEqual(9, version);
             var restoredSession = new NavigationSession(1, geometry, new NavigationProfile());
             restoredSession.RestoreState(wire);
             var restoredMember = Member(restoredSession.Crowd.Units.Single(x => x.Id == 5));
@@ -227,25 +229,14 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(resumedBeforeWire.RouteCounters.ConnectorWork, resumedAfterWire.RouteCounters.ConnectorWork);
         }
 
-        private static NavigationSessionState WriteAndReadV7(NavigationSessionState state, out int version)
+        private static NavigationSessionState RoundTripSessionWire(NavigationSessionState state, out int version)
         {
-            var assembly = typeof(NavigationSession).Assembly;
-            var wireType = assembly.GetType("Spacewars.Runtime.WorldWire", true);
-            var write = wireType.GetMethod("Write", BindingFlags.Static | BindingFlags.NonPublic, null,
-                new[] { typeof(BinaryWriter), typeof(NavigationSessionState) }, null);
-            var read = wireType.GetMethod("ReadNavigationSessionState", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.NotNull(write); Assert.NotNull(read);
-            byte[] bytes;
-            using (var stream = new MemoryStream()) {
-                using (var writer = new BinaryWriter(stream)) write.Invoke(null, new object[] { writer, state });
-                bytes = stream.ToArray();
-            }
+            byte[] bytes = WorldWire.Pack(writer => WorldWire.Write(writer, state));
             byte[] tag = BitConverter.GetBytes(0x47525031); int index = -1;
             for (int i = 0; i <= bytes.Length - 8; i++) if (bytes.Skip(i).Take(4).SequenceEqual(tag)) index = i;
             Assert.GreaterOrEqual(index, 0, "World snapshot must carry the group navigation extension.");
             version = BitConverter.ToInt32(bytes, index + 4);
-            using (var stream = new MemoryStream(bytes)) using (var reader = new BinaryReader(stream))
-                return (NavigationSessionState)read.Invoke(null, new object[] { reader });
+            return WorldWire.Unpack(bytes, WorldWire.ReadNavigationSessionState);
         }
     }
 }

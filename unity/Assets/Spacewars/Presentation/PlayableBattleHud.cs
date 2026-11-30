@@ -14,7 +14,7 @@ namespace Spacewars.Presentation
     {
         private VisualElement armyComposition,selectionRoster;
         private readonly Dictionary<int,Button> selectionTiles=new Dictionary<int,Button>();
-        private readonly Label[] armyCounts=new Label[7];
+        private readonly Label[] armyCounts=new Label[8];
         private IReadOnlyList<PlayableEntitySnapshot> countedArmyEntities;
         private PlayableOwner countedArmyOwner;
         private OrbitalBattleRing battleRing;
@@ -39,7 +39,8 @@ namespace Spacewars.Presentation
                 count.style.marginLeft=count.style.marginRight=count.style.marginTop=count.style.marginBottom=0;
                 count.style.paddingTop=count.style.paddingBottom=0;count.style.whiteSpace=WhiteSpace.NoWrap;count.style.unityTextAlign=TextAnchor.MiddleLeft;
                 count.style.color=Ink;count.style.unityTextOutlineWidth=.15f;count.style.unityTextOutlineColor=PanelColor;
-                var icon=new OrbitalGlyph(i==0?"explorer":i==1?"tank":i==2?"shkval":i==3?"hawk":i==4?"skat":i==5?"igla":"cerberus");icon.style.position=Position.Absolute;icon.style.left=0;icon.style.top=0;
+                var icon=new OrbitalGlyph(i==0?"explorer":i==1?"tankHybrid":i==2?"shkval":i==3?"hawk":i==4?"skat":i==5?"igla":i==6?"cerberus":"leviathan",fitSquarePortrait:true);
+                icon.style.position=Position.Absolute;icon.style.left=0;icon.style.top=0;
                 icon.Q<ModelPortrait>("glyph-model").SetOutlineColor(Ink);count.Add(icon);armyComposition.Add(count);
             }
             hudFocusButton.RegisterCallback<PointerEnterEvent>(_=>{armyCompositionHovered=true;ShowArmyComposition(true);});
@@ -54,7 +55,7 @@ namespace Spacewars.Presentation
             var owner = view.Owner;
             if (!ReferenceEquals(countedArmyEntities, entities) || countedArmyOwner != owner)
             {
-                int explorers = 0, tanks = 0, shkvals = 0, hawks = 0, skats = 0, cerberus = 0, igla = 0;
+                int explorers = 0, tanks = 0, shkvals = 0, hawks = 0, skats = 0, cerberus = 0, igla = 0, leviathan = 0;
                 for (int i = 0; i < entities.Count; i++)
                 {
                     var entity = entities[i];
@@ -67,6 +68,7 @@ namespace Spacewars.Presentation
                         case PlayableEntityKind.Hawk: hawks++; break;
                         case PlayableEntityKind.Igla: igla++; break;
                         case PlayableEntityKind.Cerberus: cerberus++; break;
+                        case PlayableEntityKind.Leviathan: leviathan++; break;
                         case PlayableEntityKind.Skat: skats++; break;
                     }
                 }
@@ -77,6 +79,7 @@ namespace Spacewars.Presentation
                 SetArmyCount(4, skats);
                 SetArmyCount(5, igla);
                 SetArmyCount(6, cerberus);
+                SetArmyCount(7, leviathan);
                 countedArmyEntities = entities;
                 countedArmyOwner = owner;
             }
@@ -186,7 +189,7 @@ namespace Spacewars.Presentation
                 view.Buildings.FirstOrDefault(b=>b.Id==inspectionEntityId):null;
             UpdatePrecisionContext(inspectedBuilding??building);
             int anchor=building?.Id??0;if(anchor!=battleAnchor||selectedSite!=battleSite||selectedSlot!=battleSlot){battleDismissed=false;battleAnchor=anchor;battleSite=selectedSite;battleSlot=selectedSlot;confirmSaleBuilding=0;battleGestures.SetMode("buildingWheel");}
-            battleActions=CurrentBattleActions();foreach(var action in battleActions)if(action.Sector.Hold=="sell"&&confirmSaleBuilding==battleAnchor&&battleAnchor!=0)action.Label=provingGround!=null?"✓ Подтвердить удаление":"✓ Подтвердить продажу";bool show=battleActions.Length>0&&!battleDismissed&&!battleRally;
+            battleActions=CurrentBattleActions();foreach(var action in battleActions)if(action.Sector.Hold=="sell"&&confirmSaleBuilding==battleAnchor&&battleAnchor!=0)action.Label="✓ Подтвердить продажу";bool show=battleActions.Length>0&&!battleDismissed&&!battleRally;
             battleRing.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             if(!show)return;
             battleRing.BringToFront();
@@ -234,7 +237,7 @@ namespace Spacewars.Presentation
             if(id=="rally"){BeginRallyPlacement(controller);return;}
             if(hold&&action.Sector.Hold!= "repeat"&&controller==false)return;
             var command=hold?action.HoldCommand:action.Command;
-            if(!controller&&action.Sector.Hold=="sell"&&!hold){if(confirmSaleBuilding!=battleAnchor){confirmSaleBuilding=battleAnchor;notice=provingGround!=null?"Нажмите «Убрать здание» ещё раз для подтверждения":"Нажмите «Продать здание» ещё раз для подтверждения";return;}command=action.HoldCommand;confirmSaleBuilding=0;}
+            if(!controller&&action.Sector.Hold=="sell"&&!hold){if(confirmSaleBuilding!=battleAnchor){confirmSaleBuilding=battleAnchor;notice="Нажмите «Продать здание» ещё раз для подтверждения";return;}command=action.HoldCommand;confirmSaleBuilding=0;}
             if(command==null)return;
             if(action.Sector.Hold!="sell")confirmSaleBuilding=0;
             if(BotSeat||runtime==null)return;

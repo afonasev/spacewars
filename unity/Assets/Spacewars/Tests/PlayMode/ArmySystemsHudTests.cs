@@ -79,6 +79,31 @@ public sealed class ArmySystemsHudTests
         actions=Get<OfflinePadAction[]>("battleActions");foreach(var kind in new[]{PlayableResearchKind.AdvancedWeaponSystems,PlayableResearchKind.AdvancedDefensiveSystems}){
             var a=actions.Single(x=>x.Command?.Kind==PlayableCommandKind.QueueResearch&&x.Command.Research==kind);Assert.AreEqual(300,a.Price);Assert.That(a.Detail,Does.Contain("45 с"));Assert.That(a.Detail,Does.Contain("+30%"));Assert.That(a.Detail,Does.Not.Contain("→"));}
     }
+    [Test] public void ResearchSectorsAppearAfterTheirCenterAndUnitUnlocks()
+    {
+        var data=p.CopyData();data.typedCombat=true;p=PlayableProfile.Create(data);Set("profile",p);
+        var chains=new[]{
+            (PlayableResearchKind.TankChassis,PlayableResearchKind.TankHull),
+            (PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ExplorerRocketLauncher),
+            (PlayableResearchKind.HawkSalvoSystems,PlayableResearchKind.HawkWarheads)
+        };
+        bool Offered(PlayableResearchKind kind)=>Get<OfflinePadAction[]>("battleActions").Any(a=>a.Label==PlayableResearchRules.Name(kind));
+        var completed=chains.Select(chain=>Completed(chain.Item1)).ToArray();
+        Show(completed);
+        foreach(PlayableResearchKind kind in Enum.GetValues(typeof(PlayableResearchKind)))
+            if(PlayableResearchRules.NeedsUpgradedCenter(kind,p))Assert.False(Offered(kind),kind.ToString());
+        Assert.True(Offered(PlayableResearchKind.ScientificCenterUpgrade));
+
+        var upgraded=Completed(PlayableResearchKind.ScientificCenterUpgrade);
+        var pending=chains.Select((chain,index)=>new PlayableResearchOrderSnapshot(10+index,chain.Item1,7,0,0,30,index==0,false));
+        Show(pending.Append(upgraded).ToArray());
+        Assert.True(Offered(PlayableResearchKind.IglaPiercing));
+        Assert.True(Offered(PlayableResearchKind.ShkvalGuidance));
+        foreach(var chain in chains)Assert.False(Offered(chain.Item2),chain.Item2.ToString());
+
+        Show(completed.Append(upgraded).ToArray());
+        foreach(var chain in chains)Assert.True(Offered(chain.Item2),chain.Item2.ToString());
+    }
     [Test] public void SpecializedResearchShowsTheSameNumericChangesInCardAndHover()
     {
         Show(new[]{Completed(PlayableResearchKind.ImprovedDefensiveSystems)});
@@ -240,16 +265,16 @@ public sealed class ArmySystemsHudTests
     [Test] public void ResearchOrderGroupsUnitsThenSystemsThenCenterAndUtilities()
     {
         Show();var actions=Get<OfflinePadAction[]>("battleActions");
-        var expected=new[]{"tank-chassis","explorer-assault-guns","shkval-guidance","HawkSalvoSystems","ImprovedWeaponSystems","ImprovedDefensiveSystems","ReinforcedConcrete","ScientificCenterUpgrade","repair","sale"};
+        var expected=new[]{"tank-chassis","explorer-assault-guns","shkval-guidance","HawkSalvoSystems","ScientificCenterUpgrade","ImprovedWeaponSystems","ImprovedDefensiveSystems","ReinforcedConcrete","repair","sale"};
         CollectionAssert.AreEqual(expected,actions.Select(a=>a.Sector.Id.Split(':').Last()).ToArray());
         var center=actions.Single(a=>a.Sector.Id.EndsWith(":ScientificCenterUpgrade"));
         Assert.AreEqual("scientificCenterUpgraded",center.Presentation.Artwork);Assert.True(center.Presentation.Upgrade);
         Assert.NotNull(DockArtwork.TextureFor(center.Presentation.Artwork));
         Assert.AreNotSame(DockArtwork.TextureFor("science"),DockArtwork.TextureFor(center.Presentation.Artwork));
         var row=Get<VisualElement>("root").Q("research-queue");
-        CollectionAssert.AreEqual(new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ShkvalGuidance,PlayableResearchKind.HawkSalvoSystems,PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.ImprovedDefensiveSystems,PlayableResearchKind.ReinforcedConcrete,PlayableResearchKind.ScientificCenterUpgrade},row.Children().OfType<Button>().Select(b=>(PlayableResearchKind)b.userData).ToArray());
+        CollectionAssert.AreEqual(new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ShkvalGuidance,PlayableResearchKind.HawkSalvoSystems,PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.ImprovedDefensiveSystems,PlayableResearchKind.ReinforcedConcrete,PlayableResearchKind.ScientificCenterUpgrade,PlayableResearchKind.TankHull,PlayableResearchKind.HawkWarheads,PlayableResearchKind.IglaPiercing},row.Children().OfType<Button>().Select(b=>(PlayableResearchKind)b.userData).ToArray());
         Show(new[]{Completed(PlayableResearchKind.ExplorerAssaultGuns),Completed(PlayableResearchKind.ImprovedWeaponSystems),Completed(PlayableResearchKind.ScientificCenterUpgrade)});
-        CollectionAssert.AreEqual(new[]{"tank-chassis","shkval-guidance","HawkSalvoSystems","AdvancedWeaponSystems","ImprovedDefensiveSystems","ReinforcedConcrete","repair","sale"},Get<OfflinePadAction[]>("battleActions").Select(a=>a.Sector.Id.Split(':').Last()).ToArray());
+        CollectionAssert.AreEqual(new[]{"tank-chassis","ExplorerRocketLauncher","shkval-guidance","HawkSalvoSystems","AdvancedWeaponSystems","ImprovedDefensiveSystems","ReinforcedConcrete","repair","sale"},Get<OfflinePadAction[]>("battleActions").Select(a=>a.Sector.Id.Split(':').Last()).ToArray());
     }
     [Test] public void ArtworkRectanglesCannotBridgeConcavePetalEdge()
     {

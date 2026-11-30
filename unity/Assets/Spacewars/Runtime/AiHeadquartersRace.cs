@@ -62,7 +62,7 @@ namespace Spacewars.Runtime
                         AiOpponentSelector.Distance(u.Position,b.Position)<=p.HeadquartersVisionRange ||
                         o.OwnCenterDamage.Any(h=>h.CenterId==b.Id && h.AttackerId==u.Id))).ToArray();
                     return (Center:b,Raiders:raiders,Time:TimeToDestroy(p,b,raiders,
-                        u=>Approach(u,b)/PlayableUnitRules.Speed(p,u.Kind,u.Upgraded)));
+                        u=>Approach(u,b)/PlayableUnitRules.Speed(p,u)));
                 }).Where(h=>h.Raiders.Length>0).OrderBy(h=>h.Time).ThenBy(h=>h.Center.Id).ToArray();
             if(homes.Length==0) return null;
             var home=homes[0];
@@ -77,7 +77,7 @@ namespace Spacewars.Runtime
                 if(u.TargetId==target.Id && Approach(u,target)==0) return 0;
                 var route=o.RouteProofs.FirstOrDefault(r=>r.UnitId==u.Id && r.TargetId==target.Id &&
                     r.Kind==PlayableRouteTargetKind.VisibleEnemy);
-                double speed=PlayableUnitRules.Speed(p,u.Kind,u.Upgraded);
+                double speed=PlayableUnitRules.Speed(p,u);
                 if(route!=null)return AiExpansionPlanner.RouteLength(route)/speed;
                 // Delivery projections omit ordinary planning routes. Only reuse the
                 // recent assessment for an already committed attack on this center.

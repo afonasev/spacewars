@@ -50,7 +50,7 @@ namespace Spacewars.Runtime
                 .ToDictionary(u => u.Id);
             var legs = o.RouteProofs.Where(r => fighters.ContainsKey(r.UnitId)).ToArray();
             double Seconds(PlayableRouteProof r) => AiExpansionPlanner.RouteLength(r) /
-                PlayableUnitRules.Speed(p, fighters[r.UnitId].Kind, fighters[r.UnitId].Upgraded);
+                PlayableUnitRules.Speed(p,fighters[r.UnitId]);
             var returns = legs.Where(r => r.Kind == PlayableRouteTargetKind.PublicObjective && relays.Contains(r.TargetId))
                 .GroupBy(r => r.UnitId).ToDictionary(g => g.Key, g => g.GroupBy(r => r.TargetId)
                     .ToDictionary(site => site.Key, site => site.Min(Seconds)));
@@ -237,7 +237,7 @@ namespace Spacewars.Runtime
                 let at=defending?units.Count(unit=>Assigned(unit,site.SiteId,site.Center)):0
                 let capture=defending?(seconds:0d,breaks:false):CaptureTime(o,p,counts,leader,site.SiteId,site.Owner)
                 from cohort in routes[site.SiteId].GroupBy(route=>(route.Goal,Air:PlayableUnitRules.Aircraft(available[route.UnitId].Kind)))
-                let sorted=cohort.OrderBy(route=>AiExpansionPlanner.RouteLength(route)/PlayableUnitRules.Speed(p,available[route.UnitId].Kind,available[route.UnitId].Upgraded)).ThenBy(route=>route.UnitId).ToArray()
+                let sorted=cohort.OrderBy(route=>AiExpansionPlanner.RouteLength(route)/PlayableUnitRules.Speed(p,available[route.UnitId])).ThenBy(route=>route.UnitId).ToArray()
                 let arrival=AiExpansionPlanner.RouteLength(sorted[sorted.Length-1])/PlayableUnitRules.Speed(p,available[sorted[sorted.Length-1].UnitId].Kind,available[sorted[sorted.Length-1].UnitId].Upgraded)
                 let members=sorted.Select(route=>available[route.UnitId]).ToArray()
                 let enemies=Enemies(o,p,site.Center)

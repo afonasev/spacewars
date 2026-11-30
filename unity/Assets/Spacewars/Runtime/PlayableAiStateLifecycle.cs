@@ -108,7 +108,7 @@ namespace Spacewars.Runtime
             lock(gate){
                 if(captureRequest==null)return;
                 request=captureRequest;
-                if(inbox.Count!=0||humanActions.Count!=0||campaignTutorialControls.Count!=0||finishRequested!=0||requestedSurrenders.Count!=0||requestedBalance!=null||requestedAiProfile!=null){
+                if(inbox.Count!=0||humanActions.Count!=0||campaignTutorialControls.Count!=0||finishRequested!=0||requestedSurrenders.Count!=0||requestedLanExclusions.Count!=0||requestedBalance!=null||requestedAiProfile!=null){
                     captureRequest=null;aiScheduler.HoldReviewForCapture=false;
                     request.SetException(new InvalidOperationException("Capture requires an empty command/profile/tutorial ingress barrier."));return;}
                 aiScheduler.HoldReviewForCapture=true;

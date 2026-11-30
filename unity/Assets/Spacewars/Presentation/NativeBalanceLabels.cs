@@ -34,6 +34,9 @@ namespace Spacewars.Presentation
             if(f.Path.StartsWith("research.centerUpgrade."))return "Улучшение научного центра";
             if(f.Path.StartsWith("research.weaponSystems."))return "Оружейные системы";
             if(f.Path.StartsWith("research.defensiveSystems."))return "Защитные системы";
+            if(f.Path.StartsWith("research.iglaPiercing."))return "Сквозной импульс";
+            if(f.Path.StartsWith("research.tankHull."))return "Усиленный корпус";
+            if(f.Path.StartsWith("research.hawkWarheads."))return "Бронебойные боеголовки";
             if(f.Path.StartsWith("research.tankChassis"))return "Улучшенное шасси";
             if(f.Path.StartsWith("research.explorerRocket."))return "Ракетная установка";
             if(f.Path.StartsWith("research.explorerAssault"))return "Штурмовые орудия";
@@ -45,9 +48,10 @@ namespace Spacewars.Presentation
         {
             var n=(f.FieldName??"").ToLowerInvariant();
             if(n=="hawkroofseconds"||n=="hawkplatformseconds"||n=="hawkspinseconds")return "Ангар";
-            if(n.StartsWith("gauss"))return "Гаусс-башня";
+            if(n.StartsWith("gauss"))return "Панцирь";
             if(n.StartsWith("repairtower"))return "Ремонтная вышка";
             if(n.StartsWith("turret"))return "Пулемётная турель";
+            if(n.StartsWith("leviathan"))return "Левиафан";
             if(n.StartsWith("igla"))return "Игла";
             if(n.StartsWith("cerberus"))return "Цербер";
             if(n.StartsWith("skat"))return "Скат";
@@ -72,6 +76,7 @@ namespace Spacewars.Presentation
             if(f.Path.StartsWith("domination.",StringComparison.Ordinal))return "Доминирование";
             if(f.Path.StartsWith("crowdMotion.")||f.Path.StartsWith("navigation."))return "Приказы и движение";
             if(f.FieldName=="unitOrderQueueLimit")return "Приказы и движение";
+            if(f.Path is "combat.lightDamageBonusPercent" or "combat.strongDamageBonusPercent")return "Бонусы по типу брони";
             if(f.FieldName=="idleAutoDefenseMultiplier"||f.Path.StartsWith("combat.response.",StringComparison.Ordinal))return "Бой";
             if(f.FieldName=="constructionVisionMultiplier")return "Строительство, ремонт и продажа";
             if(f.Group=="Construction"||f.Group.StartsWith("Здания · Жизненный"))return "Строительство, ремонт и продажа";
@@ -91,7 +96,7 @@ namespace Spacewars.Presentation
             if(ResearchEntity(f)!=null||f.Path.StartsWith("research."))return Research;
             if(f.Path.StartsWith("production.")||f.Group=="Capture"||f.Group=="Construction"||f.Group.StartsWith("Здания · Жизненный"))return Mechanics;
             var obj=ObjectEntity(f);
-            if(obj!=null)return obj==OfflinePadWorldActions.VeprName||obj=="Исследователь"||obj=="Шквал"||obj=="Ястреб"||obj=="Скат"||obj=="Цербер"||obj=="Игла"?"Юниты":"Здания";
+            if(obj!=null)return obj==OfflinePadWorldActions.VeprName||obj=="Исследователь"||obj=="Шквал"||obj=="Ястреб"||obj=="Скат"||obj=="Цербер"||obj=="Игла"||obj=="Левиафан"?"Юниты":"Здания";
             if(f.Group=="Economy")return "Экономика";
             return Mechanics;
         }
@@ -108,19 +113,20 @@ namespace Spacewars.Presentation
         }
         internal static string AiEntity(Spacewars.Simulation.Ai.AiProfileField f)=>f.Group.StartsWith("ИИ / ")?f.Group.Substring(5):f.Group;
         internal static string[] RelatedResearch(string obj)=>obj switch {
-            OfflinePadWorldActions.VeprName=>new[]{"Улучшенное шасси","Оружейные системы","Защитные системы"},
+            OfflinePadWorldActions.VeprName=>new[]{"Улучшенное шасси","Усиленный корпус","Оружейные системы","Защитные системы"},
             "Исследователь"=>new[]{"Штурмовые орудия","Ракетная установка","Оружейные системы","Защитные системы"},
-            "Игла" or "Цербер"=>new[]{"Оружейные системы","Защитные системы"},
+            "Игла"=>new[]{"Сквозной импульс","Оружейные системы","Защитные системы"},
+            "Цербер" or "Левиафан"=>new[]{"Оружейные системы","Защитные системы"},
             "Шквал"=>new[]{"Улучшенное наведение","Оружейные системы","Защитные системы"},
-            "Ястреб"=>new[]{"Залповый огонь","Оружейные системы","Защитные системы"},
+            "Ястреб"=>new[]{"Залповый огонь","Бронебойные боеголовки","Оружейные системы","Защитные системы"},
             "Научный центр"=>new[]{"Улучшение научного центра","Усиленный бетон","Оружейные системы","Защитные системы"},
             _=>Array.Empty<string>()};
         internal static string Glyph(string name)=>name switch {
-            "Игла"=>"igla","Цербер"=>"cerberus","Скат"=>"skat",
+            "Левиафан"=>"leviathan","Игла"=>"igla","Цербер"=>"cerberus","Скат"=>"skat",
             "Ракетная установка"=>ModelPortrait.RocketLauncherArtwork,
-            "Ретранслятор"=>"relay-tower","Пулемётная турель"=>"sentry-turret","Гаусс-башня"=>"gauss-tower","Ремонтная вышка"=>"repair-tower",
-            "Усиленный бетон"=>"reinforced-concrete","Ястреб"=>"hawk",OfflinePadWorldActions.VeprName=>"tank","Исследователь"=>"explorer","Шквал"=>"shkval","Штаб"=>"headquarters","Форпост"=>"outpost","Шахта"=>"mine","Фабрика"=>"factory","Ангар"=>"hangar","Переработчик"=>"refinery","Научный центр"=>"science","Улучшение научного центра"=>"science","Оружейные системы"=>"weapon-systems-1","Защитные системы"=>"defensive-systems-1",
-            "Улучшенное шасси"=>"tankHybridUpgraded","Штурмовые орудия"=>"explorerUpgraded","Улучшенное наведение"=>"shkval-guidance-3","Залповый огонь"=>"hawkUpgraded",_=>null};
+            "Ретранслятор"=>"relay-tower","Пулемётная турель"=>"sentry-turret","Панцирь"=>"gauss-tower","Ремонтная вышка"=>"repair-tower",
+            "Усиленный бетон"=>"reinforced-concrete","Ястреб"=>"hawk",OfflinePadWorldActions.VeprName=>"tankHybrid","Исследователь"=>"explorer","Шквал"=>"shkval","Штаб"=>"headquarters","Форпост"=>"outpost","Шахта"=>"mine","Фабрика"=>"factory","Ангар"=>"hangar","Переработчик"=>"refinery","Научный центр"=>"science","Улучшение научного центра"=>"science","Оружейные системы"=>"weapon-systems-1","Защитные системы"=>"defensive-systems-1",
+            "Улучшенное шасси"=>"vepr-chassis","Усиленный корпус"=>"vepr-hull","Сквозной импульс"=>"igla-piercing","Бронебойные боеголовки"=>"hawk-warheads","Штурмовые орудия"=>"explorerUpgraded","Улучшенное наведение"=>"shkval-guidance-3","Залповый огонь"=>"hawk-salvo-research",_=>null};
         private static (int order, string label, string help) CommonStat(PlayableProfileField field)
         {
             var section=Section(field);

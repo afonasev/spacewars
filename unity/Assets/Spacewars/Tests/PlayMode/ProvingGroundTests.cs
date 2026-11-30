@@ -298,6 +298,111 @@ public sealed class ProvingGroundTests
             authority.Domain.DestroyOwnedNavigation();
         }
     }
+    [UnityTest]
+    public IEnumerator BothFullyBuiltBasesReleaseCerberusOnAllLandscapes()
+    {
+        var baseline=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
+        var balance=new NativeBalanceStore(baseline,authoring:false,startOnRelease:true);
+        var data=balance.Active.CopyData();
+        data.provingGroundActionSeconds=.1;
+        var profile=PlayableProfile.Create(data);
+        foreach (ProvingGroundLandscape landscape in Enum.GetValues(typeof(ProvingGroundLandscape)))
+        {
+            var setup=new ProvingGroundSetup(profile,landscape);
+            var map=(ProvingGroundMap)setup.Profile.AuthoredMap;
+            var sites=map.Sites(setup.Profile);
+            var factories=new int[2];
+            for (int side=0;side<2;side++)
+            {
+                foreach (var site in new[]{sites[side],sites[side+2]})
+                {
+                    var kinds=new[]{PlayableBuildingKind.Factory,PlayableBuildingKind.ScientificCenter,
+                        PlayableBuildingKind.Hangar,PlayableBuildingKind.Refinery};
+                    for (int i=0;i<site.Slots.Count;i++)
+                    {
+                        var slot=site.Slots[i];
+                        var kind=kinds[i%kinds.Length];
+                        Assert.IsNull(setup.PlaceBuilding(side,kind,slot.Position),$"{landscape}, base {site.Id}, plot {slot.Id}");
+                        if (kind==PlayableBuildingKind.ScientificCenter) Assert.IsNull(setup.UpgradeBuilding(site.Id,slot.Id));
+                        if (site==sites[side]&&kind==PlayableBuildingKind.Factory&&factories[side]==0) factories[side]=slot.Id;
+                    }
+                    foreach (var slot in site.DefenseSlots(setup.Profile))
+                        Assert.IsNull(setup.PlaceBuilding(side,PlayableBuildingKind.SentryTurret,slot.Position),$"{landscape}, base {site.Id}, defense {slot.Id}");
+                }
+            }
+
+            const long generation=179;
+            using var routes=new UnityHostRouteService();
+            using var runtime=new PlayableRuntime(setup.Configuration(),generation,startPaused:false);
+            float end=Time.realtimeSinceStartup+60;
+            while (!runtime.IsPrepared&&Time.realtimeSinceStartup<end)
+            {
+                routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
+                Assert.False(runtime.IsStopped,runtime.Latest?.Failure);
+                yield return null;
+            }
+            Assert.True(runtime.IsPrepared,runtime.Latest?.Failure);
+            Assert.AreEqual(setup.Buildings.Count,runtime.Latest.Buildings.Count(b=>b.SlotId!=0));
+            for (int side=0;side<2;side++)
+            {
+                var factory=runtime.Latest.Buildings.Single(b=>b.SiteId==side+1&&b.SlotId==factories[side]);
+                var participant=side==0?"player-1":"enemy-1";
+                Assert.True(runtime.EditProvingGround(new PlayableCommand(generation,1,participant,PlayableCommandKind.QueueCerberus,new[]{factory.Id})));
+            }
+            while (runtime.Latest.Entities.Count(e=>e.Kind==PlayableEntityKind.Cerberus)<2&&Time.realtimeSinceStartup<end)
+            {
+                routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
+                Assert.False(runtime.IsStopped,runtime.Latest.Failure);
+                yield return null;
+            }
+            foreach (var owner in new[]{PlayableOwner.Player,PlayableOwner.Enemy})
+            {
+                var cerberus=runtime.Latest.Entities.SingleOrDefault(e=>e.Kind==PlayableEntityKind.Cerberus&&e.Owner==owner);
+                Assert.NotNull(cerberus,$"{landscape}: {owner} factory did not release Cerberus");
+                Assert.True(map.SupportsFootprint(cerberus.Position,PlayableUnitRules.Radius(setup.Profile,cerberus.Kind)));
+            }
+            TestContext.WriteLine($"PROVING_EGRESS profile={balance.SelectedId}@{balance.SelectedVersion} actionSeconds={data.provingGroundActionSeconds} map={map.Id} buildings={setup.Buildings.Count} bothReleased=true");
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator BothArmiesMeetInsideTheNarrowPassage()
+    {
+        var baseline=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
+        var balance=new NativeBalanceStore(baseline,authoring:false,startOnRelease:true);
+        var setup=new ProvingGroundSetup(balance.Active,ProvingGroundLandscape.Narrow);
+        var map=(ProvingGroundMap)setup.Profile.AuthoredMap;
+        Assert.AreEqual(12,map.PassageWidth);
+        Assert.AreEqual(50,map.Solids[0].MaxX-map.Solids[0].MinX);
+        Assert.IsNotNull(setup.PlaceUnit(0,PlayableEntityKind.Tank,new NavPoint(-20,9)));
+        Assert.IsNull(setup.PlaceUnit(0,PlayableEntityKind.Tank,new NavPoint(-28,0)));
+        Assert.IsNull(setup.PlaceUnit(1,PlayableEntityKind.Tank,new NavPoint(28,0)));
+        using var routes=new UnityHostRouteService();
+        using var runtime=new PlayableRuntime(setup.Configuration(),180,startPaused:false);
+        float end=Time.realtimeSinceStartup+60;
+        while (!runtime.IsPrepared&&Time.realtimeSinceStartup<end)
+        {
+            routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
+            Assert.False(runtime.IsStopped,runtime.Latest?.Failure);
+            yield return null;
+        }
+        Assert.True(runtime.IsPrepared,runtime.Latest?.Failure);
+        Assert.True(runtime.StartProvingGroundBattle());
+        bool met=false;
+        while (Time.realtimeSinceStartup<end)
+        {
+            routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
+            Assert.False(runtime.IsStopped,runtime.Latest.Failure);
+            var tanks=runtime.Latest.Entities;
+            met=tanks.Count==2&&tanks.All(e=>Math.Abs(e.Position.X)<25&&Math.Abs(e.Position.Z)<6)
+                &&tanks.Any(e=>e.Health<setup.Profile.TankHealth);
+            if (met) break;
+            yield return null;
+        }
+        Assert.True(met,"Both armies must enter the passage and exchange fire inside it");
+        TestContext.WriteLine($"PROVING_PASSAGE profile={balance.SelectedId}@{balance.SelectedVersion} map={map.Id} tick={runtime.Latest.Tick}");
+    }
+
     [UnityTest] public IEnumerator LiveSandboxAcceptsCommandsBeforeOpeningAttackWithoutResettingHost()
     {
         var setup=new ProvingGroundSetup(PlayableProfile.Default);

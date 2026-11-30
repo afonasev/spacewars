@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Spacewars.Simulation;
 
 namespace Spacewars.Runtime
@@ -595,16 +596,33 @@ namespace Spacewars.Runtime
         internal void DestroyNavigationAuthority()
         {
             NavPagedList<long> bank;NavigationHostRoot host;NavigationAuthorityOwners authority;NavigationRetentionBudget.Scope staged;NavCrowd retiredCrowd;NavigationInstalledExecutions retiredExecutions;
+            NavigationLiveArrivalLeaseTable retiredLeases;
             using(EnterTransport()){
                 if(certifiedHost!=null||hostAllocationThread!=0)throw new InvalidOperationException("Navigation destruction requires detached worker ACK.");
                 authorityOperationIdentity=checked(authorityOperationIdentity+1);staged=DetachPreparedCommandNoThrow();bank=creditBank;creditBank=null;host=committedHostRoot;committedHostRoot=null;authority=authorityOwners;authorityOwners=null;
                 while(Requests.TryDiscard(out _)){}while(Answers.TryDequeue(out _)){}
                 pending.Clear();if(ownedProbes==null)probes.Clear();probeAnswers.Clear();ClearLegacyProbePayloads();ClearBarrierAnswers();registeredRoutes?.Clear();registeredGraphKeys?.Clear();
                 groups.Clear();memberGroups.Clear();commandGroup=null;retiredExecutions=installedExecutions;installedExecutions=null;movementIdentities.Clear();
-                allocating.Clear();liveArrivalLeaseTable?.ClearRetirementLinksNoThrow();if(liveArrivalLeaseTable==null)arrivalProjectionLeases.Clear();arrivalLedger.Clear();reservations.Clear();retainedGoals.Clear();
+                allocating.Clear();
+                foreach(var lease in arrivalProjectionLeases.Values)
+                {
+                    lease.Attached=false;
+                    lease.Projection=null;
+                    lease.Provider=null;
+                }
+                retiredLeases=liveArrivalLeaseTable;
+                if(retiredLeases==null)arrivalProjectionLeases.Clear();
+                else
+                {
+                    retiredLeases.ClearRetirementLinksNoThrow();
+                    arrivalProjectionLeases=new Dictionary<long,ArrivalProviderLease>();
+                    liveArrivalLeaseTable=null;
+                }
+                arrivalRetirements?.Clear();
+                arrivalLedger.Clear();reservations.Clear();retainedGoals.Clear();
                 PublishLegacyAdmissionNoThrow(null);retiredCrowd=Crowd;Crowd=null;geometry=navigationGeometry=null;profile=null;Requests.CloseNoThrow();Answers.CloseNoThrow();
             }
-            ClearMotionProofMemo();motionSources?.Release();motionSources=null;ReleaseRecastPreparation(null);staged?.Discard();ownedAnswerTracking?.Release();ownedAnswerTracking=null;ownedProbes?.Release();ownedProbes=null;liveProbeAnswers?.Release();liveProbeAnswers=null;liveRegistrations?.Release();liveRegistrations=null;liveArrivalLeaseTable?.Release();liveArrivalLeaseTable=null;if(liveArrivalTables!=null){liveArrivalTables.Release();liveArrivalTables=null;}else{foreach(var attempt in arrivalAttempts.Values)ReleasePhysicalAttemptEdges(attempt);arrivalAttempts.Clear();}trafficAuthority?.Release();trafficAuthority=null;retiredCrowd?.ReleaseCrowdStorage();retiredExecutions?.Release();terrainNameOwners?.Release();terrainNameOwners=null;Answers.ReleaseRetention();transportOwner?.Release();transportOwner=null;bank?.Release();host?.Release();authority?.Release();groupCommandBacking?.ReleaseStorage();groupCommandBacking=null;
+            ClearMotionProofMemo();motionSources?.Release();motionSources=null;ReleaseRecastPreparation(null);staged?.Discard();ownedAnswerTracking?.Release();ownedAnswerTracking=null;ownedProbes?.Release();ownedProbes=null;liveProbeAnswers?.Release();liveProbeAnswers=null;liveRegistrations?.Release();liveRegistrations=null;retiredLeases?.Release();if(liveArrivalTables!=null){liveArrivalTables.Release();liveArrivalTables=null;}else{foreach(var attempt in arrivalAttempts.Values)ReleasePhysicalAttemptEdges(attempt);arrivalAttempts.Clear();}trafficAuthority?.Release();trafficAuthority=null;retiredCrowd?.ReleaseCrowdStorage();retiredExecutions?.Release();terrainNameOwners?.Release();terrainNameOwners=null;Answers.ReleaseRetention();transportOwner?.Release();transportOwner=null;bank?.Release();host?.Release();authority?.Release();groupCommandBacking?.ReleaseStorage();groupCommandBacking=null;
         }
     }
 }

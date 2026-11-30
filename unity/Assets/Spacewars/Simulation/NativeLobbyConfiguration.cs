@@ -26,6 +26,7 @@ namespace Spacewars.Simulation
     {
         public List<NativeLobbyParticipant> Participants;
         public bool Domination = true;
+        public bool NetworkRoom;
         public bool Spectator => Participants != null && Participants.All(p => !p.Human);
         public void InitializeParticipants()
         {
@@ -133,6 +134,7 @@ namespace Spacewars.Simulation
                 if(Participants.Select(p=>p.Team).Distinct().Count()<2)return "На карте нужны две противоборствующие команды.";
                 if(Participants.Any(p=>p.Color<0||p.Color>=ColorHex.Length)||Participants.Select(p=>p.Color).Distinct().Count()!=Participants.Count)return "Каждому участнику нужен уникальный цвет.";
                 if(Participants.Any(p=>!Enum.IsDefined(typeof(AiDifficulty),p.Difficulty)))return "Выберите сложность каждого ИИ.";
+                if(NetworkRoom)return null; // The room validates the independent device bindings.
                 var humans=Participants.Where(p=>p.Human).ToArray();
                 if(humans.Length>4||humans.Select(p=>p.DeviceId).Distinct().Count()!=humans.Length)return "Назначьте каждому игроку отдельное устройство.";
                 if(humans.Any(p=>p.DeviceId==0)&&(!keyboardConnected||!mouseConnected))return "Ожидание мыши и клавиатуры Игрока 1.";
@@ -170,7 +172,7 @@ namespace Spacewars.Simulation
         {
             var copy=(NativeLobbyConfiguration)MemberwiseClone();
             copy.Participants=Participants?.Select(p=>p.Copy()).ToList();
-            if(copy.Participants!=null)NativeScreenLayout.Normalize(copy);
+            if(copy.Participants!=null&&!copy.NetworkRoom)NativeScreenLayout.Normalize(copy);
             copy.matchNames=(string[])matchNames?.Clone();return copy;
         }
         public string MatchHumanName => HumanName.Trim();

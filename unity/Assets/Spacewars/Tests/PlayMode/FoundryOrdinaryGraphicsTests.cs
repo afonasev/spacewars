@@ -66,12 +66,12 @@ namespace Spacewars.Tests.PlayMode
             Assert.IsNotEmpty(ground,"Ordinary match must retain textured ash/gravel roles after binding lighting");
             Assert.True(renderers.Any(r=>Effective(r).GetFloat("_SurfaceRole")==8),"Concrete role retained");
             Assert.True(renderers.Any(r=>Effective(r).GetFloat("_SurfaceRole")==10),"Basalt role retained");
-            // SetColor/GetColor perform Unity's color-space round trip. Compare
-            // the stored representation exactly, rather than raw authored floats.
+            // Prepared terrain stores shader colors as vectors. Compare the
+            // shader-space values after Unity converts the authored color.
             var expected=new MaterialPropertyBlock();expected.SetColor("_BaseColor",PlayableWorld.FoundryGround);
             foreach(var renderer in ground)
             {
-                Assert.AreEqual(expected.GetColor("_BaseColor"),Effective(renderer).GetColor("_BaseColor"),renderer.name);
+                Assert.AreEqual(expected.GetVector("_BaseColor"),Effective(renderer).GetVector("_BaseColor"),renderer.name);
                 Assert.AreEqual("SlagAsh",renderer.sharedMaterial.GetTexture("_EarthTex").name);
                 Assert.AreEqual("SlagAsh-b",renderer.sharedMaterial.GetTexture("_EarthTexB").name);
                 Assert.AreEqual("SlagAsh-c",renderer.sharedMaterial.GetTexture("_EarthTexC").name);

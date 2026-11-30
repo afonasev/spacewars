@@ -17,6 +17,12 @@ namespace Spacewars.Tests.EditMode
         private PlayableSnapshot View()=>(PlayableSnapshot)Call("Snapshot",1L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7);
         [SetUp]public void Setup(){profile=PlayableProfile.Default;domain=Activator.CreateInstance(Domain,F,null,new object[]{profile,1L,false},null);Call("BindMatchSeed",7);sequence=0;}
         private void Finish()=>Call("FinishManually");
+        private void UpgradeScientificCenter(int center)
+        {
+            Assert.AreEqual(PlayableCommandStatus.Applied,Call("Apply",new PlayableCommand(1,++sequence,
+                "player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:PlayableResearchKind.ScientificCenterUpgrade),null));
+            Call("AdvanceResearch",profile.ScientificCenterUpgradeSeconds);
+        }
         private PlayableCommandStatus Send(PlayableCommandKind kind,int[] ids=null,PlayableOwner owner=PlayableOwner.Player,long orderId=0)=> (PlayableCommandStatus)Call("Apply",new PlayableCommand(1,++sequence,owner==PlayableOwner.Player?"player-1":"enemy-1",kind,ids,productionOrderId:orderId,origin:PlayableOrderOrigin.Human),null);
         private int Factory(bool ready=true,int slot=1)
         {Call("AddCredits",PlayableOwner.Player,10000d);Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",1,slot,PlayableBuildingKind.Factory,1,PlayableOwner.Player,null));Call("AdvanceFoundations");if(ready)Call("AdvanceBuildings",(double)profile.FactoryBuildSeconds);return View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Factory&&b.SlotId==slot).Id;}
@@ -45,6 +51,7 @@ namespace Spacewars.Tests.EditMode
             Call("AdvanceFoundations");Call("AdvanceBuildings",100d);
             int refinery=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Refinery).Id;
             int center=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.ScientificCenter).Id;
+            UpgradeScientificCenter(center);
             Call("Step",2d);Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.UpgradeRefinery,new[]{refinery}));
             Assert.AreEqual(PlayableCommandStatus.Rejected,Send(PlayableCommandKind.UpgradeRefinery,new[]{refinery}));
             foreach(var kind in new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.ExplorerAssaultGuns})
@@ -52,8 +59,12 @@ namespace Spacewars.Tests.EditMode
             Assert.IsFalse(View().Buildings.Single(b=>b.Id==center).PrivateState.Research.Last().Active);
             Call("AdvanceResearch",100d);Call("AdvanceResearch",100d);Call("AdvanceRefineryUpgrades",100d);Finish();
             Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.RefineryUpgradeOrdered));
-            Assert.AreEqual(2,Result.Facts.Count(f=>f.Kind==MatchFactKind.ResearchOrdered));
-            Assert.That(Result.Facts.Where(f=>f.Kind==MatchFactKind.ResearchOrdered||f.Kind==MatchFactKind.RefineryUpgradeOrdered).All(f=>f.Seconds==2));
+            var researchOrders=Result.Facts.Where(f=>f.Kind==MatchFactKind.ResearchOrdered).ToArray();
+            Assert.AreEqual(3,researchOrders.Length);
+            Assert.AreEqual((int)PlayableResearchKind.ScientificCenterUpgrade,researchOrders[0].EntityKind);
+            Assert.AreEqual(0,researchOrders[0].Seconds);
+            Assert.That(researchOrders.Skip(1).All(f=>f.Seconds==2));
+            Assert.AreEqual(2,Result.Facts.Single(f=>f.Kind==MatchFactKind.RefineryUpgradeOrdered).Seconds);
         }
         [Test]public void CompletionResearchDescriptionsAndBuildingUpgradesStaySeparateAfterRestore()
         {
@@ -63,6 +74,7 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",1,2,PlayableBuildingKind.ScientificCenter,1,PlayableOwner.Player,null));
             Call("AdvanceFoundations");Call("AdvanceBuildings",100d);
             int refinery=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Refinery).Id,center=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.ScientificCenter).Id;
+            UpgradeScientificCenter(center);
             Call("Step",2d);Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.UpgradeRefinery,new[]{refinery}));
             Assert.AreEqual(PlayableCommandStatus.Applied,Call("Apply",new PlayableCommand(1,++sequence,"player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:PlayableResearchKind.ImprovedWeaponSystems),null));
             Call("Step",3d);Call("AdvanceResearch",100d);Call("AdvanceRefineryUpgrades",100d);
@@ -70,11 +82,17 @@ namespace Spacewars.Tests.EditMode
             var bytes=(byte[])Call("CaptureWorldBytes",7,"completion-stats");
             domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[]{bytes,profile,7,"completion-stats"});
             Assert.AreEqual(bytes,Call("CaptureWorldBytes",7,"completion-stats"));
-            Finish();Assert.AreEqual(1,Result.Players[0].ResearchCompleted);Assert.AreEqual(1,Result.Players[0].BuildingsUpgraded);Assert.AreEqual(3,Result.Players[0].BuildingsBuilt);
-            Assert.AreEqual(0,Result.ResearchCount(PlayableOwner.Player,4));Assert.AreEqual(1,Result.ResearchCount(PlayableOwner.Player,5));
-            Assert.AreEqual(PlayableResearchRules.Description(profile,PlayableResearchKind.ImprovedWeaponSystems),Result.Facts.Single(f=>f.Kind==MatchFactKind.ResearchCompleted).Name);
-            Assert.AreEqual(PlayableResearchRules.RefineryDescription(profile),Result.Facts.Single(f=>f.Kind==MatchFactKind.RefineryUpgradeCompleted).Name);
-            Assert.That(Result.Facts.Where(f=>f.Kind==MatchFactKind.ResearchCompleted||f.Kind==MatchFactKind.RefineryUpgradeCompleted).All(f=>f.Seconds==5));
+            Finish();Assert.AreEqual(2,Result.Players[0].ResearchCompleted);Assert.AreEqual(1,Result.Players[0].BuildingsUpgraded);Assert.AreEqual(3,Result.Players[0].BuildingsBuilt);
+            Assert.AreEqual(1,Result.ResearchCount(PlayableOwner.Player,4));Assert.AreEqual(2,Result.ResearchCount(PlayableOwner.Player,5));
+            var research=Result.Facts.Where(f=>f.Kind==MatchFactKind.ResearchCompleted).ToArray();
+            Assert.AreEqual((int)PlayableResearchKind.ScientificCenterUpgrade,research[0].EntityKind);
+            Assert.AreEqual(0,research[0].Seconds);
+            Assert.AreEqual((int)PlayableResearchKind.ImprovedWeaponSystems,research[1].EntityKind);
+            Assert.AreEqual(PlayableResearchRules.Description(profile,PlayableResearchKind.ImprovedWeaponSystems),research[1].Name);
+            Assert.AreEqual(5,research[1].Seconds);
+            var refineryUpgrade=Result.Facts.Single(f=>f.Kind==MatchFactKind.RefineryUpgradeCompleted);
+            Assert.AreEqual(PlayableResearchRules.RefineryDescription(profile),refineryUpgrade.Name);
+            Assert.AreEqual(5,refineryUpgrade.Seconds);
         }
         [Test]public void LogBuildingCountsIncludePendingConstructionAndRespectCancellationWithinOneTick()
         {
@@ -159,16 +177,21 @@ namespace Spacewars.Tests.EditMode
         {
             Call("AddCredits",PlayableOwner.Player,10000d);Factory(slot:3);Call("BuildAt",1,1,PlayableBuildingKind.Refinery,1,PlayableOwner.Player,null);Call("BuildAt",1,2,PlayableBuildingKind.ScientificCenter,1,PlayableOwner.Player,null);Call("AdvanceFoundations");Call("AdvanceBuildings",100d);
             int refinery=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Refinery).Id,center=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.ScientificCenter).Id;
-            Send(PlayableCommandKind.UpgradeRefinery,new[]{refinery});Send(PlayableCommandKind.CancelRefineryUpgrade,new[]{refinery});
-            Call("Apply",new PlayableCommand(1,++sequence,"player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:PlayableResearchKind.ImprovedWeaponSystems),null);
+            UpgradeScientificCenter(center);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.UpgradeRefinery,new[]{refinery}));
+            Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.CancelRefineryUpgrade,new[]{refinery}));
+            Assert.AreEqual(PlayableCommandStatus.Applied,Call("Apply",new PlayableCommand(1,++sequence,
+                "player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:PlayableResearchKind.ImprovedWeaponSystems),null));
             Call("DamageWithOwner",center,100000,0,(PlayableOwner?)PlayableOwner.Enemy);Call("AdvanceResearch",100d);Call("AdvanceRefineryUpgrades",100d);Finish();
-            Assert.AreEqual(0,Result.Players[0].ResearchCompleted);Assert.AreEqual(0,Result.Players[0].BuildingsUpgraded);
+            Assert.AreEqual(1,Result.Players[0].ResearchCompleted);Assert.AreEqual(0,Result.Players[0].BuildingsUpgraded);
+            Assert.AreEqual((int)PlayableResearchKind.ScientificCenterUpgrade,
+                Result.Facts.Single(f=>f.Kind==MatchFactKind.ResearchCompleted).EntityKind);
         }
         [Test]public void DefeatIsRecordedOnceAtOutcomeAndSurvivesCurrentFormatRestore()
         {
             Call("Step",2d);Call("DamageWithOwner",2,100000,0,(PlayableOwner?)PlayableOwner.Player);Call("Step",1d);
             Assert.IsNotNull(Result);var defeat=Result.Facts.Single(f=>f.Kind==MatchFactKind.PlayerDefeated);Assert.AreEqual(PlayableOwner.Enemy,defeat.Owner);Assert.AreEqual(3,defeat.Seconds);
-            Call("RecordPlayerExit",PlayableOwner.Enemy,false);Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.PlayerDefeated));
+            Call("RecordPlayerExit",PlayableOwner.Enemy,false,false);Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.PlayerDefeated));
             var bytes=(byte[])Call("CaptureWorldBytes",7,"exit-stats");domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.NonPublic|BindingFlags.Static).Invoke(null,new object[]{bytes,profile,7,"exit-stats"});Assert.AreEqual(bytes,Call("CaptureWorldBytes",7,"exit-stats"));Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.PlayerDefeated));
         }
         [Test]public void OfflineDefeatsRecordEachOwnerAndExactTimeThroughTheRealOutcomeBoundary()
@@ -183,7 +206,7 @@ namespace Spacewars.Tests.EditMode
         }
         [Test]public void ExplicitDepartureIsDistinctAndManualFinishDoesNotInventDepartures()
         {
-            Call("Step",2d);Call("RecordPlayerExit",PlayableOwner.Player,true);Call("RecordPlayerExit",PlayableOwner.Player,true);Call("RecordPlayerExit",PlayableOwner.Player,false);Finish();
+            Call("Step",2d);Call("RecordPlayerExit",PlayableOwner.Player,true,false);Call("RecordPlayerExit",PlayableOwner.Player,true,false);Call("RecordPlayerExit",PlayableOwner.Player,false,false);Finish();
             Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.PlayerLeft));Assert.AreEqual(0,Result.Facts.Count(f=>f.Kind==MatchFactKind.PlayerDefeated));Assert.AreEqual(PlayableOwner.Player,Result.Facts.Single(f=>f.Kind==MatchFactKind.PlayerLeft).Owner);
             Setup();Call("Step",2d);Finish();Assert.IsFalse(Result.Facts.Any(f=>f.Kind==MatchFactKind.PlayerLeft||f.Kind==MatchFactKind.PlayerDefeated));
         }
@@ -211,20 +234,34 @@ namespace Spacewars.Tests.EditMode
         public void UnsupportedSurfacePreservesAdmittedActionAccountingAndRecipientPriority(PlayableCommandKind kind,bool authored)
         {
             if(authored){profile=PlayableProfile.ThreeCrossingsDefault;domain=Activator.CreateInstance(Domain,F,null,new object[]{profile,1L,false},null);Call("BindMatchSeed",7);}
-            int actor=View().Entities.First(e=>e.Owner==PlayableOwner.Player).Id;var target=authored?new NavPoint(0,18):new NavPoint(999,999);
+            var unit=View().Entities.First(e=>e.Owner==PlayableOwner.Player);
+            int actor=unit.Id;
+            var target=authored?new NavPoint(0,18):new NavPoint(999,999);
+            int[] recipients={actor};
+            if(kind==PlayableCommandKind.Move)
+            {
+                // A single human Move intentionally approaches the nearest
+                // reachable endpoint. Use a group to exercise invalid targets.
+                int wingman=(int)Call("SpawnUnit",new NavPoint(unit.Position.X+4,unit.Position.Z),PlayableOwner.Player,PlayableEntityKind.Explorer);
+                recipients=new[]{actor,wingman};
+            }
             PlayableCommand Command(int[] ids,long generation=1)=>new PlayableCommand(generation,++sequence,"player-1",kind,ids,target).AsHuman();
-            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Call("Apply",Command(new[]{actor}),null));
+            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Call("Apply",Command(recipients),null));
             Assert.AreEqual(PlayableCommandStatus.InvalidEntity,Call("Apply",Command(new[]{99999}),null));
             Assert.AreEqual(PlayableCommandStatus.InvalidEntity,Call("Apply",Command(new[]{actor,actor}),null));
-            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Call("ApplyWithoutHumanStatistics",Command(new[]{actor}),null));
-            Assert.AreEqual(PlayableCommandStatus.StaleGeneration,Call("Apply",Command(new[]{actor},2),null));
+            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Call("ApplyWithoutHumanStatistics",Command(recipients),null));
+            Assert.AreEqual(PlayableCommandStatus.StaleGeneration,Call("Apply",Command(recipients,2),null));
             Finish();Assert.AreEqual(3,Result.Facts.Count(f=>f.Kind==MatchFactKind.HumanAction));
         }
         [Test]public void AutomaticProductionAddsCompletionsWithoutHumanActions()
         {int factory=Factory();Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.ToggleRepeatProduction,new[]{factory}));Call("AdvanceProduction",(double)profile.TankProductionSeconds+1);Call("AdvanceProduction",(double)profile.TankProductionSeconds+1);
-            // Complete the current native gate cycle and free its exit before the next automatic order.
-            var first=View().Entities.Single(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank);
-            Call("DamageWithOwner",first.Id,100000,0,(PlayableOwner?)null);Call("AdvanceProduction",profile.FactoryGateSeconds);
+            var view=View();
+            var first=view.Entities.Single(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank);
+            var navigation=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);
+            Assert.True(navigation.Crowd.TryGet(first.Id,out var actor));
+            // Park the first unit so its hull or wreck cannot occupy the next rollout corridor.
+            PlayableProductionTests.ParkOutsideFactory(navigation.Crowd,actor,view.Buildings.Single(b=>b.Id==factory).Position);
+            Call("AdvanceProduction",profile.FactoryGateSeconds);
             Call("AdvanceProduction",(double)profile.TankProductionSeconds+1);Call("AdvanceProduction",(double)profile.TankProductionSeconds+1);
             Finish();Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.HumanAction));Assert.AreEqual(2,Result.Players[0].UnitsBuilt);Assert.AreEqual(2,Result.Facts.Count(f=>f.Kind==MatchFactKind.UnitOrdered));}
         [Test]public void AcceptedRallyIsCountedOnceAtIngress()

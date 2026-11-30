@@ -81,7 +81,7 @@ namespace Spacewars.Runtime
                     if (unit.Kind != PlayableEntityKind.Hawk &&
                         distance < footprint + (hostile ? terms.orbitalReinforcementClearance : 0)) return false;
                     if (hostile && distance <= PlayableUnitRules.Range(profile, unit.Kind) + footprint +
-                        PlayableUnitRules.Speed(profile, unit.Kind, unit.Upgraded) * terms.orbitalReinforcementSeconds)
+                        PlayableUnitRules.Speed(profile,unit) * terms.orbitalReinforcementSeconds)
                         return false;
                 }
                 foreach (var building in observation.Buildings)

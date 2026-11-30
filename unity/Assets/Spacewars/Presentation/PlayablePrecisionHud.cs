@@ -34,7 +34,6 @@ namespace Spacewars.Presentation
             queueLabel.style.fontSize=12;queueLabel.style.color=Muted;queueLabel.style.whiteSpace=WhiteSpace.Normal;queueLabel.style.marginBottom=6;
             var frame=root.Q("tactical-minimap-frame");OrbitalPrecision.Frame(frame,MinimapOutline,true);frame.style.paddingLeft=frame.style.paddingRight=frame.style.paddingTop=frame.style.paddingBottom=4;frame.style.width=(float)profile.MinimapCompactSize+8;frame.style.marginRight=0;
             ConfigureBuildingDock();
-            mapClock.style.fontSize=12;mapClock.style.color=Ink;mapClock.style.marginTop=mapClock.style.marginBottom=0;mapClock.style.height=20;
         }
         private string packedCredits,packedCapacity;
         private float packedResourceFont;
@@ -63,8 +62,8 @@ namespace Spacewars.Presentation
             var ownSelected=view.Entities.Where(e=>inspectionEntityId!=0?e.Id==inspectionEntityId:selection.Contains(e.Id)&&e.Owner==view.Owner).ToArray();
             var entity=ownSelected.FirstOrDefault(e=>e.Id==primarySelection)??ownSelected.FirstOrDefault();
             contextStats.style.display=building==null&&entity!=null?DisplayStyle.Flex:DisplayStyle.None;
-            contextStats.text=entity==null?"":"Скорость "+PlayableUnitRules.Speed(profile,entity.Kind,entity.Upgraded).ToString("0.#")+" · Обзор "+PlayableUnitRules.Vision(profile,entity.Kind).ToString("0.#")+" · Дальность "+PlayableUnitRules.Range(profile,entity.Kind,entity.Upgraded).ToString("0.#")+(ownSelected.Length>1?" · Выбрано "+ownSelected.Length:"")+(entity.Held?" · HOLD":"");
-            contextIcon.Set(building!=null?OrbitalPrecision.BuildingArtwork(building):entity==null?"building":entity.Kind==PlayableEntityKind.Igla?"igla":entity.Kind==PlayableEntityKind.Cerberus?"cerberus":entity.Kind==PlayableEntityKind.Skat?"skat":entity.Kind==PlayableEntityKind.Hawk?"hawk":entity.Kind==PlayableEntityKind.Explorer?"explorer":entity.Kind==PlayableEntityKind.Shkval?"shkval":"tank",Ink);
+            contextStats.text=entity==null?"":"Скорость "+PlayableUnitRules.Speed(profile,entity).ToString("0.#")+" · Обзор "+PlayableUnitRules.Vision(profile,entity.Kind).ToString("0.#")+" · Дальность "+PlayableUnitRules.Range(profile,entity.Kind,entity.Upgraded).ToString("0.#")+(ownSelected.Length>1?" · Выбрано "+ownSelected.Length:"")+(entity.Held?" · HOLD":"");
+            contextIcon.Set(building!=null?OrbitalPrecision.BuildingArtwork(building):entity==null?"building":entity.Kind==PlayableEntityKind.Leviathan?"leviathan":entity.Kind==PlayableEntityKind.Igla?"igla":entity.Kind==PlayableEntityKind.Cerberus?"cerberus":entity.Kind==PlayableEntityKind.Skat?"skat":entity.Kind==PlayableEntityKind.Hawk?"hawk":entity.Kind==PlayableEntityKind.Explorer?"explorer":entity.Kind==PlayableEntityKind.Shkval?"shkval":"tank",Ink);
             var healthRow=armyRegion.Q("context-health");healthRow.style.display=building!=null||entity!=null?DisplayStyle.Flex:DisplayStyle.None;
             if(building!=null){contextHealth.style.width=Length.Percent((float)(100*building.Health/(double)TerritoryRules.MaximumHealth(profile,building)));selectionLabel.text=BuildingName(building.Kind).ToUpperInvariant();contextHealthText.text=building.Health+" / "+TerritoryRules.MaximumHealth(profile,building);}
             else if(entity!=null){selectionLabel.text=UnitName(entity.Kind);contextHealth.style.width=Length.Percent((float)(100*PlayableUnitRules.HealthRatio(profile,entity)));contextHealthText.text=entity.Health+" / "+PlayableUnitRules.MaximumHealth(profile,entity).ToString("0.#");}

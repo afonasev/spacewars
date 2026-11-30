@@ -15,7 +15,7 @@ namespace Spacewars.Runtime
             PlayableUnitRules.CanDamage(a.Kind,PlayableUnitRules.TargetFor(b.Kind));
 
         private static DamageEstimate Weapon(PlayableProfile p,PlayableEntitySnapshot source,PlayableEntitySnapshot target) =>
-            PlayableUnitRules.Weapon(p,source,PlayableUnitRules.TargetFor(target.Kind));
+            PlayableUnitRules.Weapon(p,source,PlayableUnitRules.TargetFor(target.Kind),armour:PlayableUnitRules.Armour(target.Kind));
 
         private static double InFlightDamage(PlayableAiObservation o, PlayableProfile p, PlayableEntitySnapshot unit,
             PlayableEntitySnapshot[] enemies) => o.ObservedHostileShots.Where(shot => shot.TargetId == unit.Id)
@@ -23,16 +23,46 @@ namespace Spacewars.Runtime
                 {
                     var shooter=enemies.FirstOrDefault(e=>e.Id==shot.OwnerId);
                     return shooter==null?0:PlayableUnitRules.Weapon(p,shot.Kind,PlayableUnitRules.TargetFor(unit.Kind),
-                        shooter.Upgraded,shot.Rocket,shooter.WeaponSystemsLevel).Hit;
+                        shooter.Upgraded,shot.Rocket,shooter.WeaponSystemsLevel,
+                        armour:PlayableUnitRules.Armour(unit.Kind),warheads:shooter.Warheads).Hit;
                 });
 
         private static bool PendingFallback(PlayableEntitySnapshot unit, HashSet<long> appliedMoves) =>
             unit.Queue?.PendingAiRouteViable == true && unit.Queue.Pending?.Kind == PlayableCommandKind.Move &&
             unit.Queue.Pending.Anchor.HasValue && appliedMoves.Contains(unit.Queue.Pending.AiActionId);
 
+        private static TargetArmour? IglaFollowThrough(PlayableProfile p,PlayableEntitySnapshot shooter,
+            PlayableEntitySnapshot first,PlayableEntitySnapshot[] opponents)
+        {
+            if(!shooter.Piercing||PlayableUnitRules.Aircraft(first.Kind))return null;
+            double distance=Distance(shooter.Position,first.Position);
+            if(distance<=1e-9||distance>p.IglaRange)return null;
+            double Ground(NavPoint point)=>p.AuthoredMap?.SurfaceHeight(point)??0;
+            var from=new BallisticPoint(shooter.Position.X,Ground(shooter.Position)+1.037*PlayableUnitRules.IglaModelScale,shooter.Position.Z);
+            var aim=new BallisticPoint(first.Position.X,Ground(first.Position)+.9*PlayableUnitRules.Radius(p,first.Kind),first.Position.Z);
+            var end=HawkRocketFlight.Add(from,HawkRocketFlight.Scale(HawkRocketFlight.Sub(aim,from),p.IglaRange/distance));
+            var solids=PlayableMap.SolidObstacles(p);
+            TargetArmour? result=null;
+            double nearest=double.PositiveInfinity;
+            foreach(var target in opponents)
+            {
+                if(target.Id==first.Id||PlayableUnitRules.Aircraft(target.Kind)||Distance(shooter.Position,target.Position)>p.IglaRange)continue;
+                double radius=PlayableUnitRules.Radius(p,target.Kind);
+                var center=new BallisticPoint(target.Position.X,Ground(target.Position)+radius,target.Position.Z);
+                if(!HawkRocketFlight.Contact(from,end,center,center,radius,out var fraction)||
+                    fraction<=distance/p.IglaRange||fraction>=nearest)continue;
+                var contact=HawkRocketFlight.Add(from,HawkRocketFlight.Scale(HawkRocketFlight.Sub(end,from),fraction));
+                if(!PlayableBallistics.SupportLineClear(from,contact,0,solids,p.BallisticWallHeight,p.AuthoredMap))continue;
+                nearest=fraction;
+                result=PlayableUnitRules.Armour(target.Kind);
+            }
+            return result;
+        }
+
         private static double Strength(PlayableProfile p, IEnumerable<PlayableEntitySnapshot> group,
             PlayableEntitySnapshot[] opponents) => group.Sum(u =>
-                opponents.Select(e => Weapon(p,u,e).Dps)
+                opponents.Select(e => PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(e.Kind),
+                    armour:PlayableUnitRules.Armour(e.Kind),piercedArmour:IglaFollowThrough(p,u,e,opponents)).CombinedDps)
                     .DefaultIfEmpty().Max() * PlayableUnitRules.CombatEndurance(p, u));
 
         private static double Cover(PlayableAiObservation o,PlayableProfile p,bool hostile,PlayableEntitySnapshot[] targets)
@@ -43,7 +73,7 @@ namespace Spacewars.Runtime
             {
                 result+=targets.Where(t=>AiPositionDevelopmentPlanner.Covers(o,p,b.Position,b.Kind,t.Position,
                     PlayableUnitRules.Aircraft(t.Kind),b.Id,t.Id)).Select(t=>PlayableUnitRules.DefenseWeapon(p,b.Kind,
-                    PlayableUnitRules.TargetFor(t.Kind),b.WeaponSystemsLevel).Dps).DefaultIfEmpty().Max();
+                    PlayableUnitRules.TargetFor(t.Kind),b.WeaponSystemsLevel,PlayableUnitRules.Armour(t.Kind)).Dps).DefaultIfEmpty().Max();
             }
             return result;
         }
@@ -92,14 +122,14 @@ namespace Spacewars.Runtime
             double startup=turn+ai.DifficultyValue(o.Difficulty,"control.reactionMaxSeconds");
             var pressure=enemies.Where(e=>CanHit(e,u)&&Distance(e.Position,u.Position)<=
                 Weapon(p,e,u).Range+route.Radius+PlayableUnitRules.Radius(p,e.Kind)+
-                startup*PlayableUnitRules.Speed(p,e.Kind,e.Upgraded)).ToArray();
+                startup*PlayableUnitRules.Speed(p,e)).ToArray();
             double incoming=InFlightDamage(o,p,u,enemies);
             if(pressure.Length==0)return (u.ExactHealth??u.Health)>incoming;
             double dps=pressure.Sum(e=>Weapon(p,e,u).Dps);
             // A ready volley may land immediately. For units observed firing at this
             // actor also count the turn/reaction delay before it can leave the envelope.
             var engaged=o.ObservedHostileShots.Where(shot=>shot.TargetId==u.Id).Select(shot=>shot.OwnerId).ToHashSet();
-            double speed=PlayableUnitRules.Speed(p,u.Kind,u.Upgraded);
+            double speed=PlayableUnitRules.Speed(p,u);
             double toSupport=AiExpansionPlanner.RouteLength(route)/speed;
             double pursuitDamage=0;
             foreach(var e in pressure)
@@ -111,7 +141,7 @@ namespace Spacewars.Runtime
                 double closing=(u.Position.X-e.Position.X)*Math.Cos(e.HullHeading)+
                     (u.Position.Z-e.Position.Z)*Math.Sin(e.HullHeading);
                 if(depth<0 || !(e.Moving && closing>0 || (u.ExactHealth??u.Health)<=2*Weapon(p,e,u).Volley))continue;
-                double gain=speed-PlayableUnitRules.Speed(p,e.Kind,e.Upgraded);
+                double gain=speed-PlayableUnitRules.Speed(p,e);
                 double exposure=gain>0?Math.Min(toSupport,depth/gain):toSupport;
                 pursuitDamage+=Weapon(p,e,u).Dps*exposure;
             }
@@ -168,7 +198,7 @@ namespace Spacewars.Runtime
             var enemies=o.Entities.Where(e=>o.IsHostile(e.Owner)&&e.Health>0).ToArray();
             var friends=o.Entities.Where(e=>!o.IsHostile(e.Owner)&&e.Health>0).ToArray();
             return Rank(o,p,u,route,friends,enemies)>0 && Survivable(o,p,u,route,enemies,knowledge,ai) &&
-                !LastStand(o,p,u,enemies,2*AiExpansionPlanner.RouteLength(route)/PlayableUnitRules.Speed(p,u.Kind,u.Upgraded));
+                !LastStand(o,p,u,enemies,2*AiExpansionPlanner.RouteLength(route)/PlayableUnitRules.Speed(p,u));
         }
 
         internal static PlayableAiAction Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,
@@ -201,7 +231,7 @@ namespace Spacewars.Runtime
                 // exposes it to a lethal volley or abandons a decisive fight.
                 if(PendingFallback(unit,moving))
                 {
-                    double travelTime=2*Distance(unit.Position,unit.Queue.Pending.Anchor.Value.Position)/PlayableUnitRules.Speed(p,unit.Kind,unit.Upgraded);
+                    double travelTime=2*Distance(unit.Position,unit.Queue.Pending.Anchor.Value.Position)/PlayableUnitRules.Speed(p,unit);
                     var attackers=close.Where(e=>Distance(unit.Position,e.Position)<=Weapon(p,e,unit).Range+
                         PlayableUnitRules.Radius(p,e.Kind)+PlayableUnitRules.Radius(p,unit.Kind)).ToArray();
                     double volley=attackers.Sum(e=>Weapon(p,e,unit).Volley);
@@ -220,7 +250,7 @@ namespace Spacewars.Runtime
                     .Where(x=>x.Rank>0).OrderByDescending(x=>x.Rank).ThenBy(x=>AiExpansionPlanner.RouteLength(x.Route))
                     .ThenBy(x=>x.Route.TargetId);
                 var escape=ranked.Select(x=>x.Route).FirstOrDefault(r=>Survivable(o,p,unit,r,enemies,knowledge,ai));
-                double travel=escape==null?0:2*AiExpansionPlanner.RouteLength(escape)/PlayableUnitRules.Speed(p,unit.Kind,unit.Upgraded);
+                double travel=escape==null?0:2*AiExpansionPlanner.RouteLength(escape)/PlayableUnitRules.Speed(p,unit);
                 var target=close.Where(e=>CanHit(unit,e)).OrderBy(e=>Distance(e.Position,unit.Position)).ThenBy(e=>e.Health).FirstOrDefault();
                 bool stand=LastStand(o,p,unit,close,travel);
                 if(escape==null&&!stand&&target==null)continue;

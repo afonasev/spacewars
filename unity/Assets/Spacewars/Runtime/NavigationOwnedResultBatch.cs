@@ -282,15 +282,19 @@ namespace Spacewars.Runtime
             if(!c.Names.HasQualification[at]||c.Names.Writes[at]==null)return false;
             c.HasCorridorDiagnostic=true;c.CorridorDiagnostic=c.Names.QualificationFailures[at];
             using(EnterTransport())if(!ResultBatchSourceCurrent(c)||request.Session!=Generation||request.ProfileId!=profile.ProfileId||request.ProfileRevision!=profile.Revision||!(ReferenceEquals(request.BaseGeometry,navigationGeometry)||IsCurrentPhysicalAuthorityGeometry(request))||!CurrentMember(request)||!CurrentHeldBinding(request.HeldIdentity,request.Entity))return false;
-            int actor=-1;for(int i=0;i<c.Actors.Length;i++)if(c.Actors[i].Id==request.Entity){actor=i;break;}if(actor<0||c.Actors[actor].Held)return false;
+            int actor=-1;for(int i=0;i<c.Actors.Length;i++)if(c.Actors[i].Id==request.Entity){actor=i;break;}
+            // A current Move may replace HOLD. The body stays held until the
+            // validated route and release are published in the same frame.
+            if(actor<0)return false;
             for(int i=0;i<at;i++)if(c.Operations[i].Kind==ResultOperationKind.Ready&&c.Operations[i].Actor==actor)return false;
             var actual=c.ActorPins[actor] as NavLiveUnitStorage;var unit=actual.Unit;bool valid=c.Names.Qualified[at]&&ReadyPhysicalOriginCurrent(answer,unit);
             bool certifiedEntry = valid && answer.StorageOwner?.CanInstallFrom(Crowd,unit,terrain)==true;
             if (valid && !certifiedEntry && answer.StorageOwner?.HasBoundedEntryFor(terrain) == true) valid = false;
             if(valid && !certifiedEntry){var previous=c.Actors[actor].Position;for(int i=0;i<answer.RouteLength;i++){var point=answer.ReadOnlyRouteBacking[i];if(!request.Geometry.SegmentFree(previous,point,request.Profile.Radius)){valid=false;break;}previous=point;}}
+            var executionEndpoint = answer.Corridor?.ExecutionEndpoint ?? request.GoalLocation;
             if(valid && !certifiedEntry)valid=terrain is IRecastPhysicalTerrain
                 ?Crowd.ValidatePhysicalTypedRoute(unit,unit.Location,request.Goal,answer.StorageOwner?.CorridorOwner?.TypedRoute,request.GoalLocation)
-                :Crowd.ValidateRoute(unit,c.Actors[actor].Position,unit.Location,request.Goal,answer.ReadOnlyRouteBacking,request.GoalLocation,out _);
+                :Crowd.ValidateRoute(unit,c.Actors[actor].Position,unit.Location,executionEndpoint?.Position ?? request.Goal,answer.ReadOnlyRouteBacking,executionEndpoint,out _);
             if(!valid){
                 if(ReadySourceMoved(request,unit))return PrepareMovedRejectedReady(c,at,scope);
                 return PrepareFailureIntoResultBatch(c,at,scope,NavSolveStatus.Ready,true);

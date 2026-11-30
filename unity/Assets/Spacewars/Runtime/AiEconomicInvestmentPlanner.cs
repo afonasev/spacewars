@@ -38,9 +38,9 @@ namespace Spacewars.Runtime
             return ReadyIncomeCount(o,excluding)<ai.Value("technology.minimumIncomeBuildings")?"ready refinery or mine prerequisite":null;
         }
         internal static string MixRejection(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableBuildingKind kind,int siteId,
-            int excluding=0,PlayableEntityKind groundKind=PlayableEntityKind.Tank)
+            int excluding=0,PlayableEntityKind groundKind=PlayableEntityKind.Tank,bool fundedFactoryConversion=false)
         {
-            if(!MixAction(kind))return null;
+            if(!MixAction(kind)||fundedFactoryConversion&&kind==PlayableBuildingKind.Factory)return null;
             bool science=kind==PlayableBuildingKind.ScientificCenter;
             if(science)
             {

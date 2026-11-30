@@ -13,7 +13,7 @@ namespace Spacewars.Presentation
 
         private void InitializeMusic()
         {
-            if(NativeSilentStartup.IsSilent||localCoordinator!=null||music)return;
+            if(NativeSilentStartup.SuppressPlayback||localCoordinator!=null||music)return;
             music=gameObject.AddComponent<AdaptiveMusicPlayer>();music.Initialize();
         }
 
@@ -21,7 +21,7 @@ namespace Spacewars.Presentation
         {
             if(localCoordinator!=null||!music)return;
             bool match=!inLobby&&!preparing&&!returningToLobby&&!restarting&&!quitting&&
-                runtime!=null&&!runtime.IsStopped&&runtime.Result==null&&view!=null&&string.IsNullOrEmpty(view.Failure);
+                (RemoteMatch||runtime!=null&&!runtime.IsStopped&&runtime.Result==null)&&view!=null&&string.IsNullOrEmpty(view.Failure);
             int events=0;
             if(match)
             {

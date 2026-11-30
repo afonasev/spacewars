@@ -308,7 +308,7 @@ namespace Spacewars.Simulation
                 }
                 at=leg.To;
             }
-            return at.Equals(assigned.Value);
+            return at.Equals(route.IsVerifiedPrefix ? route.Legs[route.Legs.Count - 1].To : assigned.Value);
         }
         internal bool ValidateRoute(NavUnit unit,NavPoint position,NavLocation start,NavPoint goal,IReadOnlyList<NavPoint> route,NavLocation? assigned,out NavLocation terminal)
         {
@@ -532,7 +532,7 @@ namespace Spacewars.Simulation
                     bool local=unit.localIndex<unit.localRoute.Length;target=!active?unit.Position:local?unit.localRoute[unit.localIndex]:unit.route[unit.routeIndex];
                     // Intermediate global corners advance only through the full-sweep
                     // guard above. Terminal tolerance cannot skip an obstructed turn.
-                    if(active&&Distance(target,unit.Position)<=profile.ArrivalTolerance&&(local||unit.routeIndex+1==unit.route.Length)&&(!local||CanRetireRecastLocal(i,unit.localIndex+1))){unit.blockedSeconds=0;unit.noProgressTicks=0;if(local)unit.localIndex++;else if(++unit.routeIndex>=unit.route.Length){unit.Moving=false;unit.Outcome=NavigationOutcome.Arrived;}active=false;}
+                    if(active&&Distance(target,unit.Position)<=profile.ArrivalTolerance&&(local||unit.routeIndex+1==unit.route.Length)&&(!local||CanRetireRecastLocal(i,unit.localIndex+1))){unit.blockedSeconds=0;unit.noProgressTicks=0;if(local)unit.localIndex++;else if(++unit.routeIndex>=unit.route.Length){unit.Moving=false;unit.Outcome=target.Equals(unit.Goal)?NavigationOutcome.Arrived:NavigationOutcome.Waiting;}active=false;}
                     if(active&&preparedStep!=null&&preparedStep.RecastRoutes[i]!=null)
                     {
                         ref var hint=ref preparedStep.Formation[i];

@@ -1,6 +1,16 @@
 {
     "frames": [
         {
+            "key": "leviathan",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.20703125,
+                "y": 0.298828125,
+                "width": 0.533203125,
+                "height": 0.3984375
+            }
+        },
+        {
             "key": "tankHybridUpgraded",
             "uv": {
                 "serializedVersion": "2",
@@ -370,6 +380,148 @@
                 "y": 0.09765625,
                 "width": 0.7890625,
                 "height": 0.7890625
+            }
+        },
+        {
+            "key": "leviathan",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.20703125,
+                "y": 0.23046875,
+                "width": 0.533203125,
+                "height": 0.533203125
+            }
+        }
+    ],
+    "researchFrames": [
+        {
+            "key": "vepr-chassis",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.046875,
+                "y": 0.0,
+                "width": 0.94140625,
+                "height": 0.94140625
+            }
+        },
+        {
+            "key": "vepr-hull",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.046875,
+                "y": 0.0,
+                "width": 0.94140625,
+                "height": 0.94140625
+            }
+        },
+        {
+            "key": "igla-piercing",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.1484375,
+                "y": 0.125,
+                "width": 0.7109375,
+                "height": 0.7109375
+            }
+        },
+        {
+            "key": "hawk-salvo-research",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.046875,
+                "y": 0.0,
+                "width": 0.94140625,
+                "height": 0.94140625
+            }
+        },
+        {
+            "key": "hawk-warheads",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.046875,
+                "y": 0.0,
+                "width": 0.94140625,
+                "height": 0.94140625
+            }
+        },
+        {
+            "key": "weapon-systems-1",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.051036682615629984,
+                "y": 0.03668261562998405,
+                "width": 0.9122807017543859,
+                "height": 0.9122807017543859
+            }
+        },
+        {
+            "key": "weapon-systems-2",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.044657097288676235,
+                "y": 0.02631578947368421,
+                "width": 0.916267942583732,
+                "height": 0.916267942583732
+            }
+        },
+        {
+            "key": "weapon-systems-3",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.07894736842105263,
+                "y": 0.023923444976076555,
+                "width": 0.8875598086124402,
+                "height": 0.8875598086124402
+            }
+        },
+        {
+            "key": "defensive-systems-1",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.06220095693779904,
+                "y": 0.03907496012759171,
+                "width": 0.8724082934609251,
+                "height": 0.8724082934609251
+            }
+        },
+        {
+            "key": "defensive-systems-2",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.049441786283891544,
+                "y": 0.0430622009569378,
+                "width": 0.9027113237639554,
+                "height": 0.9027113237639554
+            }
+        },
+        {
+            "key": "defensive-systems-3",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.05422647527910686,
+                "y": 0.044657097288676235,
+                "width": 0.8923444976076556,
+                "height": 0.8923444976076556
+            }
+        },
+        {
+            "key": "reinforced-concrete",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.09569377990430622,
+                "y": 0.07256778309409888,
+                "width": 0.8492822966507177,
+                "height": 0.8492822966507177
+            }
+        },
+        {
+            "key": "reinforced-concrete-2",
+            "uv": {
+                "serializedVersion": "2",
+                "x": 0.09569377990430622,
+                "y": 0.07256778309409888,
+                "width": 0.8492822966507177,
+                "height": 0.8492822966507177
             }
         }
     ]

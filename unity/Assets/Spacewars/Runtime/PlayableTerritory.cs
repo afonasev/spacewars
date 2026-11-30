@@ -42,7 +42,9 @@ namespace Spacewars.Runtime
                 foreach(var b in buildings.Values)if(b.SiteId==siteId&&b.SlotId==slotId){message="Slot occupied.";return PlayableCommandStatus.OccupiedPad;}
                 bool defense=TerritoryRules.DefenseSlot(slotId);
                 if(defense!=(TerritoryRules.Defensive(kind)))return PlayableCommandStatus.InvalidTarget;
-                var slot=(defense?site.Site.DefenseSlots(profile):site.Site.Slots).FirstOrDefault(x=>x.Id==slotId);
+                var slots=site.Site.Slots;
+                if(defense&&!site.Site.TryDefenseSlots(profile,out slots))return PlayableCommandStatus.InvalidTarget;
+                var slot=slots.FirstOrDefault(x=>x.Id==slotId);
                 if(slot==null)return PlayableCommandStatus.InvalidTarget;position=slot.Position;
             }
             if(kind==PlayableBuildingKind.ScientificCenter&&!buildings.Values.Any(b=>b.Owner==owner&&TerritoryRules.ScienceProducer(b.Kind)&&b.Ready&&b.Health>0&&b.Sale==null)){message="Нужна фабрика или ангар";return PlayableCommandStatus.Rejected;}

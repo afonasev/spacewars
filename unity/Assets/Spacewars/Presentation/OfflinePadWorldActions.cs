@@ -15,7 +15,7 @@ namespace Spacewars.Presentation
         public UnityEngine.Color? PlayerColor;
         public string PlayerIncome;
         public string[] BlockedReasons=Array.Empty<string>();
-        public NavPoint? Point;public PlayableEntityKind? ProductionUnit;public bool Repeat;public double? Progress;public double? Price;
+        public NavPoint? Point;public PlayableEntityKind? ProductionUnit;public bool MissingPrerequisite;public bool Repeat;public double? Progress;public double? Price;
         public OfflinePadAction(string id,string label,bool enabled,string detail="",string hold=null){Sector=new OfflinePadSector(id,enabled,hold);Label=label;Detail=detail;}
     }
     public sealed class OfflinePadActionCommand
@@ -46,15 +46,31 @@ namespace Spacewars.Presentation
         }
         // Presentation order only; authority, prerequisites and research identifiers stay unchanged.
         public static int ResearchMenuOrder(PlayableResearchKind kind)=>kind switch {
-            PlayableResearchKind.TankChassis=>0,PlayableResearchKind.ExplorerAssaultGuns=>1,PlayableResearchKind.ExplorerRocketLauncher=>1,
-            PlayableResearchKind.ShkvalGuidance=>2,PlayableResearchKind.HawkSalvoSystems=>3,
-            _=>PlayableResearchRules.Weapon(kind)?4:PlayableResearchRules.Defense(kind)?5:PlayableResearchRules.Concrete(kind)?6:7
+            PlayableResearchKind.TankChassis or PlayableResearchKind.TankHull=>0,
+            PlayableResearchKind.ExplorerAssaultGuns or PlayableResearchKind.ExplorerRocketLauncher=>1,
+            PlayableResearchKind.ShkvalGuidance=>2,
+            PlayableResearchKind.HawkSalvoSystems or PlayableResearchKind.HawkWarheads=>3,
+            PlayableResearchKind.IglaPiercing=>4,
+            PlayableResearchKind.ScientificCenterUpgrade=>5,
+            _=>PlayableResearchRules.Weapon(kind)?6:PlayableResearchRules.Defense(kind)?7:8
         };
-        public static bool CerberusAvailable(PlayableSnapshot view)=>view.Buildings.Any(b=>b.Owner==view.Owner&&b.ScientificCenterUpgraded&&b.Phase==ConstructionPhase.Ready&&b.Health>0&&b.PrivateState?.Lifecycle?.Selling!=true);
+        internal static bool ResearchVisibleAtCenter(PlayableProfile profile,PlayableResearchKind kind,
+            bool centerUpgraded,IEnumerable<PlayableResearchOrderSnapshot> orders)
+        {
+            if(!PlayableResearchRules.AvailableIn(profile,kind)||
+                PlayableResearchRules.NeedsUpgradedCenter(kind,profile)&&!centerUpgraded||
+                !PlayableResearchRules.Prerequisite(kind,orders))
+                return false;
+
+            // The Hawk's specialization is revealed after its first upgrade in the player menu.
+            return kind!=PlayableResearchKind.HawkWarheads||
+                orders.Any(order=>order.Kind==PlayableResearchKind.HawkSalvoSystems&&order.Complete);
+        }
+        public static bool TierThreeAvailable(PlayableSnapshot view)=>view.Buildings.Any(b=>b.Owner==view.Owner&&b.ScientificCenterUpgraded&&b.Phase==ConstructionPhase.Ready&&b.Health>0&&b.PrivateState?.Lifecycle?.Selling!=true);
         public static bool ShkvalAvailable(PlayableSnapshot view)=>view.Buildings.Any(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Phase==ConstructionPhase.Ready&&b.Health>0&&b.PrivateState?.Lifecycle?.Selling!=true);
         internal const string VeprName="Вепрь";
-        public static string Name(PlayableEntityKind kind)=>kind==PlayableEntityKind.Igla?"Игла":kind==PlayableEntityKind.Cerberus?"Цербер":kind==PlayableEntityKind.Skat?"Скат":kind==PlayableEntityKind.Hawk?"Ястреб":kind==PlayableEntityKind.Explorer?"Исследователь":kind==PlayableEntityKind.Shkval?"Шквал":VeprName;
-        public static string Name(PlayableBuildingKind kind)=>kind==PlayableBuildingKind.GaussTower?"Гаусс-башня":kind==PlayableBuildingKind.RepairTower?"Ремонтная вышка":kind==PlayableBuildingKind.SentryTurret?"Пулемётная турель":kind==PlayableBuildingKind.Hangar?"Ангар":kind==PlayableBuildingKind.Headquarters?"Штаб":kind==PlayableBuildingKind.Outpost?"Форпост":kind==PlayableBuildingKind.RelayTower?"Вышка связи":kind==PlayableBuildingKind.Mine?"Шахта":kind==PlayableBuildingKind.Factory?"Фабрика":kind==PlayableBuildingKind.Refinery?"Завод переработки":"Научный центр";
+        public static string Name(PlayableEntityKind kind)=>kind==PlayableEntityKind.Leviathan?"Левиафан":kind==PlayableEntityKind.Igla?"Игла":kind==PlayableEntityKind.Cerberus?"Цербер":kind==PlayableEntityKind.Skat?"Скат":kind==PlayableEntityKind.Hawk?"Ястреб":kind==PlayableEntityKind.Explorer?"Исследователь":kind==PlayableEntityKind.Shkval?"Шквал":VeprName;
+        public static string Name(PlayableBuildingKind kind)=>kind==PlayableBuildingKind.GaussTower?"Панцирь":kind==PlayableBuildingKind.RepairTower?"Ремонтная вышка":kind==PlayableBuildingKind.SentryTurret?"Пулемётная турель":kind==PlayableBuildingKind.Hangar?"Ангар":kind==PlayableBuildingKind.Headquarters?"Штаб":kind==PlayableBuildingKind.Outpost?"Форпост":kind==PlayableBuildingKind.RelayTower?"Вышка связи":kind==PlayableBuildingKind.Mine?"Шахта":kind==PlayableBuildingKind.Factory?"Фабрика":kind==PlayableBuildingKind.Refinery?"Завод переработки":"Научный центр";
         private static OfflinePadActionCommand Command(PlayableCommandKind kind,int building,PlayableEntityKind unit=PlayableEntityKind.Tank,PlayableResearchKind research=PlayableResearchKind.TankChassis)=>new OfflinePadActionCommand{Kind=kind,Entities=new[]{building},Unit=unit,Research=research};
         public static OfflinePadBuildingX BuildingX(PlayableSnapshot view, int buildingId, string mode,
             OfflinePadAction[] actions, OfflinePadAction focused)
@@ -126,10 +142,10 @@ namespace Spacewars.Presentation
             if(lifecycle?.Selling!=true){
                 if(b.Kind==PlayableBuildingKind.Factory||b.Kind==PlayableBuildingKind.Hangar){
                     int MenuOrder(PlayableEntityKind unit)=>unit==PlayableEntityKind.Explorer?profile.ExplorerProductionMenuOrder:unit==PlayableEntityKind.Shkval?profile.ShkvalProductionMenuOrder:profile.TankProductionMenuOrder;
-                    foreach(var unit in (b.Kind==PlayableBuildingKind.Hangar?new[]{PlayableEntityKind.Hawk,PlayableEntityKind.Skat}:new[]{PlayableEntityKind.Explorer,PlayableEntityKind.Tank,PlayableEntityKind.Shkval,PlayableEntityKind.Igla,PlayableEntityKind.Cerberus}).OrderBy(RadialActionPresentation.UnitDisplaysLast).ThenBy(MenuOrder)){
-                        double cost=PlayableUnitRules.Cost(profile,unit);bool prerequisite=unit==PlayableEntityKind.Cerberus?CerberusAvailable(view):(unit!=PlayableEntityKind.Igla&&unit!=PlayableEntityKind.Shkval&&unit!=PlayableEntityKind.Skat)||ShkvalAvailable(view);bool manual=prerequisite&&(freeEconomy||view.ExactCredits>=cost)&&state.Orders.Count<6;
-                        var action=new OfflinePadAction(id+":"+(unit==PlayableEntityKind.Igla?"igla":unit==PlayableEntityKind.Cerberus?"cerberus":unit==PlayableEntityKind.Skat?"skat":unit==PlayableEntityKind.Hawk?"hawk":unit==PlayableEntityKind.Explorer?"explorer":unit==PlayableEntityKind.Shkval?"shkval":"tank"),"Произвести: "+Name(unit),prerequisite||(state.Repeat&&state.RepeatKind==unit),PlayableMenuDescriptions.Unit(profile,unit,view.OwnerResearch,freeEconomy:freeEconomy,healthMultiplier:view.OwnerHealthMultiplier)+(manual?"":(!prerequisite?(unit==PlayableEntityKind.Cerberus?" · Нужен готовый улучшенный Научный центр":" · Нужен готовый собственный Научный центр"):!freeEconomy&&view.ExactCredits<cost?" · Недостаточно кредитов для разовой покупки":" · Очередь заполнена")),"repeat");
-                        action.ProductionUnit=unit;action.Price=freeEconomy?null:(double?)cost;action.Command=manual?Command(PlayableUnitRules.ProductionCommand(unit),id,unit):null;
+                    foreach(var unit in (b.Kind==PlayableBuildingKind.Hangar?new[]{PlayableEntityKind.Hawk,PlayableEntityKind.Skat,PlayableEntityKind.Leviathan}:new[]{PlayableEntityKind.Explorer,PlayableEntityKind.Tank,PlayableEntityKind.Shkval,PlayableEntityKind.Igla,PlayableEntityKind.Cerberus}).OrderBy(RadialActionPresentation.UnitDisplaysLast).ThenBy(MenuOrder)){
+                        double cost=PlayableUnitRules.Cost(profile,unit);bool prerequisite=PlayableUnitRules.RequiresTierThree(unit)?TierThreeAvailable(view):(unit!=PlayableEntityKind.Igla&&unit!=PlayableEntityKind.Shkval&&unit!=PlayableEntityKind.Skat)||ShkvalAvailable(view);bool manual=prerequisite&&(freeEconomy||view.ExactCredits>=cost)&&state.Orders.Count<6;
+                        var action=new OfflinePadAction(id+":"+(unit==PlayableEntityKind.Leviathan?"leviathan":unit==PlayableEntityKind.Igla?"igla":unit==PlayableEntityKind.Cerberus?"cerberus":unit==PlayableEntityKind.Skat?"skat":unit==PlayableEntityKind.Hawk?"hawk":unit==PlayableEntityKind.Explorer?"explorer":unit==PlayableEntityKind.Shkval?"shkval":"tank"),"Произвести: "+Name(unit),prerequisite||(state.Repeat&&state.RepeatKind==unit),PlayableMenuDescriptions.Unit(profile,unit,view.OwnerResearch,freeEconomy:freeEconomy,healthMultiplier:view.OwnerHealthMultiplier)+(manual?"":(!prerequisite?(PlayableUnitRules.RequiresTierThree(unit)?" · Нужен готовый улучшенный Научный центр":" · Нужен готовый собственный Научный центр"):!freeEconomy&&view.ExactCredits<cost?" · Недостаточно кредитов для разовой покупки":" · Очередь заполнена")),"repeat");
+                        action.MissingPrerequisite=!prerequisite;action.ProductionUnit=unit;action.Price=freeEconomy?null:(double?)cost;action.Command=manual?Command(PlayableUnitRules.ProductionCommand(unit),id,unit):null;
                         action.HoldCommand=prerequisite||(state.Repeat&&state.RepeatKind==unit)?Command(PlayableCommandKind.ToggleRepeatProduction,id,unit):null;action.Repeat=state.Repeat&&state.RepeatKind==unit;if(action.Repeat)action.Label+=" ∞";
                         var active=state.Orders.FirstOrDefault(o=>!o.IsUpgrade&&o.Kind==unit&&o.Active);if(active!=null)action.Progress=active.Progress;
                         if(state.Orders.Count>0&&!action.Repeat)action.Detail+="\nПовтор сохраняет порядок общей очереди";
@@ -142,31 +158,31 @@ namespace Spacewars.Presentation
                     string reason=state.Upgrade?.BlockedReason;
                     bool enabled=reason==null;
                     string upgradeDetail="Скорость производства ×"+profile.UpgradedProducerSpeedMultiplier.ToString("0.##")+" · "+(freeEconomy?profile.ProvingGroundActionSeconds:profile.ProducerUpgradeSeconds(b.Kind))+" с\n"+(freeEconomy? "Бесплатно":"Оплата при старте: "+profile.ProducerUpgradeCost(b.Kind)+" кредитов")+"\n"+(reason??"Научный центр готов");
-                    actions.Add(new OfflinePadAction(id+":producer-upgrade",state.Upgrade?.Complete==true?"Здание улучшено":"Улучшить здание",enabled,upgradeDetail){Price=freeEconomy?null:(double?)profile.ProducerUpgradeCost(b.Kind),Command=enabled?Command(PlayableCommandKind.UpgradeProducer,id):null});
+                    actions.Add(new OfflinePadAction(id+":producer-upgrade",state.Upgrade?.Complete==true?"Здание улучшено":"Улучшить здание",enabled,upgradeDetail){MissingPrerequisite=!enabled && state.Upgrade?.Complete!=true && !ShkvalAvailable(view),Price=freeEconomy?null:(double?)profile.ProducerUpgradeCost(b.Kind),Command=enabled?Command(PlayableCommandKind.UpgradeProducer,id):null});
                     }
                 }
                 if(b.Kind==PlayableBuildingKind.ScientificCenter){
                     foreach(var kind in System.Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>().OrderBy(ResearchMenuOrder)){
                         // selectedWorldActions excludes a researched/queued action
                         // whose upgradeCommand is absent; do not retain a fake sector.
-                        if(view.OwnerResearch.Any(o=>o.Kind==kind&&(!PlayableResearchRules.Local(kind)||o.CenterId==id))||!PlayableResearchRules.Prerequisite(kind,view.OwnerResearch))continue;
+                        if(!ResearchVisibleAtCenter(profile,kind,b.ScientificCenterUpgraded,view.OwnerResearch)||
+                            view.OwnerResearch.Any(o=>o.Kind==kind&&(!PlayableResearchRules.Local(kind)||o.CenterId==id)))
+                            continue;
                         var availability=view.ResearchAvailability.FirstOrDefault(a=>a.Kind==kind);if(availability==null)continue;
-                        string centerReason=PlayableResearchRules.CenterRequirement(kind,b.ScientificCenterUpgraded);
-                        if(kind==PlayableResearchKind.ExplorerRocketLauncher&&centerReason!=null)continue;
-                        bool enabled=availability.Available&&centerReason==null&&(freeEconomy||view.ExactCredits>=availability.Cost);
+                        bool enabled=availability.Available&&(freeEconomy||view.ExactCredits>=availability.Cost);
                         string suffix=kind==PlayableResearchKind.TankChassis?"tank-chassis":kind==PlayableResearchKind.ExplorerAssaultGuns?"explorer-assault-guns":kind==PlayableResearchKind.ShkvalGuidance?"shkval-guidance":kind.ToString(),label=PlayableResearchRules.Name(kind);
-                        actions.Add(new OfflinePadAction(id+":"+suffix,label,enabled,label+(freeEconomy?" · бесплатно":" · "+availability.Cost+" кредитов")+" · "+(freeEconomy?profile.ProvingGroundActionSeconds:PlayableResearchRules.Duration(profile,kind))+" с · "+PlayableMenuDescriptions.ResearchDetail(profile,kind,view.OwnerResearch,view.OwnerHealthMultiplier)+"\n"+(enabled?"Готово к запуску":centerReason??availability.BlockedReason??(freeEconomy?"Исследование недоступно":"Недостаточно кредитов"))){Price=freeEconomy?null:(double?)availability.Cost,Command=enabled?Command(PlayableCommandKind.QueueResearch,id,research:kind):null});
+                        actions.Add(new OfflinePadAction(id+":"+suffix,label,enabled,label+(freeEconomy?" · бесплатно":" · "+availability.Cost+" кредитов")+" · "+(freeEconomy?profile.ProvingGroundActionSeconds:PlayableResearchRules.Duration(profile,kind))+" с · "+PlayableMenuDescriptions.ResearchDetail(profile,kind,view.OwnerResearch,view.OwnerHealthMultiplier)+"\n"+(enabled?"Готово к запуску":availability.BlockedReason??(freeEconomy?"Исследование недоступно":"Недостаточно кредитов"))){Price=freeEconomy?null:(double?)availability.Cost,Command=enabled?Command(PlayableCommandKind.QueueResearch,id,research:kind):null});
                     }
                 }
                 if(b.Kind==PlayableBuildingKind.Refinery&&state.Upgrade?.Active!=true&&state.Upgrade?.Complete!=true&&!b.RefineryUpgraded){
                     bool science=PlayableResearchRules.UpgradedCenterReady(view.Buildings,view.Owner),enabled=science&&(freeEconomy||view.ExactCredits>=profile.RefineryUpgradeCost);
-                    actions.Add(new OfflinePadAction(id+":upgrade","Улучшить завод",enabled,(freeEconomy?"Улучшение завода · бесплатно · "+profile.ProvingGroundActionSeconds+" с\n":"Увеличивает доход завода переработки.\n"+PlayableResearchRules.RefineryDescription(profile)+"\nСтоимость улучшения: "+profile.RefineryUpgradeCost+" кредитов · "+profile.RefineryUpgradeSeconds+" с\n")+(!science?"Требуется готовый собственный улучшенный научный центр":enabled?"Готово к запуску":"Недостаточно кредитов")){Price=freeEconomy?null:(double?)profile.RefineryUpgradeCost,Command=enabled?Command(PlayableCommandKind.UpgradeRefinery,id):null});
+                    actions.Add(new OfflinePadAction(id+":upgrade","Улучшить завод",enabled,(freeEconomy?"Улучшение завода · бесплатно · "+profile.ProvingGroundActionSeconds+" с\n":"Увеличивает доход завода переработки.\n"+PlayableResearchRules.RefineryDescription(profile)+"\nСтоимость улучшения: "+profile.RefineryUpgradeCost+" кредитов · "+profile.RefineryUpgradeSeconds+" с\n")+(!science?"Требуется готовый собственный улучшенный научный центр":enabled?"Готово к запуску":"Недостаточно кредитов")){MissingPrerequisite=!science,Price=freeEconomy?null:(double?)profile.RefineryUpgradeCost,Command=enabled?Command(PlayableCommandKind.UpgradeRefinery,id):null});
                 }
                 bool repairing=lifecycle?.Repairing==true;bool repair=repairing||lifecycle!=null&&string.IsNullOrEmpty(lifecycle.RepairBlockedReason)&&b.Health<TerritoryRules.MaximumHealth(profile,b);
                 actions.Add(new OfflinePadAction(id+":repair",repairing?"Отменить ремонт":"Ремонт",repair,repairing?(lifecycle.WaitingForCredits?"Ожидает кредитов":"Ремонт выполняется"):lifecycle?.RepairBlockedReason??"Здание полностью исправно"){Command=repair?Command(repairing?PlayableCommandKind.CancelBuildingRepair:PlayableCommandKind.StartBuildingRepair,id):null});
                 bool sale=lifecycle!=null&&string.IsNullOrEmpty(lifecycle.SaleBlockedReason);
                 string detail=sale?"Продать здание":"Продажа запрещена: здание находится в бою";if(TerritoryRules.Center(b.Kind))detail+=" · Продажа удалит все зависимые здания";if(lifecycle?.LastCenter==true)detail+=" · Последний центр: поражение игрока";
-                actions.Add(new OfflinePadAction(id+(freeEconomy?":remove":":sale"),freeEconomy?"Убрать здание":"Продать здание",sale,freeEconomy?detail.Replace("Продать","Убрать").Replace("Продажа","Удаление"):detail,"sell"){Price=freeEconomy?null:lifecycle?.Refund,HoldCommand=sale?Command(PlayableCommandKind.SellBuilding,id):null});
+                actions.Add(new OfflinePadAction(id+":sale","Продать здание",sale,detail,"sell"){Price=freeEconomy?null:lifecycle?.Refund,HoldCommand=sale?Command(PlayableCommandKind.SellBuilding,id):null});
             }
             if(includeRally&&lifecycle?.Selling!=true&&PlayableMenuDescriptions.RallyProducer(b.Kind))actions.Add(new OfflinePadAction("rally","Точка сбора",true,"A — флажок · Tab/Select — карта · A — поставить и вернуться · B — отменить"));
             return RadialActionPresentation.Decorate(actions.ToArray(),view,profile,b,freeEconomy);
@@ -204,7 +220,7 @@ namespace Spacewars.Presentation
             var site=view.Sites.FirstOrDefault(s=>s.Site.Id==siteId);if(site==null||site.Site.Kind==PlayableBuildingKind.RelayTower)return Array.Empty<OfflinePadAction>();
             bool occupied=view.Buildings.Any(b=>b.SiteId==siteId&&b.SlotId==slotId);
             if(occupied)return Array.Empty<OfflinePadAction>();
-            if(slotId!=0&&(site.Owner!=view.Owner||!site.Ready||!site.Site.Slots.Concat(site.Site.DefenseSlots(profile)).Any(s=>s.Id==slotId)||!view.Buildings.Any(b=>b.Id==site.CenterId&&b.Owner==view.Owner&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.Lifecycle?.Selling!=true)))return Array.Empty<OfflinePadAction>();
+            if(slotId!=0&&(site.Owner!=view.Owner||!site.Ready||!site.Site.ConstructionSlots(profile).Any(s=>s.Id==slotId)||!view.Buildings.Any(b=>b.Id==site.CenterId&&b.Owner==view.Owner&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.Lifecycle?.Selling!=true)))return Array.Empty<OfflinePadAction>();
             if(slotId==0&&(site.Claimant!=view.Owner||site.Progress<1))return Array.Empty<OfflinePadAction>();
             var kinds=slotId==0?new[]{site.Site.Kind}:TerritoryRules.DefenseSlot(slotId)?new[]{PlayableBuildingKind.SentryTurret,PlayableBuildingKind.RepairTower,PlayableBuildingKind.GaussTower}:new[]{PlayableBuildingKind.Factory,PlayableBuildingKind.Refinery,PlayableBuildingKind.ScientificCenter,PlayableBuildingKind.Hangar};
             return RadialActionPresentation.Decorate(kinds.Select(kind=>
@@ -213,7 +229,8 @@ namespace Spacewars.Presentation
                 bool science=kind!=PlayableBuildingKind.GaussTower||view.Buildings.Any(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.Lifecycle?.Selling!=true);
                 var reasons=new List<string>();
                 if(!science)reasons.Add("Нужен научный центр");
-                if(kind==PlayableBuildingKind.ScientificCenter&&!TerritoryRules.HasScienceProducer(view.Buildings,view.Owner))reasons.Add("Нужна фабрика или ангар");
+                bool missingProducer=kind==PlayableBuildingKind.ScientificCenter&&!TerritoryRules.HasScienceProducer(view.Buildings,view.Owner);
+                if(missingProducer)reasons.Add("Нужна фабрика или ангар");
                 if(!freeEconomy&&view.ExactCredits<cost)
                 {
                     // Whole displayed credits must cover the exact fractional shortfall.
@@ -227,7 +244,7 @@ namespace Spacewars.Presentation
                 if(reasons.Count>0)detail+="\n"+string.Join("\n",reasons);
                 return new OfflinePadAction("build:"+siteId+":"+slotId+":"+kind,"Построить: "+Name(kind),enabled,detail)
                 {
-                    ConstructionPreview=kind,BlockedReasons=reasons.ToArray(),Price=freeEconomy?null:(double?)cost,
+                    MissingPrerequisite=!science||missingProducer,ConstructionPreview=kind,BlockedReasons=reasons.ToArray(),Price=freeEconomy?null:(double?)cost,
                     Command=enabled?new OfflinePadActionCommand{Kind=PlayableCommandKind.BuildAt,Site=siteId,Slot=slotId,Parent=slotId==0?0:site.CenterId,Building=kind}:null
                 };
             }).ToArray(),view,profile,free:freeEconomy);

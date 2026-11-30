@@ -127,6 +127,26 @@ namespace Spacewars.Runtime
                 height+=PlayableUnitRules.Radius(profile,unit.Kind); // Half the ground unit's ballistic body height.
             return new BallisticPoint(position.X,height,position.Z);
         }
+        private bool ShkvalApproachClear(Unit unit,NavPoint from,NavPoint target,int targetId)
+        {
+            if(AirTarget(targetId)||!TryActor(unit.Id,out var hull))return false;
+            var ground=new BallisticPoint(from.X,GroundHeight(from),from.Z);
+            var slope=profile.AuthoredMap?.SurfaceGradient(from)??default(NavPoint);
+            double scale=profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05;
+            int barrel=unit.BurstSequence%4;
+            bool upgraded=UnitUpgraded(unit);
+            var aim=ArtilleryAimPoint(targetId,target);
+            ShkvalLaunchGeometry.Aim(ground,hull.Heading,upgraded,barrel,scale,
+                profile.ShkvalProjectileLength,slope,aim,profile.ShkvalArcHeight,out double yaw,out double pitch);
+            var start=ShkvalLaunchGeometry.At(ground,hull.Heading,yaw,pitch,upgraded,barrel,scale,
+                profile.ShkvalProjectileLength,slope).Center;
+            var flight=new BallisticFlight(start,aim,profile.ShkvalArcHeight,profile.ShkvalProjectileSpeed);
+            var bodies=BallisticBodies(unit.Owner).Where(body=>body.Id==targetId||body.Building).ToArray();
+            var hit=PlayableBallistics.FirstContact(flight,profile.ShkvalProjectileRadius,SolidObstacles(),
+                profile.BallisticWallHeight,bodies,unit.Id,terrain:TerrainHeight);
+            return hit.HasValue&&(hit.Value.BodyId==targetId||hit.Value.Progress>=1);
+        }
+
         private void AdvanceShkval(Unit u,NavUnit self,double dt,int respondingAttacker)
         {
             bool defaultCombat=u.DefaultCombat!=null;
@@ -144,7 +164,8 @@ namespace Spacewars.Runtime
             }
             if(!Target(u.Target,out var target,out _)){ContinueAttackMove(u,self);ReturnWeaponToRest(u,self,dt);return;}
             double distance=Distance(self.Position,target);
-            if(distance>PlayableUnitRules.Range(profile,u.Kind,UnitUpgraded(u)))
+            if(distance>PlayableUnitRules.Range(profile,u.Kind,UnitUpgraded(u))||
+                profile.TypedCombat&&u.ExplicitTarget&&(self.Moving||u.Reload<=0)&&!ShkvalApproachClear(u,self.Position,target,u.Target))
             {
                 if(u.HasAttackMove&&!u.ExplicitTarget){u.Target=0;ContinueAttackMove(u,self);}
                 else if(u.ExplicitTarget&&u.Repath<=0&&!self.Moving&&!navigation.IsPending(u.Id))
@@ -165,7 +186,7 @@ namespace Spacewars.Runtime
             var start=ShkvalLaunchGeometry.At(ground,self.Heading,u.Turret,u.ShkvalPitch,UnitUpgraded(u),barrel,scale,profile.ShkvalProjectileLength,slope).Center;
             var flight=new BallisticFlight(start,aimPoint,profile.ShkvalArcHeight,profile.ShkvalProjectileSpeed);
             // Launch prediction is observation-bound. Physical contacts below use full current state.
-            var prediction=PlayableBallistics.FirstContact(flight,profile.ShkvalProjectileRadius,SolidObstacles(),profile.BallisticWallHeight,BallisticBodies(u.Owner),u.Id,terrain:TerrainHeight,canContact:other=>Hostile(other,u.Owner)).Value;
+            var prediction=PlayableBallistics.FirstContact(flight,profile.ShkvalProjectileRadius,SolidObstacles(),profile.BallisticWallHeight,BallisticBodies(u.Owner).Where(b=>!profile.TypedCombat||!AirTarget(b.Id)).ToArray(),u.Id,terrain:TerrainHeight,canContact:other=>Hostile(other,u.Owner)).Value;
             // The ground ring marks the locked center on a direct shot and the obstruction on an intercepted shot.
             // The real explosion still uses the first physical contact during flight.
             var markerPoint=prediction.BodyId==u.Target&&units.ContainsKey(u.Target)?aimPoint:prediction.Point;
@@ -177,8 +198,8 @@ namespace Spacewars.Runtime
             int fired=u.BurstSequence%4;u.ShkvalCells[fired]=2*interval;
             // Also handles explicit rapid-fire fixtures: begin the oldest empty cell immediately.
             for(int offset=1;offset<4;offset++){int cell=(fired+offset)%4;if(u.ShkvalCells[cell]>0){u.ShkvalCells[cell]=Math.Min(u.ShkvalCells[cell],interval);break;}}
-            projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Target=u.Target,Faction=u.Owner,Kind=PlayableEntityKind.Shkval,Position=start.Ground,Damage=WeaponDamage(u.Owner,profile.ShkvalDamage),
-                Rocket=new Rocket{UsesBlastUpgrade=true,DirectDamage=WeaponDamage(u.Owner,profile.ShkvalDirectHitDamage),Launch=new ShkvalLaunchSnapshot(u.BurstSequence++%4,new BallisticPoint(self.Position.X,GroundHeight(self.Position),self.Position.Z),self.Heading,u.Turret,UnitUpgraded(u),flight.Tangent(0),flight.Duration,flight.Start.Y,u.ShkvalPitch,flight.Start),Flight=flight,Predicted=prediction,BuildingTarget=buildings.ContainsKey(u.Target),Radius=profile.ShkvalProjectileRadius,BlastRadius=PlayableUnitRules.ShkvalBlastRadius(profile,UnitUpgraded(u)),MarkerStartRadius=profile.ShkvalMarkerStartRadius,MarkerOpacity=profile.ShkvalMarkerOpacity,BuildingHeight=profile.ShkvalBuildingCollisionHeight}});
+            projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Target=u.Target,Faction=u.Owner,Kind=PlayableEntityKind.Shkval,Position=start.Ground,Damage=CapturedWeaponDamage(u.Owner,profile.ShkvalDamage),
+                Rocket=new Rocket{UsesBlastUpgrade=true,DirectDamage=CapturedWeaponDamage(u.Owner,profile.ShkvalDirectHitDamage),Launch=new ShkvalLaunchSnapshot(u.BurstSequence++%4,new BallisticPoint(self.Position.X,GroundHeight(self.Position),self.Position.Z),self.Heading,u.Turret,UnitUpgraded(u),flight.Tangent(0),flight.Duration,flight.Start.Y,u.ShkvalPitch,flight.Start),Flight=flight,Predicted=prediction,BuildingTarget=buildings.ContainsKey(u.Target),Radius=profile.ShkvalProjectileRadius,BlastRadius=PlayableUnitRules.ShkvalBlastRadius(profile,UnitUpgraded(u)),MarkerStartRadius=profile.ShkvalMarkerStartRadius,MarkerOpacity=profile.ShkvalMarkerOpacity,BuildingHeight=profile.ShkvalBuildingCollisionHeight}});
             RememberDefaultShot(u);Sound(PlayableSoundKind.Shot,self.Position,u.Kind,u.Owner,unitId:u.Id);
             u.Reload=interval;
         }
@@ -199,17 +220,26 @@ namespace Spacewars.Runtime
         {
             SalvoTrace.Record(SalvoPhase.Flight);
             var r=p.Rocket;double previousElapsed=r.Elapsed;var previousPosition=p.Position;double from=r.Elapsed/r.Flight.Duration;r.Elapsed=Math.Min(r.Flight.Duration,r.Elapsed+dt);double to=r.Elapsed/r.Flight.Duration;
-            var bodies=BallisticBodies(null,r.BuildingHeight);var solids=SolidObstacles();
+            var bodies=BallisticBodies(null,r.BuildingHeight);
+            if(Terms(p.TermsRevision).TypedCombat)bodies=bodies.Where(b=>!AirTarget(b.Id)).ToArray();
+            var solids=SolidObstacles();
             var hit=PlayableBallistics.FirstContact(r.Flight,r.Radius,solids,profile.BallisticWallHeight,bodies,p.Owner,from,to,TerrainHeight,other=>Hostile(other,p.Faction));
             p.Position=r.Flight.Point(to).Ground;
             SalvoTrace.Record(SalvoPhase.Contact,hit.HasValue?1:0);
             if(hit==null)return false;
+            if(ResolveShellBlast(p,hit.Value.Point,hit.Value.BodyId,hit.Value.BuildingId!=0,r.BlastRadius,r.DirectDamage,r.Flight.Point(from),bodies,solids))return true;
+            r.Elapsed=previousElapsed;p.Position=previousPosition;return false;
+        }
+
+        private bool ResolveShellBlast(Projectile p,BallisticPoint point,int directId,bool buildingHit,double radius,double directDamage,
+            BallisticPoint segmentStart,BallisticBody[] bodies,System.Collections.Generic.IReadOnlyList<NavObstacle> solids)
+        {
             // Snapshot every hit before mutations so a destroyed cover still shields this explosion.
-            var victims=bodies.Where(b=>b.Id==hit.Value.BodyId||PlayableBallistics.BlastHits(hit.Value.Point,r.BlastRadius,b,solids,profile.BallisticWallHeight,bodies,TerrainHeight)).ToArray();
-            double DamageFor(int id)=>id==hit.Value.BodyId?r.DirectDamage:p.Damage;
+            var victims=bodies.Where(b=>b.Id==directId||PlayableBallistics.BlastHits(point,radius,b,solids,profile.BallisticWallHeight,bodies,TerrainHeight)).ToArray();
+            double DamageFor(int id)=>ProjectileDamage(p,id,id==directId?directDamage:p.Damage,splash:id!=directId);
             var observers=Owners.ToArray();
-            int visibleMask=0;foreach(PlayableOwner owner in observers)if(Vision(owner).IsVisible(hit.Value.Point.Ground))visibleMask|=1<<(int)owner;
-            var wreckVictims=wrecks.Values.Where(w=>w.Damageable(Tick)&&PlayableBallistics.BlastHits(hit.Value.Point,r.BlastRadius,new BallisticBody(w.Id,w.Owner,w.Position,default(NavPoint),w.Radius,2*w.Radius,1,false,GroundHeight(w.Position)),solids,profile.BallisticWallHeight,bodies,TerrainHeight)).Select(w=>w.Id).ToArray();
+            int visibleMask=0;foreach(PlayableOwner owner in observers)if(Vision(owner).IsVisible(point.Ground))visibleMask|=1<<(int)owner;
+            var wreckVictims=wrecks.Values.Where(w=>w.Damageable(Tick)&&PlayableBallistics.BlastHits(point,radius,new BallisticBody(w.Id,w.Owner,w.Position,default(NavPoint),w.Radius,2*w.Radius,1,false,GroundHeight(w.Position)),solids,profile.BallisticWallHeight,bodies,TerrainHeight)).Select(w=>w.Id).ToArray();
             // One prospective publication covers every lethal hit and removed
             // wreck. Refusal precedes all impact facts, so the entire rocket can retry.
             var prospective=new System.Collections.Generic.Dictionary<int,PlayableWreckSnapshot>();
@@ -225,14 +255,14 @@ namespace Spacewars.Runtime
             SalvoTrace.Record(SalvoPhase.Victims,geometryChange?1:0);
             if(geometryChange&&!TryRebuildGeometry(removedWrecks:wreckVictims,removals:removals,additionalWrecks:prospective.Values,removedActors:removedActors.Length>0?removedActors:null)){
                 SalvoTrace.Record(SalvoPhase.Refused);
-                r.Elapsed=previousElapsed;p.Position=previousPosition;return false;
+                return false;
             }
             SalvoTrace.Record(SalvoPhase.Published,prospective.Count);
-            foreach(int id in wreckVictims)wrecks[id]=wrecks[id].Destroy(Tick,PlayableEntityKind.Shkval);
-            MarkMinesForAreaDamage(hit.Value.Point,r.BlastRadius);
-            impacts.Add(new PlayableImpactSnapshot(p.Id,p.Faction,hit.Value.Point,r.BlastRadius,Tick,visibleMask));
-            var segmentStart=r.Flight.Point(from);
-            var incoming=new NavPoint(hit.Value.Point.X-segmentStart.X,hit.Value.Point.Z-segmentStart.Z);
+            foreach(int id in wreckVictims)wrecks[id]=wrecks[id].Destroy(Tick,p.Kind);
+            MarkMinesForAreaDamage(point,radius);
+            impacts.Add(new PlayableImpactSnapshot(p.Id,p.Faction,point,radius,Tick,visibleMask));
+
+            var incoming=new NavPoint(point.X-segmentStart.X,point.Z-segmentStart.Z);
             int damagedUnits=0;
             var visibleDamageCounts=new int[observers.Length];
             foreach(var victim in victims)
@@ -246,7 +276,8 @@ namespace Spacewars.Runtime
                 foreach(PlayableOwner observer in observers)
                     if(unit.Owner==observer||Vision(observer).IsVisible(victim.Position))visibleDamageCounts[(int)observer]++;
             }
-            ShkvalImpactSound(hit.Value.Point.Ground,visibleMask,hit.Value.BuildingId!=0,damagedUnits,visibleDamageCounts);
+            if(p.Kind==PlayableEntityKind.Leviathan)Sound(PlayableSoundKind.Impact,point.Ground,p.Kind,altitude:point.Y);
+            else ShkvalImpactSound(point.Ground,visibleMask,buildingHit,damagedUnits,visibleDamageCounts);
             SalvoTrace.Record(SalvoPhase.Damage);
             if(geometryChange){ReconcileWreckRoutes();RetryWreckWaits();}
             SalvoTrace.Record(SalvoPhase.Routes);

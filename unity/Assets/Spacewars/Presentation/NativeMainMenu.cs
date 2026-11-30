@@ -1,5 +1,8 @@
 using System;
 using System.Collections;
+using System.Threading;
+using System.Threading.Tasks;
+using Spacewars.Runtime;
 using UnityEngine;
 using UnityEngine.Networking;
 using UnityEngine.UIElements;
@@ -10,7 +13,7 @@ namespace Spacewars.Presentation
     public sealed class NativeMainMenu : MonoBehaviour
     {
         [Serializable] private sealed class AdmissionState { public string state; }
-        public Action Play, Laboratory, Campaign;
+        public Action Play, Laboratory, Campaign, Network;
         public UnityEngine.InputSystem.Gamepad EntryGamepad {get;private set;}
         public VisualElement HostRoot;
         public NativeMenuNavigation Navigation;
@@ -23,6 +26,13 @@ namespace Spacewars.Presentation
         private PanelSettings panel;
         public NativeLocalControlSettings LocalControls;
         private bool busy;
+        private Label connectionStatus;
+        private Coroutine connectionCheck;
+        private double nextConnectionCheck;
+        private CancellationTokenSource connectionCancellation;
+        private UnityWebRequest connectionRequest;
+        private const double ConnectionCheckInterval = 30;
+        private const string Connecting = "Подключение к серверу…";
         private void Start()
         {
             endpoint=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT");token=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_TOKEN");
@@ -30,12 +40,17 @@ namespace Spacewars.Presentation
             if(root==null){panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ScaleWithScreenSize;panel.referenceResolution=new Vector2Int(1280,800);var doc=gameObject.AddComponent<UIDocument>();doc.panelSettings=panel;root=doc.rootVisualElement;OrbitalTheme.ConfigurePanel(panel,root);}
             OrbitalTheme.Install(root);ScreenRoot=OrbitalTheme.Screen(root,"native-main-menu",true);
             OrbitalTheme.Footer(ScreenRoot);
+            connectionStatus=OrbitalTheme.Text(Connecting,"orbital-server-status");
+            connectionStatus.name="main-server-status";
+            ScreenRoot.Add(connectionStatus);
             if(Navigation==null){Navigation=new NativeMenuNavigation(root);ownsNavigation=true;}
             card=new VisualElement();card.AddToClassList("orbital-main-stack");ScreenRoot.Add(card);
             card.Add(OrbitalTheme.Text("SPACEWARS","orbital-logo"));
             playButton=OrbitalTheme.Action("В бой!",()=>StartCoroutine(EnterGame()),"main-play",true);card.Add(playButton);
-            card.Add(OrbitalTheme.Action("Кампания",OpenCampaign,"main-campaign"));
-            var network=OrbitalTheme.Action("Сетевая игра",()=>{},"main-network");network.SetEnabled(false);network.style.display=DisplayStyle.None;network.tooltip="Пока недоступно";card.Add(network);
+            var campaign=OrbitalTheme.Action("Кампания",OpenCampaign,"main-campaign");
+            campaign.style.display=DisplayStyle.None;
+            card.Add(campaign);
+            var network=OrbitalTheme.Action("Сетевая игра",()=>Network?.Invoke(),"main-network");network.SetEnabled(Network!=null);card.Add(network);
             var settings=OrbitalTheme.Action("Настройки",()=>OpenSettings(),"main-settings");card.Add(settings);
             card.Add(OrbitalTheme.Action("Лаборатория геймдизайна",()=>Laboratory?.Invoke(),"main-laboratory"));
             card.Add(OrbitalTheme.Action("Выйти",()=>Application.Quit(),"main-exit"));
@@ -43,7 +58,7 @@ namespace Spacewars.Presentation
             ScreenRoot.RegisterCallback<GeometryChangedEvent>(_=>{
                 bool small=ScreenRoot.resolvedStyle.width<850;card.style.left=Length.Percent(small?8:53);card.style.width=Length.Percent(small?84:40);
                 bool compact=ScreenRoot.resolvedStyle.height<650;
-                card.style.top=Length.Percent(compact?3:10);
+                card.style.top=compact?new Length(46):Length.Percent(10);
                 foreach(var element in card.Children())if(element is Button action){action.style.height=compact?42:46;action.style.fontSize=compact?17:19;}
                 var logo=card.Q<Label>(className:"orbital-logo");logo.style.fontSize=ScreenRoot.resolvedStyle.height<650?36:52;
             });
@@ -65,15 +80,105 @@ namespace Spacewars.Presentation
             content.Add(OrbitalTheme.Action("Назад",Back,"campaign-back"));Navigation.SetScope(page,Back,list.Q<Button>());
         }
         public void RestoreFocus(VisualElement preferred=null)
-        {ScreenRoot.style.display=DisplayStyle.Flex;Navigation.SetScope(ScreenRoot,null,preferred??playButton);}
+        {
+            ScreenRoot.style.display=DisplayStyle.Flex;
+            nextConnectionCheck=0;
+            Navigation.SetScope(ScreenRoot,null,preferred??playButton);
+        }
         private void OpenSettings()
         {
             ScreenRoot.style.display=DisplayStyle.None;
             NativeSettingsView.Open(HostRoot??GetComponent<UIDocument>().rootVisualElement,Navigation,()=>RestoreFocus(card.Q<Button>("main-settings")),LocalControls);
         }
-        private void Update(){if(ownsNavigation)Navigation?.Tick();}
+        private void Update()
+        {
+            if(ownsNavigation)Navigation?.Tick();
+            if(ScreenRoot?.style.display.value!=DisplayStyle.Flex)
+            {
+                if(connectionCheck!=null)StopConnectionCheck();
+                return;
+            }
+            if(connectionCheck!=null || Time.realtimeSinceStartupAsDouble<nextConnectionCheck)return;
+            connectionCheck=StartCoroutine(CheckServerConnection());
+        }
+
+        private IEnumerator CheckServerConnection()
+        {
+            using var cancellation = new CancellationTokenSource();
+            connectionCancellation=cancellation;
+            bool telemetryEnabled=NativeTelemetry.Enabled;
+            var telemetryEndpoint=telemetryEnabled?NativeTelemetry.ReadEndpoint():null;
+            var internet=PlayableBootstrap.ReadInternetRoomService();
+            var internetResult=internet==null?null:CheckInternet(internet,cancellation.Token);
+            using var telemetry=telemetryEndpoint==null?null:new UnityWebRequest(telemetryEndpoint,"POST");
+            connectionRequest=telemetry;
+            UnityWebRequestAsyncOperation telemetryResult=null;
+            if(telemetry!=null)
+            {
+                // The receiver rejects the empty object before accessing storage.
+                telemetry.uploadHandler=new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes("{}"));
+                telemetry.SetRequestHeader("Content-Type","application/json");
+                telemetry.timeout=4;
+                telemetry.redirectLimit=0;
+                telemetryResult=telemetry.SendWebRequest();
+            }
+
+            // Always yield before completion so the coroutine handle can be assigned.
+            do { yield return null; }
+            while(telemetryResult?.isDone==false || internetResult?.IsCompleted==false);
+
+            var telemetryAvailable=telemetryEndpoint==null?(bool?)null:telemetry.responseCode==400;
+            bool? internetAvailable=null;
+            if(internetResult!=null)
+            {
+                internetAvailable=internetResult.Status==TaskStatus.RanToCompletion && internetResult.Result;
+                _=internetResult.Exception;
+            }
+            bool available=ServicesAvailable(telemetryAvailable,internetAvailable);
+            connectionStatus.text=available?"Подключение установлено":"Сервер недоступен";
+            connectionStatus.EnableInClassList("orbital-server-unavailable",!available);
+            connectionStatus.tooltip="Телеметрия: "+(telemetryEnabled?ConnectionDetail(telemetryAvailable):"выключена")
+                +"\nИнтернет-игра: "+ConnectionDetail(internetAvailable);
+            nextConnectionCheck=Time.realtimeSinceStartupAsDouble+ConnectionCheckInterval;
+            connectionRequest=null;
+            connectionCancellation=null;
+            connectionCheck=null;
+        }
+
+        internal static bool ServicesAvailable(bool? telemetry, bool? internet) =>
+            (telemetry==true || internet==true) && telemetry!=false && internet!=false;
+
+        private static string ConnectionDetail(bool? available) =>
+            available.HasValue ? (available.Value?"есть связь":"нет связи") : "адрес не настроен";
+
+        private static async Task<bool> CheckInternet(InternetRoomService service,CancellationToken cancellation)
+        {
+            try
+            {
+                await service.List(cancellation).ConfigureAwait(false);
+                return true;
+            }
+            catch(Exception error) when(InternetRoomService.NetworkError(error)) { return false; }
+        }
         private void LateUpdate(){if(ownsNavigation)UnityEngine.Cursor.visible=!Application.isFocused||Navigation?.UsingGamepad!=true;}
-        private void OnDisable(){if(ownsNavigation)UnityEngine.Cursor.visible=true;}
+        private void OnDisable()
+        {
+            if(ownsNavigation)UnityEngine.Cursor.visible=true;
+            StopConnectionCheck();
+        }
+
+        private void StopConnectionCheck()
+        {
+            connectionRequest?.Abort();
+            connectionRequest?.Dispose();
+            connectionRequest=null;
+            connectionCancellation?.Cancel();
+            connectionCancellation?.Dispose();
+            if(connectionCheck!=null)StopCoroutine(connectionCheck);
+            connectionCancellation=null;
+            connectionCheck=null;
+            nextConnectionCheck=0;
+        }
         private IEnumerator RequestAdmission(string path,Action<bool> done)
         {
             using(var request=new UnityWebRequest(endpoint+path,"POST"))

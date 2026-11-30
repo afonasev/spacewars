@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using NUnit.Framework;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
@@ -13,6 +14,7 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class NativeAiFirstIncomePriorityTests
     {
+        private const int ExpansionExplorerId=10001;
         private const BindingFlags F=BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
         private static object Get(object o,string name)=>o.GetType().GetField(name,F).GetValue(o);
         private static object Call(object o,string name,params object[] args)
@@ -21,14 +23,14 @@ namespace Spacewars.Tests.EditMode
         private static PlayableAiObservation View(long tick,int cash,bool busy=false,bool safe=true,bool known=true,ConstructionPhase? phase=null,bool center=false,double income=0,PlayableProfile p=null,PlayableAiObservation basic=null)
         {
             p=p??PlayableProfile.Default;
-            basic=basic??(PlayableAiObservation)Call(typeof(NativeAiTechnologyFundingTests),"View",tick,cash,income,center,1d,p,true,false,PlayableEntityKind.Tank,false);
+            basic=basic??NativeAiTechnologyFundingTests.View(tick,cash,income,center,p:p);
             var site=TerritoryRules.Sites(p).Single(s=>s.Id==4);
-            var explorer=new PlayableEntitySnapshot(13,PlayableOwner.Player,PlayableEntityKind.Explorer,new NavPoint(site.Position.X+20,site.Position.Z),p.ExplorerHealth,busy,0,0,0);
+            var explorer=new PlayableEntitySnapshot(ExpansionExplorerId,PlayableOwner.Player,PlayableEntityKind.Explorer,new NavPoint(site.Position.X+20,site.Position.Z),p.ExplorerHealth,busy,0,0,0);
             var units=basic.Entities.Concat(new[]{explorer}).Concat(safe?Array.Empty<PlayableEntitySnapshot>():new[]{new PlayableEntitySnapshot(99,PlayableOwner.Enemy,PlayableEntityKind.Tank,site.Position,p.TankHealth,false,0,0,0)}).ToArray();
             var buildings=basic.Buildings.ToArray();
             if(phase.HasValue)buildings=buildings.Concat(new[]{new PlayableBuildingSnapshot(20,PlayableOwner.Player,site.Kind,site.Position,phase==ConstructionPhase.Pending?0:(int)p.MineHealth,phase==ConstructionPhase.Ready?1:.2,0,0,default(NavPoint),siteId:4,phase:phase.Value)}).ToArray();
             var sites=basic.Sites.Concat(known?new[]{new TerritorySiteSnapshot(site,phase.HasValue?(PlayableOwner?)PlayableOwner.Player:null,phase.HasValue?(PlayableOwner?)PlayableOwner.Player:null,phase.HasValue?1:0,false,phase.HasValue?20:0,phase==ConstructionPhase.Ready)}:Array.Empty<TerritorySiteSnapshot>()).ToArray();
-            var proof=new PlayableRouteProof(13,PlayableOwner.Player,71,tick,1,explorer.Position,p.ExplorerCollisionRadius,PlayableRouteTargetKind.PublicObjective,4,site.Position,site.Position,new[]{site.Position});
+            var proof=new PlayableRouteProof(ExpansionExplorerId,PlayableOwner.Player,71,tick,1,explorer.Position,p.ExplorerCollisionRadius,PlayableRouteTargetKind.PublicObjective,4,site.Position,site.Position,new[]{site.Position});
             return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,41,tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,cash,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:sites,publicScoutObjectives:new[]{new PlayablePublicScoutObjective(4,site.Position,PlayablePublicScoutObjectiveRole.ExpansionIncome,true)},routeProofs:new[]{proof},population:basic.Population,researchAvailability:basic.ResearchAvailability.ToArray(),activeProfile:p,homeSiteId:basic.HomeSiteId,settledIncome:income));
         }
         private static void Allocate(object f,AiTechnologyFunding tech,AiBudgetLedger b,AiDecisionArbiter a,AiExpansionPlanner ex,PlayableAiObservation o,int protect=0,bool allowed=true,PlayableProfile p=null)
@@ -44,7 +46,7 @@ namespace Spacewars.Tests.EditMode
         }
         [TestCase(true,true)][TestCase(false,false)] public void AlreadyFundedMidgameMineGetsPriorityAfterStickyFirstIncomeCompletion(bool safe,bool expected)
         {
-            var x=Start();Reconcile(x.f,x.a,HomeState(2,true,true));Assert.False((bool)Call(x.f,"FirstIncomePriorityActive",x.a));var basic=(PlayableAiObservation)Call(typeof(NativeAiTechnologyFundingTests),"View",100L,1000,0d,false,1d,PlayableProfile.Default,true,false,PlayableEntityKind.Tank,false,null,false);var o=View(100,1000,safe:safe,basic:basic);
+            var x=Start();Reconcile(x.f,x.a,HomeState(2,true,true));Assert.False((bool)Call(x.f,"FirstIncomePriorityActive",x.a));var basic=NativeAiTechnologyFundingTests.View(100,1000);var o=View(100,1000,safe:safe,basic:basic);
             Assert.Zero((int)Call(x.f,"PriorityCost",o,PlayableProfile.Default,AiProfile.Initial,x.a,x.ex,null,true),"First-income milestone is not reset");
             int cost=TerritoryRules.Cost(PlayableProfile.Default,PlayableBuildingKind.Mine);
             Assert.AreEqual(expected?cost:0,(int)Call(x.f,"FundedGrowthCost",o,PlayableProfile.Default,AiProfile.Initial,x.a,x.ex,null,true,(long)cost));
@@ -73,7 +75,9 @@ namespace Spacewars.Tests.EditMode
         private static void Reconcile(object f,AiDecisionArbiter a,PlayableAiObservation o)
         {
             var b=new AiBudgetLedger("player-1",71);var ex=new AiExpansionPlanner("player-1");
-            Call(f,"Reconcile",o,PlayableProfile.Default,AiProfile.Initial,Opening(),b,a,ex);
+            var opening=Opening();
+            opening.Observe(o,null,null,AiProfile.Initial);
+            Call(f,"Reconcile",o,PlayableProfile.Default,AiProfile.Initial,opening,b,a,ex);
         }
         private static void InstallVersion1(AiDecisionArbiter a,bool firstIncomeReady,int homeSite=0)
         {
@@ -102,31 +106,40 @@ namespace Spacewars.Tests.EditMode
         [TestCase(false)][TestCase(true)] public void ExistingDiscretionaryHoldShrinksCoherentlyWithoutClockProgressOrActorClaim(bool newIncome)
         {
             var x=Start();var oldView=View(0,312,known:false);Allocate(x.f,x.tech,x.b,x.a,x.ex,oldView);
-            var before=x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);Assert.AreEqual(312,before.Amount);
+            var p=PlayableProfile.Default;int mine=TerritoryRules.Cost(p,PlayableBuildingKind.Mine);
+            var before=x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);Assert.AreEqual(p.ScienceCreditCost,before.Amount);
             var memo=Call(typeof(AiTechnologyFunding),"Load",x.a);var oldMemoFields=new[]{"Branch","Phase","Site","Slot","Parent","Center","BuildIntent","BuildTerms","BuildReceipt","Created","Expires"}.Select(n=>Get(memo,n)).ToArray();
             var o=View(60,newIncome?332:312,busy:true,income:newIncome?20:0);Allocate(x.f,x.tech,x.b,x.a,x.ex,o);
             var held=x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);var finance=x.b.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial");
-            Assert.AreEqual(200,finance.Amount);Assert.AreEqual(newIncome?132:112,held.Amount);Assert.AreEqual(before.Id,held.Id);Assert.AreEqual(before.CreatedTick,held.CreatedTick);Assert.AreEqual(before.ExpiresTick,held.ExpiresTick);
+            Assert.AreEqual(mine,finance.Amount);Assert.AreEqual(o.Credits-mine,held.Amount);Assert.AreEqual(before.Id,held.Id);Assert.AreEqual(before.CreatedTick,held.CreatedTick);Assert.AreEqual(before.ExpiresTick,held.ExpiresTick);
             var nextMemo=Call(typeof(AiTechnologyFunding),"Load",x.a);Assert.AreEqual(held.Amount,Get(nextMemo,"Amount"));CollectionAssert.AreEqual(oldMemoFields,new[]{"Branch","Phase","Site","Slot","Parent","Center","BuildIntent","BuildTerms","BuildReceipt","Created","Expires"}.Select(n=>Get(nextMemo,n)).ToArray());Assert.False((bool)Get(nextMemo,"Expired"));
             Assert.IsEmpty(finance.Claims);Assert.IsEmpty(finance.Action.EntityIds);Assert.Zero(x.ex.Capture().SiteId);Assert.IsNull(x.ex.TryPlan(o,PlayableProfile.Default,AiProfile.Initial,0,_=>true,_=>true),"Busy witness remains unavailable to actual Move/Build");
             x.a=Restore(x.a,60);x.b=AiBudgetLedger.Restore(x.b.Capture(),60);Allocate(x.f,x.tech,x.b,x.a,x.ex,View(120,o.Credits,busy:true,income:newIncome?20:0));Assert.AreEqual(held.ExpiresTick,x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding).ExpiresTick);
         }
         [Test] public void OrdinaryOwnerReviewUsesQ4AllocationBeforeSelectionWithoutStealingBusyExplorer()
         {
-            var x=Start();Allocate(x.f,x.tech,x.b,x.a,x.ex,View(0,312,known:false));
-            var p=PlayableProfile.Default;var o=View(60,312,busy:true);var site=o.Sites.Single(s=>s.Site.Id==o.HomeSiteId).Site;
+            var p=PlayableProfile.Default;
+            int mineQuote=TerritoryRules.Cost(p,PlayableBuildingKind.Mine);
+            int available=mineQuote+112;
+            var x=Start();Allocate(x.f,x.tech,x.b,x.a,x.ex,View(0,available,known:false));
+            var o=View(60,available,busy:true);var site=o.Sites.Single(s=>s.Site.Id==o.HomeSiteId).Site;
+            var openingExplorer=new PlayableEntitySnapshot(ExpansionExplorerId+1,PlayableOwner.Player,PlayableEntityKind.Explorer,site.Position,p.ExplorerHealth,false,0,0,0);
+            PlayableEntitySnapshot[] WithOpeningForce(PlayableAiObservation observation)=>observation.Entities.Append(openingExplorer).ToArray();
             var buildings=o.Buildings.Concat(new[]{
                 new PlayableBuildingSnapshot(4,PlayableOwner.Player,PlayableBuildingKind.Refinery,site.Slots[2].Position,(int)p.RefineryHealth,1,0,0,default(NavPoint),site.Id,site.Slots[2].Id,1),
-                new PlayableBuildingSnapshot(5,PlayableOwner.Player,PlayableBuildingKind.Refinery,site.Slots[3].Position,(int)p.RefineryHealth,1,0,0,default(NavPoint),site.Id,site.Slots[3].Id,1)}).ToArray();
-            var snapshot=new PlayableSnapshot(o.ProfileId,o.ProfileRevision,71,41,60,60,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,312,null,o.Entities.ToArray(),buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:o.Sites.ToArray(),publicScoutObjectives:o.PublicScoutObjectives.ToArray(),routeProofs:o.RouteProofs.ToArray(),population:o.Population,researchAvailability:o.ResearchAvailability.ToArray(),activeProfile:p,homeSiteId:o.HomeSiteId);
+                new PlayableBuildingSnapshot(5,PlayableOwner.Player,PlayableBuildingKind.Refinery,site.Slots[3].Position,(int)p.RefineryHealth,1,0,0,default(NavPoint),site.Id,site.Slots[3].Id,1),
+                new PlayableBuildingSnapshot(6,PlayableOwner.Player,PlayableBuildingKind.Factory,site.Slots[4].Position,(int)p.FactoryHealth,1,0,0,default(NavPoint),site.Id,site.Slots[4].Id,1)}).ToArray();
+            var snapshot=new PlayableSnapshot(o.ProfileId,o.ProfileRevision,71,41,60,60,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,available,null,WithOpeningForce(o),buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:o.Sites.ToArray(),publicScoutObjectives:o.PublicScoutObjectives.ToArray(),routeProofs:o.RouteProofs.ToArray(),population:o.Population,researchAvailability:o.ResearchAvailability.ToArray(),activeProfile:p,homeSiteId:o.HomeSiteId);
             var type=typeof(AiBudgetLedger).Assembly.GetType("Spacewars.Runtime.PlayableAiOwnerLoop");var opening=PlayableAiOpeningComposition.Initialize(41,o.OwnerId,aiProfile:AiProfile.Initial,forcedOpening:PlayableAiOpening.Safe);
             var loop=Activator.CreateInstance(type,F,null,new object[]{p,opening,71L,null},null);type.GetField("budget",F).SetValue(loop,x.b);type.GetField("arbiter",F).SetValue(loop,x.a);
             CurrentExpansionDecisionReadback actual=null;PlayableAiOwnerLoop.CurrentExpansionDecisionOwnerFilterForTests=o.OwnerId;PlayableAiOwnerLoop.CurrentExpansionDecisionReadbackForTests=r=>actual=r;
             try
             {
                 Call(loop,"Review",snapshot,0L);Assert.NotNull(actual);Assert.Zero(actual.ProtectedFunds);Assert.False(actual.Threatened);Assert.False(actual.UrgentRepair);Assert.False(actual.EssentialScale);
-                Assert.AreEqual(200,actual.AfterFinancialAllocation.Reserved.Single(e=>e.Purpose=="expansion-financial").Amount);Assert.AreEqual(112,actual.AfterFinancialAllocation.Reserved.Single(AiTechnologyFunding.IsFunding).Amount);
-                Assert.IsNull(actual.ExpansionAction);Assert.False(actual.Proposals.Any(i=>i.Policy=="expansion"&&i.Action.EntityIds.Contains(13)));Assert.Zero(actual.ExpansionState.SiteId);
+                var funded=actual.AfterFinancialAllocation.Reserved;
+                Assert.AreEqual(mineQuote,funded.Single(e=>e.Purpose=="expansion-financial").Amount);
+                Assert.AreEqual(o.Credits-mineQuote,funded.Single(AiTechnologyFunding.IsFunding).Amount);
+                Assert.IsNull(actual.ExpansionAction);Assert.False(actual.Proposals.Any(i=>i.Policy=="expansion"&&i.Action.EntityIds.Contains(ExpansionExplorerId)));Assert.Zero(actual.ExpansionState.SiteId);
                 var firstFinance=x.b.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial");var firstTechnology=x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);
                 byte[] arbiterBytes=ArbiterBytes(x.a),budgetBytes=BudgetWire(x.b.Capture(),60);
                 // This is an arbiter/ledger DTO roundtrip; full authority C9 remains covered by the integration fixture.
@@ -136,20 +149,20 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(60,(long)Get(loop,"lastDecisionTick"),"the first owner review established the current decision clock");
                 type.GetField("budget",F).SetValue(loop,restoredBudget);type.GetField("arbiter",F).SetValue(loop,restoredArbiter);
                 long nextDecisionTick=(long)Get(loop,"lastDecisionTick")+(long)Get(loop,"DecisionIntervalTicks");
-                var secondObservation=View(nextDecisionTick,312,busy:true);
+                var secondObservation=View(nextDecisionTick,available,busy:true);
                 var secondSnapshot=new PlayableSnapshot(secondObservation.ProfileId,secondObservation.ProfileRevision,secondObservation.Generation,secondObservation.Seed,nextDecisionTick,nextDecisionTick,
-                    RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,312,null,secondObservation.Entities.ToArray(),snapshot.Buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),
+                    RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,available,null,WithOpeningForce(secondObservation),snapshot.Buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),
                     new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:secondObservation.Sites.ToArray(),publicScoutObjectives:secondObservation.PublicScoutObjectives.ToArray(),
                     routeProofs:secondObservation.RouteProofs.ToArray(),population:secondObservation.Population,researchAvailability:secondObservation.ResearchAvailability.ToArray(),activeProfile:p,homeSiteId:secondObservation.HomeSiteId);
-                var firstExplorer=o.Entities.Single(e=>e.Id==13);var secondExplorer=secondObservation.Entities.Single(e=>e.Id==13);
-                Assert.AreEqual(312,secondObservation.Credits);Assert.Zero(secondObservation.SettledIncome);Assert.AreEqual(firstExplorer.Position,secondExplorer.Position);
+                var firstExplorer=o.Entities.Single(e=>e.Id==ExpansionExplorerId);var secondExplorer=secondObservation.Entities.Single(e=>e.Id==ExpansionExplorerId);
+                Assert.AreEqual(available,secondObservation.Credits);Assert.Zero(secondObservation.SettledIncome);Assert.AreEqual(firstExplorer.Position,secondExplorer.Position);
                 Assert.AreEqual(firstExplorer.Moving,secondExplorer.Moving);Assert.AreEqual(firstExplorer.Held,secondExplorer.Held);
                 Assert.AreEqual(nextDecisionTick,secondObservation.RouteProofs.Single().Tick,"the route proof is regenerated for the next decision observation");
                 actual=null;Call(loop,"Review",secondSnapshot,0L);Assert.NotNull(actual,"the unchanged busy-owner state receives a second ordinary decision at the next profile interval");
                 var secondFinance=restoredBudget.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial");var secondTechnology=restoredBudget.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);
-                Assert.AreEqual(200,secondFinance.Amount);Assert.AreEqual(firstFinance.CreatedTick,secondFinance.CreatedTick);Assert.AreEqual(firstFinance.ExpiresTick,secondFinance.ExpiresTick,"a no-income busy review does not renew the finance clock");
+                Assert.AreEqual(mineQuote,secondFinance.Amount);Assert.AreEqual(firstFinance.CreatedTick,secondFinance.CreatedTick);Assert.AreEqual(firstFinance.ExpiresTick,secondFinance.ExpiresTick,"a no-income busy review does not renew the finance clock");
                 Assert.AreEqual(firstTechnology.Amount,secondTechnology.Amount);Assert.AreEqual(firstTechnology.CreatedTick,secondTechnology.CreatedTick);Assert.AreEqual(firstTechnology.ExpiresTick,secondTechnology.ExpiresTick);
-                Assert.IsNull(actual.ExpansionAction);Assert.False(actual.Proposals.Any(i=>i.Policy=="expansion"&&i.Action.EntityIds.Contains(13)));Assert.Zero(actual.ExpansionState.SiteId);
+                Assert.IsNull(actual.ExpansionAction);Assert.False(actual.Proposals.Any(i=>i.Policy=="expansion"&&i.Action.EntityIds.Contains(ExpansionExplorerId)));Assert.Zero(actual.ExpansionState.SiteId);
             }
             finally{PlayableAiOwnerLoop.CurrentExpansionDecisionOwnerFilterForTests=null;PlayableAiOwnerLoop.CurrentExpansionDecisionReadbackForTests=null;}
         }
@@ -157,7 +170,7 @@ namespace Spacewars.Tests.EditMode
         public void NoCurrentWitnessOrLegacyKeepsTechnologyFirst(string blocker)
         {
             var x=Start(blocker!="legacy");var o=View(0,312,safe:blocker!="unsafe",known:blocker!="unknown");Allocate(x.f,x.tech,x.b,x.a,x.ex,o,allowed:blocker!="guard");
-            Assert.AreEqual(312,x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding).Amount);Assert.Zero(x.b.Capture().Reserved.Where(e=>e.Purpose=="expansion-financial").Sum(e=>e.Amount));Assert.Zero(x.ex.Capture().SiteId);
+            Assert.AreEqual(PlayableProfile.Default.ScienceCreditCost,x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding).Amount);Assert.Zero(x.b.Capture().Reserved.Where(e=>e.Purpose=="expansion-financial").Sum(e=>e.Amount));Assert.Zero(x.ex.Capture().SiteId);
         }
         [TestCase(0)][TestCase(40)][TestCase(150)] public void SafetyUnpaidStartupAndUsefulProductionBandsStayPayable(int protect)
         {
@@ -166,7 +179,10 @@ namespace Spacewars.Tests.EditMode
             Assert.True(x.b.Reserve(new AiBudgetEntry("startup","startup",action,70,1,0,1000,"test",Array.Empty<string>(),"test")));
             Assert.True(x.b.Accept(new AiBudgetEntry("unpaid","economy",action,80,1,0,1000,"test",Array.Empty<string>(),"test",new AiReceiptIdentity(71,o.OwnerId,1,1))));
             Allocate(x.f,x.tech,x.b,x.a,x.ex,o,protect);Assert.AreEqual(70,x.b.ReservationAmount("startup"));Assert.AreEqual(80,x.b.Unpaid);Assert.AreEqual(20,x.b.SafetyReserve);Assert.AreEqual(protect,x.b.Available);
-            Assert.AreEqual(Math.Min(200,330-protect),x.b.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial").Amount);Assert.AreEqual(Math.Max(0,130-protect),x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding).Amount);
+            int discretionary=500-70-80-20-protect;
+            int mine=TerritoryRules.Cost(PlayableProfile.Default,PlayableBuildingKind.Mine);
+            Assert.AreEqual(Math.Min(mine,discretionary),x.b.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial").Amount);
+            Assert.AreEqual(Math.Max(0,discretionary-mine),x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding).Amount);
         }
         [TestCase(false)][TestCase(true)] public void AcceptedScienceRemainderHasPriorityOverFirstIncome(bool paid)
         {
@@ -181,7 +197,7 @@ namespace Spacewars.Tests.EditMode
         {
             var x=Start();var o=View(0,600,known:false,center:true);Allocate(x.f,x.tech,x.b,x.a,x.ex,o);var held=x.b.Capture().Reserved.Single(AiTechnologyFunding.IsFunding);
             var intent=new AiIntent("research","research",held.Action,300,300,0,Array.Empty<string>(),reservationId:held.Id);var receipt=new AiReceiptIdentity(71,o.OwnerId,1,1);Assert.True(x.tech.Accept(intent,receipt,o,PlayableProfile.Default,x.b,x.a));
-            Allocate(x.f,x.tech,x.b,x.a,x.ex,View(60,612,center:true,income:12));Assert.AreEqual(300,x.b.Unpaid);Assert.AreEqual(receipt.Id,x.b.Capture().Unpaid.Single().Receipt.Id);Assert.IsEmpty(x.b.Capture().Reserved.Where(AiTechnologyFunding.IsFunding));Assert.AreEqual(200,x.b.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial").Amount);
+            Allocate(x.f,x.tech,x.b,x.a,x.ex,View(60,612,center:true,income:12));Assert.AreEqual(300,x.b.Unpaid);Assert.AreEqual(receipt.Id,x.b.Capture().Unpaid.Single().Receipt.Id);Assert.IsEmpty(x.b.Capture().Reserved.Where(AiTechnologyFunding.IsFunding));Assert.AreEqual(TerritoryRules.Cost(PlayableProfile.Default,PlayableBuildingKind.Mine),x.b.Capture().Reserved.Single(e=>e.Purpose=="expansion-financial").Amount);
             Assert.True(x.b.Reconcile(intent.Id,receipt,PlayableAiDeliveryStatus.Applied));Assert.AreEqual(300,x.b.PaidTotal);Assert.AreEqual(receipt.Id,x.b.Capture().Paid.Single().Receipt.Id);Assert.Zero(x.b.Unpaid);
         }
         [TestCase("version")][TestCase("boolean")][TestCase("home")][TestCase("foreign-home")][TestCase("income-home")][TestCase("ready-without-home")][TestCase("first-income-ready-without-home")]
@@ -190,7 +206,7 @@ namespace Spacewars.Tests.EditMode
             var c=(OfflineMatchConfiguration)Call(typeof(NativeAiSiteFinancialMechanismTests),"EarnedConfig",true);var authority=new PlayableAuthorityTick(c,71);
             try
             {
-                var loop=((IEnumerable)Get(Get(authority,"scheduler"),"owners")).Cast<object>().Single();var a=(AiDecisionArbiter)Get(loop,"arbiter");var raw=Convert.FromBase64String((string)Call(a,"SiteFundingMemory"));
+                var loop=((IEnumerable)Get(Get(authority,"scheduler"),"owners")).Cast<object>().Single();var a=(AiDecisionArbiter)Get(loop,"arbiter");var memo=(string)Call(a,"SiteFundingMemory");var raw=Convert.FromBase64String(memo);
                 int tailOffset,homeSite;bool historyKnown,firstIncomeReady,homeEconomyReady;
                 using(var stream=new MemoryStream(raw))using(var reader=new BinaryReader(stream))
                 {
@@ -207,7 +223,19 @@ namespace Spacewars.Tests.EditMode
                 else if(corruption=="home"||corruption=="foreign-home"||corruption=="income-home")Array.Copy(BitConverter.GetBytes(corruption=="home"?999:corruption=="foreign-home"?2:3),0,raw,tailOffset+4,4);
                 else if(corruption=="first-income-ready-without-home")raw[tailOffset+9]=1;
                 else raw[tailOffset+10]=1;
-                Call(a,"SaveSiteFundingMemory",Convert.ToBase64String(raw));var bad=authority.CaptureBytes();Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(bad,c));CollectionAssert.AreEqual(bad,authority.CaptureBytes());
+                var valid=authority.CaptureBytes();
+                using var envelope=PlayableWorldState.Decode(valid);
+                var original=Encoding.ASCII.GetBytes(memo);
+                var corrupt=Encoding.ASCII.GetBytes(Convert.ToBase64String(raw));
+                Assert.AreEqual(original.Length,corrupt.Length);
+                Span<byte> section=envelope.AiAuthority;
+                var offset=section.IndexOf(original);
+                Assert.GreaterOrEqual(offset,0,"the checkpoint contains the current finance memo");
+                Assert.AreEqual(-1,section.Slice(offset+1).IndexOf(original),"the finance memo has one wire occurrence");
+                corrupt.AsSpan().CopyTo(section.Slice(offset));
+                var bad=envelope.Encode();
+                Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(bad,c));
+                CollectionAssert.AreEqual(valid,authority.CaptureBytes());
             }
             finally{authority.Stop();}
         }

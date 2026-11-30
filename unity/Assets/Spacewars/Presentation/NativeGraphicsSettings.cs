@@ -51,6 +51,7 @@ namespace Spacewars.Presentation
             if(p.Group=="Wrecks")return "Остовы · обгоревший металл";
             if(p.Path==AaPath)return "Сглаживание";
             if(p.Path==RenderScalePath)return "Разрешение сцены";
+            if(p.Path=="visual.tankMechanism.modelScale")return "Танк «Вепрь»";
             if(p.Path.StartsWith("visual.threeCrossings.lighting."))return "Освещение · Three Crossings";
             if(p.Path.StartsWith("visual.lighting."))return "Освещение · остальные карты";
             if(p.Path.StartsWith("visual.contactOcclusion."))return "Контактные тени (SSAO)";
@@ -63,6 +64,7 @@ namespace Spacewars.Presentation
             switch(key){
                 case "mode":return "Сглаживание";
                 case "renderScale":return "Масштаб рендера (Render Scale)";
+                case "modelScale":return "Масштаб модели";
                 case "armorMetallic":case "metalMetallic":return "Металличность";
                 case "armorSmoothness":case "metalSmoothness":case "structureSmoothness":return "Гладкость";
                 case "buildingLampEmission":return "Яркость огней зданий";

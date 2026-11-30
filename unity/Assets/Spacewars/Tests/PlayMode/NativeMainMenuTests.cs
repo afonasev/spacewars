@@ -1,6 +1,11 @@
 using System;
 using System.Reflection;
 using System.Collections;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using Spacewars.Presentation;
 using UnityEngine;
@@ -43,23 +48,118 @@ public sealed class NativeMainMenuTests
         }
         finally{UnityEngine.Object.DestroyImmediate(go);Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",saved);}
     }
+    [TestCase(true, true, true)]
+    [TestCase(true, null, true)]
+    [TestCase(null, true, true)]
+    [TestCase(true, false, false)]
+    [TestCase(false, true, false)]
+    [TestCase(null, null, false)]
+    public void ConnectionStatusRequiresAllConfiguredServices(bool? telemetry, bool? internet, bool expected)
+    {
+        Assert.That(NativeMainMenu.ServicesAvailable(telemetry, internet), Is.EqualTo(expected));
+    }
+
+    [UnityTest]
+    public IEnumerator MainMenuReportsServerResponseAndKeepsNavigation()
+    {
+        const string telemetryEndpoint = "SPACEWARS_TELEMETRY_ENDPOINT";
+        const string internetEndpoint = "SPACEWARS_INTERNET_SERVICE";
+        const string enabledKey = "spacewars.telemetry.enabled";
+        string oldTelemetry = Environment.GetEnvironmentVariable(telemetryEndpoint);
+        string oldInternet = Environment.GetEnvironmentVariable(internetEndpoint);
+        bool hadPreference = PlayerPrefs.HasKey(enabledKey);
+        int previous = PlayerPrefs.GetInt(enabledKey);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var target = new RenderTexture(800, 620, 0);
+        var host = new GameObject("server connection status fixture");
+        try
+        {
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            Environment.SetEnvironmentVariable(telemetryEndpoint, $"http://127.0.0.1:{port}/v1/telemetry");
+            Environment.SetEnvironmentVariable(internetEndpoint, "not-configured");
+            PlayerPrefs.SetInt(enabledKey, 1);
+            var menu = host.AddComponent<NativeMainMenu>();
+            menu.Network = () => {};
+            yield return null;
+            var document = host.GetComponent<UIDocument>();
+            var root = document.rootVisualElement;
+            document.panelSettings.targetTexture = target;
+            var status = root.Q<Label>("main-server-status");
+            Assert.That(status.text, Is.EqualTo("Подключение к серверу…"));
+
+            foreach (int code in new[] { 400, 503 })
+            {
+                double deadline = Time.realtimeSinceStartupAsDouble + 6;
+                var response = Task.Run(() =>
+                {
+                    using var client = listener.AcceptTcpClient();
+                    client.ReceiveTimeout = 5000;
+                    using var stream = client.GetStream();
+                    using var reader = new StreamReader(stream);
+                    var path = reader.ReadLine();
+                    int length = 0;
+                    for(string header=reader.ReadLine();!string.IsNullOrEmpty(header);header=reader.ReadLine())
+                        if(header.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))
+                            length=int.Parse(header.Substring(15).Trim());
+                    var body = new char[length];
+                    reader.ReadBlock(body, 0, length);
+                    var reply = Encoding.ASCII.GetBytes($"HTTP/1.1 {code} Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    stream.Write(reply, 0, reply.Length);
+                    return (path, new string(body));
+                });
+                while(!response.IsCompleted && Time.realtimeSinceStartupAsDouble < deadline)
+                    yield return null;
+                Assert.That(response.Status, Is.EqualTo(TaskStatus.RanToCompletion), response.Exception?.ToString());
+                Assert.That(response.Result.path, Does.StartWith("POST /v1/telemetry "));
+                Assert.That(response.Result.Item2, Is.EqualTo("{}"));
+                string expected = code == 400 ? "Подключение установлено" : "Сервер недоступен";
+                while (status.text != expected && Time.realtimeSinceStartupAsDouble < deadline)
+                    yield return null;
+                Assert.That(status.text, Is.EqualTo(expected));
+                Assert.That(status.tooltip, Does.Contain("Интернет-игра: адрес не настроен"));
+                Assert.That(status.worldBound.xMax, Is.EqualTo(menu.ScreenRoot.worldBound.xMax-8).Within(1));
+                Assert.That(status.worldBound.yMin, Is.EqualTo(menu.ScreenRoot.worldBound.yMin+6).Within(1));
+                Assert.That(status.resolvedStyle.backgroundColor.a, Is.Zero);
+                Assert.That(status.worldBound.yMax, Is.LessThanOrEqualTo(root.Q<Label>(className:"orbital-logo").worldBound.yMin));
+                Assert.That(root.focusController.focusedElement, Is.SameAs(root.Q<Button>("main-play")));
+                yield return Capture(menu, code == 400 ? "server-connected" : "server-unavailable", 800, 620);
+                document.panelSettings.targetTexture = target;
+                if (code == 400)
+                    menu.RestoreFocus();
+            }
+        }
+        finally
+        {
+            listener.Stop();
+            UnityEngine.Object.DestroyImmediate(host);
+            UnityEngine.Object.DestroyImmediate(target);
+            Environment.SetEnvironmentVariable(telemetryEndpoint, oldTelemetry);
+            Environment.SetEnvironmentVariable(internetEndpoint, oldInternet);
+            if (hadPreference) PlayerPrefs.SetInt(enabledKey, previous);
+            else PlayerPrefs.DeleteKey(enabledKey);
+        }
+    }
+
     [UnityTest] public IEnumerator MenuHasNoUpdaterAndDoesNotStartMatch()
     {
         string endpoint=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT");Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",null);
-        var go=new GameObject("main menu contract");var menu=go.AddComponent<NativeMainMenu>();bool played=false;menu.Play=()=>played=true;
+        var go=new GameObject("main menu contract");var menu=go.AddComponent<NativeMainMenu>();bool played=false;menu.Play=()=>played=true;menu.Network=()=>{};
         yield return null;
         try
         {
             var root=go.GetComponent<UIDocument>().rootVisualElement;
-            var actions=root.Query<Button>().ToList();
-            CollectionAssert.AreEqual(new[]{"В бой!","Кампания","Сетевая игра","Настройки","Лаборатория геймдизайна","Выйти"},actions.ConvertAll(b=>b.text));
-            Assert.False(actions[2].enabledSelf);Assert.IsNull(root.Q(className:"orbital-hints"));
+            var actions=root.Query<Button>().ToList().FindAll(button=>NativeMenuNavigation.Visible(button));
+            CollectionAssert.AreEqual(new[]{"В бой!","Сетевая игра","Настройки","Лаборатория геймдизайна","Выйти"},actions.ConvertAll(b=>b.text));
+            Assert.AreEqual(DisplayStyle.None,root.Q<Button>("main-campaign").style.display.value);
+            Assert.IsTrue(root.Q<Button>("main-network").enabledInHierarchy);
+            Assert.IsNull(root.Q(className:"orbital-hints"));
             foreach(string name in new[]{"main-update-panel","main-update-status","main-update-spinner","main-update-progress","main-update","main-cancel-update","main-restart","main-check"})Assert.IsNull(root.Q(name),name);
             Assert.False(root.Query<Label>().ToList().Exists(l=>l.text.IndexOf("обновлен",StringComparison.OrdinalIgnoreCase)>=0));
             Assert.False(root.Query<Label>().ToList().Exists(l=>l.text.Contains("ТЕРРИТОРИЯ")));
             Assert.That(played,Is.False,"Displaying the main menu must not start a match.");
             Assert.That(actions[0].enabledSelf,Is.True,"Offline installed gameplay remains available.");
-            yield return Capture(menu,"launcher-only-main-menu");
+            yield return Capture(menu,"main-menu-network-available");
         }
         finally{UnityEngine.Object.DestroyImmediate(go);Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",endpoint);}
     }

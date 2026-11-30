@@ -34,41 +34,73 @@ namespace Spacewars.Tests.EditMode
         }
         private static byte[] CurrentCheckpoint(string fixture,long requested,MatchManifest manifest,out OfflineMatchConfiguration config)
         {
-            var historical=Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures",fixture);var original=File.ReadAllBytes(Path.Combine(historical,"checkpoint-"+requested+".world"));
-            Assert.AreEqual(manifest.Expected.States.Single(x=>x.Tick==requested).Hash,Wire.Hash(original),"Original schema-6 evidence must stay byte exact");
-            var path=Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures/o1-certified-e6",fixture);var identity=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(path,"identity.json")));
-            Assert.AreEqual("native-army-checkpoint-input-v1",(string)identity["Schema"]);Assert.AreEqual(11,(int)identity["AiStateSchema"]);Assert.AreEqual(requested,(long)identity["RequestedHistoricalTick"]);
-            Assert.AreEqual(Wire.Hash(original),(string)identity["OriginalCheckpointHash"]);Assert.AreEqual(Wire.Hash(File.ReadAllBytes(Path.Combine(historical,"manifest.json"))),(string)identity["OriginalManifestHash"]);
-            Assert.AreEqual(PlayableAuthorityTick.RouteDeliveryPolicy,(string)identity["RouteDeliveryPolicy"]);Assert.AreEqual(manifest.Generation,(long)identity["Generation"]);Assert.AreEqual(manifest.Seed,(int)identity["Seed"]);Assert.AreEqual(40,((string)identity["CodeRevision"]).Length);
-            Assert.AreEqual("native-a3-e6-derived-v1",(string)identity["InputMode"]);
-            var derivedBytes=File.ReadAllBytes(Path.Combine(path,(string)identity["DerivedManifest"]));Assert.AreEqual((string)identity["DerivedManifestHash"],Wire.Hash(derivedBytes));
-            var input=JsonConvert.DeserializeObject<ArmyRecoveryManifest>(System.Text.Encoding.UTF8.GetString(derivedBytes));Assert.AreEqual((string)identity["OriginalManifestHash"],input.OriginalManifestHash);Assert.AreEqual(PlayableAiCanonical.Encode(manifest),PlayableAiCanonical.Encode(input.OriginalManifest));
-            Assert.AreEqual(6,input.OriginalRaidIds.Length);Assert.False(input.OriginalRaidIds.Contains(input.GuardId));CollectionAssert.AreEquivalent(input.OriginalRaidIds,input.Commands[0].EntityIds);Assert.AreEqual("AttackMove",input.Commands[0].Kind);Assert.AreEqual("Hold",input.Commands[1].Kind);CollectionAssert.AreEqual(new[]{input.GuardId},input.Commands[1].EntityIds);
-            Assert.AreEqual(manifest.Commands.Single().X,input.Commands[0].X);Assert.AreEqual(manifest.Commands.Single().Z,input.Commands[0].Z);Assert.AreEqual(0,input.Commands[0].Tick);Assert.AreEqual(0,input.Commands[1].Tick);
-            Assert.AreEqual((string)identity["GenesisHash"],Wire.Hash(File.ReadAllBytes(Path.Combine(path,(string)identity["Genesis"]))));config=ArmyRecoveryFixture.Create(input);Assert.AreEqual((string)identity["MapHash"],HeadlessFixtures.MapHash(config));Assert.AreEqual((string)identity["GeometryHash"],HeadlessFixtures.GeometryHash(config));Assert.AreEqual((string)identity["GameplayHash"],AiMatchIdentity.GameplayDigest(config.Profile));
-            var bytes=File.ReadAllBytes(Path.Combine(path,(string)identity["Checkpoint"]));Assert.AreEqual((string)identity["CheckpointHash"],Wire.Hash(bytes));Assert.AreEqual((long)identity["Tick"],PlayableWorldState.Decode(bytes).Tick);return bytes;
+            var text=File.ReadAllText(Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures",fixture,"manifest.json"));
+            var input=new ArmyRecoveryManifest
+            {
+                OriginalFixture=fixture,OriginalManifest=manifest,
+                OriginalManifestHash=Wire.Hash(System.Text.Encoding.UTF8.GetBytes(text)),
+                MapIdentity="a3-derived-"+fixture+"-hq-guard-v1"
+            };
+            config=ArmyRecoveryFixture.Create(input);
+            var authority=new PlayableAuthorityTick(config,manifest.Generation);
+            try
+            {
+                ArmyRecoveryFixture.BindCommands(input,authority);
+                foreach(var command in input.Commands)
+                {
+                    var receipt=authority.Apply(command.Create(manifest.Generation));
+                    Assert.That(receipt.Status,Is.EqualTo(PlayableCommandStatus.Applied).Or.EqualTo(PlayableCommandStatus.Accepted),receipt.Message);
+                }
+                int expectedPaid=fixture=="e6-lost-hq"?0:1;
+                using var routes=new UnityHostRouteService();
+                bool ordersEffective=false;
+                while(authority.Tick<requested+300)
+                {
+                    for(int attempt=0;!authority.TryAdvance();attempt++)
+                    {
+                        Assert.Less(attempt,4096,"Stock raid route barrier");
+                        routes.Service(authority,manifest.RouteBudget);
+                    }
+                    if(!ordersEffective)ordersEffective=ArmyRecoveryFixture.OrdersEffective(input,authority);
+                    if(authority.Tick<requested-600)continue;
+                    Assert.True(ordersEffective,"The six original raid orders and separate guard must take effect before the capture window.");
+                    var view=authority.ParticipantView("west-owner");
+                    if(view.Entities.Any(e=>e.Owner==view.Owner&&e.Kind==PlayableEntityKind.Explorer)||
+                        view.Buildings.Any(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.Headquarters)||
+                        !view.Buildings.Any(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.Factory&&b.SiteId==3&&
+                            b.Health>0&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.QueueCount==0))continue;
+                    var budget=authority.CaptureDiagnosticBudgets().Single();
+                    long available=(long)budget.Liquid-budget.SafetyReserve-budget.Unpaid.Sum(e=>(long)e.Amount)-budget.Reserved.Sum(e=>(long)e.Amount);
+                    if(available<config.Profile.ExplorerCreditCost||available>=config.Profile.TankCreditCost||
+                        view.Credits>=config.Profile.TankCreditCost||budget.Unpaid.Any(e=>e.Action.Kind==PlayableCommandKind.QueueExplorer)||
+                        budget.Paid.Count(e=>e.Action.Kind==PlayableCommandKind.QueueExplorer)!=expectedPaid||
+                        view.Buildings.Any(b=>b.Owner==view.Owner&&b.PrivateState!=null&&b.PrivateState.Orders.Any(o=>o.Kind==PlayableEntityKind.Explorer)))continue;
+                    var checkpoint=authority.CaptureDiagnosticCheckpoints().Single();
+                    if(expectedPaid>0&&(checkpoint.LastScoutOrderTick<=0||view.Tick-checkpoint.LastScoutOrderTick>=35*30))continue;
+                    var observation=PlayableAiObservation.From(view);
+                    if(!new AiEconomyPlanner().Plan(observation,config.Profile,available:(int)available,recoveryExplorerDemand:true)
+                        .Candidates.Any(c=>c.Legal&&c.Action.Kind==PlayableCommandKind.QueueExplorer))continue;
+                    AssertInitialRecoveryOpportunity(authority,config,expectedPaid);
+                    return authority.CaptureBytes();
+                }
+                throw new InvalidOperationException("Current stock raid never reached the retained recovery opportunity for "+fixture);
+            }
+            finally{authority.Stop();}
         }
-        [TestCase("e6-lost-hq",1200)][TestCase("e6-lost-hq-recent-order",2400)]
-        public void HistoricalA1SchemaSevenInputsRejectExplicitly(string fixture,long requested)
+        [TestCase(8)][TestCase(9)]
+        public void UnsupportedWorldEnvelopeVersionsRejectBeforeRestoringAuthority(int version)
         {
-            var path=Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures/a1-current-e6",fixture);var identity=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(path,"identity.json")));
-            Assert.AreEqual(7,(int)identity["AiStateSchema"]);var bytes=File.ReadAllBytes(Path.Combine(path,(string)identity["Checkpoint"]));Assert.AreEqual((string)identity["CheckpointHash"],Wire.Hash(bytes));
-            var manifest=JsonConvert.DeserializeObject<MatchManifest>(File.ReadAllText(Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures",fixture,"manifest.json")));
-            var error=Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(bytes,HeadlessFixtures.Create(manifest)));StringAssert.Contains("Unsupported world envelope.",error.Message);
-        }
-        [TestCase("e6-lost-hq",1200)][TestCase("e6-lost-hq-recent-order",2400)]
-        public void HistoricalA2SchemaEightInputsRejectExplicitly(string fixture,long requested)
-        {
-            var path=Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures/a2-current-e6",fixture);var identity=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(path,"identity.json")));
-            Assert.AreEqual(8,(int)identity["AiStateSchema"]);var bytes=File.ReadAllBytes(Path.Combine(path,(string)identity["Checkpoint"]));Assert.AreEqual((string)identity["CheckpointHash"],Wire.Hash(bytes));
-            var manifest=JsonConvert.DeserializeObject<MatchManifest>(File.ReadAllText(Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures",fixture,"manifest.json")));
-            var error=Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(bytes,HeadlessFixtures.Create(manifest)));StringAssert.Contains("Unsupported world envelope.",error.Message);
-        }
-        [TestCase("e6-lost-hq",1200)][TestCase("e6-lost-hq-recent-order",2400)]
-        public void HistoricalSchemaSixCheckpointsRejectExplicitly(string fixture,long tick)
-        {
-            var path=Path.Combine(Directory.GetCurrentDirectory(),"Tests/Fixtures",fixture);var manifest=JsonConvert.DeserializeObject<MatchManifest>(File.ReadAllText(Path.Combine(path,"manifest.json")));var bytes=File.ReadAllBytes(Path.Combine(path,"checkpoint-"+tick+".world"));Assert.AreEqual(manifest.Expected.States.Single(x=>x.Tick==tick).Hash,Wire.Hash(bytes));
-            var error=Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(bytes,HeadlessFixtures.Create(manifest)));StringAssert.Contains("Unsupported world envelope.",error.Message);
+            var manifest=Manifest("economy-rich-v1");
+            var config=HeadlessFixtures.Create(manifest);
+            var authority=new PlayableAuthorityTick(config,manifest.Generation);
+            try
+            {
+                using var state=PlayableWorldState.Decode(authority.CaptureBytes());
+                state.Version=version;
+                var error=Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(state.Encode(),config));
+                StringAssert.Contains("Unsupported world envelope.",error.Message);
+            }
+            finally{authority.Stop();}
         }
         [Test] public void LostHeadquartersActualCheckpointExplainsAffordableRecoveryDemand()
         {
@@ -146,7 +178,7 @@ namespace Spacewars.Tests.EditMode
             }
             Assert.True(pending);Assert.True(paid);Assert.True(born);Assert.True(moved);Assert.LessOrEqual(paidTick-checkpointTick,AiProfile.SecondsToTicks(AiProfile.Initial.Value("economy.idleLineDeadlineSeconds"),30));a.Stop();b.Stop();
         }
-        [Test] public void ActualRecentlyLostScoutRecoversPendingRestoreAndOrdinaryMoveWithoutAssignedOwner()
+        [Test] public void ActualRecentlyLostScoutRecoversAndScoutsWithoutAPreassignedRole()
         {
             var a=Repro(out var c,"e6-lost-hq-recent-order",2400);long checkpointTick=a.Tick;var original=a.CaptureDiagnosticCheckpoints().Single();
             Assert.Less(a.Tick-original.LastScoutOrderTick,35*30);Assert.False(a.ParticipantView("west-owner").Entities.Any(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Explorer));
@@ -159,14 +191,28 @@ namespace Spacewars.Tests.EditMode
             using(var host=new UnityHostRouteService())for(int i=0;a.Tick<observationEnd;i++)
             {
                 Step(a,host);Step(twin,host);CollectionAssert.AreEqual(a.CaptureBytes(),twin.CaptureBytes());var view=a.ParticipantView("west-owner");var newborn=view.Entities.FirstOrDefault(e=>e.Owner==view.Owner&&e.Kind==PlayableEntityKind.Explorer);
-                if(newborn!=null){born=true;Assert.Zero(AuthorityRegistry(a,"west-owner").ArmyFor(newborn.Id),"Recovery proof must not inject an assigned tactical owner");Assert.False(newborn.CurrentOrder?.Kind==PlayableTacticalOrderKind.Attack||newborn.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove,"Scout must not receive strategic combat raid commands");}
+                if(newborn!=null)
+                {
+                    born=true;
+                    var registry=AuthorityRegistry(a,"west-owner");
+                    long claim=registry.ArmyFor(newborn.Id);
+                    if(claim!=0)
+                    {
+                        var army=registry.CaptureArmy(claim).Single();
+                        Assert.AreEqual(AiArmyRole.Scout,army.Role,"The runtime may assign only a scout role to the new explorer");
+                        CollectionAssert.AreEqual(new[]{newborn.Id},army.Members);
+                    }
+                    Assert.False(newborn.CurrentOrder?.Kind==PlayableTacticalOrderKind.Attack||
+                        newborn.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove,"Scout must not receive strategic combat raid commands");
+                }
                 var budget=a.CaptureDiagnosticBudgets().Single();if(budget.Unpaid.Any(e=>e.Action.Kind==PlayableCommandKind.QueueExplorer)){pending=true;var restored=PlayableAuthorityTick.RestoreBytes(a.CaptureBytes(),c);CollectionAssert.AreEqual(a.CaptureBytes(),restored.CaptureBytes());restored.Stop();}
                 if(paidTick==0&&budget.Paid.Count(e=>e.Action.Kind==PlayableCommandKind.QueueExplorer)>1)paidTick=a.Tick;
                 var checkpoint=a.CaptureDiagnosticCheckpoints().Single();moved=born&&checkpoint.LastScoutOrderTick>original.LastScoutOrderTick&&checkpoint.Records.Any(r=>r.Policy=="scout"&&r.Kind==PlayableCommandKind.Move&&r.Status==PlayableAiDeliveryStatus.Applied&&r.ApplicationTick>checkpointTick);
                 if(moved){moveTick=checkpoint.LastScoutOrderTick;break;}
             }
             TestContext.WriteLine(JsonConvert.SerializeObject(new{Input="A3-derived genesis, natural Scout combat loss, no assigned-owner setup",checkpointTick,original.LastScoutOrderTick,idleDeadline,productionTicks,decisionTicks,reactionTicks,observationEnd,pending,paidTick,born,moved,moveTick,FinalTick=a.Tick}));
-            Assert.True(pending);Assert.Greater(paidTick,checkpointTick);Assert.LessOrEqual(paidTick-checkpointTick,idleDeadline);Assert.True(born);Assert.True(moved);Assert.GreaterOrEqual(moveTick,original.LastScoutOrderTick+35*30);twin.Stop();a.Stop();
+            Assert.True(pending);Assert.Greater(paidTick,checkpointTick);Assert.LessOrEqual(paidTick-checkpointTick,idleDeadline);Assert.True(born);Assert.True(moved);Assert.GreaterOrEqual(moveTick,paidTick+productionTicks);
+            Assert.Less(moveTick,original.LastScoutOrderTick+35*30,"The new scout must not inherit the lost scout's order cooldown.");twin.Stop();a.Stop();
         }
         [Test] public void LiveDiagnosticsAreDetachedAndDoNotMutateWorldOrAiBytes()
         {

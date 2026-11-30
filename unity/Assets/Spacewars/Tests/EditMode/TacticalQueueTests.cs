@@ -449,15 +449,6 @@ namespace Spacewars.Tests.EditMode
             Assert.Throws<TargetInvocationException>(()=>D.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{w.Encode(),PlayableProfile.Default,7,"queue-test"}));
         }
         static int FindTag(byte[] bytes,int tag){for(int k=0;k<bytes.Length-3;k++)if(BitConverter.ToInt32(bytes,k)==tag)return k;Assert.Fail("Missing tag");return -1;}
-        [TestCase("prea1")][TestCase("group")][TestCase("surface")]public void RealSchema9ProducerWorldsPreserveBindingStatsAndNoInventedQueue(string format)
-        {
-            var root=new System.IO.DirectoryInfo(System.IO.Directory.GetCurrentDirectory());while(root!=null&&!System.IO.File.Exists(System.IO.Path.Combine(root.FullName,"unity/Tests/Fixtures/a1q-core-legacy/manifest.json")))root=root.Parent;Assert.NotNull(root);
-            var bytes=System.IO.File.ReadAllBytes(System.IO.Path.Combine(root.FullName,"unity/Tests/Fixtures/a1q-core-legacy",format+"-installed.world"));var before=PlayableWorldState.Decode(bytes);
-            domain=D.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,PlayableProfile.Default,19092026,"a1q-surface-legacy"});nav=(NavigationSession)D.GetProperty("Navigation",F).GetValue(domain);
-            Assert.AreEqual(9,BitConverter.ToInt32(before.Binding,0));Assert.True(nav.Crowd.Units.Any(u=>u.Moving));Assert.True(nav.Crowd.Units.All(u=>Queue(u.Id)==null));
-            var after=PlayableWorldState.Decode((byte[])Call("CaptureWorldBytes",19092026,"a1q-surface-legacy"));Assert.AreEqual(10,BitConverter.ToInt32(after.Binding,0));
-            var wire=typeof(PlayableRuntime).Assembly.GetType("Spacewars.Runtime.WorldWire",true);CollectionAssert.AreEqual(before.Binding,(byte[])wire.GetMethod("Binding",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{PlayableProfile.Default,true}));
-        }
         [TestCase("Arrived")][TestCase("Failed")]public void ImpossibleActivePhaseCannotMintCompletionAfterRestore(string flag)
         {
             int id=Spawn(-14,-14);Send(new[]{id},new NavPoint(-10,-14));Deliver();Step();
@@ -1182,15 +1173,6 @@ namespace Spacewars.Tests.EditMode
             var queues=(System.Collections.IDictionary)D.GetField("tacticalQueues",F).GetValue(domain);var q=queues[id];var tail=(System.Collections.IList)q.GetType().GetField("Deferred",F).GetValue(q);
             if(root)tail[0].GetType().GetField("GroupId",F).SetValue(tail[0],long.MaxValue);else{var first=tail[0];tail[0]=tail[1];tail[1]=first;}
             var bytes=(byte[])Call("CaptureWorldBytes",7,"queue-test");Assert.Throws<TargetInvocationException>(()=>D.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,PlayableProfile.Default,7,"queue-test"}));
-        }
-        [Test]public void RealLegacyTwoRevisionTransactionRegistrySurvivesSchemaMigration()
-        {
-            var root=new System.IO.DirectoryInfo(System.IO.Directory.GetCurrentDirectory());while(root!=null&&!System.IO.File.Exists(System.IO.Path.Combine(root.FullName,"unity/Tests/Fixtures/a1q-core-legacy/manifest.json")))root=root.Parent;Assert.NotNull(root);
-            var bytes=System.IO.File.ReadAllBytes(System.IO.Path.Combine(root.FullName,"unity/Tests/Fixtures/a1q-core-legacy/terms-installed.world"));var before=PlayableWorldState.Decode(bytes);Assert.AreEqual(2,BitConverter.ToInt32(before.Domain,0));
-            var data=PlayableProfile.Default.CopyData();data.revision=2;data.tankWeaponDamage=9;var profile=PlayableProfile.Create(data);
-            var restored=D.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,profile,19092026,"a1q-surface-legacy"});var after=PlayableWorldState.Decode((byte[])D.GetMethod("CaptureWorldBytes",F).Invoke(restored,new object[]{19092026,"a1q-surface-legacy"}));Assert.AreEqual(2,BitConverter.ToInt32(after.Domain,0));
-            var again=D.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{after.Encode(),profile,19092026,"a1q-surface-legacy"});CollectionAssert.AreEqual(after.Domain,PlayableWorldState.Decode((byte[])D.GetMethod("CaptureWorldBytes",F).Invoke(again,new object[]{19092026,"a1q-surface-legacy"})).Domain);
-            data.unitOrderQueueLimit=63;Assert.Throws<TargetInvocationException>(()=>D.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,PlayableProfile.Create(data),19092026,"a1q-surface-legacy"}));
         }
     }
 }

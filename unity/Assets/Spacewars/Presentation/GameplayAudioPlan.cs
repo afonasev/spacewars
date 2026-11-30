@@ -190,6 +190,8 @@ namespace Spacewars.Presentation
                 case PlayableSoundKind.MovementStopped:return "motion-stop";
             }
             if(e.Kind==PlayableSoundKind.Destroyed&&e.Building)return "building-collapse";
+            if(e.Weapon==PlayableEntityKind.Leviathan&&e.Kind==PlayableSoundKind.Shot)return "leviathan-shot";
+            if(e.Weapon==PlayableEntityKind.Leviathan&&e.Kind==PlayableSoundKind.Impact)return "leviathan-impact";
             if(UsesShkvalImpactMix(e))return ShkvalImpactClip(e.ShkvalDamagedUnits.Value);
             if(e.Kind==PlayableSoundKind.Destroyed||e.Kind==PlayableSoundKind.Impact&&e.Weapon==PlayableEntityKind.Shkval)return "explosion";
             if(e.Kind==PlayableSoundKind.Impact)

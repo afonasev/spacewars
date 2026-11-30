@@ -82,6 +82,9 @@ namespace Spacewars.Runtime
         }
         internal Action BeforePrepare;
         internal Action<ArrivalProjectionDelta,ArrivalProjection> BeforeArrivalProjectionCommit;
+#if UNITY_EDITOR
+        internal Action<NavigationHostProjection, NavigationHostProjection> BeforePhysicalProjectionCommitForQa;
+#endif
         internal Func<bool> Continue;
         public long ProgressSequence {get;private set;}
         private readonly Dictionary<long,Registered> arrivalOwnedRows=new Dictionary<long,Registered>();
@@ -391,10 +394,14 @@ namespace Spacewars.Runtime
             if (recording != null && (recording.Request != ingress.Request ||
                 recording.Entity != ingress.Entity || recording.Order != ingress.Order))
                 throw new InvalidOperationException("Recorded ground route does not match admitted ingress.");
-            if(port.UsesRecastGroundRoutes&&recastPreparation?.HasPendingAttachment(ingress)==true)return false;
+            var lanRoutes = recording == null ? port.LanRoutes : null;
+            if (lanRoutes?.WaitForGuest(ingress, observed) == true) return false;
+            var lanSection = lanRoutes?.Read(ingress) ?? default;
+            if(lanSection.Points==null&&port.UsesRecastGroundRoutes&&recastPreparation?.HasPendingAttachment(ingress)==true)return false;
             var source=port.PinCommittedHostRoot();
             NavigationRetentionBudget.Scope scope=null;
             NavigationHostRoot candidate=null;
+            bool lanRegistered = false;
             try{
                 if(!port.TryOpenPhysicalHostScope(NavigationPreparationKind.RouteAdmission,epoch,
                     observed.PublicationIdentity,out scope))return false;
@@ -424,6 +431,9 @@ namespace Spacewars.Runtime
                             ? candidate.RegisterRecordedGroundRoute(ingress, prepared, recording, observed.SurfaceProviderId,
                                 observed.AuthoredTerrain, reservation)
                             : candidate.RegisterRecast(ingress, prepared, null, recording.Status, observed.SurfaceProviderId, reservation);
+                    else if (lanSection.Points != null && candidate.TryRegisterLanGroundRoute(ingress, prepared, lanSection.Points,
+                        lanSection.Part.Last, observed.SurfaceProviderId, observed.AuthoredTerrain, reservation, out key))
+                        lanRegistered = true;
                     else if(port.UsesRecastGroundRoutes){
                         recastPreparation??=port.PrepareRecastStartup(binding.Profile,()=>Continue?.Invoke()==false);
                         if(!recastPreparation.TryGet(observedPin,ingress,provider,reservation,()=>Continue?.Invoke()==false,out var route,out var status,ReuseCompatibleRoutes))return false;
@@ -438,6 +448,7 @@ namespace Spacewars.Runtime
                     PumpStage.Transfer,transfersUsed,true,false,key.Reference));
                 candidate.SealPrepared();
                 port.PublishRegisteredPhysicalHost(scope,source,candidate,observed,ingress,key);
+                lanRoutes?.FinishRegistration(ingress, observed, lanSection, lanRegistered);
                 ProgressSequence++;return true;
             }catch(OperationCanceledException)when(Continue?.Invoke()==false){return false;}
             catch(NavigationSession.PhysicalIngressRefused){return false;}
@@ -626,6 +637,13 @@ namespace Spacewars.Runtime
                 candidate.SetOperation(new NavigationHostRoot.OperationDescriptor(
                     PumpStage.Projection,inPump?frame.ProjectionUsed:0,true,true,key.Reference));
                 candidate.SealPrepared();scope.Attach(candidate);
+#if UNITY_EDITOR
+                if (BeforePhysicalProjectionCommitForQa != null &&
+                    source.Rows.TryGetValue(key, out var previousEntry) && previousEntry is NavigationHostRow previous &&
+                    candidate.Rows.TryGetValue(key, out var nextEntry) && nextEntry is NavigationHostRow next &&
+                    previous.ProjectionOwner != null && next.ProjectionOwner != null)
+                    BeforePhysicalProjectionCommitForQa(previous.ProjectionOwner, next.ProjectionOwner);
+#endif
                 port.PublishPhysicalHostRoot(scope,source,candidate);
                 ProgressSequence++;return 1;
             }catch(NavigationRetentionBudget.CapacityRefused){return 0;}finally{

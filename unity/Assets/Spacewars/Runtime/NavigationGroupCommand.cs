@@ -208,7 +208,7 @@ namespace Spacewars.Runtime
                 // tick, AI step or route credit has been replayed or advanced.
             }
         }
-        private bool? TryPreparedOrdinaryMoveGroup(int[] ids,NavPoint[] goals,bool legacySingle=false,MovementReadSet sourceInputs=null,bool fixedEndpoint=false)
+        private bool? TryPreparedOrdinaryMoveGroup(int[] ids,NavPoint[] goals,bool legacySingle=false,MovementReadSet sourceInputs=null,bool fixedEndpoint=false,NavLocation? continuationGoal=null)
         {
             NavigationRetentionBudget budget;NavigationHostRoot observedHost;NavigationAuthorityOwners observedAuthority;
             IDictionary<long,GroupOrderState> oldGroups;IDictionary<int,long> oldMembers,oldOrders;
@@ -222,6 +222,12 @@ namespace Spacewars.Runtime
                 if(!ValidateRecastSlots(ids,goals))return false;
                 allocationThread=hostAllocationThread;worker=certifiedHost;budget=physicalHostBudget;observedHost=committedHostRoot;observedAuthority=authorityOwners;operation=authorityOperationIdentity;publication=admissionPublicationIdentity;oldRequestSequence=requestSequence;oldGroupSequence=groupSequence;Requests.ObserveState(out mailboxRevision,out mailboxCount);
                 oldGroups=groups;oldMembers=memberGroups;oldOrders=orders;oldPending=pending;oldAllocating=allocating;oldReservations=reservations;oldGoals=retainedGoals;oldIdentities=movementIdentities;oldFailures=technicalFailures;if(observedAuthority==null||!observedAuthority.BelongsTo(budget)||observedHost!=null&&!observedHost.BelongsTo(budget)||groupCommandBacking!=null&&!groupCommandBacking.BelongsTo(budget))throw new ArgumentException("Group source belongs to another ledger.");source=new StopSource(this);sourcePins=new NavigationCommandSourcePins(observedHost,observedAuthority,groupCommandBacking,source.Admission);
+            }
+            bool ResolveGoal(NavPoint point, double radius, out NavLocation location)
+            {
+                if (!continuationGoal.HasValue) return LocateCommandGoal(point, radius, context, out location);
+                location = continuationGoal.Value;
+                return point.Equals(location.Position) && Crowd.ValidLocation(location, radius);
             }
             using(sourcePins){
 #if UNITY_INCLUDE_TESTS
@@ -251,7 +257,7 @@ namespace Spacewars.Runtime
                     sourceGroupPins=new NavOwnedStorage[groupCount];var validationIds=(int[])ids.Clone();Array.Sort(validationIds);for(int i=1;i<validationIds.Length;i++)if(validationIds[i]==validationIds[i-1])return RefuseMovementForQa("movement-duplicate-recipient",observedHost,allocationThread);validationIds=null;liveBirths=new List<NavigationLiveGroup>(ids.Length+1);
                     using(EnterTransport()){
                         if(operation!=authorityOperationIdentity||!ReferenceEquals(groups,oldGroups)||oldGroups.Count!=groupCount)return RefuseMovementForQa("movement-group-count",observedHost,allocationThread);
-                        for(int i=0;i<ids.Length;i++)if(!Crowd.TryGet(ids[i],out var actor)||!geometry.IsFree(goals[i],actor.Radius)||!LocateCommandGoal(goals[i],actor.Radius,context,out _))return RefuseMovementForQa("movement-actor-or-goal",observedHost,allocationThread);
+                        for(int i=0;i<ids.Length;i++)if(!Crowd.TryGet(ids[i],out var actor)||!geometry.IsFree(goals[i],actor.Radius)||!ResolveGoal(goals[i],actor.Radius,out _))return RefuseMovementForQa("movement-actor-or-goal",observedHost,allocationThread);
                         if(oldGroups is NavigationCommandSlots<long,GroupOrderState> ownedGroups){int at=0;foreach(var row in oldGroups){var owner=ownedGroups.OwnerFor(row.Key);owner?.Retain();sourceGroupPins[at++]=owner;}}
                     }
                     // All factories and callbacks precede the authoritative gate.
@@ -271,7 +277,7 @@ namespace Spacewars.Runtime
                         // have copied them; it is never a live authority owner.
                         var indices=Enumerable.Range(0,ids.Length).OrderBy(i=>ids[i]).ToArray();
                         for(int j=0;j<indices.Length;j++){
-                            int i=indices[j],id=ids[i];Crowd.TryGet(id,out var actor);LocateCommandGoal(goals[i],actor.Radius,context,out var location);oldOrders.TryGetValue(id,out long previousOrder);
+                            int i=indices[j],id=ids[i];Crowd.TryGet(id,out var actor);ResolveGoal(goals[i],actor.Radius,out var location);oldOrders.TryGetValue(id,out long previousOrder);
                             next.Members[j]=new GroupMemberState{ProgressVersion=next.MarchVersion==2?2:0,Entity=id,Incarnation=actor.Incarnation,OrderRevision=context==null?groupId:commandActivationRevision,MobilityRevision=actor.MobilityRevision,Goal=goals[i],GoalLocation=location,HasGoal=true,Reservation=arrival?0:id,Phase=arrival?GroupMemberPhase.Allocating:actor.Held?GroupMemberPhase.Held:GroupMemberPhase.PendingRoute};
                             if(legacySingle&&oldGroups.TryGetValue(groupId,out var previousRecord)){
                                 var original=previousRecord.Members.Single(m=>m.Entity==id);var replacement=original.Copy();replacement.Goal=goals[i];replacement.GoalLocation=location;replacement.HasGoal=true;replacement.Reservation=id;replacement.Phase=actor.Held?GroupMemberPhase.Held:replacement.FormationReleased?GroupMemberPhase.Combat:GroupMemberPhase.PendingRoute;replacement.MobilityRevision=actor.MobilityRevision;next.Members[j]=replacement;
@@ -300,7 +306,7 @@ namespace Spacewars.Runtime
                         candidate.Groups=nextGroups;candidate.MemberGroups=nextMembers;candidate.Orders=nextOrders;candidate.Pending=nextPending;candidate.Allocating=nextAllocating;candidate.Reservations=nextReservations;candidate.Goals=nextGoals;candidate.Identities=nextIdentities;candidate.Failures=nextFailures;candidate.Ledger=nextLedger;candidate.OwnMaps();
                         PrepareCommandMailbox(candidate,mailboxRevision,mailboxCount,scope,CommandMailboxKind.Movement);
                         long sequence=oldRequestSequence;int issued=0;
-                        foreach(int i in indices){int id=ids[i];Crowd.TryGet(id,out var actor);LocateCommandGoal(goals[i],actor.Radius,context,out var location);
+                        foreach(int i in indices){int id=ids[i];Crowd.TryGet(id,out var actor);ResolveGoal(goals[i],actor.Radius,out var location);
                             NavigationHostRequest requestOwner=null;var unitProfile=NavigationProfile.CreateForUnitOwned(profile,actor.Radius,actor.Speed,actor.TurnSpeed,scope.OwnedReservation());
                             try{requestOwner=NavigationHostRequest.CreateOwned(Generation,checked(++sequence),id,nextOrders[id],unitProfile,MovementGeometry(id),actor.Position,goals[i],navigationGeometry,HeldIdentity(id),new NavigationMemberIdentity(actor.Incarnation,actor.MobilityRevision,groupId,legacySingle?next.Members.Single(m=>m.Entity==id).OrderRevision:context==null?groupId:commandActivationRevision,next.MembershipRevision),actor.Location,location,null,scope.OwnedReservation());
                             try{var request=requestOwner.Request;if(arrival){nextPending.Remove(id);nextAllocating.SetPreparing(id,request,requestOwner);}else nextPending.SetPreparing(id,request,requestOwner);nextIdentities.SetPreparing(id,request.HeldIdentity,requestOwner.HeldOwner);if(!arrival)candidate.AppendMailbox(request);candidate.Actors[issued]=actor;using(EnterTransport()){if(operation!=authorityOperationIdentity)throw new NavigationCommandRefused("Installed observation source changed.");installedExecutions.TryGetValue(id,out var observedInstalled);candidate.ObserveInstalled(issued,observedInstalled,installedExecutions.IsDetached(id));}candidate.OwnIssued(issued,requestOwner);candidate.Issued[issued++]=request;}finally{requestOwner.ReleaseStorage();}

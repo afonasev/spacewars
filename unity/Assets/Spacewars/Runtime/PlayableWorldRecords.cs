@@ -18,6 +18,7 @@ namespace Spacewars.Runtime
             w.Write(v.BurstRemaining);
             w.Write(v.BurstTarget);
             if(v.Kind==PlayableEntityKind.Igla){w.Write(v.IglaBeamEnd.HasValue);if(v.IglaBeamEnd.HasValue)WorldWire.Write(w,v.IglaBeamEnd.Value);}
+            if(v.Kind==PlayableEntityKind.Leviathan){WorldWire.Write(w,v.SweepCenter);Number(w,v.SweepHeading);}
             w.Write(v.BurstSequence);
             w.Write(v.BurstSize);
             Number(w,v.BurstSpread);
@@ -46,6 +47,7 @@ namespace Spacewars.Runtime
             v.BurstRemaining=r.ReadInt32();
             v.BurstTarget=r.ReadInt32();
             if(v.Kind==PlayableEntityKind.Igla&&Boolean(r))v.IglaBeamEnd=ReadBallisticPoint(r);
+            if(v.Kind==PlayableEntityKind.Leviathan){v.SweepCenter=ReadPoint(r);v.SweepHeading=Number(r);}
             v.BurstSequence=r.ReadInt32();
             v.BurstSize=r.ReadInt32();
             v.BurstSpread=Number(r);
@@ -65,6 +67,10 @@ namespace Spacewars.Runtime
             v.HasAttackMove=Boolean(r);
             v.PatrolStarted=Boolean(r);
             v.CurrentOrder=ReadPlayableTacticalOrderSnapshot(r);v.LastOrder=ReadOrderStamp(r);v.Air=ReadAir(r);
+            if (v.Air?.LanSection is LanAirSection section && (v.LastOrder?.Revision != section.Revision ||
+                v.LastOrder.Origin != PlayableOrderOrigin.Human || !AirFormationOrder(v) ||
+                section.Last != section.End.Equals(v.CurrentOrder.Destination)))
+                throw new ArgumentException("Invalid air route order binding.");
             if(v.Kind==PlayableEntityKind.Cerberus){v.FlameLeft=FlameArm.Read(r);v.FlameRight=FlameArm.Read(r);v.FlameSync=Boolean(r);}
             if(v.Kind==PlayableEntityKind.Skat)v.DroneRepair=new DroneRepairState{Target=r.ReadInt32(),BeamTarget=r.ReadInt32(),Detour=Boolean(r),Returning=Boolean(r),Anchor=ReadPoint(r)};
             return v;
@@ -177,6 +183,34 @@ namespace Spacewars.Runtime
             v.Faction=EnumValue<PlayableOwner>(r);v.Spatial=Boolean(r);v.DirectionY=Number(r);if(Boolean(r))v.Hawk=HawkRocketFlight.Restore(r.ReadInt32(),ReadBallisticPoint(r),ReadBallisticPoint(r),Number(r),Number(r),Number(r));
             return v;
             }
+        private const int ProjectileWarheadsMarker=0x57484431;
+
+        private void WriteProjectileWarheads(BinaryWriter writer)
+        {
+            var missiles=projectiles.Where(shot=>shot.Warheads).ToArray();
+            if(missiles.Length==0)return;
+            writer.Write(ProjectileWarheadsMarker);
+            writer.Write(missiles.Length);
+            foreach(var shot in missiles)writer.Write(shot.Id);
+        }
+
+        private void ReadProjectileWarheads(BinaryReader reader)
+        {
+            if(reader.BaseStream.Length-reader.BaseStream.Position<sizeof(int))return;
+            long start=reader.BaseStream.Position;
+            if(reader.ReadInt32()!=ProjectileWarheadsMarker){reader.BaseStream.Position=start;return;}
+            int count=reader.ReadInt32();
+            if(count<=0||count>projectiles.Count)throw new ArgumentException("Invalid warhead count.");
+            var shots=projectiles.ToDictionary(shot=>shot.Id);
+            for(int i=0;i<count;i++)
+            {
+                if(!shots.TryGetValue(reader.ReadInt32(),out var shot)||shot.Kind!=PlayableEntityKind.Hawk||
+                    shot.Hawk==null||shot.Warheads||!Terms(shot.TermsRevision).TypedCombat)
+                    throw new ArgumentException("Invalid warhead projectile.");
+                shot.Warheads=true;
+            }
+        }
+
         private const int DirectProjectileLaunchMarker=0x444C5431;
 
         private void WriteDirectProjectileLaunches(BinaryWriter writer)

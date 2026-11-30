@@ -68,7 +68,7 @@ namespace Spacewars.Presentation
         private void SyncTacticalColorsControl()
         {
             tacticalColorsToggle.style.display = TacticalTeamActive ? DisplayStyle.Flex : DisplayStyle.None;
-            tacticalColorsToggle.style.top = NativeDevicePreferences.ShowFps || NativeDevicePreferences.ShowTps ? 36 : TacticalInset;
+            tacticalColorsToggle.style.top = NativeDevicePreferences.ShowFps || NativeDevicePreferences.ShowTps || NativeDevicePreferences.ShowPing && InNetworkMatch ?  36 : TacticalInset;
             tacticalColorsToggle.text = UsesRelationshipColors ? "Цвета: стороны" : "Цвета: игроки";
             if (battleController) tacticalColorsToggle.text += " · удерж. RT";
             tacticalColorsToggle.tooltip = UsesRelationshipColors

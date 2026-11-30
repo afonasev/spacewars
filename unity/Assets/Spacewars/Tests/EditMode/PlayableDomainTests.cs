@@ -20,10 +20,9 @@ namespace Spacewars.Tests.EditMode
 
         [Test] public void AttackApproachBehindWallHasLineOfFireToTarget()
         {
-            var domain=NativeCombatFixture.WithTwoEnemyDefenders(PlayableProfile.Default);var profile=PlayableProfile.Default;
-            var method=DomainType.GetMethod("TryAttackApproach",BindingFlags.Instance|BindingFlags.NonPublic);
-            var target=new NavPoint(-8,-9);object[] args={3,new NavPoint(6,-6),target,default(NavPoint)};
-            Assert.IsTrue((bool)method.Invoke(domain,args));var approach=(NavPoint)args[3];
+            var domain=(PlayableDomain)NativeCombatFixture.WithTwoEnemyDefenders(PlayableProfile.Default);var profile=PlayableProfile.Default;
+            var target=new NavPoint(-8,-9);
+            Assert.IsTrue(domain.TryAttackApproach(3,new NavPoint(6,-6),target,out var approach));
             var walls=new NavGeometry(profile.ArenaHalfExtent,PlayableMap.StaticObstacles(profile),1);
             Assert.IsTrue(walls.IsFree(approach,profile.TankCollisionRadius));
             Assert.IsTrue(walls.SegmentFree(approach,target,profile.TankProjectileCollisionRadius));

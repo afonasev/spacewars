@@ -133,9 +133,9 @@ namespace Spacewars.Presentation
         }
         private string Name(string id)=>(string)Profiles.Single(p=>(string)p["id"]==id)["name"];
         private JObject Row(string id,int version)=>(JObject)Profiles.Single(p=>(string)p["id"]==id)["versions"].Single(v=>(int)v["revision"]==version);
-        private JObject ReleaseRow(bool forDefaults=false)
+        private JObject ReleaseRow(bool forDefaults=false,bool packaged=false)
         {
-            var source=Authoring&&read!=null?Document:package;var p=source["profiles"].SingleOrDefault(v=>(string)v["id"]==DefaultId);
+            var source=!packaged&&Authoring&&read!=null?Document:package;var p=source["profiles"].SingleOrDefault(v=>(string)v["id"]==DefaultId);
             if(p==null||!p["release"].Any())throw new InvalidOperationException("Нет релизной версии Default. Поставьте отметку у корректной версии Default.");
             // Existing sparse versions continue inheriting the same values after a new Default is released.
             var defaultsVersion=forDefaults?(int?)(source["profileDefaultsVersion"]??package["profileDefaultsVersion"]):null;
@@ -143,6 +143,22 @@ namespace Spacewars.Presentation
             return (JObject)p["versions"].Single(v=>(int)v["revision"]==version);
         }
         public string ReleaseProblem {get{try{Compile(ReleaseRow(),DefaultId);Audio(ReleaseRow());Detail(ReleaseRow());ReadAiProfile(ReleaseRow(),DefaultId);return null;}catch(Exception e){return e.Message;}}}
+        internal bool MatchesPackagedRelease(PlayableProfile profile, AiProfile ai)
+        {
+            try
+            {
+                var row = ReleaseRow(packaged:true);
+                if (ai.Id != DefaultId || profile.Revision != (int)row["revision"])
+                    return false;
+                var release = Compile(row, DefaultId, packaged:true);
+                return string.Equals(JsonUtility.ToJson(profile.CopyData()), JsonUtility.ToJson(release.CopyData()),
+                    StringComparison.Ordinal) && ai.Hash == ReadAiProfile(row, DefaultId).Hash;
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is FormatException)
+            {
+                return false;
+            }
+        }
         private void ResetInitial(bool startOnRelease)
         {
             try{var selection=startOnRelease?null:Document["selection"] as JObject;string id=(string)selection?["id"];int? version=(int?)selection?["version"];if(id!=null&&version.HasValue&&Profiles.Any(p=>(string)p["id"]==id&&p["versions"].Any(v=>(int)v["revision"]==version.Value))){Select(id,version.Value);return;}}
@@ -150,6 +166,10 @@ namespace Spacewars.Presentation
             try{var row=ReleaseRow();Select(DefaultId,(int)row["revision"]);}
             catch(Exception e){Problem=Problem??e.Message;var p=Profiles.FirstOrDefault();if(p!=null){selectedId=(string)p["id"];selectedVersion=p["versions"].Max(v=>(int)v["revision"]);}activeId=null;}
         }
+        internal PlayableProfile ReleasedProfile => Compile(ReleaseRow(), DefaultId);
+        internal GameplayAudioProfile ReleasedAudio => Audio(ReleaseRow());
+        internal ModelDetailProfile ReleasedModelDetail => Detail(ReleaseRow());
+        internal AiProfile ReleasedAiProfile => ReadAiProfile(ReleaseRow(), DefaultId);
         public void ResetRelease(){var row=ReleaseRow();Select(DefaultId,(int)row["revision"]);}
         public PlayableProfile Compile(JToken row)=>Compile(row,selectedId??DefaultId);
         private static JObject ProfileJson(PlayableProfileData data){var json=JObject.Parse(JsonUtility.ToJson(data));if(data.navigationMaxAccruedCredits==0)json.Remove(nameof(PlayableProfileData.navigationMaxAccruedCredits));return json;}
@@ -173,10 +193,10 @@ namespace Spacewars.Presentation
             }
             values.Remove(legacy);defaults.Remove(legacy);
         }
-        private PlayableProfile Compile(JToken row,string id)
+        private PlayableProfile Compile(JToken row,string id,bool packaged=false)
         {
             var defaults=JObject.Parse(JsonUtility.ToJson(baseline.CopyData()));
-            JObject released=null;try{released=(JObject)ReleaseRow(forDefaults:true)["data"];}catch(InvalidOperationException){}
+            JObject released=null;try{released=(JObject)ReleaseRow(forDefaults:true,packaged:packaged)["data"];}catch(InvalidOperationException){}
             if(released!=null)foreach(var p in released.Properties())defaults[p.Name]=p.Value.DeepClone();
             var values=(JObject)row["data"].DeepClone();ImportLegacyMaxThreshold(defaults,values);
             // Resolve old missing terms from this row's effective parents, even if the
@@ -189,6 +209,8 @@ namespace Spacewars.Presentation
             // Historical mine profiles paid a permanent full rate.
             if(values.Property(nameof(PlayableProfileData.mineReserveCredits))==null)defaults[nameof(PlayableProfileData.mineReserveCredits)]=0;
             if(values.Property(nameof(PlayableProfileData.mineDepletedIncomePercent))==null)defaults[nameof(PlayableProfileData.mineDepletedIncomePercent)]=20;
+            if(values.Property(nameof(PlayableProfileData.typedCombat))==null)
+                defaults[nameof(PlayableProfileData.typedCombat)]=false;
             var known=typeof(PlayableProfileData).GetFields().ToDictionary(f=>f.Name);
             // Old saved rows are v1, not an inheritance of future release defaults.
             // Presence is deliberate: explicit null/invalid values still validate below.
@@ -210,7 +232,7 @@ namespace Spacewars.Presentation
             {
                 if(!known.TryGetValue(p.Name,out var f))throw new FormatException("Удалённый параметр: "+p.Name);
                 bool numeric=f.FieldType==typeof(double)||f.FieldType==typeof(float)||f.FieldType==typeof(int);
-                if(numeric&&(p.Value.Type!=JTokenType.Integer&&p.Value.Type!=JTokenType.Float)||!numeric&&f.FieldType==typeof(string)&&p.Value.Type!=JTokenType.String&&p.Value.Type!=JTokenType.Null)throw new FormatException("Несовместимый тип: "+p.Name);
+                if(f.FieldType==typeof(bool)&&p.Value.Type!=JTokenType.Boolean||numeric&&(p.Value.Type!=JTokenType.Integer&&p.Value.Type!=JTokenType.Float)||!numeric&&f.FieldType==typeof(string)&&p.Value.Type!=JTokenType.String&&p.Value.Type!=JTokenType.Null)throw new FormatException("Несовместимый тип: "+p.Name);
                 if(f.FieldType==typeof(int)&&(double)p.Value!=Math.Truncate((double)p.Value))throw new FormatException("Требуется целое число: "+p.Name);
                 if(p.Name==nameof(PlayableProfileData.navigationMaxAccruedCredits)&&((double)p.Value<PlayableProfileMetadata.AccruedCreditField.Minimum||(double)p.Value>PlayableProfileMetadata.AccruedCreditField.Maximum))throw new FormatException("Недопустимый лимит накопленного бюджета навигации.");
                 defaults[p.Name]=p.Value.DeepClone();

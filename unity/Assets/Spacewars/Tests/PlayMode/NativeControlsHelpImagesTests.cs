@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Input;
 using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
@@ -58,7 +59,24 @@ namespace Spacewars.Input.Tests
     public sealed class NativeControlsHelpImagesTests : InputTestFixture
     {
         GameObject host;
-        [TearDown] public override void TearDown(){if(host!=null)UnityEngine.Object.DestroyImmediate(host);base.TearDown();}
+        bool hadLayout;
+        int previousLayout;
+
+        [SetUp] public override void Setup()
+        {
+            base.Setup();
+            hadLayout = PlayerPrefs.HasKey(PlayableKeyboardLayout.PreferenceKey);
+            previousLayout = PlayerPrefs.GetInt(PlayableKeyboardLayout.PreferenceKey);
+            PlayerPrefs.DeleteKey(PlayableKeyboardLayout.PreferenceKey);
+        }
+
+        [TearDown] public override void TearDown()
+        {
+            if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            if (hadLayout) PlayerPrefs.SetInt(PlayableKeyboardLayout.PreferenceKey, previousLayout);
+            else PlayerPrefs.DeleteKey(PlayableKeyboardLayout.PreferenceKey);
+            base.TearDown();
+        }
         VisualElement CreateRoot()
         {
             host=new GameObject("finished controls help test");var app=host.AddComponent<PlayableBootstrap>();app.enabled=false;const BindingFlags f=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -66,6 +84,36 @@ namespace Spacewars.Input.Tests
         }
         [UnityTest] public IEnumerator AllFiveFinishedPagesFitAndReturnFocus()
         {var root=CreateRoot();yield return NativeControlsHelpImageScenario.RenderAndNavigate(host,root);}
+
+        [UnityTest] public IEnumerator KeyboardHelpPreviewsBothLayoutsWithoutChangingTheActiveLayout()
+        {
+            var root = CreateRoot();
+            PlayerPrefs.SetInt(PlayableKeyboardLayout.PreferenceKey, 1);
+            using (var navigation = new NativeMenuNavigation(root))
+            {
+                var page = NativeControlsHelp.Open(root, navigation, () => {});
+                yield return null;
+                var layouts = page.Q("help-keyboard-layouts");
+                Assert.AreEqual(DisplayStyle.None, layouts.style.display.value);
+                navigation.ActivateElement(page.Q<Button>("help-tab-4"));
+                Assert.AreEqual(DisplayStyle.Flex, layouts.style.display.value);
+                var alternative = page.Q("help-alternative-keyboard-sheet");
+                var classic = page.Q<Image>("controls-help-image");
+                Assert.AreEqual(DisplayStyle.Flex, alternative.style.display.value);
+                Assert.AreEqual(DisplayStyle.None, classic.style.display.value);
+                var labels = alternative.Query<Label>().ToList().Select(label => label.text);
+                CollectionAssert.IsSubsetOf(new[] { "W A S D", "Q", "E", "F" }, labels.ToArray());
+
+                navigation.ActivateElement(page.Q<Button>("help-keyboard-classic"));
+                Assert.AreEqual(DisplayStyle.None, alternative.style.display.value);
+                Assert.AreSame(Resources.Load<Texture2D>("ControlsHelp/keyboard"), classic.image);
+                Assert.IsTrue(PlayableKeyboardLayout.IsAlternative);
+                navigation.ActivateElement(page.Q<Button>("help-keyboard-alternative"));
+                Assert.AreEqual(DisplayStyle.Flex, alternative.style.display.value);
+                Assert.IsTrue(PlayableKeyboardLayout.IsAlternative);
+                navigation.Back();
+            }
+        }
 
         [UnityTest] public IEnumerator EquivalentGlyphsFollowTheCurrentControllerOnEveryGamepadSheet()
         {

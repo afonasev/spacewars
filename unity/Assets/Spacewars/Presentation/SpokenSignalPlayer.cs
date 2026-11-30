@@ -31,7 +31,7 @@ namespace Spacewars.Presentation
         {
             if(ReferenceEquals(profile,settings)&&plan!=null)return;
             ResetSpeech();profile=settings;plan=new NativeSpeechPlan(settings);
-            if(NativeSilentStartup.IsSilent&&!diagnosticSilent)return;
+            if(NativeSilentStartup.SuppressPlayback&&!diagnosticSilent)return;
             foreach(var key in SpokenSignalCatalog.Phrases.Keys.Concat(AiDefeatLines.All.Select(line=>line.Key))
                 .Concat(AiGreetingLines.All.Select(line=>line.Key)).Concat(BotBanterLines.All.Select(line=>line.Key)))
             {
@@ -43,7 +43,7 @@ namespace Spacewars.Presentation
             if(!source){source=NativeQuietStartup.AddSource(sourceHost);source.playOnAwake=false;source.spatialBlend=0;source.dopplerLevel=0;source.priority=16;}
         }
         private bool Audible=>NativeAudioSettings.Voice>0&&
-            (!NativeSilentStartup.IsSilent||diagnosticSilent);
+            (!NativeSilentStartup.SuppressPlayback||diagnosticSilent);
 
         private bool BotEnabled=>Audible&&NativeAudioSettings.BotVoiceEnabled;
         private bool SignalEnabled=>Audible&&NativeAudioSettings.VoiceEnabled;

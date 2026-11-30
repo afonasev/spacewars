@@ -30,7 +30,7 @@ namespace Spacewars.Presentation
         {
             var data=JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text);
             Add(EdgeKey,EdgeField,"Камера · край экрана","settings-camera-edge",EdgeField.Read(data));
-            Add(ArrowKey,ArrowField,"Камера · стрелки","settings-camera-arrows",ArrowField.Read(data));
+            Add(ArrowKey,ArrowField,"Камера · клавиатура","settings-camera-arrows",ArrowField.Read(data));
             void Add(string key,PlayableProfileField field,string title,string name,double fallback)
             {
                 var slider=new Slider(title,(float)field.Minimum,(float)field.Maximum){name=name,value=Read(key,field,fallback),tooltip="Скорость прокрутки камеры, м/с"};

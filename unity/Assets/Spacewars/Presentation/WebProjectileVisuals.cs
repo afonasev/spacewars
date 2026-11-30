@@ -41,6 +41,72 @@ namespace Spacewars.Presentation
             var g=new GameObject(name);g.transform.SetParent(parent,false);g.transform.localPosition=Vector3.right*x;
             g.AddComponent<MeshFilter>().sharedMesh=mesh;var r=g.AddComponent<MeshRenderer>();r.sharedMaterial=material;r.shadowCastingMode=ShadowCastingMode.Off;r.receiveShadows=false;return g;
         }
+        private Material CruiserGlow()
+        {
+            const string key="leviathan-energy";
+            if(materials.TryGetValue(key,out var material))return material;
+            material=new Material(Resources.Load<Shader>("GaussEnergy"));
+            materials.Add(key,material);resources.Add(material);return material;
+        }
+        public GameObject CruiserRound(Transform parent)
+        {
+            const string key="leviathan-tracer";
+            if(!meshes.TryGetValue(key,out var mesh))
+            {
+                var v=new List<Vector3>();var uv=new List<Vector2>();var color=new List<Color>();var tri=new List<int>();
+                // Crossed ribbons give the white-hot head a soft amber falloff from any camera angle.
+                for(int plane=0;plane<3;plane++)
+                {
+                    float angle=plane*Mathf.PI/3;
+                    var radial=new Vector3(0,Mathf.Cos(angle),Mathf.Sin(angle));
+                    int first=v.Count;
+                    void Section(float x,float width,float u,Color tint)
+                    {
+                        v.Add(Vector3.right*x-radial*width);v.Add(Vector3.right*x+radial*width);
+                        uv.Add(new Vector2(u,0));uv.Add(new Vector2(u,1));color.Add(tint);color.Add(tint);
+                    }
+                    Section(-1.15f,.016f,0,new Color(1,.16f,.012f,.04f));
+                    Section(-.42f,.077f,.45f,new Color(1,.32f,.04f,.72f));
+                    Section(-.08f,.1f,.8f,new Color(1,.76f,.30f,.98f));
+                    Section(.13f,.026f,1,new Color(1,.98f,.81f,1));
+                    for(int i=first;i<first+6;i+=2)tri.AddRange(new[]{i,i+1,i+2,i+2,i+1,i+3});
+                }
+                mesh=new Mesh{name=key};mesh.SetVertices(v);mesh.SetUVs(0,uv);mesh.SetColors(color);
+                mesh.SetTriangles(tri,0);resources.Add(mesh);meshes.Add(key,mesh);
+            }
+            return Part("Leviathan tracer",parent,mesh,CruiserGlow());
+        }
+        public GameObject CruiserImpact(Transform parent,int seed)
+        {
+            const string key="leviathan-pressure-ring";
+            if(!meshes.TryGetValue(key,out var mesh))
+            {
+                var v=new List<Vector3>();var uv=new List<Vector2>();var colors=new List<Color>();var tri=new List<int>();
+                const int segments=48;
+                for(int i=0;i<=segments;i++)
+                {
+                    float a=2*Mathf.PI*i/segments;
+                    var radial=new Vector3(Mathf.Cos(a),0,Mathf.Sin(a));
+                    v.Add(radial*.84f);v.Add(radial);uv.Add(new Vector2(.5f,0));uv.Add(new Vector2(.5f,1));
+                    var tint=new Color(1,.53f,.20f,.65f+.25f*Mathf.Sin(3*a));colors.Add(tint);colors.Add(tint);
+                    int j=i*2;if(i<segments)tri.AddRange(new[]{j,j+1,j+2,j+2,j+1,j+3});
+                }
+                mesh=new Mesh{name=key};mesh.SetVertices(v);mesh.SetUVs(0,uv);mesh.SetColors(colors);
+                mesh.SetTriangles(tri,0);resources.Add(mesh);meshes.Add(key,mesh);
+            }
+            var root=new GameObject("Leviathan shell burst");root.transform.SetParent(parent,false);
+            DirectImpact(root.transform,seed,true);
+            var wave=Part("Pressure wave",root.transform,mesh,CruiserGlow());
+            wave.transform.localPosition=Vector3.up*.055f;
+            return root;
+        }
+        public void UpdateCruiserImpact(GameObject root,float age,float radius)
+        {
+            UpdateDirectImpact(root.transform.GetChild(0).gameObject,age,radius,radius*1.5f,.05f,1.5f,.72f);
+            var ring=root.transform.GetChild(1);
+            ring.localScale=Vector3.one*radius*Mathf.Lerp(.18f,1.25f,Mathf.Sqrt(age));
+            Opacity(ring.gameObject,Mathf.Pow(1-age,1.5f));
+        }
         public GameObject Tracer(Transform parent,float length,float thickness)
         {
             const string key="explorer-box";

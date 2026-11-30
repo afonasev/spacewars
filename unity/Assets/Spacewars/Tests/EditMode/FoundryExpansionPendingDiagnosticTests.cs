@@ -55,7 +55,7 @@ namespace Spacewars.Tests.EditMode
                         routeProofs:new[]{new PlayableRouteProof(11,owner,1,tick,1,actor.Position,.58,PlayableRouteTargetKind.PublicObjective,12,target,target,path)},
                         owner:owner,ownerId:"foundry-5",homeSiteId:3,team:2,participants:config.Roster.ToArray(),activeProfile:p));
                 }
-                AiIntent Admit(PlayableAiAction action,PlayableAiObservation observation)=>(AiIntent)proposal.Invoke(loop,new object[]{"expansion",action,observation,1});
+                AiIntent Admit(PlayableAiAction action,PlayableAiObservation observation)=>(AiIntent)proposal.Invoke(loop,new object[]{"expansion",action,observation,1,false,false});
                 void Apply(PlayableAiAction action,long tick) {
                     var command=new PlayableCommand(1,++sequence,"foundry-5",action.Kind,action.CopyEntityIds(),action.Target,siteId:action.SiteId,
                         origin:PlayableOrderOrigin.Ai,source:action.SourceIdentity,jobId:1,actionId:action.ActionId);

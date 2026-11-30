@@ -73,7 +73,7 @@ namespace Spacewars.Tests.EditMode
             var data=PlayableProfile.Default.CopyData();data.dominationTarget=2;data.relayCaptureSeconds=1;
             profile=PlayableProfile.Create(data);
             domain=new PlayableDomain(profile,912,Configuration(profile,ai:true,domination:true));
-            Call("EliminateOwner",PlayableOwner.Player,false);
+            Call("EliminateOwner",PlayableOwner.Player,false,false);
             Assert.IsFalse(domain.AiDefeats.Single().Domination.HasValue);
             Spawn(PlayableOwner.Enemy,new NavPoint(-3,0));
             for(int i=0;i<95;i++)domain.Step(1d/30);

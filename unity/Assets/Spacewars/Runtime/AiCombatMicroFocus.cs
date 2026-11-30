@@ -13,12 +13,12 @@ namespace Spacewars.Runtime
         static bool ReachableShot(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot u,PlayableEntitySnapshot enemy)
         {
             if(enemy==null||!o.IsHostile(enemy.Owner)||enemy.Health<=0||o.Vision?.IsVisible(enemy.Position)!=true)return false;
-            var weapon=PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(enemy.Kind));
+            var weapon=PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(enemy.Kind),armour:PlayableUnitRules.Armour(enemy.Kind));
             return weapon.Dps>0&&Distance(u.Position,enemy.Position)<=weapon.Range&&AiCombatMicroSafety.FireClear(o,p,u,enemy);
         }
         private static double Pulse(PlayableProfile p,PlayableEntitySnapshot u,PlayableEntitySnapshot enemy)
         {
-            var weapon=PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(enemy.Kind));
+            var weapon=PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(enemy.Kind),armour:PlayableUnitRules.Armour(enemy.Kind));
             return u.Kind==PlayableEntityKind.Hawk||u.RocketLauncher?weapon.Volley:weapon.Hit;
         }
         bool FocusCertificate(PlayableAiObservation o,PlayableEntitySnapshot u)=>certificates.TryGetValue(u.Id,out var c)&&c.Kind==PlayableCommandKind.Attack&&Matches(c,o,u);

@@ -166,7 +166,7 @@ namespace Spacewars.Runtime
             if(hadGuidance!=hasGuidance)RescaleShkvalGuidanceTimers(owner,hasGuidance);
             foreach(var unit in units.Values.Where(u=>u.Owner==owner)){
                 unit.Health=RescaleCurrentHealth(unit.Health,maxima[unit.Id],UnitMaximumHealth(owner,unit.Kind));
-                if(unit.Air==null)navigation.Crowd.SetSpeed(unit.Id,PlayableUnitRules.Speed(profile,unit.Kind,unit.Kind==PlayableEntityKind.Tank&&UnitUpgraded(unit)));
+                if(unit.Air==null)navigation.Crowd.SetSpeed(unit.Id,PlayableUnitRules.Speed(profile,unit.Kind,UnitChassis(unit)));
             }
             ScaleBuildingHealth(owner,previousBuildingMaximum);
             StartResearchIfPossible(owner);return null;
@@ -216,7 +216,7 @@ namespace Spacewars.Runtime
         {
             if(command==null||command.Generation!=Generation||command.Source!=null||command.JobId!=0||command.ActionId!=0||command.Origin==PlayableOrderOrigin.Ai)return false;
             int side=command.PlayerId=="player-1"?0:command.PlayerId=="enemy-1"?1:-1;
-            switch(command.Kind){case PlayableCommandKind.BuildAt:case PlayableCommandKind.CancelBuilding:case PlayableCommandKind.SellBuilding:case PlayableCommandKind.UpgradeRefinery:case PlayableCommandKind.UpgradeProducer:case PlayableCommandKind.QueueTank:case PlayableCommandKind.QueueExplorer:case PlayableCommandKind.QueueIgla:case PlayableCommandKind.QueueCerberus:case PlayableCommandKind.QueueShkval:case PlayableCommandKind.QueueHawk:case PlayableCommandKind.QueueSkat:case PlayableCommandKind.QueueResearch:case PlayableCommandKind.CancelResearch:case PlayableCommandKind.CancelProductionOrder:break;default:return false;}
+            switch(command.Kind){case PlayableCommandKind.BuildAt:case PlayableCommandKind.CancelBuilding:case PlayableCommandKind.SellBuilding:case PlayableCommandKind.UpgradeRefinery:case PlayableCommandKind.UpgradeProducer:case PlayableCommandKind.QueueTank:case PlayableCommandKind.QueueExplorer:case PlayableCommandKind.QueueIgla:case PlayableCommandKind.QueueLeviathan:case PlayableCommandKind.QueueCerberus:case PlayableCommandKind.QueueShkval:case PlayableCommandKind.QueueHawk:case PlayableCommandKind.QueueSkat:case PlayableCommandKind.QueueResearch:case PlayableCommandKind.CancelResearch:case PlayableCommandKind.CancelProductionOrder:break;default:return false;}
             return side>=0&&Submit(command,provingEditor:true).Accepted;
         }
         private bool EnqueueProvingEdit(ProvingEdit edit)

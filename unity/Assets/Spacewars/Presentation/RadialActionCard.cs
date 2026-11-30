@@ -1,12 +1,86 @@
 using System;
 using System.Linq;
+using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace Spacewars.Presentation
 {
-    // Variant A: one text-only card; gameplay values and gesture eligibility remain authoritative.
+    internal static class ArmourStat
+    {
+        internal static string Split(ref string stat,out TargetArmour armour,out string tooltip)
+        {
+            armour=TargetArmour.None;
+            tooltip=null;
+            int marker=stat.IndexOf(" · ",StringComparison.Ordinal);
+            if(marker<0)return null;
+            string detail=stat.Substring(marker+3);
+            foreach(var kind in new[]{TargetArmour.Light,TargetArmour.Heavy,TargetArmour.Structure})
+                if(detail.StartsWith(PlayableMenuDescriptions.ArmourName(kind),StringComparison.Ordinal)){armour=kind;break;}
+            if(armour==TargetArmour.None)return null;
+            stat=stat.Substring(0,marker);
+            int extra=detail.IndexOf(" (",StringComparison.Ordinal);
+            if(extra<0)return detail;
+            tooltip=detail.Substring(extra+2).TrimEnd(')');
+            return detail.Substring(0,extra);
+        }
+
+        internal static VisualElement Append(VisualElement row,string detail,TargetArmour armour,string tooltip,float fontSize,bool showDetail=false)
+        {
+            var tag=new VisualElement{name="armour-tag",pickingMode=PickingMode.Position,tooltip=tooltip};
+            tag.style.flexDirection=FlexDirection.Row;
+            tag.style.alignItems=Align.Center;
+            tag.style.marginLeft=8;
+            tag.style.flexShrink=0;
+            tag.style.paddingLeft=8;
+            tag.style.borderLeftWidth=1;
+            tag.style.borderLeftColor=OrbitalTheme.Line;
+            var icon=new VisualElement{name="armour-icon",pickingMode=PickingMode.Ignore};
+            icon.style.width=icon.style.height=14;
+            icon.style.marginRight=4;icon.style.flexShrink=0;
+            icon.generateVisualContent+=ctx=>Draw(ctx,armour);
+            tag.Add(icon);
+            string text=showDetail&&tooltip!=null?detail+"\n"+tooltip:detail;
+            var label=new Label(text){name="armour-label",pickingMode=PickingMode.Ignore};
+            label.style.fontSize=fontSize;label.style.whiteSpace=WhiteSpace.Normal;label.style.flexShrink=1;label.style.minWidth=0;
+            label.style.color=OrbitalTheme.Ink;
+            label.style.marginLeft=label.style.marginRight=0;
+            label.style.paddingLeft=label.style.paddingRight=0;
+            tag.Add(label);
+            row.Add(tag);
+            return tag;
+        }
+
+        private static void Draw(MeshGenerationContext ctx,TargetArmour armour)
+        {
+            var pen=ctx.painter2D;
+            if(armour==TargetArmour.Structure)
+            {
+                pen.fillColor=new Color(.62f,.67f,.69f);
+                for(int row=0;row<3;row++)
+                for(int column=0;column<2;column++)
+                {
+                    float x=column*6+(row%2==0?0:2), y=2+row*4;
+                    pen.BeginPath();
+                    pen.MoveTo(new Vector2(x,y));pen.LineTo(new Vector2(x+5,y));
+                    pen.LineTo(new Vector2(x+5,y+3));pen.LineTo(new Vector2(x,y+3));
+                    pen.ClosePath();pen.Fill();
+                }
+                return;
+            }
+            pen.fillColor=armour==TargetArmour.Heavy?new Color(.76f,.52f,.18f):new Color(.60f,.72f,.81f);
+            pen.strokeColor=armour==TargetArmour.Heavy?new Color(1,.85f,.48f):new Color(.89f,.96f,1);
+            pen.lineWidth=1.3f;
+            pen.BeginPath();
+            pen.MoveTo(new Vector2(7,1));pen.LineTo(new Vector2(12,3));pen.LineTo(new Vector2(11.5f,8));
+            pen.QuadraticCurveTo(new Vector2(11,11),new Vector2(7,13));
+            pen.QuadraticCurveTo(new Vector2(3,11),new Vector2(2.5f,8));
+            pen.LineTo(new Vector2(2,3));pen.ClosePath();pen.Fill();pen.Stroke();
+        }
+    }
+
+    // Variant A: one card; gameplay values and gesture eligibility remain authoritative.
     public sealed class RadialActionCard : VisualElement
     {
         readonly RadialCardProfile profile=RadialCardProfile.Load();
@@ -35,11 +109,11 @@ namespace Spacewars.Presentation
             price=Text("radial-price",profile.valueSize);price.style.color=OrbitalTheme.Ink;price.style.unityFontStyleAndWeight=FontStyle.Bold;cost.Add(price);
             composition=Box("radial-composition");composition.style.flexDirection=FlexDirection.Row;composition.style.flexWrap=Wrap.Wrap;body.Add(composition);
             description=Text("radial-detail",profile.textSize);description.style.marginTop=8;body.Add(description);
-            stats=Box("radial-stats");stats.style.flexDirection=FlexDirection.Row;stats.style.flexWrap=Wrap.Wrap;Rule(stats);stats.style.marginTop=12;stats.style.paddingTop=4;body.Add(stats);
+            stats=Box("radial-stats");stats.style.flexDirection=FlexDirection.Column;Rule(stats);stats.style.marginTop=12;stats.style.paddingTop=4;body.Add(stats);
             actions=Box("radial-actions");Rule(actions);actions.style.marginTop=10;actions.style.paddingTop=5;body.Add(actions);
             noteStrip=Box("radial-note-strip");noteStrip.style.flexDirection=FlexDirection.Row;noteStrip.style.alignItems=Align.Center;noteStrip.style.marginTop=profile.notePadding;
             noteStrip.style.borderTopLeftRadius=noteStrip.style.borderTopRightRadius=noteStrip.style.borderBottomLeftRadius=noteStrip.style.borderBottomRightRadius=6;
-            noteIcon=Icon("lock",OrbitalTheme.Amber);noteStrip.Add(noteIcon);
+            noteIcon=new Image{image=OrbitalGlyph.TextureFor("lock-panel"),scaleMode=ScaleMode.ScaleToFit};noteIcon.style.width=noteIcon.style.height=profile.textSize+2;noteIcon.style.marginRight=6;noteStrip.Add(noteIcon);
             note=Text("radial-note",profile.textSize);note.style.color=OrbitalTheme.Amber;note.style.flexGrow=1;note.style.flexShrink=1;note.style.minWidth=0;noteStrip.Add(note);body.Add(noteStrip);
             buildingActions=Box("radial-building-actions");Add(buildingActions);
             footer=Box("radial-footer");footer.style.flexDirection=FlexDirection.Row;footer.style.justifyContent=Justify.SpaceBetween;Add(footer);
@@ -58,17 +132,83 @@ namespace Spacewars.Presentation
         {
             parent.Add(new RadialControlHint(button,text,controller,pad,hold,parent==actions&&!hold,holdColor));
         }
-        void Stat(string raw,int index,bool wide,bool lastRow,bool featured)
+        private int RenderStats(string[] lines,bool featured)
         {
-            int split=raw.IndexOf(':');string label=split<0?raw:raw.Substring(0,split),value=split<0?"":raw.Substring(split+1).Trim();
+            var entries=lines.Select(raw=>
+            {
+                string detail=ArmourStat.Split(ref raw,out var armour,out var tooltip);
+                return (Raw:raw, Detail:detail, Armour:armour, Tooltip:tooltip);
+            }).ToArray();
+            bool annotatedCard=entries.Any(entry=>entry.Detail!=null);
+            bool paired=lines.Length>3;
+            int rowCount=0;
+            for(int i=0;i<entries.Length;i++)
+            {
+                var entry=entries[i];
+                var row=Box("radial-stat-row");
+                row.style.flexDirection=FlexDirection.Row;
+                row.style.minHeight=featured?profile.featuredStatHeight:profile.statHeight;
+                row.style.borderBottomColor=OrbitalTheme.Line;
+                row.style.alignItems=Align.Stretch;
+                stats.Add(row);
+                rowCount++;
+                var stat=Stat(entry.Raw,featured?i:-1);
+                row.Add(stat);
+                if(entry.Detail!=null)
+                {
+                    FirstColumn(stat);
+                    var tag=ArmourStat.Append(row,entry.Detail,entry.Armour,entry.Tooltip,profile.textSize,showDetail:true);
+                    tag.style.marginLeft=0;tag.style.flexBasis=0;tag.style.flexGrow=1;tag.style.flexShrink=1;tag.style.minWidth=0;
+                }
+                else if(featured||paired||annotatedCard)
+                {
+                    FirstColumn(stat);
+                    if((featured||paired)&&i+1<entries.Length&&entries[i+1].Detail==null)
+                    {
+                        var second=Stat(entries[++i].Raw,featured?i:-1);
+                        second.style.flexBasis=0;
+                        second.style.paddingLeft=profile.statColumnPadding;
+                        if(!featured){second.style.borderLeftWidth=1;second.style.borderLeftColor=OrbitalTheme.Line;}
+                        row.Add(second);
+                    }
+                    else if(!annotatedCard)stat.style.flexGrow=1;
+                }
+                if(i<entries.Length-1)row.style.borderBottomWidth=1;
+            }
+            return rowCount;
+        }
+
+        private void FirstColumn(VisualElement stat)
+        {
+            stat.style.flexBasis=Length.Percent(50);
+            stat.style.flexGrow=0;
+            stat.style.flexShrink=0;
+            stat.style.paddingRight=profile.statColumnPadding;
+        }
+
+        private VisualElement Stat(string raw,int featuredIndex)
+        {
+            int split=raw.IndexOf(':');
+            string label=split<0?raw:raw.Substring(0,split);
+            string value=split<0?"":raw.Substring(split+1).Trim();
             if(label=="Урон за попадание")label="Урон";
-            var cell=Box("radial-stat");cell.style.width=Length.Percent(wide?100:50);cell.style.minHeight=featured?profile.featuredStatHeight:profile.statHeight;cell.style.flexDirection=FlexDirection.Row;cell.style.alignItems=Align.Center;cell.style.borderBottomWidth=lastRow?0:1;cell.style.borderBottomColor=OrbitalTheme.Line;
-            cell.style.paddingRight=!wide&&index%2==0?profile.statColumnPadding:0;cell.style.paddingLeft=!wide&&index%2!=0?profile.statColumnPadding:0;
-            if(!wide&&index%2!=0){cell.style.borderLeftWidth=1;cell.style.borderLeftColor=OrbitalTheme.Line;}
+            var cell=Box("radial-stat");
+            cell.style.flexDirection=FlexDirection.Row;cell.style.alignItems=Align.Center;
+            cell.style.flexGrow=1;cell.style.flexShrink=1;cell.style.minWidth=0;
             VisualElement text=cell;
-            if(featured){cell.Add(Icon(index==0?"health":"build",OrbitalTheme.Muted));text=Box();text.style.flexGrow=1;text.style.flexShrink=1;text.style.minWidth=0;cell.Add(text);}
-            var key=Text("radial-stat-label",profile.textSize);key.text=label;key.style.flexGrow=1;key.style.flexShrink=1;key.style.minWidth=0;key.style.marginRight=6;text.Add(key);
-            var number=Text("radial-stat-value",profile.valueSize);number.text=value;number.style.color=value.Contains("→")||(value.StartsWith("+")&&value.EndsWith("%"))?OrbitalTheme.Cyan:OrbitalTheme.Ink;number.style.unityFontStyleAndWeight=FontStyle.Bold;number.style.unityTextAlign=featured?TextAnchor.MiddleLeft:TextAnchor.MiddleRight;text.Add(number);stats.Add(cell);
+            if(featuredIndex>=0)
+            {
+                cell.Add(Icon(featuredIndex==0?"health":"build",OrbitalTheme.Muted));
+                text=Box();text.style.flexGrow=1;text.style.flexShrink=1;text.style.minWidth=0;cell.Add(text);
+            }
+            var key=Text("radial-stat-label",profile.textSize);
+            key.text=label;key.style.flexGrow=1;key.style.flexShrink=1;key.style.minWidth=0;key.style.marginRight=6;text.Add(key);
+            var number=Text("radial-stat-value",profile.valueSize);
+            number.text=value;number.style.color=value.Contains("→")||(value.StartsWith("+")&&value.EndsWith("%"))?OrbitalTheme.Cyan:OrbitalTheme.Ink;
+            number.style.unityFontStyleAndWeight=FontStyle.Bold;
+            number.style.unityTextAlign=featuredIndex>=0?TextAnchor.MiddleLeft:TextAnchor.MiddleRight;
+            text.Add(number);
+            return cell;
         }
         public void Set(OfflinePadAction action,bool gamepad,Gamepad device,string mode="buildingWheel",bool compact=false,OfflinePadBuildingX buildingX=null)
         {
@@ -99,7 +239,7 @@ namespace Spacewars.Presentation
             bool showDescription=(!compact||c.ShowDescriptionInCompact)&&!string.IsNullOrEmpty(c.Description);
             description.style.display=showDescription?DisplayStyle.Flex:DisplayStyle.None;
             bool featured=c.Stats.Length==2&&c.Stats[0].StartsWith("Здоровье:")&&c.Stats[1].StartsWith("Постройка:");
-            for(int i=0;i<c.Stats.Length;i++)Stat(c.Stats[i],i,!featured&&c.Stats.Length<=3,featured||i>=(c.Stats.Length<=3?c.Stats.Length-1:(c.Stats.Length-1)/2*2),featured);
+            int statRows=RenderStats(c.Stats,featured);
             stats.style.display=c.Stats.Length>0?DisplayStyle.Flex:DisplayStyle.None;
             note.text=(c.Note??"").Replace("Включение ∞ отменит ручную очередь, включая начатый заказ, с возвратом по правилам","Заменит ручную очередь, включая начатый заказ. Средства вернутся по правилам возврата.");note.style.color=note.text=="Доступно к исследованию"?OrbitalTheme.Muted:OrbitalTheme.Amber;note.style.display=string.IsNullOrEmpty(note.text)?DisplayStyle.None:DisplayStyle.Flex;
             bool warning=note.text.Length>0&&note.text!="Доступно к исследованию";
@@ -107,7 +247,7 @@ namespace Spacewars.Presentation
             var noteFill=Color.Lerp(Color.Lerp(OrbitalTheme.Panel,OrbitalTheme.Line,profile.cardSurfaceLift),OrbitalTheme.Amber,profile.noteTint);noteFill.a=1;
             noteStrip.style.display=note.style.display;noteStrip.style.backgroundColor=warning?noteFill:Color.clear;
             noteStrip.style.paddingLeft=noteStrip.style.paddingRight=noteStrip.style.paddingTop=noteStrip.style.paddingBottom=warning?profile.notePadding:0;
-            noteIcon.style.display=warning&&!action.Sector.Enabled?DisplayStyle.Flex:DisplayStyle.None;
+            noteIcon.style.display=warning&&action.MissingPrerequisite?DisplayStyle.Flex:DisplayStyle.None;
             // Availability/utility warnings lead into confirmation; repeat consequences sit under repeat.
             noteStrip.RemoveFromHierarchy();if(action.Sector.Hold=="repeat")body.Add(noteStrip);else body.Insert(body.IndexOf(actions),noteStrip);
             if(mode=="groupWheel"||mode=="groupAssign")
@@ -123,14 +263,14 @@ namespace Spacewars.Presentation
             else if(mode=="baseWheel"){if(action.Sector.Enabled)Hint(actions,"A","Перейти");}
             else
             {
-                if(action.Sector.Hold=="sell")Hint(actions,gamepad?"A":"ЛКМ",action.Sector.Id.EndsWith(":remove")?(gamepad?"Удерживать — убрать":"Дважды — подтвердить удаление"):(gamepad?"Удерживать — продать":"Дважды — подтвердить продажу"),gamepad);
+                if(action.Sector.Hold=="sell")Hint(actions,gamepad?"A":"ЛКМ",gamepad?"Удерживать — продать":"Дважды — подтвердить продажу",gamepad);
                 else if(action.Command?.Kind==Spacewars.Simulation.PlayableCommandKind.TransferRelay)
                     Hint(actions,gamepad?"A":"ЛКМ","Передать контроль и доход");
                 else if(action.Command!=null||action.Sector.Id=="rally")Hint(actions,gamepad?"A":"ЛКМ",action.Sector.Id=="rally"?"Указать точку":action.Sector.Hold=="repeat"?"Заказать":action.Sector.Id.EndsWith(":repair")?action.Label:"Подтвердить");
                 if(action.HoldCommand!=null&&action.Sector.Hold=="repeat"&&(!gamepad||buildingX==null))Hint(actions,gamepad?"A":"ПКМ",(gamepad?"Удерживать · ":"")+(action.Repeat?"выключить повтор":"автоповтор"),gamepad);
             }
             actions.style.display=actions.childCount>0?DisplayStyle.Flex:DisplayStyle.None;
-            PreferredHeight=Mathf.Ceil(c.Composition.Length/2f)*profile.compositionSize+profile.padding*2+profile.titleSize+10+(showDescription?50:0)+(featured?profile.featuredStatHeight:(c.Stats.Length<=3?c.Stats.Length:Mathf.Ceil(c.Stats.Length/2f))*profile.statHeight)+(string.IsNullOrEmpty(c.Note)?0:50+profile.notePadding*2)+actions.childCount*profile.actionHeight+profile.actionHeight+buildingHeight+35;
+            PreferredHeight=Mathf.Ceil(c.Composition.Length/2f)*profile.compositionSize+profile.padding*2+profile.titleSize+10+(showDescription?50:0)+statRows*(featured?profile.featuredStatHeight:profile.statHeight)+(string.IsNullOrEmpty(c.Note)?0:50+profile.notePadding*2)+actions.childCount*profile.actionHeight+profile.actionHeight+buildingHeight+35;
         }
         VisualElement Icon(string kind,Color color)
         {

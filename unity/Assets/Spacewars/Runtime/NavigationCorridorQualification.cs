@@ -74,7 +74,7 @@ namespace Spacewars.Runtime
             }
             NavLocation at=corridor.Origin;int typedIndex=0;
             foreach(var leg in corridor.Legs){
-                var section=plan==null?NavCorridorSection.IndividualConnector:typedIndex<plan.OriginLegs?NavCorridorSection.IndividualConnector:typedIndex<plan.TerminalLeg?NavCorridorSection.SharedTrunk:NavCorridorSection.TerminalConnector;
+                var section=corridor.IsVerifiedPrefix?NavCorridorSection.VerifiedPrefix:plan==null?NavCorridorSection.IndividualConnector:typedIndex<plan.OriginLegs?NavCorridorSection.IndividualConnector:typedIndex<plan.TerminalLeg?NavCorridorSection.SharedTrunk:NavCorridorSection.TerminalConnector;
                 typedIndex++;
                 if(!leg.From.Equals(at)||leg.Section!=section||
                     leg.Branch!=0||leg.DownstreamMergeLeg!=0)return QualificationFailure(out reason,"leg shape");
@@ -99,7 +99,7 @@ namespace Spacewars.Runtime
                         OnCorridorSeam(leg.From.Position,s.From,s.To)))return QualificationFailure(out reason,"portal seam");
                 at=leg.To;
             }
-            if(!at.Equals(corridor.Endpoint))return QualificationFailure(out reason,"terminal continuity");
+            if(!at.Equals(corridor.ExecutionEndpoint))return QualificationFailure(out reason,"terminal continuity");
             if(provider is PartitionNavigationProvider actualProvider){
                 at=corridor.Origin;int portalIndex=0;
                 foreach(var point in route){
@@ -114,7 +114,7 @@ namespace Spacewars.Runtime
                     at=reached;
                 }
                 while(portalIndex<corridor.Legs.Count&&corridor.Legs[portalIndex].Kind!=NavTypedLegKind.Portal)portalIndex++;
-                if(!at.Equals(corridor.Endpoint)||portalIndex!=corridor.Legs.Count)
+                if(!at.Equals(corridor.ExecutionEndpoint)||portalIndex!=corridor.Legs.Count)
                     return QualificationFailure(out reason,"XZ portal sequence");
             }
             return true;

@@ -45,7 +45,7 @@ namespace Spacewars.Tests.PlayMode
         }
         private IEnumerator Run(bool hold)
         {
-            string root=Environment.GetEnvironmentVariable("RECAST_OBSTACLE_OUTPUT")??throw new InvalidOperationException("Unique output root required");
+            string root=RecastFormationOrdinaryTests.ScenarioOutput("RECAST_OBSTACLE_OUTPUT");
             string output=Path.Combine(root,hold?"hold":"building");Assert.False(Directory.Exists(output));Directory.CreateDirectory(output);
             Assert.True(NativeSilentStartup.IsSilent);
             var profile=PlayableProfile.RecastGroupCorridorDefault;var map=(ThreeCrossingsMap)profile.AuthoredMap;

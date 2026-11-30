@@ -122,6 +122,9 @@ namespace Spacewars.Runtime
         internal bool SecondHangar(AiProfile ai)=>!air&&Sample("second-hangar")<ai.Value("plans.hangarShare");
         internal bool GreedyPressure => openingChoiceSlot==GreedyPressureSelected &&
             phase==PlayableAiOpeningPhase.Active && InitialAttackPending;
+        private bool HawkAllIn=>air&&opening.Opening==PlayableAiOpening.ExplorerAllIn;
+        private int AirFirstWave(AiProfile profile,string ordinaryField)=>
+            (int)(HawkAllIn?profile.Value("plans.hawkAllInFirstWave"):V(profile,ordinaryField));
         private bool GroundRush=>!air&&(opening.Opening==PlayableAiOpening.BlindRush||opening.Opening==PlayableAiOpening.ExplorerAllIn);
         internal bool EarlyGroundPending=>GroundRush&&started>=0&&phase==PlayableAiOpeningPhase.Active&&InitialAttackPending;
         // Keep the starter out of automatic reinforcement after the first field
@@ -189,7 +192,7 @@ namespace Spacewars.Runtime
                 if(!p.OpeningPlans)air=opening.Opening==PlayableAiOpening.Air;
                 producerChosen=true;
                 if(producerChosen&&!air)capturerReleased=true;
-                if(producerChosen)requiredForce=FastTech?(int)p.Value("plans.techCover"):air?(int)V(p,"airCalm"):
+                if(producerChosen)requiredForce=FastTech?(int)p.Value("plans.techCover"):air?AirFirstWave(p,"airCalm"):
                     opening.Opening==PlayableAiOpening.BlindRush?(int)V(p,"aggressiveFirst"):
                     opening.Opening==PlayableAiOpening.ExplorerAllIn?Range(p,"allInMin","allInMax","all-in-size"):Range(p,"reinforcedMin","reinforcedMax","opening-size");
             }
@@ -208,7 +211,7 @@ namespace Spacewars.Runtime
                 bool suitable=o.RouteProofs.Where(r=>hawks.Contains(r.UnitId)&&r.Kind==PlayableRouteTargetKind.VisibleEnemy&&
                     (o.Entities.Any(u=>u.Id==r.TargetId&&o.IsHostile(u.Owner)&&u.Health>0)||o.Buildings.Any(b=>b.Id==r.TargetId&&o.IsHostile(b.Owner)&&b.Health>0))).GroupBy(r=>r.TargetId).Any(g=>g.Select(r=>r.UnitId).Distinct().Count()>=V(p,"airFirst"));
                 bool pairRaid=PairPressure(p)&&o.OwnCenterDamage.Count==0;
-                requiredForce=pairRaid?2:(int)V(p,suitable?"airFirst":"airCalm");
+                requiredForce=pairRaid?2:AirFirstWave(p,suitable?"airFirst":"airCalm");
             }
             if(EarlyGroundPending&&(capturer>0||o.HomeSiteId>0)&&!o.Entities.Any(u=>u.Id==capturer&&u.Owner==o.Owner&&u.Health>0))
                 capturer=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer)

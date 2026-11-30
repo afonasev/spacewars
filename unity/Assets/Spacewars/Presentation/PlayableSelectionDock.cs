@@ -166,7 +166,15 @@ namespace Spacewars.Presentation
             for(int i=0;i<selectionStatCells.Count;i++)
             {
                 var (key,value)=selectionStatCells[i];key.parent.style.display=i<lines.Length?DisplayStyle.Flex:DisplayStyle.None;if(i>=lines.Length)continue;
-                int split=lines[i].IndexOf(':');key.text=(split<0?lines[i]:lines[i].Substring(0,split)).Replace("Урон за попадание","Урон").Replace("Дальность огня","Дальность");value.text=split<0?"":lines[i].Substring(split+1).Trim();
+                string stat=lines[i];
+                string detail=ArmourStat.Split(ref stat,out var armour,out var tooltip);
+                var cell=key.parent;
+                cell.Q("armour-tag")?.RemoveFromHierarchy();
+                cell.style.width=Length.Percent(detail!=null?100:50);
+                int split=stat.IndexOf(':');
+                key.text=(split<0?stat:stat.Substring(0,split)).Replace("Урон за попадание","Урон").Replace("Дальность огня","Дальность");
+                value.text=split<0?"":stat.Substring(split+1).Trim();
+                if(detail!=null)ArmourStat.Append(cell,detail,armour,tooltip,selectionDockProfile.selectionFont);
             }
         }
         private void UpdateSelectionRosterVisibility()

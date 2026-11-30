@@ -19,6 +19,9 @@ namespace Spacewars.Simulation.Ai
     }
     public sealed class AiRosterCatalog
     {
+        private static AiRosterDescriptorData Cruiser()=>new AiRosterDescriptorData {
+            kind=PlayableEntityKind.Leviathan, mobility=AiMobilityClass.Aircraft, producer=PlayableBuildingKind.Hangar,
+            targetTags=new[]{"ground","building"}, unlockDependencies=Array.Empty<PlayableResearchKind>(), productionCommand=PlayableCommandKind.QueueLeviathan, lineWeight=1};
         private readonly AiRosterDescriptorData[] descriptors;
         public string Hash {get;}
         // The catalog owns private copies and every public descriptor accessor returns a deep copy.
@@ -41,14 +44,18 @@ namespace Spacewars.Simulation.Ai
         private static AiRosterDescriptorData Descriptor(PlayableEntityKind kind,double recon,double line,double support,double scouting,AiMobilityClass mobility,PlayableCommandKind command)=>new AiRosterDescriptorData{
             kind=kind,reconWeight=recon,lineWeight=line,supportWeight=support,scoutingUtility=scouting,mobility=mobility,producer=PlayableBuildingKind.Factory,
             productionCommand=command,targetTags=kind==PlayableEntityKind.Explorer?new[]{"air","ground","building"}:new[]{"ground","building"},unlockDependencies=new PlayableResearchKind[0]};
-        public static IReadOnlyList<AiProfileField> Metadata {get;}=Array.AsReadOnly(Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().Where(k=>k!=PlayableEntityKind.Cerberus&&k!=PlayableEntityKind.Igla).SelectMany(kind=>
+        public static IReadOnlyList<AiProfileField> Metadata {get;}=Array.AsReadOnly(Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().Where(k=>k!=PlayableEntityKind.Leviathan&&k!=PlayableEntityKind.Cerberus&&k!=PlayableEntityKind.Igla).SelectMany(kind=>
             new[]{"reconWeight","lineWeight","supportWeight","scoutingUtility"}.Select(role=>new AiProfileField("roster."+kind+"."+role,"ИИ / Роли",kind+" / "+role,
                 "Относительный вес роли; игровые характеристики берутся из gameplay catalog.","ratio",0,1,.05,InitialWeight(kind,role),false))).ToArray());
         private static double InitialWeight(PlayableEntityKind kind,string role)=>kind==PlayableEntityKind.Hawk?(role=="lineWeight"?1:0):kind==PlayableEntityKind.Explorer?(role=="reconWeight"||role=="lineWeight"||role=="scoutingUtility"?1:0):kind==PlayableEntityKind.Tank?(role=="lineWeight"?1:0):(role=="supportWeight"?1:0);
         public AiRosterCatalog(IEnumerable<AiRosterDescriptorData> input)
         {
             using var measured=PerformanceProfile.Measure(ProfileStage.RosterBuild);
-            if(input==null)throw new ArgumentNullException(nameof(input));descriptors=input.Select(Copy).OrderBy(d=>(int)d.kind).ToArray();
+            if(input==null)throw new ArgumentNullException(nameof(input));var list=input.Select(Copy).ToList();
+            if(!list.Any(d=>d.kind==PlayableEntityKind.Leviathan))list.Add(Cruiser());
+            else if(list.Any(d=>d.kind==PlayableEntityKind.Leviathan && d.exclusionReason=="Proving ground prototype"))
+                list[list.FindIndex(d=>d.kind==PlayableEntityKind.Leviathan)] = Cruiser();
+            descriptors=list.OrderBy(d=>(int)d.kind).ToArray();
             if(descriptors.Select(d=>d.kind).Distinct().Count()!=descriptors.Length||!descriptors.Select(d=>d.kind).SequenceEqual(Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().OrderBy(k=>(int)k)))throw new ArgumentException("Every playable kind needs one descriptor or documented exclusion.");
             foreach(var d in descriptors)
             {

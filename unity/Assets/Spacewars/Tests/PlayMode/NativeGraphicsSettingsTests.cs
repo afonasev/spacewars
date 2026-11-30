@@ -39,7 +39,15 @@ namespace Spacewars.Tests.PlayMode
         private static void Legacy(string path,float value)=>PlayerPrefs.SetFloat(NativeGraphicsSettings.PreferenceKeys.Single(k=>k.EndsWith(path)),value);
         [Test] public void DeveloperMetadataStaysInLabAndLegacyPlayerOverridesAreIgnored()
         {
-            var parameters=NativeGraphicsSettings.Parameters;Assert.AreEqual(47,parameters.Count);Assert.AreEqual(47,parameters.Select(p=>p.Path).Distinct().Count());
+            var parameters=NativeGraphicsSettings.Parameters;
+            var paths=parameters.Select(p=>p.Path).ToArray();
+            Assert.AreEqual(53,paths.Length);
+            Assert.AreEqual(53,paths.Distinct().Count());
+            CollectionAssert.IsSubsetOf(new[]{
+                NativeGraphicsSettings.RenderScalePath,"visual.tankMechanism.modelScale",
+                "visual.actorFinish.buildingLampEmission","visual.actorFinish.wreckMetallic",
+                "visual.actorFinish.wreckSmoothness","visual.actorFinish.wreckWarmthCompensation"
+            },paths);
             var resources=new[]{"CameraAntialiasingProfile","ContactOcclusionProfile","ActorMaterialProfile","IndustrialLightingProfile","ThreeCrossingsLightingProfile"};var originals=resources.Select(x=>Resources.Load<TextAsset>(x).text).ToArray();
             foreach(var p in parameters){Assert.IsNotEmpty(NativeGraphicsSettings.Label(p));Assert.IsNotEmpty(NativeGraphicsSettings.Group(p));Assert.Greater(p.Step,0);
                 if(p.Path!=NativeGraphicsSettings.AaPath&&p.Path!=NativeGraphicsSettings.RenderScalePath){Legacy(p.Path,p.Maximum);Assert.Throws<ArgumentException>(()=>NativeGraphicsSettings.Set(p.Path,p.Maximum));Assert.AreEqual(p.Read(),NativeGraphicsSettings.Read(p));}}
@@ -83,6 +91,13 @@ namespace Spacewars.Tests.PlayMode
                 foreach(var camera in cameras){var actual=CameraAntialiasingDiagnostics.TargetSize(camera);Assert.AreEqual(camera.pixelWidth,actual.x);Assert.AreEqual(camera.pixelHeight,actual.y);}
             }finally{foreach(var camera in cameras)camera.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);}
         }
+        private static int RenderSamples(Camera camera)
+        {
+            // A batch Editor has no continuously rendered Game view. Render this
+            // camera through the existing URP without changing its render target.
+            camera.Render();
+            return CameraAntialiasingDiagnostics.Samples(camera);
+        }
         private static string Output(){var path=Environment.GetEnvironmentVariable("SPACEWARS_GRAPHICS_EVIDENCE")??Path.GetFullPath("../.local/graphics-settings/captures");Directory.CreateDirectory(path);return path;}
         private static Texture2D Read(RenderTexture target){var previous=RenderTexture.active;try{RenderTexture.active=target;var image=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();return image;}finally{RenderTexture.active=previous;}}
         private static void Save(RenderTexture target,string name){var image=Read(target);try{File.WriteAllBytes(Path.Combine(Output(),name+".png"),image.EncodeToPNG());}finally{UnityEngine.Object.Destroy(image);}}
@@ -115,17 +130,17 @@ namespace Spacewars.Tests.PlayMode
                 if(stage==0){var hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;typeof(PlayableBootstrap).GetField("profile",Flags).SetValue(hud,PlayableProfile.Default);Call(hud,"CreateWorld");cameras=new[]{Get<Camera>(hud,"cameraView")};worlds=new[]{Get<PlayableWorld>(hud,"world")};worlds[0].InspectionReveal();worlds[0].Building(1,"Headquarters",true);worlds[0].Tank(2,true);}
                 else{var hud=host.AddComponent<OfflineTwoLocalBootstrap>();hud.enabled=false;Call(hud,"Start");Call(hud,"Render",Get<PlayableRuntime>(hud,"runtime").OfflineFrame);var views=Get<Array>(hud,"views").Cast<object>().ToArray();cameras=views.Select(v=>Get<Camera>(v,"Camera")).ToArray();worlds=views.Select(v=>Get<PlayableWorld>(v,"World")).ToArray();}
                 var actors=worlds.Select(w=>w.Actors.Values.First(a=>a.Hull)).ToArray();var paints=actors.Select(TeamPaint).ToArray();var geometry=worlds.Select(w=>w.GraphicsRoot.GetComponentsInChildren<Renderer>(true).Select(r=>r.GetInstanceID()).ToArray()).ToArray();
-                for(int n=0;n<8;n++)yield return null;foreach(var camera in cameras)Assert.AreEqual(4,CameraAntialiasingDiagnostics.Samples(camera),"Initial selected screen AA");
+                for(int n=0;n<8;n++)yield return null;foreach(var camera in cameras)Assert.AreEqual(4,RenderSamples(camera),"Initial selected screen AA");
                 NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,0);NativeGraphicsSettings.OcclusionEnabled=false;NativeGraphicsSettings.BloomEnabled=false;Legacy("visual.actorFinish.armorSmoothness",.2f);
                 for(int n=0;n<8;n++)yield return null;
-                for(int i=0;i<cameras.Length;i++){Assert.AreEqual(1,CameraAntialiasingDiagnostics.Samples(cameras[i]),"Live screen AA Off");Assert.Zero(cameras[i].GetComponent<ContactOcclusionCamera>().Profile.intensity);Assert.True(cameras[i].GetComponent<ActorGlowCamera>().Profile.TryGet<Bloom>(out var bloom));Assert.Zero(bloom.intensity.value);Assert.AreEqual(paints[i],TeamPaint(actors[i]),"Exact owner paint retained");Assert.That(Armor(actors[i]),Is.EqualTo(.28f).Within(.00001f));CollectionAssert.AreEqual(geometry[i],worlds[i].GraphicsRoot.GetComponentsInChildren<Renderer>(true).Select(r=>r.GetInstanceID()).ToArray());}
+                for(int i=0;i<cameras.Length;i++){Assert.AreEqual(1,RenderSamples(cameras[i]),"Live screen AA Off");Assert.Zero(cameras[i].GetComponent<ContactOcclusionCamera>().Profile.intensity);Assert.True(cameras[i].GetComponent<ActorGlowCamera>().Profile.TryGet<Bloom>(out var bloom));Assert.Zero(bloom.intensity.value);Assert.AreEqual(paints[i],TeamPaint(actors[i]),"Exact owner paint retained");Assert.That(Armor(actors[i]),Is.EqualTo(.28f).Within(.00001f));CollectionAssert.AreEqual(geometry[i],worlds[i].GraphicsRoot.GetComponentsInChildren<Renderer>(true).Select(r=>r.GetInstanceID()).ToArray());}
                 Legacy("visual.lighting.sunIntensity",.5f);Assert.That(host.GetComponentsInChildren<Light>().Single(l=>l.type==LightType.Directional).intensity,Is.EqualTo(IndustrialLightingProfile.Load().sunIntensity).Within(.00001f));
                 Legacy("visual.threeCrossings.lighting.sunIntensity",1.8f);Assert.That(host.GetComponentsInChildren<Light>().Single(l=>l.type==LightType.Directional).intensity,Is.EqualTo(IndustrialLightingProfile.Load().sunIntensity).Within(.00001f),"Other map light settings do not leak");
-                NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,2);for(int n=0;n<8;n++)yield return null;foreach(var camera in cameras){Assert.AreEqual(1,CameraAntialiasingDiagnostics.Samples(camera));Assert.AreEqual(AntialiasingMode.SubpixelMorphologicalAntiAliasing,camera.GetUniversalAdditionalCameraData().antialiasing);}
-                NativeGraphicsSettings.Reset();for(int n=0;n<8;n++)yield return null;foreach(var camera in cameras){Assert.AreEqual(4,CameraAntialiasingDiagnostics.Samples(camera),"Reset live AA4");Assert.AreEqual(3,camera.GetComponent<ContactOcclusionCamera>().Profile.intensity);Assert.True(camera.GetComponent<ActorGlowCamera>().Profile.TryGet<Tonemapping>(out var tone));Assert.AreEqual(TonemappingMode.None,tone.mode.value);}
+                NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,2);for(int n=0;n<8;n++)yield return null;foreach(var camera in cameras){Assert.AreEqual(1,RenderSamples(camera));Assert.AreEqual(AntialiasingMode.SubpixelMorphologicalAntiAliasing,camera.GetUniversalAdditionalCameraData().antialiasing);}
+                NativeGraphicsSettings.Reset();for(int n=0;n<8;n++)yield return null;foreach(var camera in cameras){Assert.AreEqual(4,RenderSamples(camera),"Reset live AA4");Assert.AreEqual(3,camera.GetComponent<ContactOcclusionCamera>().Profile.intensity);Assert.True(camera.GetComponent<ActorGlowCamera>().Profile.TryGet<Tonemapping>(out var tone));Assert.AreEqual(TonemappingMode.None,tone.mode.value);}
                 var target=new RenderTexture(1000,700,24){antiAliasing=4};target.Create();cameras[0].targetTexture=target;
                 try{
-                    for(int n=0;n<8;n++)yield return null;Save(target,stage==0?"ordinary-default":"local-default");NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,0);Assert.AreEqual(1,target.antiAliasing,"Live RT sample reallocation");for(int n=0;n<8;n++)yield return null;Assert.AreEqual(1,CameraAntialiasingDiagnostics.Samples(cameras[0]));
+                    for(int n=0;n<8;n++)yield return null;Save(target,stage==0?"ordinary-default":"local-default");NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,0);Assert.AreEqual(1,target.antiAliasing,"Live RT sample reallocation");for(int n=0;n<8;n++)yield return null;Assert.AreEqual(1,RenderSamples(cameras[0]));
                     NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,1);Assert.AreEqual(4,target.antiAliasing);var hidden=worlds[0].Building(990,"ScientificCenter",false);hidden.Root.gameObject.SetActive(false);hidden.Health.parent.gameObject.SetActive(false);NativeGraphicsSettings.BloomEnabled=true;for(int n=0;n<8;n++)yield return null;var concealed=Read(target);worlds[0].Remove(990);for(int n=0;n<8;n++)yield return null;var absent=Read(target);try{CollectionAssert.AreEqual(concealed.GetPixels32(),absent.GetPixels32(),"Live material/effect changes never reveal hidden enemy");}finally{UnityEngine.Object.Destroy(concealed);UnityEngine.Object.Destroy(absent);}
                     for(int i=0;i<cameras.Length;i++){Assert.AreEqual(stage==0?29:30+i,cameras[i].GetComponent<ActorGlowCamera>().VolumeLayer);if(stage==1)Assert.True(OfflineCameraMirrorFeature.IsRegistered(cameras[i]));}
                 }finally{cameras[0].targetTexture=null;target.Release();UnityEngine.Object.Destroy(target);}
@@ -142,9 +157,9 @@ namespace Spacewars.Tests.PlayMode
             var host=new GameObject("Inherited Crossings graphics");hosts.Add(host);var hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;typeof(PlayableBootstrap).GetField("profile",Flags).SetValue(hud,profile);Call(hud,"CreateWorld");
             var camera=Get<Camera>(hud,"cameraView");var world=Get<PlayableWorld>(hud,"world");var actor=world.Building(1,"Headquarters",true);var sun=host.GetComponentsInChildren<Light>().Single(l=>l.type==LightType.Directional);
             Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity);Assert.That(Armor(actor),Is.EqualTo(.28f).Within(.00001f));Assert.True(camera.GetComponent<ActorGlowCamera>().Profile.TryGet<Bloom>(out var bloom));Assert.Zero(bloom.intensity.value);
-            for(int n=0;n<8;n++)yield return null;Assert.AreEqual(1,CameraAntialiasingDiagnostics.Samples(camera),"New screen view inherits saved AA Off");
+            for(int n=0;n<8;n++)yield return null;Assert.AreEqual(1,RenderSamples(camera),"New screen view inherits saved AA Off");
             Legacy("visual.lighting.sunIntensity",1.1f);Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity,"General lighting never changes Crossings");Legacy("visual.threeCrossings.lighting.sunIntensity",1.6f);Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity,"Legacy player map lighting is ignored");
-            NativeGraphicsSettings.Reset();for(int n=0;n<8;n++)yield return null;Assert.AreEqual(4,CameraAntialiasingDiagnostics.Samples(camera));Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity);Assert.That(Armor(actor),Is.EqualTo(.28f).Within(.00001f));
+            NativeGraphicsSettings.Reset();for(int n=0;n<8;n++)yield return null;Assert.AreEqual(4,RenderSamples(camera));Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity);Assert.That(Armor(actor),Is.EqualTo(.28f).Within(.00001f));
         }
     }
 }

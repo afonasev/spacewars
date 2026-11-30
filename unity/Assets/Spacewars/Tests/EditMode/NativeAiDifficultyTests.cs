@@ -64,11 +64,11 @@ namespace Spacewars.Tests.EditMode
             }
             var action=new PlayableAiAction(1,"player-1",P.ProfileId,P.Revision,71,61,PlayableCommandKind.Move,new[]{2},new NavPoint(8,0),seed:original.Seed);
             var proposal=type.GetMethod("Proposal",BindingFlags.Instance|BindingFlags.NonPublic);
-            object Propose(long tick,int priority=0)=>proposal.Invoke(loop,new object[]{AiArmyPlanner.Policy,action,At(tick),priority});
+            object Propose(long tick,int priority=0)=>proposal.Invoke(loop,new object[]{AiArmyPlanner.Policy,action,At(tick),priority,false,false});
             long cooldown=AiProfile.SecondsToTicks(AiProfile.Initial.Value("decision.repeatOrderSeconds"),30);
             Assert.IsNull(Propose(60+cooldown-1),"Unordered member cannot bypass another member's effective group order");Assert.NotNull(Propose(60+cooldown));Assert.NotNull(Propose(61,2),"Survival preemption retains C3 priority");
             var identical=new PlayableAiAction(1,"player-1",P.ProfileId,P.Revision,71,500,PlayableCommandKind.Move,new[]{2},new NavPoint(4,0),seed:original.Seed);
-            Assert.IsNull(proposal.Invoke(loop,new object[]{AiArmyPlanner.Policy,identical,At(500,true),0}),"Unchanged order remains a no-op after cooldown");
+            Assert.IsNull(proposal.Invoke(loop,new object[]{AiArmyPlanner.Policy,identical,At(500,true),0,false,false}),"Unchanged order remains a no-op after cooldown");
         }
         [Test] public void Attention_DelayedIdenticalEffectiveOrderDoesNotAllocateAnotherSequence()
         {
@@ -104,7 +104,7 @@ namespace Spacewars.Tests.EditMode
                 {
                     var o=PlayableAiObservation.From(a.ParticipantView("west-owner"));var sibling=o.Entities.Single(e=>e.Id==ids[1]);
                     var action=new PlayableAiAction(1,"west-owner",P.ProfileId,P.Revision,71,o.SnapshotSequence,PlayableCommandKind.Move,new[]{sibling.Id},new NavPoint(sibling.Position.X+4,sibling.Position.Z),seed:c.Seed);
-                    return proposal.Invoke(loop,new object[]{AiArmyPlanner.Policy,action,o,priority});
+                    return proposal.Invoke(loop,new object[]{AiArmyPlanner.Policy,action,o,priority,false,false});
                 }
                 Assert.Less(a.Tick,cooldown);Assert.IsNull(Propose(0),"Closed actual order still consumes this army's attention window");Assert.NotNull(Propose(2),"Survival may preempt the cooldown");
                 while(a.Tick<cooldown-1)Step(a,host);Assert.IsNull(Propose(0));Step(a,host);Assert.NotNull(Propose(0),"Exact profile boundary admits changed useful order");
@@ -191,7 +191,7 @@ namespace Spacewars.Tests.EditMode
                 Assert.Null(actor.CurrentOrder);Assert.NotNull(actor.Queue.Pending);Assert.AreEqual(deferred?1:0,actor.Queue.Deferred.Count);
                 var observation=PlayableAiObservation.From(view);var projected=observation.Entities.Single(u=>u.Id==actor.Id);
                 var stop=new PlayableAiAction(original.ActionId,original.PlayerId,original.ProfileId,original.ProfileRevision,original.Generation,original.SnapshotSequence,PlayableCommandKind.Stop,original.CopyEntityIds(),default,seed:original.Seed,sourceIdentity:original.SourceIdentity);
-                var proposal=owner.GetType().GetMethod("Proposal",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(owner,new object[]{AiArmyPlanner.Policy,stop,observation,2});
+                var proposal=owner.GetType().GetMethod("Proposal",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(owner,new object[]{AiArmyPlanner.Policy,stop,observation,2,false,false});
                 var saved=a.CaptureBytes();var control=PlayableAuthorityTick.RestoreBytes(saved,c);
                 Assert.AreEqual(PlayableCommandStatus.Applied,control.Apply(new PlayableCommand(71,502,"west-owner",PlayableCommandKind.Stop,original.CopyEntityIds(),origin:PlayableOrderOrigin.Ai,source:original.SourceIdentity,jobId:902,actionId:902)).Status);
                 item.GetType().GetField("Action",BindingFlags.Instance|BindingFlags.Public).SetValue(item,stop);
@@ -223,7 +223,7 @@ namespace Spacewars.Tests.EditMode
                 var observation=PlayableAiObservation.From(a.ParticipantView("west-owner"));var projected=observation.Entities.Single(u=>u.Id==actor.Id);
                 Assert.NotNull(projected.CurrentOrder);Assert.True(projected.CurrentOrder.Destination.Equals(goal));
                 var replace=new PlayableAiAction(950,"west-owner",P.ProfileId,P.Revision,71,observation.SnapshotSequence,PlayableCommandKind.Move,new[]{actor.Id},goal,seed:c.Seed,sourceIdentity:source);
-                var proposal=owner.GetType().GetMethod("Proposal",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(owner,new object[]{AiArmyPlanner.Policy,replace,observation,2});
+                var proposal=owner.GetType().GetMethod("Proposal",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(owner,new object[]{AiArmyPlanner.Policy,replace,observation,2,false,false});
                 Assert.AreEqual(PlayableCommandStatus.Applied,a.Apply(new PlayableCommand(71,502,"west-owner",PlayableCommandKind.Move,new[]{actor.Id},goal,origin:PlayableOrderOrigin.Ai,source:source,jobId:950,actionId:950)).Status);
                 Assert.Zero(a.ParticipantView("west-owner").Entities.Single(u=>u.Id==actor.Id).Queue.Deferred.Count,"Ordinary Replace clears the contradictory tail even when the active goal matches");
                 Assert.NotNull(proposal,"The effective order includes the contradictory deferred tail");a.Stop();

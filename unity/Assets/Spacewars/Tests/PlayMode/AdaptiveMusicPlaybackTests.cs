@@ -5,8 +5,33 @@ using System.Reflection;
 using NUnit.Framework;
 using Spacewars.Presentation;
 using Spacewars.Runtime;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.TestTools;
+
+internal sealed class OfflineAudioRecording : MonoBehaviour
+{
+    internal static void Begin(GameObject host)
+    {
+        NativeSilentStartup.StartOfflineAudioRecordingForTests();
+        host.AddComponent<OfflineAudioRecording>();
+    }
+
+    private void LateUpdate()
+    {
+        int count=AudioRenderer.GetSampleCountForCaptureFrame();
+        if(count<=0)return;
+        using var samples=new NativeArray<float>(count, Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+        if(!AudioRenderer.Render(samples))
+            throw new InvalidOperationException("Unity could not render the offline audio test frame.");
+    }
+
+    internal static IEnumerator WaitForDsp(double seconds)
+    {
+        var end=AudioSettings.dspTime+seconds;
+        while(AudioSettings.dspTime<end)yield return null;
+    }
+}
 
 public sealed class AdaptiveMusicPlaybackTests
 {
@@ -16,11 +41,16 @@ public sealed class AdaptiveMusicPlaybackTests
     {
         listenerVolume=AudioListener.volume;AdaptiveMusicPlayer.DiagnosticSuppressOutput=true;
         AudioListener.volume=0;host=new GameObject("music playback contract");
+        OfflineAudioRecording.Begin(host);
     }
     [TearDown] public void Cleanup()
     {
-        if(host)UnityEngine.Object.DestroyImmediate(host);
-        AudioListener.volume=listenerVolume;AdaptiveMusicPlayer.DiagnosticSuppressOutput=false;
+        try { if(host)UnityEngine.Object.DestroyImmediate(host); }
+        finally
+        {
+            NativeSilentStartup.StopOfflineAudioRecordingForTests();
+            AudioListener.volume=listenerVolume;AdaptiveMusicPlayer.DiagnosticSuppressOutput=false;
+        }
     }
 
     [Test] public void FiveAlignedLongThemesAndMenuAreImported()
@@ -78,7 +108,7 @@ public sealed class AdaptiveMusicPlaybackTests
         var envelopes=(MusicGainEnvelope[,])typeof(AdaptiveMusicPlayer).GetField("envelopes",fields).GetValue(music);
         var old=envelopes[active,0];var next=envelopes[1-active,0];
         // Audio transport and fade must progress independently of the render/controller clock.
-        yield return new WaitForSecondsRealtime(7.5f);
+        yield return OfflineAudioRecording.WaitForDsp(7.5);
         Assert.Greater(old.LastAudibleDsp,0);Assert.Greater(next.FirstAudibleDsp,old.LastAudibleDsp);
         double gap=next.FirstAudibleDsp-old.LastAudibleDsp;
         Assert.LessOrEqual(gap,10,"Measured pre-master digital output satisfies the audible silence contract.");
@@ -91,16 +121,19 @@ public sealed class AdaptiveMusicPlaybackTests
     [UnityTest] public IEnumerator OrdinaryGameOwnsOnePlayerThroughMenuAndLobby()
     {
         var game=host.AddComponent<PlayableBootstrap>();
+        var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        var loading=typeof(PlayableBootstrap).GetField("startupLoadingHost",flags);
         float startupDeadline=Time.realtimeSinceStartup+10;
-        while(host.GetComponent<AdaptiveMusicPlayer>()==null&&Time.realtimeSinceStartup<startupDeadline)yield return null;
+        do { yield return null; }
+        while((GameObject)loading.GetValue(game)&&Time.realtimeSinceStartup<startupDeadline);
+        Assert.IsFalse((GameObject)loading.GetValue(game),"The lobby requires completed menu setup.");
         Assert.IsTrue(game.enabled,"Startup including audio must succeed.");
         Assert.AreEqual(1,host.GetComponents<AdaptiveMusicPlayer>().Length);
         var music=host.GetComponent<AdaptiveMusicPlayer>();Assert.AreEqual(GameMusicMode.Menu,music.Mode);
-        var flags=BindingFlags.Instance|BindingFlags.NonPublic;
         typeof(PlayableBootstrap).GetMethod("ShowLobby",flags).Invoke(game,null);
         yield return null;
         Assert.AreEqual(GameMusicMode.Menu,music.Mode);Assert.AreEqual(4,music.SourceCount);
-        Assert.AreEqual(12,host.GetComponent<GameplayAudioPlayer>().PoolSize);Assert.AreEqual(17,host.GetComponentsInChildren<AudioSource>().Length);
+        Assert.AreEqual(12,host.GetComponent<GameplayAudioPlayer>().PoolSize);Assert.AreEqual(20,host.GetComponentsInChildren<AudioSource>().Length);
         typeof(PlayableBootstrap).GetMethod("LaunchLobbyMatch",flags).Invoke(game,null);
         float deadline=Time.realtimeSinceStartup+30;
         while(music.Mode!=GameMusicMode.Match&&Time.realtimeSinceStartup<deadline)yield return null;

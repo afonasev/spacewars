@@ -145,7 +145,11 @@ namespace Spacewars.Tests.EditMode
         private void PumpProbe(int budget)=>kernel.Pump(new PlayableRouteBinding(session.Admission.Geometry,activeProfile,session.Admission,session.RoutePort),budget);
         private void RestoreProbeBytes(byte[] bytes,IPlayableTerrain terrainOverride=null){
             var g=session.Admission.Geometry;var polygons=new System.Collections.Generic.Dictionary<NavPolygon,NavPolygon>();NavObstacle Fresh(NavObstacle o){if(o.Polygon==null)return o;if(!polygons.TryGetValue(o.Polygon,out var polygon)){polygon=new NavPolygon(o.Polygon.Vertices.ToArray());polygons.Add(o.Polygon,polygon);}return new NavObstacle(polygon,o.Bottom,o.Top);}var freshGeometry=new NavGeometry(g.HalfExtent,g.Obstacles.Select(Fresh).ToArray(),g.Revision);
-            kernel.Clear();session.ReleaseCommittedHostRoot();Call("DestroyOwnedNavigation");session=new NavigationSession(1,freshGeometry,activeProfile.Navigation,null,terrainOverride);Domain.GetField("navigation",F).SetValue(domain,session);session.ConfigureMarch(activeProfile.GroupMarchMaximumStretch,activeProfile.Revision);
+            bool usesRecast=session.UsesRecastGroundRoutes;
+            kernel.Clear();session.ReleaseCommittedHostRoot();Call("DestroyOwnedNavigation");
+            session=new NavigationSession(1,freshGeometry,activeProfile.Navigation,null,terrainOverride){UsesRecastGroundRoutes=usesRecast};
+            Domain.GetField("navigation",F).SetValue(domain,session);
+            session.ConfigureMarch(activeProfile.GroupMarchMaximumStretch,activeProfile.Revision);
             using(var state=WorldWire.Unpack(bytes,WorldWire.ReadNavigationSessionState))session.RestoreState(state);kernel=new CertifiedRouteKernel();
         }
         [TestCase(false,false)][TestCase(true,false)][TestCase(false,true)][TestCase(true,true)] public void InstalledMovementSurvivesWorkerQuantumChangeButRefusesActorChange(bool stopActor,bool ready)
@@ -1772,7 +1776,15 @@ namespace Spacewars.Tests.EditMode
             }
             var published=ProbeBytes();
             PumpProbe(1);session.ApplyResults();Assert.AreEqual(duplicateIngress?2:1,session.RejectedResults);Assert.Zero(session.Answers.Count);var suffix=ProbeBytes();PumpProbe(1);var next=ProbeBytes();var facts=HostFacts();
-            RestoreProbeBytes(published);CollectionAssert.AreEqual(published,ProbeBytes());PumpProbe(1);session.ApplyResults();Assert.AreEqual(duplicateIngress?2:1,session.RejectedResults);CollectionAssert.AreEqual(suffix,ProbeBytes());PumpProbe(1);CollectionAssert.AreEqual(next,ProbeBytes());Assert.AreEqual(facts,HostFacts());Assert.AreEqual(NavigationStorageOwnershipTests.UniqueWithSession(session),session.PhysicalHostBudget.PhysicalBytes);
+            RestoreProbeBytes(published);
+            CollectionAssert.AreEqual(published,ProbeBytes(),"Cold capture before pumping");
+            PumpProbe(1);session.ApplyResults();
+            Assert.AreEqual(duplicateIngress?2:1,session.RejectedResults);
+            CollectionAssert.AreEqual(suffix,ProbeBytes(),"Cold capture after the first pump and stale result application");
+            PumpProbe(1);
+            CollectionAssert.AreEqual(next,ProbeBytes(),"Cold capture after the next pump");
+            Assert.AreEqual(facts,HostFacts());
+            AssertRetentionIncludingRecastWorker();
         }
 
         [Test] public void ObsoleteOrdinaryDuplicateAnswersConsumeCountedTransportAndRestoreCold()
@@ -2632,9 +2644,22 @@ namespace Spacewars.Tests.EditMode
 
         [Test] public void ActualBalanceRebindOwnsAllocatingRetryAndPreservesDetachedInstalledMotionThroughColdPump()
         {
+            kernel.Clear();
+            session.ReleaseCommittedHostRoot();
+            Call("DestroyOwnedNavigation");
+            var terms=activeProfile.CopyData();
+            terms.groundRouteBackend=0;
+            activeProfile=PlayableProfile.Create(terms);
+            domain=Activator.CreateInstance(Domain,F,null,new object[]{activeProfile,1L,false},null);
+            session=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);
+            kernel=new CertifiedRouteKernel();
+
             int a=Spawn(-18,-14),b=Spawn(-18,-10);Arrival(a,new NavPoint(-10,-14));for(int n=0;n<20000&&session.PendingCount>0;n++){Pump(4);session.ApplyResults();}Assert.Zero(session.PendingCount);
             var installed=(NavigationInstalledExecutions)typeof(NavigationSession).GetField("installedExecutions",F).GetValue(session);var old=installed.OwnerFor(a);Assert.NotNull(old);Assert.True(session.Crowd.TryGet(a,out var actor));var route=actor.StorageOwner.Global;var position=actor.Position;Assert.True(actor.Moving);
-            Arrival(b,new NavPoint(-10,-10));kernel.PauseAtPhysicalBoundary=()=>session.HasReadyArrival;try{for(int n=0;n<20000&&!session.HasReadyArrival;n++)Pump(64);}finally{kernel.PauseAtPhysicalBoundary=null;}Assert.True(session.HasReadyArrival);var budget=session.PhysicalHostBudget;var frozen=(PlayableWorldState)Call("CaptureWorldState",7,"a5a-host-continuation");var before=frozen.Encode();
+            // Attack-move uses the arrival allocator whose live retry this test exercises.
+            Assert.AreEqual(PlayableCommandStatus.Applied,Call("Apply",new PlayableCommand(1,++command,"player-1",
+                PlayableCommandKind.AttackMove,new[]{b},new NavPoint(-10,-10),origin:PlayableOrderOrigin.Human),null));
+            kernel.PauseAtPhysicalBoundary=()=>session.HasReadyArrival;try{for(int n=0;n<20000&&!session.HasReadyArrival;n++)Pump(64);}finally{kernel.PauseAtPhysicalBoundary=null;}Assert.True(session.HasReadyArrival);var budget=session.PhysicalHostBudget;var frozen=(PlayableWorldState)Call("CaptureWorldState",7,"a5a-host-continuation");var before=frozen.Encode();
             try{
                 var data=activeProfile.CopyData();data.revision++;data.tankSpeed*=1.1;activeProfile=PlayableProfile.Create(data);Call("ApplyBalance",activeProfile);
                 Assert.AreEqual(1,session.OwnedRebindPublications);Assert.Zero(session.LastOwnedRebindPublicationAllocatedBytes);Assert.AreEqual(activeProfile.Navigation.Revision,session.Admission.Profile.Revision);Assert.AreEqual(activeProfile.Navigation.TankSpeed,session.Admission.Profile.TankSpeed);Assert.AreSame(old,installed.OwnerFor(a));Assert.True(installed.IsDetached(a));Assert.AreSame(route,actor.StorageOwner.Global);Assert.AreEqual(position,actor.Position);Assert.True(actor.Moving);Assert.AreEqual(1,session.AllocationCount);Assert.Zero(session.Requests.Count);var allocating=(NavigationCommandSlots<int,NavigationRequest>)typeof(NavigationSession).GetField("allocating",F).GetValue(session);Assert.AreEqual(activeProfile.Navigation.Revision,allocating[b].ProfileRevision);Assert.NotNull(allocating[b].StorageOwner);CollectionAssert.AreEqual(before,frozen.Encode());PhysicalShape(frozen);frozen.Dispose();frozen=null;

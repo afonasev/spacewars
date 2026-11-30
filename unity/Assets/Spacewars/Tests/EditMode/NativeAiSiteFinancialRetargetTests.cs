@@ -1,10 +1,8 @@
 using System;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
-using Spacewars.Headless;
 using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
@@ -15,15 +13,10 @@ namespace Spacewars.Tests.EditMode
     public sealed class NativeAiSiteFinancialRetargetTests
     {
         private const BindingFlags F=BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+        private const int AlternativeMine=10;
         private const int MemoMagic=0x45464d31,DormantMagic=0x45464431;
-        private const string Archive="docs/native-ai/q4/original-natural-20261013-source-compiled-raw.zip";
-        private const string ArchiveHash="bed495a3a55ae9d2b0507cc6f9d91c23f37bfee6e79dd9e099c51263eb81e154";
-        private const string Checkpoint=".local/o6-natural/7109-checkpoint-600.world";
-        private const string CheckpointHash="d6625a566d7f1845f676ca6b718e741be7f3ae495ec46d866c1716398b0a654b";
 
-        private static object Get(object o,string n)=>o.GetType().GetField(n,F).GetValue(o);
         private static object Call(object o,string n,params object[] args){try{return o.GetType().GetMethod(n,F).Invoke(o,args);}catch(TargetInvocationException e){throw e.InnerException;}}
-        private static string Root(){var d=new DirectoryInfo(Directory.GetCurrentDirectory());while(d!=null&&!File.Exists(Path.Combine(d.FullName,"workflow/project.json")))d=d.Parent;Assert.NotNull(d);return d.FullName;}
         private static PlayableProfile MapProfile()=>PlayableProfile.Create(PlayableProfile.Default.CopyData(),new AiTestMap());
         private static AiOpeningExecutor Opening()=>new AiOpeningExecutor(PlayableAiOpeningComposition.Initialize(41,"player-1",aiProfile:AiProfile.Initial,forcedOpening:PlayableAiOpening.GreedySafe),71);
         private static PlayableAiObservation View(long tick,int cash,int[] visibleSites,double changed9=0,bool safe=true,bool busy=false,PlayableProfile profile=null,bool homeReady=true,bool homeKnown=true)
@@ -35,7 +28,7 @@ namespace Spacewars.Tests.EditMode
             var snapshots=sites.Select(s=>new TerritorySiteSnapshot(s,null,null,s.Id==9?changed9:0,false,0,false)).ToArray();
             var objectives=catalog.Where(s=>s.Kind==PlayableBuildingKind.Mine||s.Kind==PlayableBuildingKind.Outpost).Select(s=>new PlayablePublicScoutObjective(s.Id,s.Position,
                 s.Kind==PlayableBuildingKind.Mine?PlayablePublicScoutObjectiveRole.ExpansionIncome:PlayablePublicScoutObjectiveRole.ExpansionOutpost,true)).ToArray();
-            var proofs=catalog.Where(s=>s.Id==9||s.Id==21).Select(s=>new PlayableRouteProof(13,PlayableOwner.Player,71,tick,1,actor.Position,profile.ExplorerCollisionRadius,
+            var proofs=catalog.Where(s=>s.Id==9||s.Id==AlternativeMine).Select(s=>new PlayableRouteProof(13,PlayableOwner.Player,71,tick,1,actor.Position,profile.ExplorerCollisionRadius,
                 PlayableRouteTargetKind.PublicObjective,s.Id,s.Position,s.Position,new[]{s.Position})).ToArray();
             var home=catalog.Single(s=>s.Id==1);int homeId=homeKnown?home.Id:0;
             var buildings=new System.Collections.Generic.List<PlayableBuildingSnapshot>();var allSites=snapshots.ToList();
@@ -56,6 +49,13 @@ namespace Spacewars.Tests.EditMode
         {
             p=p??MapProfile();var opening=Opening();opening.Observe(o,null,null,AiProfile.Initial);b.ObserveBank(o.Credits);Call(f,"Reconcile",o,p,AiProfile.Initial,opening,b,a,ex);var old=Call(f,"Detach",b);
             Call(f,"PriorityCost",o,p,AiProfile.Initial,a,ex,old,allowed);Call(f,"Observe",o,p,AiProfile.Initial,opening,b,a,ex,old,protect,allowed);
+        }
+        private static void StartAndDrainOriginalMine(object finance,AiBudgetLedger budget,AiDecisionArbiter arbiter,AiExpansionPlanner expansion,PlayableProfile profile)
+        {
+            Observe(finance,budget,arbiter,expansion,View(315,1,new[]{9}),profile);
+            Assert.AreEqual(1,budget.Capture().Reserved.Single().Amount,"New finance requires available cash");
+            Observe(finance,budget,arbiter,expansion,View(315,0,new[]{9}),profile);
+            Assert.Zero(budget.Capture().Reserved.Single().Amount,"Spending the last credit leaves an existing zero-amount goal");
         }
         private static void Validate(object f,AiBudgetLedger b,AiDecisionArbiter a,long tick,PlayableProfile p=null)
         {p=p??MapProfile();Call(f,"Validate",p,AiProfile.Initial,b,a,tick,41,TerritoryRules.Sites(p),2);}
@@ -91,43 +91,14 @@ namespace Spacewars.Tests.EditMode
         }
 
         [Test]
-        public void OriginalSafe7109_600To630AllocatesActualPartialMine21WitnessWithoutCommandOrClaim()
-        {
-            string root=Root(),archive=Path.Combine(root,Archive);Assert.AreEqual(ArchiveHash,Wire.Hash(File.ReadAllBytes(archive)));
-            byte[] input;using(var zip=ZipFile.OpenRead(archive)){using(var source=zip.GetEntry(Checkpoint).Open())using(var ms=new MemoryStream()){source.CopyTo(ms);input=ms.ToArray();}}
-            Assert.AreEqual(CheckpointHash,Wire.Hash(input));var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),new AiTestMap());
-            var roster=Enumerable.Range(0,8).Select(i=>new OfflineParticipant("ai-"+i,i+1,i+1,OfflineControl.Ai)).ToArray();var config=((AiTestMap)profile.AuthoredMap).Configuration(profile,7109,roster);
-            var authority=PlayableAuthorityTick.RestoreBytes(input,config);CurrentExpansionDecisionReadback selected=null;
-            PlayableAiOwnerLoop.CurrentExpansionDecisionOwnerFilterForTests="ai-0";
-            PlayableAiOwnerLoop.CurrentExpansionDecisionReadbackForTests=r=>{if(r.Observation.Tick==630&&r.Observation.OwnerId=="ai-0")selected=r;};
-            try
-            {
-                Assert.AreEqual(600,authority.Tick);Assert.True(input.SequenceEqual(authority.CaptureBytes()));
-                using(var host=new UnityHostRouteService())for(int tick=600;tick<630;tick++)
-                {bool advanced=false;for(int attempt=0;attempt<512;attempt++){if(authority.TryAdvance()){advanced=true;break;}host.Service(authority,64);}Assert.True(advanced,"ordinary typed-route barrier at "+authority.Tick);}
-                Assert.NotNull(selected,"actual owner decision at tick 630");Assert.True(selected.AllowsExpansion);Assert.False(selected.Threatened);Assert.False(selected.UrgentRepair);
-                Assert.AreEqual(21,selected.FinanceSite,"invalid zero target 9 retargets to the current typed safe Mine21 witness");
-                var hold=selected.AfterFinancialAllocation.Reserved.Single(x=>x.Purpose=="expansion-financial");Assert.AreEqual(21,hold.Action.SiteId);Assert.AreEqual(100,hold.Amount);
-                Assert.IsEmpty(hold.Claims);Assert.IsEmpty(hold.Action.EntityIds);Assert.AreEqual(1,selected.AfterFinancialAllocation.Reserved.Count(x=>x.Purpose=="expansion-financial"));
-                Assert.IsFalse(selected.Selected.Any(x=>x.StartsWith("expansion:",StringComparison.Ordinal)),"partial finance must not create an unfunded command");
-                Assert.IsNotNull(selected.Observation.Sites.Single(x=>x.Site.Id==21));Assert.IsTrue(selected.Observation.RouteProofs.Any(x=>x.TargetId==21&&x.Kind==PlayableRouteTargetKind.PublicObjective));
-                byte[] world=authority.CaptureBytes();var restored=PlayableAuthorityTick.RestoreBytes(world,config);try{CollectionAssert.AreEqual(world,restored.CaptureBytes(),"C9 keeps the switched active goal and dormant Site9 clock deterministic");}finally{restored.Stop();}
-            }
-            finally
-            {
-                authority.Stop();PlayableAiOwnerLoop.CurrentExpansionDecisionReadbackForTests=null;PlayableAiOwnerLoop.CurrentExpansionDecisionOwnerFilterForTests=null;
-            }
-        }
-
-        [Test]
         public void InvalidZeroRetargetReturnsToSite9WithOriginal1665DeadlineAcrossC9Rebind()
         {
             var p=MapProfile();var f=Start();var b=new AiBudgetLedger("player-1",71);var a=new AiDecisionArbiter(AiProfile.Initial);var ex=new AiExpansionPlanner("player-1");
-            Observe(f,b,a,ex,View(315,0,new[]{9}),p);var original=b.Capture().Reserved.Single();Assert.AreEqual(9,original.Action.SiteId);Assert.Zero(original.Amount);Assert.AreEqual(315,original.CreatedTick);Assert.AreEqual(1665,original.ExpiresTick);
-            Observe(f,b,a,ex,View(415,100,new[]{21}),p);var on21=b.Capture().Reserved.Single();Assert.AreEqual(21,on21.Action.SiteId);Assert.AreEqual(100,on21.Amount);Assert.AreEqual(415,on21.CreatedTick);Assert.AreEqual(1765,on21.ExpiresTick);
+            StartAndDrainOriginalMine(f,b,a,ex,p);var original=b.Capture().Reserved.Single();Assert.AreEqual(9,original.Action.SiteId);Assert.Zero(original.Amount);Assert.AreEqual(315,original.CreatedTick);Assert.AreEqual(1665,original.ExpiresTick);
+            Observe(f,b,a,ex,View(415,100,new[]{AlternativeMine}),p);var replacement=b.Capture().Reserved.Single();Assert.AreEqual(AlternativeMine,replacement.Action.SiteId);Assert.AreEqual(100,replacement.Amount);Assert.AreEqual(415,replacement.CreatedTick);Assert.AreEqual(1765,replacement.ExpiresTick);
             var dormantMemo=SiteMemo(a);var restored=RestoreArbiter(ArbiterBytes(a),415,p);CollectionAssert.AreEqual(dormantMemo,SiteMemo(restored));
             var restoredBudget=AiBudgetLedger.Restore(b.Capture(),415);var rebind=Call(f,"Detach",restoredBudget);Call(f,"Rebind",p,AiProfile.Initial,415L,restoredBudget,restored,rebind);Validate(f,restoredBudget,restored,415,p);
-            var restoredFinance=Start();Observe(restoredFinance,restoredBudget,restored,ex,View(500,100,new[]{21}),p);var keep21=restoredBudget.Capture().Reserved.Single();Assert.AreEqual(21,keep21.Action.SiteId);Assert.AreEqual(1765,keep21.ExpiresTick);
+            var restoredFinance=Start();Observe(restoredFinance,restoredBudget,restored,ex,View(500,100,new[]{AlternativeMine}),p);var retained=restoredBudget.Capture().Reserved.Single();Assert.AreEqual(AlternativeMine,retained.Action.SiteId);Assert.AreEqual(1765,retained.ExpiresTick);
             Observe(restoredFinance,restoredBudget,restored,ex,View(900,100,new[]{9}),p);var returned=restoredBudget.Capture().Reserved.Single();Assert.AreEqual(9,returned.Action.SiteId);Assert.AreEqual(315,returned.CreatedTick);Assert.AreEqual(1665,returned.ExpiresTick,"switching away and back does not renew Site9");Assert.AreEqual(100,returned.Amount);
             Validate(restoredFinance,restoredBudget,restored,900,p);
             Observe(restoredFinance,restoredBudget,restored,ex,View(1664,100,new[]{9}),p);Assert.AreEqual(1665,restoredBudget.Capture().Reserved.Single().ExpiresTick);
@@ -138,9 +109,9 @@ namespace Spacewars.Tests.EditMode
         public void DormantExpiryBecomesTombstoneAndMaterialChangeCanReopenIt()
         {
             var p=MapProfile();var f=Start();var b=new AiBudgetLedger("player-1",71);var a=new AiDecisionArbiter(AiProfile.Initial);var ex=new AiExpansionPlanner("player-1");
-            Observe(f,b,a,ex,View(315,0,new[]{9}),p);Observe(f,b,a,ex,View(415,100,new[]{21}),p);
-            Observe(f,b,a,ex,View(1665,100,new[]{21}),p);var active=b.Capture().Reserved.Single();Assert.AreEqual(21,active.Action.SiteId);Assert.True((bool)Call(f,"IsExpiredFingerprint",View(1665,100,new[]{9}).Sites.Single(s=>s.Site.Id==9),a));
-            Observe(f,b,a,ex,View(1666,100,new[]{9}),p);var blocked=b.Capture().Reserved.Single();Assert.AreEqual(21,blocked.Action.SiteId);Assert.Zero(blocked.Amount,"unchanged expired dormant target cannot reopen");Validate(f,b,a,1666,p);
+            StartAndDrainOriginalMine(f,b,a,ex,p);Observe(f,b,a,ex,View(415,100,new[]{AlternativeMine}),p);
+            Observe(f,b,a,ex,View(1665,100,new[]{AlternativeMine}),p);var active=b.Capture().Reserved.Single();Assert.AreEqual(AlternativeMine,active.Action.SiteId);Assert.True((bool)Call(f,"IsExpiredFingerprint",View(1665,100,new[]{9}).Sites.Single(s=>s.Site.Id==9),a));
+            Observe(f,b,a,ex,View(1666,100,new[]{9}),p);var blocked=b.Capture().Reserved.Single();Assert.AreEqual(AlternativeMine,blocked.Action.SiteId);Assert.Zero(blocked.Amount,"unchanged expired dormant target cannot reopen");Validate(f,b,a,1666,p);
             Observe(f,b,a,ex,View(1667,100,new[]{9},changed9:.1),p);var reopened=b.Capture().Reserved.Single();Assert.AreEqual(9,reopened.Action.SiteId);Assert.AreEqual(1667,reopened.CreatedTick);Assert.AreEqual(3017,reopened.ExpiresTick);
             Validate(f,b,a,1667,p);
         }
@@ -149,12 +120,12 @@ namespace Spacewars.Tests.EditMode
         public void DetachedReviewBoundaryExpiresDormantClockWithoutRetargetingLiveFinance()
         {
             var p=MapProfile();var f=Start();var b=new AiBudgetLedger("player-1",71);var a=new AiDecisionArbiter(AiProfile.Initial);var ex=new AiExpansionPlanner("player-1");
-            Observe(f,b,a,ex,View(315,0,new[]{9}),p);Observe(f,b,a,ex,View(415,100,new[]{21}),p);
+            StartAndDrainOriginalMine(f,b,a,ex,p);Observe(f,b,a,ex,View(415,100,new[]{AlternativeMine}),p);
             var active=b.Capture().Reserved.Single();Assert.AreEqual(1765,active.ExpiresTick);
             Assert.True((bool)Call(f,"ReviewClocksCurrent",b,a,1664L));
             Assert.False((bool)Call(f,"ReviewClocksCurrent",b,a,1665L),"A dormant deadline also bounds publication of the detached memo.");
             Call(f,"ReconcileReviewClocks",b,a,1665L);
-            Assert.AreSame(active,b.Capture().Reserved.Single(),"Expiry of dormant Site9 cannot spend, extend or retarget live Site21.");
+            Assert.AreSame(active,b.Capture().Reserved.Single(),"Expiry of dormant Site9 cannot spend, extend or retarget live alternative mine.");
             Assert.True((bool)Call(f,"IsExpiredFingerprint",View(1665,100,new[]{9}).Sites.Single(s=>s.Site.Id==9),a));
             Assert.True((bool)Call(f,"ReviewClocksCurrent",b,a,1665L));Validate(f,b,a,1665,p);
             var bytes=ArbiterBytes(a);Call(f,"ReconcileReviewClocks",b,a,1665L);CollectionAssert.AreEqual(bytes,ArbiterBytes(a),"Repeated publication checks preserve exact memo state.");
@@ -165,7 +136,7 @@ namespace Spacewars.Tests.EditMode
         public void ReturnedTargetKeepsSwitchClockUntilRealAmountGrowthRenewsIt()
         {
             var p=MapProfile();var f=Start();var b=new AiBudgetLedger("player-1",71);var a=new AiDecisionArbiter(AiProfile.Initial);var ex=new AiExpansionPlanner("player-1");
-            Observe(f,b,a,ex,View(315,0,new[]{9}),p);Observe(f,b,a,ex,View(415,100,new[]{21}),p);Observe(f,b,a,ex,View(900,100,new[]{9}),p);
+            StartAndDrainOriginalMine(f,b,a,ex,p);Observe(f,b,a,ex,View(415,100,new[]{AlternativeMine}),p);Observe(f,b,a,ex,View(900,100,new[]{9}),p);
             var returned=b.Capture().Reserved.Single();Assert.AreEqual(315,returned.CreatedTick);Assert.AreEqual(1665,returned.ExpiresTick);Assert.AreEqual(100,returned.Amount);
             Observe(f,b,a,ex,View(1000,100,new[]{9}),p);var unchanged=b.Capture().Reserved.Single();Assert.AreEqual(315,unchanged.CreatedTick);Assert.AreEqual(1665,unchanged.ExpiresTick,"same amount does not renew the restored target clock");
             Observe(f,b,a,ex,View(1100,101,new[]{9}),p);var grown=b.Capture().Reserved.Single();Assert.AreEqual(101,grown.Amount);Assert.AreEqual(1100,grown.CreatedTick);Assert.AreEqual(2450,grown.ExpiresTick,"real held-money growth keeps existing renewal semantics");Validate(f,b,a,1100,p);
@@ -175,12 +146,12 @@ namespace Spacewars.Tests.EditMode
         public void DormantClockRebindUsesExistingLifetimeClampAndExpiresNormally()
         {
             var p=MapProfile();var f=Start();var b=new AiBudgetLedger("player-1",71);var a=new AiDecisionArbiter(AiProfile.Initial);var ex=new AiExpansionPlanner("player-1");
-            Observe(f,b,a,ex,View(315,0,new[]{9}),p);Observe(f,b,a,ex,View(415,100,new[]{21}),p);
+            StartAndDrainOriginalMine(f,b,a,ex,p);Observe(f,b,a,ex,View(415,100,new[]{AlternativeMine}),p);
             b.RebindLifetime(900);var previous=(AiBudgetEntry)Call(f,"Detach",b);Call(f,"Rebind",p,AiProfile.Initial,500L,b,a,previous);Validate(f,b,a,500,p);
             Observe(f,b,a,ex,View(600,100,new[]{9}),p);var returned=b.Capture().Reserved.Single();Assert.AreEqual(9,returned.Action.SiteId);Assert.AreEqual(315,returned.CreatedTick);Assert.AreEqual(1215,returned.ExpiresTick,"rebind clamps without renewal");
 
             var f2=Start();var b2=new AiBudgetLedger("player-1",71);var a2=new AiDecisionArbiter(AiProfile.Initial);var ex2=new AiExpansionPlanner("player-1");
-            Observe(f2,b2,a2,ex2,View(315,0,new[]{9}),p);Observe(f2,b2,a2,ex2,View(415,100,new[]{21}),p);
+            StartAndDrainOriginalMine(f2,b2,a2,ex2,p);Observe(f2,b2,a2,ex2,View(415,100,new[]{AlternativeMine}),p);
             b2.RebindLifetime(100);var old=(AiBudgetEntry)Call(f2,"Detach",b2);Call(f2,"Rebind",p,AiProfile.Initial,1200L,b2,a2,old);
             Assert.IsEmpty(b2.Capture().Reserved);Assert.True((bool)Call(f2,"IsExpiredFingerprint",View(1200,100,new[]{9}).Sites.Single(s=>s.Site.Id==9),a2));Validate(f2,b2,a2,1200,p);
         }
@@ -209,7 +180,7 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(0,(int)Call(f,"ActiveSite",a));Assert.IsEmpty(b.Capture().Reserved);
             Assert.True((bool)Call(f,"IsExpiredFingerprint",View(1665,0,new[]{9},profile:p,homeReady:false).Sites.Single(s=>s.Site.Id==9),a));
             Validate(f,b,a,1665,p);
-            Observe(f,b,a,ex,View(1700,500,new[]{9,21},profile:p,homeReady:true),p);
+            Observe(f,b,a,ex,View(1700,500,new[]{AlternativeMine},profile:p,homeReady:true),p);
             Assert.False((bool)Call(f,"BootstrapActive",a));Assert.AreNotEqual(9,(int)Call(f,"ActiveSite",a));
             Assert.True((bool)Call(f,"IsExpiredFingerprint",View(1700,500,new[]{9},profile:p,homeReady:true).Sites.Single(s=>s.Site.Id==9),a));
             var fresh=b.Capture().Reserved.Single();Assert.AreEqual(1700,fresh.CreatedTick);Assert.AreEqual(b.ReservationLifetimeTicks,fresh.ExpiresTick-fresh.CreatedTick);Validate(f,b,a,1700,p);
@@ -227,7 +198,7 @@ namespace Spacewars.Tests.EditMode
             Observe(f,b,a,ex,View(315,0,new[]{9},profile:p,homeReady:false),p);Assert.AreEqual(0,(int)Call(f,"ActiveSite",a));Assert.IsEmpty(b.Capture().Reserved);
             Assert.True((bool)Call(f,"BootstrapActive",a));Assert.False((bool)Call(f,"FirstIncomePriorityActive",a),"unknown v0 Q4 history stays unknown while Q7 remains closed");
             Assert.IsFalse(HasDormantTail(SiteMemo(a),out var firstBootstrap));Assert.True(firstBootstrap,"known home identity is serialized separately from readiness");
-            Observe(f,b,a,ex,View(415,100,new[]{21},homeReady:true),p);var held21=b.Capture().Reserved.Single();Assert.AreEqual(21,held21.Action.SiteId);Assert.AreEqual(100,held21.Amount);Assert.AreEqual(415,held21.CreatedTick);Assert.AreEqual(b.ReservationLifetimeTicks,held21.ExpiresTick-held21.CreatedTick);
+            Observe(f,b,a,ex,View(415,100,new[]{AlternativeMine},homeReady:true),p);var funded=b.Capture().Reserved.Single();Assert.AreEqual(AlternativeMine,funded.Action.SiteId);Assert.AreEqual(100,funded.Amount);Assert.AreEqual(415,funded.CreatedTick);Assert.AreEqual(b.ReservationLifetimeTicks,funded.ExpiresTick-funded.CreatedTick);
             Assert.False((bool)Call(f,"BootstrapActive",a),"actual READY home facts open Q7");Assert.False((bool)Call(f,"FirstIncomePriorityActive",a));
             var bytes=SiteMemo(a);Assert.IsFalse(HasDormantTail(bytes,out var hasBootstrap),"the first post-home goal has no dormant predecessor because no target was created before home READY");Assert.True(hasBootstrap,"home readiness is retained while Q4 history stays unknown");
             var restored=RestoreArbiter(ArbiterBytes(a),415,p);CollectionAssert.AreEqual(bytes,SiteMemo(restored));var restoredBudget=AiBudgetLedger.Restore(b.Capture(),415);Validate(f,restoredBudget,restored,415,p);

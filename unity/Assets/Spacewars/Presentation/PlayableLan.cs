@@ -1,0 +1,1522 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Spacewars.Runtime;
+using Spacewars.Simulation;
+using UnityEngine;
+using UnityEngine.UIElements;
+using UnityEngine.InputSystem;
+using Spacewars.Simulation.Ai;
+
+namespace Spacewars.Presentation
+{
+    public sealed partial class PlayableBootstrap
+    {
+        private const int LanProtocolVersion = 7;
+        private const string DefaultInternetEndpoint = "tls://spacewars.afonasev.tech:42544";
+        private const string LanKeyboardName = "lan-keyboard-name";
+        private const string LanMapName = MossHighlandMap.DisplayName;
+        private LanRoomDiscovery lanSearch;
+        private LanRoomHost lanHost;
+        private LanRoomGuest lanGuest;
+        private VisualElement lanScreen, lanRooms, lanRosterRows;
+        private VisualElement lanMapPanel, lanPreviewSlot;
+        private DropdownField lanMapChoice;
+        private Texture2D lanPreviewTexture;
+        private VisualElement lanModeSlot;
+        private bool lanHasRelays, lanDisplayedDomination;
+        private readonly Dictionary<int, int> lanScreenSlots = new();
+        private ScrollView lanChatHistory;
+        private Label lanMapStory, lanRoomChat;
+        private TextField lanRoomMessage;
+        private readonly Queue<string> roomChatLines = new Queue<string>();
+        private Label lanStatus, lanRoster, lanMap, lanTitle;
+        private Button lanStart, lanAddBot, lanJoin;
+        private int lanRosterRevision = -1;
+        private string lanRosterMap;
+        private LanRoomState lanLastRoomWithError;
+        private int[] lanPadIds = Array.Empty<int>();
+        private int lanKeyboardControl = 0;
+        private readonly Dictionary<int, Gamepad> lanPads = new Dictionary<int, Gamepad>();
+        private readonly HashSet<int> lanConfirmedControls = new HashSet<int>();
+        private TextField lanName, lanRoomName;
+        private string lanVersion;
+        private double lanNextSearch;
+        private bool lanPreparingGuest, lanInternet;
+        private InternetRoomService internetRooms;
+        private CancellationTokenSource internetSearch;
+        private Task<LanAnnouncement[]> internetListings;
+        private bool internetReady;
+
+        internal static InternetRoomService ReadInternetRoomService()
+        {
+            string address = Environment.GetEnvironmentVariable("SPACEWARS_INTERNET_SERVICE");
+            string pin = null;
+            bool relay = false, blockDirect = false;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            var arguments = Environment.GetCommandLineArgs();
+            string Value(string name)
+            {
+                int index = Array.IndexOf(arguments, name);
+                return index >= 0 && index + 1 < arguments.Length ? arguments[index + 1] : null;
+            }
+            address = Value("-internetService") ?? address;
+            pin = Value("-internetServicePin");
+            relay = arguments.Contains("-internetForceRelay");
+            blockDirect = arguments.Contains("-internetBlockDirect");
+#endif
+            if (!Uri.TryCreate(address ?? DefaultInternetEndpoint, UriKind.Absolute, out var uri) || uri.Scheme != "tls" ||
+                uri.Port < 1 || !string.IsNullOrEmpty(uri.UserInfo) || pin != null && !InternetRoomService.IsPin(pin))
+                return null;
+            return new InternetRoomService(uri, pin, relay, blockDirect);
+        }
+        private PlayableProfile lanBalance;
+        private OfflineParticipant[] lanParticipants;
+        private NavGeometry lanPublicGeometry;
+        private MatchResult lanResult;
+        private bool lanReturnToRoom, lanResumeCatalog;
+        private PlayableBootstrap lanMenuSeat;
+        private Button lanManualPause, lanResumeMatch, lanLeaveMatch;
+        private VisualElement lanPauseBanner;
+        private Label lanBannerTitle, lanBannerPlayer, lanBannerTime;
+        private double nextReconnect;
+        private double? observedHostLoss;
+        private VisualElement lanSignalBar;
+        private PlayableCommandKind? lanSignalKind;
+        private bool lanSignalMap, lanSignalRegistered;
+        private VisualElement lanExclusions;
+        private readonly Dictionary<string, (LanAnnouncement Room, IPEndPoint Endpoint, double Seen)> lanKnown =
+            new Dictionary<string, (LanAnnouncement, IPEndPoint, double)>();
+
+        private MatchResult CurrentMatchResult => runtime?.Result ?? (localCoordinator ?? this).lanResult;
+        private bool RemoteMatch => (localCoordinator ?? this).lanGuest?.Start != null;
+        private bool LanMatch => (localCoordinator ?? this).lanHost != null || RemoteMatch;
+        private LanRoomGuest LanGuest => (localCoordinator ?? this).lanGuest;
+        private bool InNetworkMatch
+        {
+            get
+            {
+                var coordinator = localCoordinator ?? this;
+                return !coordinator.inLobby && !coordinator.preparing && coordinator.LanMatch
+                    && coordinator.CurrentMatchResult == null;
+            }
+        }
+
+        private (bool active, int? milliseconds) ReadHostPing() =>
+            (InNetworkMatch, LanGuest is LanRoomGuest guest ? guest.HostPingMilliseconds : 0);
+        private int[] LanLocalSeats => lanGuest?.Start?.Seats ?? lanHost?.LocalSeats ?? Array.Empty<int>();
+        private int[] LanLocalControls => lanGuest?.Start?.Controls ?? lanHost?.LocalControls ?? Array.Empty<int>();
+
+        private string ReadLanVersion()
+        {
+            string version = Application.version;
+            var path = Path.Combine(Application.streamingAssetsPath, "TestBuildIdentity.json");
+            if (File.Exists(path))
+            {
+                var identity = JObject.Parse(File.ReadAllText(path));
+                var source = (string)identity["SourceRevision"];
+                if (!string.IsNullOrEmpty(source)) version += "–" + source.Substring(0, Math.Min(9, source.Length));
+            }
+            return version + " / LAN " + LanProtocolVersion;
+        }
+
+        private void OpenLanGames()
+        {
+            nativeMainMenu.ScreenRoot.style.display = DisplayStyle.None;
+            lanInternet = false;
+            ShowLanCatalog();
+        }
+
+        private VisualElement OpenLanCard(string title, bool room = false)
+        {
+            CloseLobbyColorPicker(false);
+            CloseLobbyScreenPicker(false);
+            menuNavigation.Start = null;
+            lanScreen?.RemoveFromHierarchy();
+            lanScreen = LobbyPage("native-lan-screen");
+            var content = room ? new VisualElement() : LobbyPanel();
+            content.name = "native-lan-card";
+            content.style.width = 680;
+            content.style.maxWidth = Length.Percent(100);
+            content.style.alignSelf = Align.Center;
+            lanScreen.style.justifyContent = Justify.Center;
+            lanScreen.Add(content);
+            lanTitle = LobbyText(title, 28, LobbyCyan);
+            lanTitle.enableRichText = false;
+            content.Add(lanTitle);
+            lanStatus = OrbitalTheme.Text("", "orbital-muted");
+            lanStatus.name = "lan-status";
+            lanStatus.style.whiteSpace = WhiteSpace.Normal;
+            lanStatus.style.color = Amber;
+            lanRooms = null;
+            lanRoster = null;
+            lanRosterRows = null;
+            lanRoomChat = null;
+            lanRoomMessage = null;
+            lanRosterMap = null;
+            lanRosterRevision = -1;
+            lanPadIds = Array.Empty<int>();
+            lanStart = lanAddBot = null;
+            return content;
+        }
+
+        private void ShowLanCatalog(string message = "", bool resume = false)
+        {
+            if (!resume) DisposeLanConnections();
+            lanResumeCatalog = resume;
+            lanVersion = ReadLanVersion();
+            var content = OpenLanCard("Сетевая игра");
+            var modes = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+            var local = OrbitalTheme.Action("LAN", () => SetLanMode(false), "lan-mode-local", true);
+            var internet = OrbitalTheme.Action("Интернет", () => SetLanMode(true), "lan-mode-internet");
+            local.style.minWidth = 88;
+            local.style.whiteSpace = WhiteSpace.NoWrap;
+            internet.style.whiteSpace = WhiteSpace.NoWrap;
+            modes.Add(local);
+            modes.Add(internet);
+            content.Add(modes);
+            lanName = new TextField("Имя игрока") { name = "lan-player-name", maxLength = 24,
+                value = PlayerPrefs.GetString(LanKeyboardName, "Игрок") };
+            StyleLobbyField(lanName);
+            content.Add(lanName);
+            var create = OrbitalTheme.Action("Создать игру", ShowLanCreation, "lan-create", true);
+            var returnButton = OrbitalTheme.Action("Вернуться в матч", ResumeFromLanCatalog, "lan-resume");
+            returnButton.SetEnabled(resume);
+            create.SetEnabled(!resume);
+            content.Add(LobbyText("Открытые комнаты", 18, LobbyCyan));
+            lanRooms = OrbitalTheme.Scroll();
+            lanRooms.name = "lan-rooms";
+            lanRooms.style.minHeight = 100;
+            lanRooms.style.maxHeight = 240;
+            content.Add(lanRooms);
+            content.Add(lanStatus);
+            var actions = new VisualElement { style = { flexDirection = FlexDirection.Row, flexWrap = Wrap.Wrap } };
+            actions.Add(OrbitalTheme.Action("Назад", BackFromLan, "lan-back"));
+            actions.Add(returnButton);
+            actions.Add(create);
+            content.Add(actions);
+            lanStatus.text = message;
+            menuNavigation.SetScope(lanScreen, BackFromLan, resume ? returnButton : create);
+            SetLanMode(lanInternet);
+            if (!string.IsNullOrEmpty(message)) lanStatus.text = message;
+        }
+
+        private void SetLanMode(bool internet)
+        {
+            if (lanResumeCatalog && internet != lanInternet) return;
+            lanInternet = internet;
+            var localMode = lanScreen.Q<Button>("lan-mode-local");
+            var internetMode = lanScreen.Q<Button>("lan-mode-internet");
+            localMode.EnableInClassList("orbital-primary", !internet);
+            internetMode.EnableInClassList("orbital-primary", internet);
+            localMode.SetEnabled(!lanResumeCatalog || !internet);
+            internetMode.SetEnabled(!lanResumeCatalog || internet);
+            StopLanSearch();
+            lanKnown.Clear();
+            lanRooms.Clear();
+            lanNextSearch = 0;
+            lanStatus.text = "";
+            var create = lanScreen.Q<Button>("lan-create");
+            create.SetEnabled(!internet && !lanResumeCatalog);
+            if (internet)
+            {
+                internetRooms ??= ReadInternetRoomService();
+                if (internetRooms != null) internetSearch = new CancellationTokenSource();
+                lanStatus.text = internetSearch == null ? "Сервис интернет-игр недоступен." : "Поиск интернет-игр…";
+                return;
+            }
+            try { lanSearch = new LanRoomDiscovery(false); }
+            catch (SocketException error) { lanStatus.text = "Поиск комнат недоступен: " + error.SocketErrorCode; }
+        }
+
+        private void StopLanSearch()
+        {
+            lanSearch?.Dispose();
+            lanSearch = null;
+            internetSearch?.Cancel();
+            internetSearch?.Dispose();
+            internetSearch = null;
+            internetListings?.ContinueWith(task => _ = task.Exception, TaskScheduler.Default);
+            internetListings = null;
+            internetReady = false;
+        }
+
+        private void ShowLanCreation()
+        {
+            string player = SaveLanName();
+            if (player == null) return;
+            StopLanSearch();
+            var content = OpenLanCard("Создать игру");
+            lanRoomName = new TextField("Название") { name = "lan-room-name", maxLength = 48, value = "Игра " + player };
+            StyleLobbyField(lanRoomName);
+            content.Add(lanRoomName);
+            content.Add(OrbitalTheme.Text(LanMapName, "orbital-body"));
+            var create = OrbitalTheme.Action("Открыть комнату", () => CreateLanRoom(player), "lan-open-room", true);
+            content.Add(create);
+            content.Add(lanStatus);
+            content.Add(OrbitalTheme.Action("Назад", () => ShowLanCatalog(), "lan-back"));
+            menuNavigation.SetScope(lanScreen, () => ShowLanCatalog(), create);
+        }
+
+        private string SaveLanName()
+        {
+            var player = lanName.value?.Trim();
+            if (string.IsNullOrEmpty(player) || player.Any(char.IsControl))
+            {
+                lanStatus.text = "Укажите имя игрока.";
+                return null;
+            }
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (lanEvidence != null) return player;
+#endif
+            PlayerPrefs.SetString(LanKeyboardName, player);
+            PlayerPrefs.Save();
+            return player;
+        }
+
+        private void CreateLanRoom(string player)
+        {
+            var title = lanRoomName.value?.Trim();
+            if (string.IsNullOrEmpty(title) || title.Any(char.IsControl)) { lanStatus.text = "Укажите название комнаты."; return; }
+            EnsureBalanceStore();
+            lanBalance = balanceStore.ReleasedProfile;
+            var setup = new NativeLobbyConfiguration
+            {
+                MossHighland = true, NetworkRoom = true, Participants = new List<NativeLobbyParticipant>
+                {
+                    new NativeLobbyParticipant { Name = player, Human = true, Team = 1, Color = 0 }
+                }
+            };
+            var mapProfile = ComposeLobbyProfile(lanBalance, setup);
+            try { lanHost = new LanRoomHost(lanVersion, title, LanMapName, setup.Capacity(mapProfile), setup, service: lanInternet ? internetRooms : null); }
+            catch (Exception error) when (InternetRoomService.NetworkError(error) || error is PlatformNotSupportedException)
+            {
+                Debug.LogWarning(error);
+                lanStatus.text = "Не удалось открыть комнату.";
+                return;
+            }
+            StopLanSearch();
+            BindLanEntryDevice();
+            ShowLanRoom(title, true);
+        }
+
+        private void JoinLanRoom(LanAnnouncement room, IPEndPoint endpoint)
+        {
+            string player = SaveLanName();
+            if (player == null) return;
+            try { lanGuest = new LanRoomGuest(endpoint, room.RoomId, lanVersion, player, lanInternet ? internetRooms : null); }
+            catch (SocketException error) { lanStatus.text = "Не удалось войти в комнату: " + error.SocketErrorCode; return; }
+            StopLanSearch();
+            BindLanEntryDevice();
+            ShowLanRoom(room.Name, false);
+            lanStatus.text = "Подключение…";
+        }
+
+        private void BindLanEntryDevice()
+        {
+            if (menuNavigation.UsingGamepad && MenuPad is Gamepad pad)
+            {
+                lanPads[0] = pad;
+                lanKeyboardControl = -1;
+            }
+        }
+
+        private void ShowLanRoom(string title, bool host)
+        {
+            var content = OpenLanCard(title, room: true);
+            content.style.width = Length.Percent(100);
+            content.style.flexGrow = 1;
+            content.style.minHeight = 0;
+            var header = new VisualElement { style = { flexDirection = FlexDirection.Row, alignItems = Align.Center } };
+            content.Add(header);
+            var back = LobbyAction("Выйти из комнаты", () => ShowLanCatalog());
+            back.name = "lan-back";
+            new NativeControllerGlyph("B").AttachToButton(back);
+            header.Add(back);
+            lanTitle.style.marginLeft = 16;
+            header.Add(lanTitle);
+            if (host)
+            {
+                var name = new TextField("Название") { name = "lan-room-title-edit", maxLength = 48, isDelayed = true, value = title };
+                name.RegisterValueChangedCallback(change =>
+                {
+                    if (lanHost?.Rename(change.newValue) == true)
+                    {
+                        name.SetValueWithoutNotify(lanHost.Name);
+                        lanStatus.text = "";
+                    }
+                    else
+                    {
+                        name.SetValueWithoutNotify(change.previousValue);
+                        lanStatus.text = "Укажите название комнаты.";
+                    }
+                });
+                StyleLobbyField(name);
+                name.style.width = 420;
+                name.style.minWidth = 0;
+                name.style.marginLeft = name.style.marginRight = 16;
+                name.style.marginTop = name.style.marginBottom = 0;
+                name.labelElement.style.minWidth = 0;
+                name.labelElement.style.marginRight = 10;
+                header.Add(name);
+                lanTitle.style.display = DisplayStyle.None;
+            }
+            var columns = new VisualElement { style = { flexGrow = 1, minHeight = 0, flexDirection = FlexDirection.Row } };
+            columns.style.marginTop = 8;
+            columns.style.marginBottom = 12;
+            content.Add(columns);
+            var roster = LobbyPanel();
+            roster.style.paddingTop = roster.style.paddingBottom = 10;
+            roster.style.maxHeight = Length.Percent(100);
+            roster.style.flexGrow = 3;
+            roster.style.flexBasis = 0;
+            roster.style.minHeight = 0;
+            columns.Add(roster);
+            lanMapPanel = LobbyPanel();
+            lanMapPanel.style.flexGrow = 1;
+            lanMapPanel.style.flexBasis = 0;
+            lanMapPanel.style.minWidth = 240;
+            columns.Add(lanMapPanel);
+            lanScreen.RegisterCallback<GeometryChangedEvent>(evt => {
+                bool narrow = evt.newRect.width < 900;
+                SizeLobbyRows(lanRosterRows, evt.newRect.width);
+                columns.style.flexDirection = narrow ? FlexDirection.ColumnReverse : FlexDirection.Row;
+                lanMapPanel.style.flexDirection = narrow ? FlexDirection.Row : FlexDirection.Column;
+                lanMapPanel.style.minHeight = narrow ? 150 : 0;
+                lanMapStory.style.display = narrow ? DisplayStyle.None : DisplayStyle.Flex;
+                lanMapPanel.style.marginLeft = narrow ? 0 : 12;
+            });
+            lanMap = LobbyText(LanMapName, 18);
+            lanMapPanel.Add(lanMap);
+            lanMap.style.display = DisplayStyle.None;
+            lanMapChoice = LobbyMapField("lan-map-choice",LanMaps.Select(choice => choice.Name).ToList());
+            lanMapChoice.SetEnabled(host);
+            lanMapChoice.RegisterValueChangedCallback(evt => {
+                if (lanHost != null) ChangeLanMap(LanMaps.First(choice => choice.Name == evt.newValue));
+            });
+            lanMapPanel.Add(lanMapChoice);
+            lanPreviewSlot = new VisualElement { style = { flexGrow = 1, minWidth = 100 } };
+            lanMapPanel.Add(lanPreviewSlot);
+            lanMapStory = LobbyText("", 14, Muted);
+            lanMapPanel.Add(lanMapStory);
+            lanPreviewSlot.RegisterCallback<DetachFromPanelEvent>(_ => {
+                if (lanPreviewTexture) Destroy(lanPreviewTexture);
+                lanPreviewTexture = null;
+            });
+            lanRoster = LobbyText("", 16, LobbyCyan);
+            lanRoster.name = "lan-roster";
+            roster.Add(lanRoster);
+            lanRosterRows = OrbitalTheme.Scroll();
+            lanRosterRows.name = "lan-roster-rows";
+            lanRosterRows.style.flexGrow = 0;
+            lanRosterRows.style.flexShrink = 1;
+            lanRosterRows.style.minHeight = 0;
+            roster.Add(lanRosterRows);
+            var toolbar = LobbyToolbar(roster);
+            toolbar.style.marginTop = 6;
+            lanJoin = LobbyToolbarAction(toolbar, "Присоединиться", "Y", "lan-join-local",
+                () => { if(lanKeyboardControl < 0) AddLanLocalControl(null); else JoinLanRoomWithPad(Gamepad.all.FirstOrDefault(pad => pad.added && !lanPads.Values.Contains(pad))); });
+            lanAddBot = LobbyToolbarAction(toolbar, "Добавить бота", "X", "lan-add-bot", () => lanHost?.AddBot());
+            lanModeSlot = new VisualElement();
+            toolbar.Add(lanModeSlot);
+            lanRoomChat = new Label(string.Join("\n", roomChatLines)) { name = "lan-chat-lines", enableRichText = true, parseEscapeSequences = false };
+            StyleChatText(lanRoomChat);
+            lanRoomChat.style.whiteSpace = WhiteSpace.Normal;
+            lanChatHistory = OrbitalTheme.Scroll();
+            lanChatHistory.name = "lan-chat-history";
+            lanChatHistory.focusable = true;
+            lanChatHistory.AddToClassList("menu-scroll-focus");
+            // Only the space between the toolbar and the footer belongs to chat.
+            var chatSpace = new VisualElement { pickingMode = PickingMode.Ignore };
+            chatSpace.style.flexBasis = 92;
+            chatSpace.style.flexGrow = 1;
+            chatSpace.style.flexShrink = 0;
+            chatSpace.style.marginTop = 4;
+            chatSpace.style.justifyContent = Justify.FlexEnd;
+            chatSpace.style.overflow = Overflow.Hidden;
+            roster.Add(chatSpace);
+            var chat = new VisualElement { name = "lan-room-chat" };
+            chat.style.minHeight = 92;
+            chat.style.maxHeight = Length.Percent(100);
+            chat.style.overflow = Overflow.Hidden;
+            chat.style.paddingLeft = chat.style.paddingRight = 8;
+            chat.style.paddingTop = chat.style.paddingBottom = 2;
+            chat.style.backgroundColor = new Color(0, 0, 0, .60f);
+            chatSpace.Add(chat);
+            lanChatHistory.style.flexGrow = 1;
+            lanChatHistory.style.minHeight = 0;
+            lanChatHistory.contentViewport.style.overflow = Overflow.Hidden;
+            var history = lanChatHistory;
+            void FollowChatAfterLayout(GeometryChangedEvent evt)
+            {
+                if (evt.oldRect.size != evt.newRect.size)
+                    history.schedule.Execute(() => history.scrollOffset = new Vector2(0, history.verticalScroller.highValue));
+            }
+            history.contentContainer.RegisterCallback<GeometryChangedEvent>(FollowChatAfterLayout);
+            history.contentViewport.RegisterCallback<GeometryChangedEvent>(FollowChatAfterLayout);
+            lanChatHistory.Add(lanRoomChat);
+            chat.Add(lanChatHistory);
+            lanRoomMessage = CreateChatInput();
+            lanRoomMessage.userData = (Action)SendLanRoomChat;
+            lanRoomMessage.textEdition.placeholder = "Сообщение…";
+            lanRoomMessage.style.height = 24;
+            lanRoomMessage.style.flexGrow = 0;
+            lanRoomMessage.style.flexShrink = 0;
+            lanRoomMessage.style.flexBasis = StyleKeyword.Auto;
+            lanRoomMessage.style.borderTopWidth = 1;
+            lanRoomMessage.style.borderTopColor = new Color(.32f, .47f, .52f, .6f);
+            chat.Add(lanRoomMessage);
+            lanStart = LobbyLaunchAction(BeginLanHostMatch, "lan-start");
+            lanStart.SetEnabled(host);
+            AddLobbyFooter(content,lanStatus,lanStart);
+            lobbyPadArmed = false;
+            menuNavigation.Start = StartLobbyMatchFromGamepad;
+            menuNavigation.SetScope(lanScreen, () => ShowLanCatalog(), host ? lanStart : back);
+        }
+
+        private readonly List<(LanRoomHost Host, PlayableRuntime Runtime, UnityHostRouteService Routes, int Budget)> backgroundMatches = new();
+
+        private bool HasOtherLocalPlayer => CurrentMatchResult == null && localPresentations.Any(seat =>
+            seat.LocalOwnerId != pendingLanSurrender && seat.view?.OwnerEliminated == false);
+
+        private string SurrenderResultExitLabel() => HasOtherLocalPlayer ? "К матчу" : "К списку матчей";
+
+        private void LeaveSurrenderResults()
+        {
+            if (HasOtherLocalPlayer)
+            {
+                ClosePostMatchOverview();
+                ResetPostMatch();
+                return;
+            }
+            if (lanHost != null && runtime != null)
+            {
+                backgroundMatches.Add((lanHost, runtime, routeService, profile.NavigationRequestsPerFrame));
+                lanHost = null;
+                runtime = null;
+                routeService = null;
+                routeLane = new CertifiedRouteLane();
+            }
+            EndLanPresentation();
+            ShowLanCatalog();
+        }
+
+        private void PumpBackgroundMatches(double now)
+        {
+            for (int i = backgroundMatches.Count - 1; i >= 0; i--)
+            {
+                var match = backgroundMatches[i];
+                match.Host.Pump(now);
+                if (!match.Runtime.IsStopped && match.Host.HasMatchGuests && !match.Host.ReturnRequested)
+                {
+                    match.Routes.Service(match.Runtime, match.Budget);
+                    continue;
+                }
+                match.Runtime.RequestStop();
+                if (!match.Runtime.IsStopped) continue;
+                match.Host.Dispose();
+                match.Routes.Dispose();
+                backgroundMatches.RemoveAt(i);
+            }
+        }
+
+        private void PumpLan()
+        {
+            double now = Time.realtimeSinceStartupAsDouble;
+            PumpBackgroundMatches(now);
+            if (lanRooms != null)
+            {
+                if (lanInternet && internetSearch != null) PumpInternetCatalog(now);
+                else if (lanSearch != null) PumpLanCatalog(now);
+            }
+            if (lanHost != null || lanGuest != null) RefreshLanPadBindings();
+            if (lanHost != null)
+            {
+                lanHost.Pump(now);
+                bool countdownFinished = lanHost.AdvanceStartCountdown(now);
+                ReceiveLanChat(lanHost.DrainChat());
+                if (countdownFinished) StartLanHostPreparation();
+                if (lanHost.ReturnRequested && pendingLanSurrender == null && !returningToLobby) ReturnToLobby();
+                if (lanRoster != null)
+                {
+                    PaintLanRoom(lanHost.Room, true);
+                    const string unavailable = "Связь с каталогом интернет-игр недоступна.";
+                    if (lanInternet && lanHost.Published && lanStatus.text == unavailable) lanStatus.text = "";
+                    else if (lanInternet && !lanHost.Published && string.IsNullOrEmpty(lanStatus.text)) lanStatus.text = unavailable;
+                }
+                if (!inLobby && runtime != null) ApplyLanPausePanel();
+            }
+
+            if (lanGuest == null) return;
+            lanGuest.Pump(NativeDevicePreferences.ShowPing && InNetworkMatch);
+            if (!inLobby && !preparing && lanParticipants != null)
+                lanGuest.PlanRoutes(seat => ReadLanView(LanRoomHost.OwnerId(seat)));
+            ReceiveLanChat(lanGuest.DrainChat());
+            foreach (var phrase in lanGuest.DrainAiChat())
+                if (view != null) PresentAiCommunication(phrase);
+            if (lanPreparingGuest && lanGuest.Start == null && lanGuest.Room != null && pendingLanSurrender == null)
+            {
+                awaitingLanRoomReturn = false;
+                EndLanPresentation();
+                ShowLanRoom(lanGuest.Room.Name, false);
+                return;
+            }
+            if (lanGuest.Result != null && lanResult == null && profile != null && matchSetup != null)
+                lanResult = lanGuest.Result.Materialize(profile, matchSetup);
+            if (lanGuest.Failure != null)
+            {
+                if (awaitingLanRoomReturn && !lanGuest.Connected)
+                {
+                    EndLanPresentation();
+                    ShowLanCatalog();
+                    return;
+                }
+                if (!lanPreparingGuest && inLobby) { ShowLanCatalog(lanGuest.Failure); return; }
+                notice = lanGuest.Failure;
+            }
+            if (lanRoster != null && lanGuest.Room is LanRoomState room)
+            {
+                if (room.Error != null && lanLastRoomWithError != room)
+                {
+                    lanRosterRevision = -1;
+                    lanLastRoomWithError = room;
+                    var confirmed = room.Roster.Where(row => row.LocalControl >= 0).Select(row => row.LocalControl).ToHashSet();
+                    foreach (int pending in lanPads.Keys.Where(control => !confirmed.Contains(control)).ToArray()) lanPads.Remove(pending);
+                    if (lanKeyboardControl >= 0 && !confirmed.Contains(lanKeyboardControl)) lanKeyboardControl = -1;
+                }
+                PaintLanRoom(room, false);
+                lanStatus.text = room.Error ?? "Ожидаем запуска хостом.";
+            }
+            if (lanGuest.Start != null && !lanPreparingGuest) BeginLanGuestMatch(lanGuest.Start);
+            else if (RemoteMatch && !preparing && !inLobby) ApplyLanPausePanel();
+        }
+
+        private void SendLanRoomChat()
+        {
+            if (lanRoomMessage == null) return;
+            var room = lanHost?.Room ?? lanGuest?.Room;
+            var seat = room?.Roster?.FirstOrDefault(row => row.LocalControl == 0);
+            if (seat == null) return;
+            string message = NativeMatchChat.Normalize(lanRoomMessage.value).Trim();
+            if (message.Length == 0) return;
+            if (SendLanChat(0, seat.Id, NativeMatchChat.Public, message)) lanRoomMessage.value = "";
+        }
+
+        private bool SendLanChat(long match, int seat, int channel, string text)
+        {
+            var coordinator = localCoordinator ?? this;
+            if (coordinator.lanHost != null)
+                return coordinator.lanHost.SendLocalChat(new LanChatLine { Generation = match, Seat = seat, Channel = channel, Text = text });
+            return coordinator.lanGuest?.Chat(match, seat, channel, text) == true;
+        }
+
+        private void ReceiveLanChat(IEnumerable<LanChatLine> lines)
+        {
+            foreach (var line in lines)
+            {
+                if (line.Generation == 0)
+                {
+                    if (roomChatLines.Count == 128) roomChatLines.Dequeue();
+                    var author = (lanHost?.Room ?? lanGuest?.Room)?.Roster.FirstOrDefault(seat => seat.Id == line.Seat);
+                    var paint = Ink;
+                    if (author != null) ColorUtility.TryParseHtmlString(NativeLobbyConfiguration.ColorHex[author.Player.Color],out paint);
+                    roomChatLines.Enqueue(line.Seat == LanChatLine.SystemSeat ? line.Text : ChatLineText(line.Name,line.Text,paint));
+                    if (lanRoomChat != null)
+                    {
+                        lanRoomChat.text = string.Join("\n", roomChatLines);
+                        var history = lanChatHistory;
+                        history.schedule.Execute(() => history.verticalScroller.value = history.verticalScroller.highValue);
+                    }
+                }
+                else if (line.Generation == generation)
+                    SharedChat?.Send(line.Seat, line.Channel, line.Text, Time.unscaledTimeAsDouble);
+            }
+        }
+
+        private void SubmitLanPause(PlayableBootstrap requester, bool value)
+        {
+            var coordinator = localCoordinator ?? this;
+            if (coordinator.lanHost != null)
+                coordinator.lanHost.SetLocalPause(requester.localRosterIndex, value, Time.realtimeSinceStartupAsDouble);
+            else coordinator.lanGuest?.Pause(requester.LocalOwnerId, value);
+        }
+
+        private LanPauseState LanPauseStatus => lanHost?.PauseState(Time.realtimeSinceStartupAsDouble) ?? LanGuest?.PauseState;
+
+        private bool LanFieldFrozen => LanMatch && paused && !(localCoordinator ?? this).menuPaused &&
+            !lanResumeCatalog && !lanSignalMap && !inLobby && !preparing && CurrentMatchResult == null;
+        private void SetLanLocalMenu(bool open)
+        {
+            var coordinator = localCoordinator ?? this;
+            if (coordinator.LanGuest?.LostAt.HasValue == true && open) return;
+            if (open && !coordinator.menuPaused) coordinator.lanMenuSeat = this;
+            if (!open) coordinator.lanMenuSeat = null;
+            coordinator.menuPaused = open;
+            coordinator.BroadcastPause(open);
+            coordinator.input?.ClearMode();
+            coordinator.CloseMap();
+            if (!open)
+            {
+                coordinator.input?.SuppressUntilNeutral();
+                coordinator.CloseChildMenu();
+                coordinator.menuNavigation?.SetScope(null);
+            }
+        }
+
+        private void ApplyLanPausePanel()
+        {
+            var state = LanPauseStatus;
+            bool lostHost = LanGuest?.LostAt.HasValue == true;
+            bool show = lostHost || state?.Author != null || state?.Waiting?.Length > 0;
+            if (lostHost && menuPaused) SetLanLocalMenu(false);
+            if (lanGuest != null && observedHostLoss != lanGuest.LostAt)
+            {
+                observedHostLoss = lanGuest.LostAt;
+                nextReconnect = Time.realtimeSinceStartupAsDouble + 2;
+            }
+            if (lostHost && !lanResumeCatalog && lanGuest.CanReconnect && Time.realtimeSinceStartupAsDouble >= nextReconnect)
+            {
+                nextReconnect = Time.realtimeSinceStartupAsDouble + 3;
+                try { lanGuest.Reconnect(); }
+                catch (Exception error) when (InternetRoomService.NetworkError(error)) { notice = "Ждём хоста"; }
+            }
+            paused = menuPaused || show || (lanHost != null ? !lanHost.Started : LanGuest?.Frame?.Paused != false);
+            if (lanSignalMap && (!show || lostHost && LanGuest?.CanCommunicateWhileWaiting != true)) CloseLanSignalMap();
+        }
+
+        private void UpdateLanPauseText()
+        {
+            bool active = LanMatch && !inLobby && !preparing && CurrentMatchResult == null;
+            var state = active ? (localCoordinator ?? this).LanPauseStatus : null;
+            bool lostHost = active && LanGuest?.LostAt.HasValue == true;
+            bool waiting = state?.Waiting?.Length > 0;
+            bool localMenu = (localCoordinator ?? this).menuPaused;
+            bool banner = active && !localMenu && !lanSignalMap && !lanResumeCatalog &&
+                (lostHost || waiting || state?.Author != null);
+            if (lanPauseBanner == null && active)
+            {
+                lanPauseBanner = LobbyPanel();
+                lanPauseBanner.name = "lan-pause-banner";
+                lanPauseBanner.style.position = Position.Absolute;
+                lanPauseBanner.style.top = Length.Percent(18);
+                lanPauseBanner.style.alignSelf = Align.Center;
+                lanPauseBanner.style.alignItems = Align.Center;
+                lanPauseBanner.style.minWidth = 250;
+                lanBannerTitle = LobbyText("", 22, LobbyCyan);
+                lanBannerTitle.enableRichText = false;
+                lanBannerPlayer = LobbyText("", 18);
+                lanBannerPlayer.enableRichText = false;
+                lanBannerTime = LobbyText("", 16);
+                lanBannerTime.enableRichText = false;
+                lanPauseBanner.Add(lanBannerTitle);
+                lanPauseBanner.Add(lanBannerPlayer);
+                lanPauseBanner.Add(lanBannerTime);
+                lanResumeMatch = OrbitalTheme.Action("Снять с паузы", () => {
+                    if (LanGuest?.LostAt.HasValue != true && (localCoordinator ?? this).LanPauseStatus?.Author != null)
+                        SubmitLanPause(this, false);
+                }, "lan-resume-match");
+                lanPauseBanner.Add(lanResumeMatch);
+                lanLeaveMatch = OrbitalTheme.Action("Выйти из игры", () => {
+                    var coordinator = localCoordinator ?? this;
+                    coordinator.EndLanPresentation();
+                    coordinator.ShowLanCatalog();
+                }, "lan-leave-match");
+                lanPauseBanner.Add(lanLeaveMatch);
+                root.Add(lanPauseBanner);
+                lanManualPause = OrbitalTheme.Action("Пауза", () => {
+                    var coordinator = localCoordinator ?? this;
+                    if (coordinator.LanPauseStatus?.Author != null || coordinator.LanPauseStatus?.Waiting?.Length > 0) return;
+                    coordinator.SubmitLanPause(coordinator.lanMenuSeat ?? this, true);
+                    coordinator.SetLanLocalMenu(false);
+                }, "lan-manual-pause");
+                modalCard.Insert(modalCard.IndexOf(resumeButton) + 1, lanManualPause);
+            }
+            if (lanPauseBanner == null) return;
+            lanPauseBanner.style.display = banner ? DisplayStyle.Flex : DisplayStyle.None;
+            lanManualPause.style.display = active && localMenu && !lostHost && !waiting && state?.Author == null &&
+                (lanHost != null ? lanHost.Started : LanGuest?.Frame?.Paused == false) ? DisplayStyle.Flex : DisplayStyle.None;
+            bool manual = state?.Author != null && !lostHost;
+            lanResumeMatch.style.display = manual ? DisplayStyle.Flex : DisplayStyle.None;
+            lanLeaveMatch.style.display = lostHost ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!LanMatch) modalRestartButton.style.display = StyleKeyword.Null;
+            if (active && localMenu)
+            {
+                modalTitle.text = "Меню матча";
+                modalRestartButton.style.display = DisplayStyle.None;
+            }
+            if (banner)
+            {
+                var first = state?.Waiting?.FirstOrDefault();
+                string name;
+                int? color;
+                double seconds;
+                if (lostHost)
+                {
+                    var start = LanGuest.Start;
+                    var host = start?.Roster?.ElementAtOrDefault(start.HostSeat);
+                    lanBannerTitle.text = "Ожидание хоста";
+                    name = host?.Name;
+                    color = host?.Color;
+                    seconds = LanGuest.LostSeconds;
+                }
+                else if (first != null)
+                {
+                    lanBannerTitle.text = "Ожидание игрока";
+                    name = first.Names.FirstOrDefault();
+                    color = first.FirstColor;
+                    seconds = first.Elapsed;
+                }
+                else
+                {
+                    lanBannerTitle.text = "Пауза";
+                    name = state.Author;
+                    color = state.AuthorColor;
+                    seconds = state.Elapsed;
+                }
+                lanBannerPlayer.text = name;
+                lanBannerPlayer.style.color = color >= 0 && color < NativeLobbyConfiguration.ColorHex.Length && ColorUtility.TryParseHtmlString(
+                    NativeLobbyConfiguration.ColorHex[color.Value], out var paint) ? paint : Ink;
+                lanBannerTime.text = (int)seconds + " с";
+            }
+            if (banner && (lostHost || manual) && !chatOpen && (menuNavigation.Scope != lanPauseBanner ||
+                lanPauseBanner.focusController?.focusedElement == (lostHost ? lanResumeMatch : lanLeaveMatch)))
+                menuNavigation.SetScope(lanPauseBanner, null, lostHost ? lanLeaveMatch : lanResumeMatch);
+            else if ((!banner || !(lostHost || manual) || chatOpen) && menuNavigation.Scope == lanPauseBanner)
+                menuNavigation.SetScope(null);
+            if (lanExclusions != null) lanExclusions.style.display = DisplayStyle.None;
+            if (lanHost != null && waiting && localMenu)
+            {
+                if (lanExclusions == null) { lanExclusions = new VisualElement(); modalCard.Add(lanExclusions); }
+                lanExclusions.style.display = DisplayStyle.Flex;
+                foreach (var action in lanExclusions.Children().ToArray())
+                    if (!state.Waiting.Any(device => action.name == "lan-exclude-" + device.Id))
+                        action.RemoveFromHierarchy();
+                foreach (var device in state.Waiting.Where(device => device.Elapsed >= LanRoomHost.ExclusionAfterSeconds))
+                {
+                    if (lanExclusions.Q<Button>("lan-exclude-" + device.Id) != null) continue;
+                    var action = OrbitalTheme.Action("Исключить " + string.Join(", ", device.Names),
+                        () => lanHost.Exclude(device.Id, Time.realtimeSinceStartupAsDouble), "lan-exclude-" + device.Id);
+                    lanExclusions.Add(action);
+                }
+            }
+
+        }
+
+        private void OpenLanSignalMap()
+        {
+            if (!LanFieldFrozen || view?.OwnerEliminated != false || LanGuest?.LostAt.HasValue == true && LanGuest.CanCommunicateWhileWaiting != true) return;
+            lanSignalMap = true;
+            if (!mapOpen) ToggleMap();
+            tacticalOverlay.BringToFront();
+            if (!lanSignalRegistered)
+            {
+                tacticalMap.RegisterCallback<PointerDownEvent>(eventData =>
+                {
+                    if (!lanSignalMap || !lanSignalKind.HasValue || eventData.button != 0) return;
+                    var point = tacticalMap.Ground(tacticalMap.WorldToLocal(eventData.position));
+                    var order = new PlayableCommand(generation, ++sequence, LocalOwnerId, lanSignalKind.Value,
+                        Array.Empty<int>(), point);
+                    if (!SendInternetTeamSignal(order.Kind, point))
+                    {
+                        if (RemoteMatch) LanGuest.Submit(order);
+                        else runtime.TrySubmitLanSignal(order);
+                    }
+                    eventData.StopImmediatePropagation();
+                    CloseLanSignalMap();
+                });
+                lanSignalRegistered = true;
+            }
+            tacticalMap.pickingMode = PickingMode.Position;
+            lanSignalBar = new VisualElement { style = { flexDirection = FlexDirection.Row } };
+            void Add(string name, PlayableCommandKind kind) =>
+                lanSignalBar.Add(OrbitalTheme.Action(name, () => lanSignalKind = kind));
+            Add("Атака", PlayableCommandKind.SignalAttack);
+            Add("Защита", PlayableCommandKind.SignalDefend);
+            Add("Разведка", PlayableCommandKind.SignalRecon);
+            lanSignalBar.Add(OrbitalTheme.Action("Назад", CloseLanSignalMap));
+            tacticalOverlay.Add(lanSignalBar);
+            menuNavigation.SetScope(lanSignalBar, CloseLanSignalMap, lanSignalBar.Q<Button>());
+        }
+
+        private void CloseLanSignalMap()
+        {
+            lanSignalMap = false;
+            lanSignalKind = null;
+            lanSignalBar?.RemoveFromHierarchy();
+            lanSignalBar = null;
+            tacticalMap.pickingMode = PickingMode.Ignore;
+            CloseMap();
+            menuNavigation.SetScope(null);
+        }
+
+        private void ResumeFromLanCatalog()
+        {
+            if (!lanResumeCatalog) return;
+            if (LanGuest?.CanReconnect == true)
+            {
+                lanKnown.TryGetValue(LanGuest.RoomId, out var room);
+                try
+                {
+                    if (!LanGuest.Reconnect(room.Endpoint)) return;
+                }
+                catch (SocketException error)
+                {
+                    lanStatus.text = "Связь с хостом недоступна: " + error.SocketErrorCode;
+                    return;
+                }
+            }
+            CloseLanResumeCatalog();
+        }
+
+        private void CloseLanResumeCatalog()
+        {
+            lanResumeCatalog = false;
+            StopLanSearch();
+            lanScreen?.RemoveFromHierarchy();
+            lanScreen = lanRooms = null;
+            menuNavigation.SetScope(null);
+            SetLanLocalMenu(false);
+        }
+
+        private void PaintLanRoom(LanRoomState room, bool host)
+        {
+            if (room?.Roster == null) return;
+            lanTitle.text = room.Name;
+            lanMap.text = room.Map;
+            lanRoster.text = "Свободных мест: " + (room.Capacity - room.Roster.Length);
+            if (host)
+            {
+                lanStart.SetEnabled(lanHost.CanStart && !lanHost.CountingDown && lanHost.Published &&
+                    !preparing && LanRoomControlsPresent(room));
+            }
+            bool space = room.Roster.Length < room.Capacity && !preparing;
+            lanAddBot.SetEnabled(host && space);
+            lanJoin.SetEnabled(space && room.Roster.Count(row => row.LocalControl >= 0) < LanSeatRoster.DeviceLimit &&
+                (lanKeyboardControl < 0 || Gamepad.all.Any(pad => pad.added && !lanPads.Values.Contains(pad))));
+            if (room.Revision == lanRosterRevision && room.MapKey == lanRosterMap && lanDisplayedDomination == room.Domination) return;
+            if (lanRosterMap != room.MapKey)
+            {
+                var choice = LanMaps.FirstOrDefault(map => map.Key == room.MapKey);
+                if (choice != null)
+                {
+                    EnsureBalanceStore();
+                    var setup = new NativeLobbyConfiguration { NetworkRoom = true };
+                    ConfigureLanMap(setup, choice);
+                    lanMapStory.text = LobbyMapStory(setup);
+                    var mapProfile = ComposeLobbyProfile(balanceStore.ReleasedProfile, setup);
+                    lanPreviewSlot.Clear();
+                    if (lanPreviewTexture) Destroy(lanPreviewTexture);
+                    lanPreviewTexture = PlayableTacticalMapTerrain.LoadPackagedTexture(mapProfile);
+                    var preview = new PlayableMapSurface(mapProfile, lanPreviewTexture);
+                    SetLobbyMapMarks(preview,mapProfile);
+                    lanPreviewSlot.Add(LobbyPreviewFrame(preview));
+                    lanHasRelays = mapProfile.AuthoredMap.Sites(mapProfile).Any(site => site.Kind == PlayableBuildingKind.RelayTower);
+                }
+            }
+            if (lanModeSlot.childCount == 0 || lanRosterMap != room.MapKey || lanDisplayedDomination != room.Domination)
+            {
+                bool focusedMode = (root.focusController?.focusedElement as VisualElement)?.name == "lobby-match-mode";
+                lanModeSlot.Clear();
+                lanDisplayedDomination = room.Domination;
+                AddLobbyMatchMode(lanModeSlot, lanHasRelays, () => host ? lanHost.Setup.Domination : room.Domination,
+                    host ? lanHost.SetDomination : null);
+                if (focusedMode) lanModeSlot.Q<Button>("lobby-match-mode").Focus();
+            }
+            int humans = room.Roster.Count(row => row.Player.Human);
+            lanMapChoice.choices = LanMaps.Where(choice => choice.Starts >= humans).Select(choice => choice.Name).ToList();
+            lanMapChoice.SetValueWithoutNotify(room.Map);
+            lanRosterRevision = room.Revision;
+            lanRosterMap = room.MapKey;
+            var assignedControls = room.Roster.Where(row => row.LocalControl >= 0).Select(row => row.LocalControl).ToArray();
+            foreach (int removed in lanConfirmedControls.Except(assignedControls))
+            {
+                lanPads.Remove(removed);
+                if (lanKeyboardControl == removed) lanKeyboardControl = -1;
+            }
+            lanConfirmedControls.Clear();
+            lanConfirmedControls.UnionWith(assignedControls);
+            var focused = root.focusController?.focusedElement as VisualElement;
+            string restore = focused != null && lanRosterRows.Contains(focused) ? focused.name : null;
+            if (lobbyColorOverlay != null) CloseLobbyColorPicker();
+            if (lobbyScreenOverlay != null) CloseLobbyScreenPicker();
+            var localRows = room.Roster.Where(row => row.Player.Human && row.LocalControl >= 0).ToArray();
+            var screens = new NativeLobbyConfiguration { Participants = localRows.Select(row => {
+                var player = new NativeLobbyParticipant { Human = true };
+                player.ScreenSlot = lanScreenSlots.TryGetValue(row.LocalControl, out var slot) ? slot : -1;
+                return player;
+            }).ToList() };
+            NativeScreenLayout.Normalize(screens);
+            void SaveScreens()
+            {
+                lanScreenSlots.Clear();
+                for (int i = 0; i < localRows.Length; i++) lanScreenSlots[localRows[i].LocalControl] = screens.Participants[i].ScreenSlot;
+            }
+            SaveScreens();
+            lanRosterRows.Clear();
+            foreach (var row in room.Roster)
+            {
+                int index = Array.IndexOf(localRows, row);
+                VisualElement screen;
+                if (index >= 0)
+                    screen = LobbyScreenButton(screens, screens.Participants[index], "lan-screen-"+row.Id, lanScreen,
+                        () => ShowLanCatalog(), () => {SaveScreens();lanRosterRevision=-1;PaintLanRoom(room,host);});
+                else
+                {
+                    screen = new VisualElement { pickingMode = PickingMode.Ignore };
+                    SizeLobbyScreenCell(screen);
+                }
+                AddLanRosterRow(row, host, room, screen);
+            }
+            SizeLobbyRows(lanRosterRows, lanScreen.resolvedStyle.width);
+            if (!string.IsNullOrEmpty(restore)) lanRosterRows.Q(restore)?.Focus();
+            menuNavigation.UpdateHints();
+        }
+
+        private void JoinLanRoomWithPad(Gamepad pad)
+        {
+            var room = lanHost?.Room ?? lanGuest?.Room;
+            if (pad != null && room != null && lanJoin.enabledInHierarchy)
+                AddLanLocalControl(pad);
+        }
+
+        private void AddLanRosterRow(LanLobbySeat row, bool host, LanRoomState room, VisualElement screen)
+        {
+            var player = row.Player;
+            var controls = LobbyParticipantStrip(player.Color, "lan-seat-" + row.Id);
+            var identity = LobbyIdentity(controls);
+            bool local = row.LocalControl >= 0;
+            if (player.Human)
+            {
+                var name = new TextField { value = player.Name, maxLength = 24, isDelayed = true, name = "lan-seat-name-" + row.Id };
+                StyleLobbyField(name);
+                name.style.height = name.style.minHeight = 38;
+                name.style.marginBottom = 0;
+                name.SetEnabled(local);
+                name.RegisterValueChangedCallback(change =>
+                {
+                    SendLanSeat(new LanSeatRequest { Operation = LanSeatOperation.Edit, Id = row.Id, LocalControl = row.LocalControl,
+                        Name = change.newValue, Team = player.Team, Color = player.Color });
+                    if (row.LocalControl == lanKeyboardControl) SaveLanNamePreference(LanKeyboardName, change.newValue);
+                    else if (lanPads.TryGetValue(row.LocalControl, out var pad))
+                        SaveLanNamePreference(PadNameKey(pad, row.LocalControl), change.newValue);
+                });
+                identity.Add(name);
+            }
+            else identity.Add(LobbyText("ИИ",18,Ink));
+
+            var color = new LobbyColorField(player.Color) { name = "lan-color-" + row.Id };
+            StyleLobbyField(color);
+            color.style.width = 64;
+            color.Trigger.name = "lan-color-trigger-" + row.Id;
+            color.Open = () => OpenLobbyColorPicker(color, i => room.Roster.Any(other =>
+                other.Id != row.Id && other.Player.Color == i), lanScreen, () => ShowLanCatalog());
+            var team = LobbyTeamField("lan-team-"+row.Id, player.Team, 8);
+            void Update(int? health = null, AiDifficulty? difficulty = null) => SendLanSeat(new LanSeatRequest {
+                Operation = LanSeatOperation.Edit, Id = row.Id, LocalControl = row.LocalControl,
+                Team = team.index + 1, Color = color.value, HealthBonus = health, Difficulty = difficulty });
+            team.RegisterValueChangedCallback(_ => Update());
+            color.RegisterValueChangedCallback(_ => Update());
+            color.SetEnabled(local || host);team.SetEnabled(local || host);
+            controls.Add(color);controls.Add(team);
+            if (player.Human)
+            {
+                lanPads.TryGetValue(row.LocalControl, out var bound);
+                var pads = Gamepad.all.Where(pad => pad.added && (pad == bound || !lanPads.Values.Contains(pad))).ToArray();
+                bool keyboardAvailable = local && (lanKeyboardControl < 0 || lanKeyboardControl == row.LocalControl);
+                var choices = new List<string>();
+                if (!local) choices.Add("Сетевой игрок");
+                else
+                {
+                    if (keyboardAvailable) choices.Add("Клавиатура + мышь");
+                    if (row.LocalControl != lanKeyboardControl && (bound == null || !bound.added)) choices.Add("Назначить геймпад");
+                    choices.AddRange(pads.Select(pad => "Геймпад "+(Gamepad.all.ToList().IndexOf(pad)+1)+" · "+pad.displayName));
+                }
+                int offset = local ? choices.Count - pads.Length : choices.Count;
+                int selected = bound != null && bound.added ? offset+Array.IndexOf(pads,bound) :
+                    row.LocalControl != lanKeyboardControl && keyboardAvailable ? 1 : 0;
+                var device = LobbyDeviceField(choices, local ? selected : 0, "lan-pad-rebind-"+row.LocalControl);
+                device.userData = pads;
+                device.SetEnabled(local && choices.Count > 1);
+                device.RegisterValueChangedCallback(_=>{
+                    if (keyboardAvailable && device.index == 0)
+                    {
+                        lanPads.Remove(row.LocalControl);
+                        lanKeyboardControl = row.LocalControl;
+                        SaveLanNamePreference(LanKeyboardName,player.Name);
+                    }
+                    else if (device.index >= offset)
+                    {
+                        if (lanKeyboardControl == row.LocalControl) lanKeyboardControl = -1;
+                        lanPads[row.LocalControl]=pads[device.index-offset];
+                        SaveLanNamePreference(PadNameKey(lanPads[row.LocalControl],row.LocalControl),player.Name);
+                    }
+                    lanRosterRevision=-1;
+                });
+                controls.Add(device);
+            }
+            else
+            {
+                var difficulty=LobbyDeviceField(NativeLobbyConfiguration.DifficultyNames.ToList(),(int)player.Difficulty,"lan-difficulty-"+row.Id);
+                difficulty.SetEnabled(host);
+                difficulty.RegisterValueChangedCallback(_=>Update(difficulty:(AiDifficulty)difficulty.index));
+                controls.Add(difficulty);
+            }
+            var handicap=LobbyHandicapField("lan-health-"+row.Id,player.HealthBonusPercent);
+            handicap.SetEnabled(host);
+            handicap.RegisterValueChangedCallback(_=>Update(NativeLobbyConfiguration.HealthBonusOptions[handicap.index]));
+            controls.Add(handicap);
+            controls.Add(screen);
+            var remove=LobbyRemoveAction("lan-seat-remove-"+row.Id,()=>{
+                SendLanSeat(new LanSeatRequest { Operation=LanSeatOperation.Remove,Id=row.Id });
+                if(local){lanPads.Remove(row.LocalControl);if(lanKeyboardControl==row.LocalControl)lanKeyboardControl=-1;}
+            });
+            remove.SetEnabled((local||host)&&(!host||row.LocalControl!=0));
+            controls.Add(remove);
+            lanRosterRows.Add(controls);
+        }
+
+        private void AddLanLocalControl(Gamepad pad)
+        {
+            var room = lanHost?.Room ?? lanGuest?.Room;
+            if (room == null || room.Roster.Length >= room.Capacity ||
+                (pad == null ? lanKeyboardControl >= 0 : !pad.added || lanPads.Values.Contains(pad))) return;
+            for (int control = 1; control < LanSeatRoster.DeviceLimit; control++)
+            {
+                if (control == lanKeyboardControl || lanPads.ContainsKey(control) || room.Roster.Any(row => row.LocalControl == control)) continue;
+                if (pad == null) lanKeyboardControl = control; else lanPads.Add(control, pad);
+                SendLanSeat(new LanSeatRequest { Operation = LanSeatOperation.Add, LocalControl = control,
+                    Name = PlayerPrefs.GetString(pad == null ? LanKeyboardName : PadNameKey(pad, control), "Игрок " + (control + 1)) });
+                return;
+            }
+            lanStatus.text = "На устройстве заняты все четыре места.";
+        }
+
+        private bool LanRoomControlsPresent(LanRoomState room) =>
+            room.Roster.Where(row => row.LocalControl >= 0 && row.LocalControl != lanKeyboardControl)
+                .All(row => lanPads.TryGetValue(row.LocalControl, out var pad) && pad.added);
+
+        private void RefreshLanPadBindings()
+        {
+            var pads = Gamepad.all;
+            int same = 0;
+            while (same < pads.Count && same < lanPadIds.Length && pads[same].deviceId == lanPadIds[same]) same++;
+            if (same == pads.Count && same == lanPadIds.Length) return;
+            lanPadIds = pads.Select(pad => pad.deviceId).ToArray();
+            lanRosterRevision = -1;
+            foreach (int control in lanPads.Keys.ToArray())
+            {
+                var previous = lanPads[control];
+                if (previous.added || string.IsNullOrWhiteSpace(previous.description.serial)) continue;
+                var replacement = Gamepad.all.FirstOrDefault(pad => pad.added && !lanPads.Values.Contains(pad) &&
+                    PadNameKey(previous, control) == PadNameKey(pad, control));
+                if (replacement != null) lanPads[control] = replacement;
+            }
+            var seats = LanLocalSeats;
+            foreach (var seat in localPresentations)
+            {
+                int index = Array.IndexOf(seats, seat.localRosterIndex);
+                if (seat.localBinding != null && index >= 0) seat.localBinding.DeviceId = LanDeviceId(index);
+            }
+        }
+
+        private static string PadNameKey(Gamepad pad, int assignedControl)
+        {
+            // Without a stable device serial the explicit LAN assignment owns
+            // the nickname, including for two indistinguishable controllers.
+            string serial = pad.description.serial;
+            return string.IsNullOrWhiteSpace(serial) ? "lan-pad-assignment-" + assignedControl :
+                "lan-pad-serial-" + pad.description.interfaceName + "-" + serial;
+        }
+
+        private void SaveLanNamePreference(string key, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 24 || value.Any(char.IsControl)) return;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (lanEvidence != null) return;
+#endif
+            PlayerPrefs.SetString(key, value.Trim());
+            PlayerPrefs.Save();
+        }
+
+        private void SendLanSeat(LanSeatRequest request)
+        {
+            if (lanHost != null)
+            {
+                string error = lanHost.EditLocal(request);
+                lanStatus.text = error ?? "";
+                if (error != null && request.Operation == LanSeatOperation.Add) lanPads.Remove(request.LocalControl);
+                lanRosterRevision = -1;
+            }
+            else if (lanGuest?.Edit(request) != true)
+            {
+                if (request.Operation == LanSeatOperation.Add) lanPads.Remove(request.LocalControl);
+                lanStatus.text = "Изменение не отправлено.";
+            }
+        }
+
+        private sealed class LanMapChoice
+        {
+            internal readonly string Key, Name;
+            internal readonly int Starts;
+            internal readonly Action<NativeLobbyConfiguration> Apply;
+            internal LanMapChoice(string key, string name, int starts, Action<NativeLobbyConfiguration> apply)
+            { Key = key; Name = name; Starts = starts; Apply = apply; }
+        }
+
+        private static readonly LanMapChoice[] LanMaps =
+        {
+            new LanMapChoice("crossings", CrossingsLobbyName, 2, _ => { }),
+            new LanMapChoice("null-dock", NullDockMap.DisplayName, 2, s => s.NullDock = true),
+            new LanMapChoice("basalt", BasaltLobbyName, 2, s => s.BasaltCrown = true),
+            new LanMapChoice("moss", MossLobbyName, 4, s => s.MossHighland = true),
+            new LanMapChoice("meridian", MeridianLobbyName, 4, s => s.WhiteMeridian = true),
+            new LanMapChoice("nereida", NereidaLobbyName, 4, s => s.Nereida = true),
+            new LanMapChoice("foundry", FoundryLobbyName, 6, s => s.Foundry = true),
+            new LanMapChoice("antenna", AntennaCityMap.DisplayName, 6, s => s.AntennaCity = true),
+            new LanMapChoice("mirror", DeafMirrorMap.DisplayName, 8, s => s.DeafMirror = true),
+            new LanMapChoice("grove", GroveLobbyName, 8, s => s.CrimsonGrove = true)
+        };
+
+        private static void ConfigureLanMap(NativeLobbyConfiguration setup, LanMapChoice choice)
+        {
+            setup.Foundry = setup.AiTestMap = setup.CrimsonGrove = setup.AntennaCity = setup.DeafMirror =
+                setup.Nereida = setup.BasaltCrown = setup.MossHighland = setup.WhiteMeridian = setup.NullDock = false;
+            choice.Apply(setup);
+        }
+
+        private void ChangeLanMap(LanMapChoice choice)
+        {
+            if (!lanHost.ChangeMap(choice.Key, choice.Name, choice.Starts, setup => ConfigureLanMap(setup, choice)))
+                lanStatus.text = "На карте нет стартов для всех игроков.";
+        }
+
+        private void PumpLanCatalog(double now)
+        {
+            if (now >= lanNextSearch)
+            {
+                lanNextSearch = now + 0.8;
+                lanSearch.Search();
+            }
+            bool changed = false;
+            lanSearch.Collect((bytes, sender) =>
+            {
+                LanAnnouncement room;
+                try { room = LanJson.Read<LanAnnouncement>(LanPacket.Text(bytes)); }
+                catch (JsonException) { return; }
+                if (room == null || !Guid.TryParseExact(room.RoomId, "N", out _) || room.Port < 1 || room.Port > 65535 ||
+                    room.Free < 0 || room.Free > 8 || string.IsNullOrWhiteSpace(room.Name) || room.Name.Length > 48 ||
+                    string.IsNullOrWhiteSpace(room.Map) || room.Map.Length > 60) return;
+                if (!lanKnown.TryGetValue(room.RoomId, out var old) || old.Room.Free != room.Free ||
+                    old.Room.InProgress != room.InProgress ||
+                    old.Room.Name != room.Name || old.Room.Map != room.Map) changed = true;
+                lanKnown[room.RoomId] = (room, new IPEndPoint(sender.Address, room.Port), now);
+            });
+            foreach (var expired in lanKnown.Where(row => now - row.Value.Seen > 3).Select(row => row.Key).ToArray())
+            {
+                lanKnown.Remove(expired);
+                changed = true;
+            }
+            if (changed) PaintLanCatalog();
+        }
+
+        private void PumpInternetCatalog(double now)
+        {
+            if (internetListings == null && now >= lanNextSearch)
+            {
+                lanNextSearch = now + 1;
+                internetListings = internetRooms.List(internetSearch.Token);
+            }
+            if (internetListings?.IsCompleted != true) return;
+            try
+            {
+                var listings = internetListings.GetAwaiter().GetResult().Where(room => room != null &&
+                    Guid.TryParseExact(room.RoomId, "N", out _) && !room.InProgress && room.Free >= 0 && room.Free <= 8 &&
+                    !string.IsNullOrWhiteSpace(room.Name) && room.Name.Length <= 48 &&
+                    !string.IsNullOrWhiteSpace(room.Map) && room.Map.Length <= 60).ToArray();
+                var old = lanKnown.Values.Select(row => LanJson.Write(row.Room)).OrderBy(value => value).ToArray();
+                lanKnown.Clear();
+                foreach (var room in listings) lanKnown[room.RoomId] = (room, null, now);
+                if (!old.SequenceEqual(lanKnown.Values.Select(row => LanJson.Write(row.Room)).OrderBy(value => value)))
+                    PaintLanCatalog();
+                if (!internetReady) lanStatus.text = "";
+                internetReady = true;
+            }
+            catch (Exception error) when (InternetRoomService.NetworkError(error))
+            {
+                lanKnown.Clear();
+                PaintLanCatalog();
+                lanStatus.text = "Сервис интернет-игр недоступен.";
+                internetReady = false;
+            }
+            finally
+            {
+                internetListings = null;
+                lanScreen.Q<Button>("lan-create").SetEnabled(internetReady && !lanResumeCatalog);
+            }
+        }
+
+        private void PaintLanCatalog()
+        {
+            string focused = (root.focusController.focusedElement as VisualElement)?.name;
+            lanRooms.Clear();
+            foreach (var row in lanKnown.Where(entry => !entry.Value.Room.InProgress).OrderBy(entry => entry.Value.Room.Name))
+            {
+                string roomId = row.Key;
+                var item = row.Value;
+                var button = OrbitalTheme.Action(item.Room.Name + " · " + item.Room.Map + " · " + item.Room.Free + " свободно",
+                    () => { if (lanKnown.TryGetValue(roomId, out var current)) JoinLanRoom(current.Room, current.Endpoint); },
+                    "lan-join-" + roomId);
+                button.SetEnabled(item.Room.Free > 0 && !lanResumeCatalog);
+                lanRooms.Add(button);
+            }
+            if (!string.IsNullOrEmpty(focused)) lanRooms.Q<Button>(focused)?.Focus();
+        }
+
+        private void BeginLanHostMatch()
+        {
+            if (lanHost?.Published != true || lanHost.CountingDown || !TryGetLanHostSetup(out _)) return;
+            lanHost.RequestStartCountdown(Time.realtimeSinceStartupAsDouble);
+            lanStart.SetEnabled(false);
+        }
+
+        private void StartLanHostPreparation()
+        {
+            if (!TryGetLanHostSetup(out var setup)) return;
+            matchSetup = setup;
+            BeginLanPreparation();
+            StartCoroutine(LoadingPreparation.Run(PrepareLobbyMatch(), FailLanPreparation));
+        }
+
+        private bool TryGetLanHostSetup(out NativeLobbyConfiguration setup)
+        {
+            setup = null;
+            if (lanHost?.CanStart != true || preparing) return false;
+            if (!LanRoomControlsPresent(lanHost.Room))
+            {
+                lanStatus.text = "Подключите геймпады участников.";
+                return false;
+            }
+            setup = lanHost.Setup;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (lanRouteComparison)
+            {
+                setup.HasExplicitSeed = true;
+                setup.ExplicitSeed = 7;
+            }
+#endif
+            var error = setup.Validate(ComposeLobbyProfile(lanBalance, setup), true, true);
+            if (error != null) { lanStatus.text = error; return false; }
+            lanStatus.text = "";
+            return true;
+        }
+
+        private void BeginLanGuestMatch(LanMatchStart start)
+        {
+            lanPreparingGuest = true;
+            EnsureBalanceStore();
+            lanBalance = balanceStore.ReleasedProfile;
+            var mapChoice = LanMaps.FirstOrDefault(choice => choice.Key == start.MapKey);
+            if (mapChoice == null) { ShowLanCatalog("Карта комнаты не найдена."); return; }
+            matchSetup = new NativeLobbyConfiguration
+            {
+                NetworkRoom = true, Domination = start.Domination,
+                Participants = start.Roster.Select(seat => seat.ToParticipant()).ToList()
+            };
+            ConfigureLanMap(matchSetup, mapChoice);
+            profile = ComposeLobbyProfile(lanBalance, matchSetup);
+            if (profile.ProfileId != start.ProfileId || profile.Revision != start.ProfileRevision || profile.AuthoredMap.Id != start.MapId)
+            {
+                ShowLanCatalog("У хоста другая версия карты или баланса.");
+                return;
+            }
+            ownerFrame = null;
+            lanPublicGeometry = new NavGeometry(profile.ArenaHalfExtent, profile.AuthoredMap.MovementBlockers.ToArray(), 1);
+            generation = start.Generation;
+            sequence = 0;
+            lanParticipants = matchSetup.Participants.Select((seat, i) => new OfflineParticipant(LanRoomHost.OwnerId(i),
+                i + 1, seat.Team, seat.Human ? OfflineControl.Human : OfflineControl.Ai, seat.HealthBonusPercent)).ToArray();
+            selection.Clear();
+            paused = true;
+            ResetChat();
+            ResetSpectatorPresentation();
+            BeginLanPreparation();
+            StartCoroutine(LoadingPreparation.Run(PrepareLanGuest(), FailLanPreparation));
+        }
+
+        private void BeginLanPreparation()
+        {
+            CloseLobbyColorPicker(false);
+            CloseLobbyScreenPicker(false);
+            menuNavigation.Start = null;
+            lanScreen?.RemoveFromHierarchy();
+            lanScreen = null;
+            lanRoster = null;
+            lanRosterRows = null;
+            nativeMainMenu.ScreenRoot.style.display = DisplayStyle.None;
+            menuNavigation.Start = null;
+            menuNavigation.SetScope(null);
+            preparing = preparingPresentation = true;
+            cameraView.enabled = false;
+            loadingScreen.Q<Label>("loading-status").text = "Подготовка сетевого матча…";
+            panelRoot.Add(loadingScreen);
+            loadingScreen.style.display = DisplayStyle.Flex;
+        }
+
+        private IEnumerator PrepareLanGuest()
+        {
+            yield return null;
+            NativeGameplayAudioProfile.UseSession(balanceStore.ReleasedAudio);
+            ModelDetailProfile.UseSession(balanceStore.ReleasedModelDetail);
+            yield return PrepareMapPresentation();
+            while (lanGuest.Frame == null)
+            {
+                if (!lanGuest.Connected) throw new InvalidOperationException(lanGuest.Failure);
+                yield return null;
+            }
+            yield return PrepareLocalPresentations();
+            loadingScreen.BringToFront();
+            foreach (var seat in localPresentations) seat.cameraView.enabled = true;
+            ReadPresentationFrame();
+            Render();
+            UpdateHud();
+            UpdateMaps();
+            yield return directContactSurface.Prepare(world.Actors.Values.Select(a => a.Hull));
+            inLobby = preparing = preparingPresentation = false;
+            loadingScreen.style.display = DisplayStyle.None;
+            SetMatchUi(true);
+            lanGuest.Ready();
+        }
+
+        private PlayableSnapshot ReadLanView(string owner)
+        {
+            if (LanGuest?.Frame is not LanOwnerFrame frame) return null;
+            var coordinator = localCoordinator ?? this;
+            if (coordinator.ownerFrame == null || frame.Sequence > coordinator.ownerFrame.Sequence)
+            {
+                var snapshots = LanGuest.Frames.Select(row => row.Materialize(coordinator.profile, coordinator.lanParticipants,
+                    coordinator.lanPublicGeometry)).ToDictionary(snapshot => snapshot.OwnerId);
+                coordinator.ownerFrame = new OfflinePresentationFrame(snapshots, Array.Empty<OfflineReceipt>(), 0, coordinator.ownerFrame);
+            }
+            paused = LanGuest.LostAt.HasValue || LanGuest.Failure != null || frame.Paused || menuPaused;
+            return coordinator.ownerFrame.Views[owner];
+        }
+
+        private int LanDeviceId(int seatIndex)
+        {
+            var controls = LanLocalControls;
+            int control = controls[seatIndex];
+            return control == lanKeyboardControl ? 0 : lanPads.TryGetValue(control, out var pad) ? pad.deviceId : -1;
+        }
+
+        private void EndLanPresentation()
+        {
+            DisposeLocalChildren();
+            ResetLocalViewport();
+            ResetPostMatch();
+            ownerFrame = null;
+            view = null;
+            lanResult = null;
+            if(lanSignalMap)CloseLanSignalMap();
+            paused = menuPaused = false;
+            lanPreparingGuest = false;
+            inLobby = true;
+            ClearLanMatchUi();
+        }
+
+        private void ClearLanMatchUi()
+        {
+            world.Clear();
+            selection.Clear();
+            CloseMap();
+            SetMatchUi(false);
+            if (cameraView) cameraView.enabled = false;
+        }
+
+        private bool awaitingLanRoomReturn;
+
+        private bool RequestLanRoomReturn()
+        {
+            if (lanHost != null && runtime?.Result != null)
+            {
+                lanReturnToRoom = true;
+                returningToLobby = true;
+                input.WorldInputEnabled = false;
+                runtime.RequestStop();
+                return true;
+            }
+            if (RemoteMatch && LanGuest.Result != null && LanGuest.Return())
+            {
+                awaitingLanRoomReturn = true;
+                notice = "Возвращаемся в комнату…";
+                return true;
+            }
+            return false;
+        }
+
+        private void CompleteLanHostReturn()
+        {
+            lanHost.ReturnToLobby();
+            runtime = null;
+            returningToLobby = returningToMain = lanReturnToRoom = false;
+            EndLanPresentation();
+            ShowLanRoom(lanHost.Name, true);
+        }
+
+        private void FailLanPreparation(Exception error)
+        {
+            Debug.LogException(error);
+            runtime?.RequestStop();
+            runtime = null;
+            inLobby = true;
+            preparing = preparingPresentation = false;
+            loadingScreen.style.display = DisplayStyle.None;
+            ResetLocalViewport();
+            SetMatchUi(false);
+            ShowLanCatalog("Не удалось подготовить матч.");
+        }
+
+        private void BackFromLan()
+        {
+            if (lanResumeCatalog) { CloseLanResumeCatalog(); return; }
+            DisposeLanConnections();
+            lanScreen?.RemoveFromHierarchy();
+            lanScreen = null;
+            nativeMainMenu.RestoreFocus(nativeMainMenu.ScreenRoot.Q<Button>("main-network"));
+        }
+
+        private void DisposeLanConnections()
+        {
+            StopLanSearch();
+            awaitingLanRoomReturn = false;
+            nextReconnect = 0;
+            observedHostLoss = null;
+            lanMenuSeat = null;
+            if (lanPauseBanner != null) lanPauseBanner.style.display = DisplayStyle.None;
+            lanHost?.Dispose();
+            lanGuest?.Dispose();
+            lanSearch = null;
+            lanHost = null;
+            lanGuest = null;
+            lanPreparingGuest = false;
+            lanResumeCatalog = false;
+            lanReturnToRoom = false;
+            lanResult = null;
+            lanBalance = null;
+            lanKnown.Clear();
+            lanPads.Clear();
+            lanKeyboardControl = 0;
+            lanConfirmedControls.Clear();
+            lanScreenSlots.Clear();
+            roomChatLines.Clear();
+            lanNextSearch = 0;
+        }
+    }
+}

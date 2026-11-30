@@ -8,6 +8,7 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableBootstrap
     {
         private readonly Dictionary<int,GameObject> impactMarkers=new Dictionary<int,GameObject>(),impactEffects=new Dictionary<int,GameObject>();
+        private readonly HashSet<int> cruiserBlasts=new HashSet<int>();
         // Bridge the launch from the displayed weapon pose to the simulation flight.
         private const int DirectLaunchBlendTicks=3;
         private readonly Dictionary<int,(Vector3 Offset,long ObservedTick)> directLaunchOffsets=
@@ -35,7 +36,7 @@ namespace Spacewars.Presentation
         }
         private void ClearArtilleryEffects()
         {
-            ClearDirectContacts();directLaunchOffsets.Clear();observedShkvalLaunches.Clear();shkvalLaunchFrames.Clear();
+            cruiserBlasts.Clear();ClearDirectContacts();directLaunchOffsets.Clear();observedShkvalLaunches.Clear();shkvalLaunchFrames.Clear();
             foreach(var g in impactMarkers.Values)Destroy(g);impactMarkers.Clear();foreach(var g in impactEffects.Values)Destroy(g);impactEffects.Clear();
         }
         private void ApplyDirectLaunch(PlayableProjectileSnapshot shot,Transform shell,bool created)
@@ -82,6 +83,7 @@ namespace Spacewars.Presentation
                     {
                         shell=CreateShkvalFlight(p);
                     }
+                    else if(p.Kind==PlayableEntityKind.Leviathan)shell=projectileVisuals.CruiserRound(transform);
                     else if(p.Kind==PlayableEntityKind.Tank&&profile.TankProjectileType=="kinetic-shell")shell=projectileVisuals.Tank(transform,world.HybridTanks);
                     else if(p.Kind==PlayableEntityKind.Explorer)shell=projectileVisuals.Tracer(transform,(float)profile.ExplorerTracerLength,(float)profile.ExplorerTracerThickness);
                     else shell=world.Part("Energy orb",transform,Vector3.zero,Vector3.one*.36f,new Color(.498f,.965f,1),PrimitiveType.Sphere);
@@ -111,13 +113,21 @@ namespace Spacewars.Presentation
             foreach(var id in impactMarkers.Keys.Where(id=>!markerIds.Contains(id)).ToArray()){Destroy(impactMarkers[id]);impactMarkers.Remove(id);}
             var effects=new HashSet<int>();foreach(var p in view.Impacts)
             {
-                effects.Add(p.Id);if(!impactEffects.TryGetValue(p.Id,out var effect)){effect=projectileVisuals.ImpactFlash(transform);world.Layer(effect);impactEffects.Add(p.Id,effect);}
+                effects.Add(p.Id);if(!impactEffects.TryGetValue(p.Id,out var effect)){bool cruiser=view.Sounds.Any(s=>s.Kind==PlayableSoundKind.Impact&&s.Weapon==PlayableEntityKind.Leviathan&&s.Tick==p.Tick&&s.Position.Equals(p.Point.Ground));
+                    if(cruiser)cruiserBlasts.Add(p.Id);
+                    effect=cruiser?projectileVisuals.CruiserImpact(transform,p.Id):projectileVisuals.ImpactFlash(transform);world.Layer(effect);impactEffects.Add(p.Id,effect);}
                 effect.transform.position=new Vector3((float)p.Point.X,(float)p.Point.Y,(float)p.Point.Z);
                 float age=Mathf.Clamp01((float)((view.Tick-p.Tick)/30d/profile.ImpactEffectSec));
+                if(cruiserBlasts.Contains(p.Id))
+                {
+                    float radius=Mathf.Clamp((float)p.Radius,.55f,1.6f);
+                    projectileVisuals.UpdateCruiserImpact(effect,age,radius);
+                    continue;
+                }
                 effect.transform.localScale=Vector3.one*(float)profile.ImpactEffectRadius*2*Mathf.Max(Mathf.Epsilon,age);
                 WebProjectileVisuals.Opacity(effect,1-age);
             }
-            foreach(var id in impactEffects.Keys.Where(id=>!effects.Contains(id)).ToArray()){Destroy(impactEffects[id]);impactEffects.Remove(id);}
+            foreach(var id in impactEffects.Keys.Where(id=>!effects.Contains(id)).ToArray()){Destroy(impactEffects[id]);impactEffects.Remove(id);cruiserBlasts.Remove(id);}
         }
     }
 }

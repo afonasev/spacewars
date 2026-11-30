@@ -30,7 +30,13 @@ namespace Spacewars.Presentation
         public static PreparedSchema Schema=>CaptureSchema??EditorSchema?.Invoke()??(schema??(schema=JsonUtility.FromJson<PreparedSchema>(Resources.Load<TextAsset>("PreparedMaps/schema")?.text??"{}")));
         public static string Hash(byte[] data){using var sha=SHA256.Create();return BitConverter.ToString(sha.ComputeHash(data)).Replace("-","").ToLowerInvariant();}
         public static string Stamp=>EditorStamp!=null?EditorStamp():Resources.Load<TextAsset>("PreparedMaps/stamp")?.text??("unprepared-"+FormatVersion+"-"+Application.buildGUID);
-        public static string MapKey(IPlayableTerrain map)=>map is CampaignOpeningMap?"Campaign":map==null?"Diagnostic":map.GetType().Name.Replace("Map","");
+        public static string MapKey(IPlayableTerrain map) => map switch
+        {
+            CampaignOpeningMap _ => "Campaign",
+            ProvingGroundMap proving when proving.Landscape != ProvingGroundLandscape.OpenField => "ProvingGround" + proving.Landscape,
+            null => "Diagnostic",
+            _ => map.GetType().Name.Replace("Map", "")
+        };
         sealed class GeometryResolver : DefaultContractResolver
         {
             protected override IList<JsonProperty> CreateProperties(Type type,MemberSerialization serialization)

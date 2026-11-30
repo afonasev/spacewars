@@ -72,6 +72,56 @@ namespace Spacewars.Tests.EditMode
                 p,ai,PlayableBuildingKind.Factory,home.Site.Id),"three ready income buildings cannot support the local mixed build");
         }
 
+        [Test]
+        public void FullBaseConversionFundsTwoQueuesFromGrowingCreditsAndChecksProductionRoom()
+        {
+            var p=PlayableProfile.Default;
+            var ai=AiProfile.Initial;
+            var initial=View();
+            var home=initial.Sites.Single();
+            var life=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,0,0,false);
+            var order=new PlayableProductionOrderSnapshot(1,PlayableEntityKind.Tank,p.TankCreditCost,
+                p.TankPopulationCost,p.TankProductionSeconds,1,true);
+            var slot=home.Site.Slots[0];
+            var factory=new PlayableBuildingSnapshot(2,initial.Owner,PlayableBuildingKind.Factory,slot.Position,p.FactoryHealth,1,1,0,default,
+                siteId:home.Site.Id,slotId:slot.Id,parentId:home.CenterId,orders:new[]{order});
+            var refineries=home.Site.Slots.Skip(1).Select((pad,i)=>new PlayableBuildingSnapshot(10+i,initial.Owner,
+                PlayableBuildingKind.Refinery,pad.Position,p.RefineryHealth,1,0,0,default,siteId:home.Site.Id,
+                slotId:pad.Id,parentId:home.CenterId,lifecycle:life,refineryUpgraded:i==0)).ToArray();
+            var list=initial.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Headquarters).Append(factory).Concat(refineries).ToArray();
+            var sciencePad=home.Site.Slots.Last();
+            var science=new PlayableBuildingSnapshot(100,initial.Owner,PlayableBuildingKind.ScientificCenter,sciencePad.Position,
+                (int)p.ScienceHealth,1,0,0,default,siteId:home.Site.Id,slotId:sciencePad.Id,parentId:home.CenterId);
+            long end=1+AiProfile.SecondsToTicks(ai.Value("economy.incomeWindowSeconds"),30);
+            PlayableAiObservation Observe(long tick,int bank,int living=0,bool freeSlot=false,bool scienceCenter=false)=>PlayableAiObservation.From(
+                new PlayableSnapshot(p.ProfileId,p.Revision,initial.Generation,initial.Seed,tick,tick,RuntimeStatus.Running,false,
+                    PlayableMatchOutcome.Playing,bank,null,Array.Empty<PlayableEntitySnapshot>(),
+                    scienceCenter?list.Take(list.Length-1).Append(science).ToArray():freeSlot?list.Take(list.Length-1).ToArray():list,Array.Empty<PlayableProjectileSnapshot>(),
+                    new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:new[]{home},
+                    population:new PlayablePopulationSnapshot(living,0,p.ArmyCapacity),incomePerSecond:8),AiDifficulty.Veteran);
+            var history=new AiProductionDemand();
+            history.Observe(Observe(1,1000),ai);
+            var observation=Observe(end,2000);
+            history.Observe(observation,ai);
+            var planner=new AiInfrastructurePlanner(observation.OwnerId);
+            AiEconomyCandidate Sale(PlayableAiObservation view,long cash=2000,bool outpost=false)=>
+                planner.Plan(view,p,ai,history.Assess(view,p,ai,cash),cash,outpostProspect:outpost)
+                    .SingleOrDefault(c=>c.Legal&&c.Action.Kind==PlayableCommandKind.SellBuilding);
+            var capacity=history.Assess(observation,p,ai,2000);
+            Assert.False(capacity.CanScale,"Recurring income alone cannot support both queues.");
+            var sale=Sale(observation);
+            Assert.NotNull(sale,"The accumulated bank can fund the shortfall without a Mine.");
+            Assert.AreEqual(refineries[1].Id,sale.Action.EntityIds.Single(),"Preserve the stronger, upgraded Refinery.");
+            Assert.AreEqual(PlayableBuildingKind.Factory,sale.Action.BuildingKind);
+            Assert.NotNull(Sale(Observe(end,2000,scienceCenter:true)),
+                "A full base with an existing Science Center can still convert a Refinery.");
+            Assert.IsNull(Sale(observation,cash:capacity.StartupFund),"The startup quote alone does not cover the deficit.");
+            Assert.IsNull(Sale(observation,outpost:true),"Keep income while there is a viable Outpost.");
+            Assert.IsNull(Sale(Observe(end,2000,freeSlot:true)),"Build on the free pad when possible.");
+            Assert.IsNull(Sale(Observe(end,2000,living:p.ArmyCapacity)),"Another factory must have room to produce.");
+            Assert.IsNull(Sale(Observe(end,1000)),"The bank must be growing.");
+        }
+
         [TestCase(PlayableBuildingKind.Factory)]
         [TestCase(PlayableBuildingKind.Hangar)]
         public void ExpertUsesCurrentIncomeForAnotherProducerAtAMixedBase(PlayableBuildingKind kind)

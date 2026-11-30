@@ -16,7 +16,11 @@ public sealed class PreparedMapSceneTests
     const BindingFlags Flags=BindingFlags.NonPublic|BindingFlags.Instance;
     static Type Authoring=>AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("Spacewars.Editor.PreparedMapsAuthoring")).First(t=>t!=null);
     static void Author(string method)=>Authoring.GetMethod(method).Invoke(null,null);
-    static string[] Maps => (string[])Authoring.GetField("Maps").GetValue(null);
+    static bool CampaignExcluded => Environment.GetEnvironmentVariable("SPACEWARS_QA_EXCLUDE_CAMPAIGN")=="1";
+    static bool CanCaptureOverhead =>
+        SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
+    static string[] Maps => ((string[])Authoring.GetField("Maps").GetValue(null))
+        .Where(map=>!CampaignExcluded||map!="Campaign").ToArray();
     static IPlayableTerrain Map(string key)=>(IPlayableTerrain)Authoring.GetMethod("Map").Invoke(null,new object[]{key});
     static PlayableProfile Profile(string key)=>(PlayableProfile)Authoring.GetMethod("Profile").Invoke(null,new object[]{key});
     static string Output=>Environment.GetEnvironmentVariable("SPACEWARS_PREPARED_MAP_QA")??Path.GetFullPath("../.local/prepared-map-cache/qa");
@@ -70,27 +74,61 @@ public sealed class PreparedMapSceneTests
     [UnityTest,Timeout(900000)] public IEnumerator PrepareDefaultsAndRestoreAllMapsExactly()
     {
         var fingerprints=new Dictionary<string,string>();var minimaps=new Dictionary<string,byte[]>();var timings=new Dictionary<string,double>();
-        bool bakeComplete=false;Author("BeginBake");
+        bool bakeComplete=false;
+        bool publishCompleteCatalog=!CampaignExcluded;
+        if(publishCompleteCatalog) Author("BeginBake");
+        else PreparedMapCache.BypassReads=true;
         try{foreach(string key in Maps){var host=new GameObject("Generate "+key);PlayableWorld world=null;PlayableMapTerrain mini=null;var clock=Stopwatch.StartNew();
             try{if(key=="Nereida"){host.AddComponent<NereidaPreview>().Build(NereidaPreview.LoadProfile());clock.Stop();fingerprints[key]=Fingerprint(host.transform);}
                 else{var p=Profile(key);world=new PlayableWorld(host.transform,p,staged:true);yield return world.Preparation;
                     fingerprints[key]=Fingerprint(world.GraphicsRoot,world);
-                    bool canCapture = SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null;
-                    if (canCapture && p.AuthoredMap == null)
+                    if (CanCaptureOverhead && p.AuthoredMap == null)
                         foreach (var obstacle in PlayableMap.SolidObstacles(p)) world.Obstacle(obstacle);
                     using var overhead = new PlayableTacticalMapTerrain(p, staged: true, overheadSource: world);
                     yield return overhead.Preparation;
-                    Assert.AreEqual(!canCapture, overhead.PreparationCacheHit, key + " TAB terrain");
+                    Assert.AreEqual(!CanCaptureOverhead, overhead.PreparationCacheHit, key + " TAB terrain");
                     mini=new PlayableMapTerrain(p, overheadTerrain:overhead.CompactTerrain);
                     clock.Stop();Assert.False(world.PreparationCacheHit,key);mini.ShowPublicTerrain();minimaps[key]=mini.Texture.GetRawTextureData();}
                 timings[key]=clock.Elapsed.TotalSeconds;UnityEngine.Debug.Log("MAP_GENERATED "+key+" "+timings[key]);
             }finally{mini?.Dispose();world?.Dispose();Object.Destroy(host);}yield return null;
-        }bakeComplete=true;}finally{Author(bakeComplete?"EndBake":"AbortBake");}
+        }bakeComplete=true;}finally
+        {
+            if(publishCompleteCatalog) Author(bakeComplete?"EndBake":"AbortBake");
+            else PreparedMapCache.BypassReads=false;
+        }
         foreach(string key in Maps){var host=new GameObject("Restore "+key);PlayableWorld world=null;PlayableMapTerrain mini=null;var clock=Stopwatch.StartNew();
             try{string actual;
                 if(key=="Nereida"){var preview=host.AddComponent<NereidaPreview>();preview.Build(NereidaPreview.LoadProfile());clock.Stop();Assert.True(preview.PreparationCacheHit,key);actual=Fingerprint(host.transform);}
-                else{var p=Profile(key);world=new PlayableWorld(host.transform,p,staged:true);yield return world.Preparation;mini=new PlayableMapTerrain(p,staged:true);yield return mini.Preparation;clock.Stop();Assert.True(world.PreparationCacheHit,key);Assert.True(mini.PreparationCacheHit,key+" minimap");mini.ShowPublicTerrain();CollectionAssert.AreEqual(minimaps[key],mini.Texture.GetRawTextureData(),key+" minimap pixels");actual=Fingerprint(world.GraphicsRoot,world);}
-                Assert.AreEqual(fingerprints[key],actual,key+" complete scene packet");File.WriteAllText(Path.Combine(Output,key+".json"),JsonUtility.ToJson(new Result{map=key,generatedSeconds=timings[key],cachedSeconds=clock.Elapsed.TotalSeconds,fingerprint=actual},true));UnityEngine.Debug.Log("MAP_CACHED "+key+" "+clock.Elapsed.TotalSeconds);
+                else
+                {
+                    var profile = Profile(key);
+                    world = new PlayableWorld(host.transform, profile, staged: true);
+                    yield return world.Preparation;
+                    mini = CampaignExcluded && CanCaptureOverhead
+                        ? RestoreVariantMinimap(key, profile, world)
+                        : new PlayableMapTerrain(profile, staged: true);
+                    yield return mini.Preparation;
+                    clock.Stop();
+                    Assert.True(world.PreparationCacheHit, key);
+                    Assert.True(mini.PreparationCacheHit, key + " minimap");
+                    mini.ShowPublicTerrain();
+                    CollectionAssert.AreEqual(minimaps[key], mini.Texture.GetRawTextureData(), key + " minimap pixels");
+                    actual = Fingerprint(world.GraphicsRoot, world);
+                }
+                Assert.AreEqual(fingerprints[key], actual, key + " complete scene packet");
+                var result = new Result
+                {
+                    map = key,
+                    generatedSeconds = timings[key],
+                    cachedSeconds = clock.Elapsed.TotalSeconds,
+                    fingerprint = actual,
+                    minimapFingerprint = CampaignExcluded && CanCaptureOverhead && mini != null
+                        ? PreparedMapCache.Hash(mini.Texture.GetRawTextureData())
+                        : null,
+                    variantDirectory = CampaignExcluded ? PreparedMapCache.DirectoryOverride : null
+                };
+                File.WriteAllText(Path.Combine(Output, key + ".json"), JsonUtility.ToJson(result, true));
+                UnityEngine.Debug.Log("MAP_CACHED " + key + " " + clock.Elapsed.TotalSeconds);
             }finally{mini?.Dispose();world?.Dispose();Object.Destroy(host);}yield return null;
         }
     }
@@ -103,9 +141,48 @@ public sealed class PreparedMapSceneTests
     {
         Assert.True((bool)Authoring.GetMethod("Fresh").Invoke(null,null),"Default assets must match current sources");
         foreach(string key in Maps){var clock=Stopwatch.StartNew();var host=new GameObject("restart "+key);PlayableWorld world=null;PlayableMapTerrain mini=null;
-            try{string actual;if(key=="Nereida"){var preview=host.AddComponent<NereidaPreview>();preview.Build(NereidaPreview.LoadProfile());Assert.True(preview.PreparationCacheHit,key);clock.Stop();actual=Fingerprint(host.transform);}
-                else{var p=Profile(key);world=new PlayableWorld(host.transform,p,staged:true);yield return world.Preparation;mini=new PlayableMapTerrain(p,staged:true);yield return mini.Preparation;Assert.True(world.PreparationCacheHit,key);Assert.True(mini.PreparationCacheHit,key+" minimap");clock.Stop();actual=Fingerprint(world.GraphicsRoot,world);}
-                var expected=JsonUtility.FromJson<Result>(File.ReadAllText(Path.Combine(Output,key+".json")));Assert.AreEqual(expected.fingerprint,actual,key);File.WriteAllText(Path.Combine(Output,"Restart-"+key+".json"),JsonUtility.ToJson(new Result{map=key,fingerprint=actual,cachedSeconds=clock.Elapsed.TotalSeconds},true));UnityEngine.Debug.Log("MAP_RESTART "+key+" "+clock.Elapsed.TotalSeconds);
+            try
+            {
+                var expected = JsonUtility.FromJson<Result>(File.ReadAllText(Path.Combine(Output, key + ".json")));
+                string actual, minimapFingerprint = null;
+                if(key=="Nereida"){var preview=host.AddComponent<NereidaPreview>();preview.Build(NereidaPreview.LoadProfile());Assert.True(preview.PreparationCacheHit,key);clock.Stop();actual=Fingerprint(host.transform);}
+                else
+                {
+                    var profile = Profile(key);
+                    world = new PlayableWorld(host.transform, profile, staged: true);
+                    yield return world.Preparation;
+                    mini = new PlayableMapTerrain(profile, staged: true);
+                    yield return mini.Preparation;
+                    Assert.True(world.PreparationCacheHit, key);
+                    Assert.True(mini.PreparationCacheHit, key + " packaged minimap");
+                    clock.Stop();
+                    actual = Fingerprint(world.GraphicsRoot, world);
+                    if (CampaignExcluded && CanCaptureOverhead)
+                    {
+                        Assert.IsNotEmpty(expected.minimapFingerprint, key);
+                        var packagedDirectory = PreparedMapCache.DirectoryOverride;
+                        try
+                        {
+                            PreparedMapCache.DirectoryOverride = expected.variantDirectory;
+                            using var variant = RestoreVariantMinimap(key, profile, world);
+                            variant.ShowPublicTerrain();
+                            minimapFingerprint = PreparedMapCache.Hash(variant.Texture.GetRawTextureData());
+                            Assert.AreEqual(expected.minimapFingerprint, minimapFingerprint, key + " minimap after restart");
+                        }
+                        finally
+                        {
+                            PreparedMapCache.DirectoryOverride = packagedDirectory;
+                        }
+                    }
+                }
+                Assert.AreEqual(expected.fingerprint, actual, key);
+                var result = new Result
+                {
+                    map = key, fingerprint = actual, cachedSeconds = clock.Elapsed.TotalSeconds,
+                    minimapFingerprint = minimapFingerprint
+                };
+                File.WriteAllText(Path.Combine(Output, "Restart-" + key + ".json"), JsonUtility.ToJson(result, true));
+                UnityEngine.Debug.Log("MAP_RESTART " + key + " " + clock.Elapsed.TotalSeconds);
             }finally{mini?.Dispose();world?.Dispose();Object.Destroy(host);}yield return null;
         }
     }
@@ -143,7 +220,21 @@ public sealed class PreparedMapSceneTests
         }
         finally{fixture.Cleanup();UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);UnityEngine.InputSystem.InputSystem.RemoveDevice(mouse);}
     }
-    [Serializable] class Result{public string map,fingerprint;public double generatedSeconds,cachedSeconds;}
+    static PlayableMapTerrain RestoreVariantMinimap(string key, PlayableProfile profile, PlayableWorld world)
+    {
+        string group = PlayableTacticalMapTerrain.OverheadGroup(key);
+        string cacheKey = PreparedMapCache.Key(profile.AuthoredMap, profile, PlayableTacticalMapTerrain.Resolution(profile));
+        Assert.True(File.Exists(PreparedMapCache.VariantPath(group, cacheKey)), key + " generated overhead variant");
+        using var overhead = new PlayableTacticalMapTerrain(profile, overheadSource: world);
+        Assert.True(overhead.PreparationCacheHit, key + " overhead restore");
+        return new PlayableMapTerrain(profile, overheadTerrain: overhead.CompactTerrain);
+    }
+
+    [Serializable] class Result
+    {
+        public string map, fingerprint, minimapFingerprint, variantDirectory;
+        public double generatedSeconds, cachedSeconds;
+    }
     [UnityTest,Timeout(180000)] public IEnumerator ChangedProfileRebuildsThenPersistsAndWorldsOwnTheirFogMeshesAndGate()
     {
         var baseProfile=Profile("Campaign");var data=baseProfile.CopyData();data.fogTintR+=.013;var profile=PlayableProfile.Create(data,baseProfile.AuthoredMap);

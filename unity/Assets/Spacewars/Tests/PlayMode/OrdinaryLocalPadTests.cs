@@ -44,11 +44,59 @@ namespace Spacewars.Input.Tests
                 Assert.IsNull(draft.AddParticipant(false, 0, draft.Capacity(Get<PlayableProfile>(app, "profile"))));
             for(int i=0;i<humans;i++){draft.Participants[i].Human=true;draft.Participants[i].DeviceId=pads[i].deviceId;draft.Participants[i].Name="Человек "+(i+1);draft.Participants[i].Team=allied?1:humans==2?i+1:humans==4?i+1:1;}
             if(humanAfterBots){foreach(var participant in draft.Participants)participant.Human=false;draft.Participants[2].Human=true;draft.Participants[2].DeviceId=0;}
+            // Converting the default human to a bot must not keep its inherited screen.
+            // Callers can still assign bot screens explicitly in configureRoster.
+            if(humans==0||humanAfterBots)
+                foreach(var participant in draft.Participants)participant.ScreenSlot=-1;
             configureRoster?.Invoke(draft);Call(app,"RebuildRoster");Call(app,technicalCrossings?"LaunchTechnicalLobbyMatch":"LaunchLobbyMatch");yield return Wait(()=>Runtime!=null&&!Get<bool>(app,"preparing"));
             Call(app,"UpdateFrame");Assert.AreEqual(Math.Max(1,humans),Seats.Length);Assert.AreEqual(humans,Runtime.Latest.Participants.Count(p=>p.Control==OfflineControl.Human));
             foreach(var seat in Seats){Assert.IsTrue(Get<Camera>(seat,"cameraView").enabled,"Prepared local seat must render.");Assert.AreSame(Runtime,Get<PlayableRuntime>(seat,"runtime"));Assert.AreEqual(Runtime.Generation,Get<PlayableSnapshot>(seat,"view").Generation);Assert.True(Get<PlayableInput>(seat,"input").WorldInputEnabled);}
             Call(app,"OnApplicationFocus",true);Call(app,"UpdateFrame");yield return null;
         }
+        [UnityTest]
+        public IEnumerator MinimapClockOpensMatchMenuInSplitScreen()
+        {
+            yield return StartOrdinary(2, configureRoster: roster => roster.Participants[0].DeviceId = 0);
+            var button = Get<Button>(app, "sharedMapClock");
+            var map = Get<PlayableMapSurface>(app, "sharedLocalMap");
+            AssertMinimapClockLayout(button, map);
+            SendMinimapMouse(button, EventType.MouseDown);
+            SendMinimapMouse(button, EventType.MouseUp);
+            Call(app, "UpdateFrame");
+            Assert.AreEqual(DisplayStyle.Flex, Get<VisualElement>(app, "modal").style.display.value);
+            Assert.AreEqual(DisplayStyle.None, button.parent.style.display.value);
+            var clockPosition = button.worldBound.center;
+            Call(app, "DisposeSharedLocalMap");
+            Assert.False((bool)Call(app, "SharedMapClockAt", clockPosition));
+        }
+
+        private static void AssertMinimapClockLayout(Button button, PlayableMapSurface map)
+        {
+            Assert.IsNotEmpty(button.text);
+            Assert.That(button.worldBound.width, Is.EqualTo(map.worldBound.width).Within(.5f));
+            Assert.That(button.worldBound.yMin, Is.EqualTo(map.worldBound.yMax).Within(.5f));
+            Assert.That(button.resolvedStyle.borderTopWidth, Is.EqualTo(1f));
+        }
+
+        private static void SendMinimapMouse(Button button, EventType type)
+        {
+            var position = new Vector2(button.worldBound.xMin + 3, button.worldBound.center.y);
+            Assert.AreSame(button, button.panel.Pick(position), "The edge of the clock row is clickable.");
+            var mouseEvent = new Event { type = type, mousePosition = position, button = 0, clickCount = 1 };
+            if (type == EventType.MouseDown)
+            {
+                using var down = PointerDownEvent.GetPooled(mouseEvent);
+                down.target = button;
+                button.SendEvent(down);
+            }
+            else
+            {
+                using var up = PointerUpEvent.GetPooled(mouseEvent);
+                up.target = button;
+                button.SendEvent(up);
+            }
+        }
+
         [UnityTest]
         public IEnumerator OrbitalHudRefreshesCooldownsAndLayoutForEachLocalSeat()
         {
@@ -212,7 +260,7 @@ namespace Spacewars.Input.Tests
             if(Seats.Length==2)Assert.That(map.worldBound.yMax,Is.EqualTo(panel.yMax).Within(.5),"flush bottom map");
             Assert.That(map.worldBound.center.x,Is.EqualTo(panel.width*(Seats.Length==3?.75f:.5f)).Within(1));
             if(Seats.Length>2)Assert.That(map.worldBound.center.y,Is.EqualTo(panel.height*(Seats.Length==3?.75f:.5f)).Within(1));
-            Assert.GreaterOrEqual(Get<Label>(app,"sharedMapClock").worldBound.yMin,Get<PlayableMapSurface>(app,"sharedLocalMap").worldBound.yMax,"clock below map");
+            Assert.GreaterOrEqual(Get<Button>(app,"sharedMapClock").worldBound.yMin,Get<PlayableMapSurface>(app,"sharedLocalMap").worldBound.yMax,"clock below map");
             foreach(var seat in Seats){Assert.False(map.worldBound.Overlaps(Get<VisualElement>(seat,"top").worldBound),"map/header overlap");var ring=Get<OrbitalBattleRing>(seat,"battleRing");if(ring.resolvedStyle.display!=DisplayStyle.None)Assert.False(map.worldBound.Overlaps(ring.worldBound),"map/action overlap");var context=Get<VisualElement>(seat,"armyRegion");if(context.resolvedStyle.display!=DisplayStyle.None)Assert.False(map.worldBound.Overlaps(context.worldBound),"map/context overlap");}
         }
         private void QueueContext(bool science)
@@ -235,7 +283,7 @@ namespace Spacewars.Input.Tests
             {
                 var seat=seats[i];var view=Get<PlayableSnapshot>(seat,"view");var own=view.Entities.First(e=>e.Owner==view.Owner);Selection(seat).Add(own.Id);
                 var target=new NavPoint(own.Position.X+2,own.Position.Z);
-                Call(seat,"Submit",PlayableCommandKind.Move,new[]{own.Id},target,0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace);
+                Call(seat,"Submit",PlayableCommandKind.Move,new[]{own.Id},target,0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace,0,null);
             }
             yield return Wait(()=>Runtime.OfflineFrame.Receipts.Count(r=>r.Receipt.Sequence==1&&r.Receipt.Status==PlayableCommandStatus.Applied&&r.Receipt.OwnerId.StartsWith("player-1")||r.Receipt.Sequence==1&&r.Receipt.Status==PlayableCommandStatus.Applied&&r.Receipt.OwnerId.StartsWith("foundry-"))>=humans,"initial owner moves");
             long capturedTick=Get<PlayableSnapshot>(seats[0],"view").Tick;foreach(var seat in seats)Assert.AreEqual(capturedTick,Get<PlayableSnapshot>(seat,"view").Tick);
@@ -243,7 +291,7 @@ namespace Spacewars.Input.Tests
             if(humans>1)
             {
                 var foreign=Get<PlayableSnapshot>(seats[1],"view").Entities.First(e=>e.Owner==Get<PlayableSnapshot>(seats[1],"view").Owner);
-                Call(seats[0],"Submit",PlayableCommandKind.Stop,new[]{foreign.Id},default(NavPoint),0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace);
+                Call(seats[0],"Submit",PlayableCommandKind.Stop,new[]{foreign.Id},default(NavPoint),0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace,0,null);
                 yield return Wait(()=>Runtime.OfflineFrame.Receipts.Any(r=>r.Receipt.OwnerId=="player-1"&&r.Receipt.Sequence==2&&r.Receipt.Status==PlayableCommandStatus.InvalidEntity),"foreign rejection");
                 Assert.AreEqual(1,Selection(seats[1]).Count);
                 var old=Get<Camera>(seats[0],"cameraView").transform.position;Set(pads[1].leftStick,Vector2.zero);InputSystem.Update();Call(app,"UpdateFrame");Set(pads[1].leftStick,Vector2.right);InputSystem.Update();yield return null;Call(app,"UpdateFrame");
@@ -365,24 +413,29 @@ namespace Spacewars.Input.Tests
             Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(Seats[1],"battleCursorVisual").style.display.value);
             Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
-        private void AssertTacticalScreen(PlayableBootstrap seat)
+        private void AssertTacticalScreen(PlayableBootstrap seat,bool mapVisible=true)
         {
             var root=Get<VisualElement>(seat,"root");var overlay=Get<VisualElement>(seat,"tacticalOverlay");var map=Get<PlayableMapSurface>(seat,"tacticalMap");
             Assert.That(overlay.worldBound.xMin,Is.EqualTo(root.worldBound.xMin).Within(.5));Assert.That(overlay.worldBound.yMin,Is.EqualTo(root.worldBound.yMin).Within(.5));
             Assert.That(overlay.worldBound.width,Is.EqualTo(root.worldBound.width).Within(.5));Assert.That(overlay.worldBound.height,Is.EqualTo(root.worldBound.height).Within(.5));
-            var frame=overlay.Q("tactical-map-background");Assert.AreEqual(1,frame.resolvedStyle.backgroundColor.a);Inside(overlay.worldBound,frame.worldBound,"opaque map frame");
-            foreach(float padding in new[]{frame.style.paddingLeft.value.value,frame.style.paddingRight.value.value,frame.style.paddingTop.value.value,frame.style.paddingBottom.value.value})Assert.AreEqual(8,padding);
-            // Pixel rounding at fractional panel scale can move each rendered edge by a pixel.
+            var frame=overlay.Q("tactical-map-background");
+            Assert.AreEqual(mapVisible?DisplayStyle.Flex:DisplayStyle.None,frame.style.display.value);
             float pixel=1/host.GetComponent<UIDocument>().panelSettings.scale;
-            float extentTolerance=2*pixel+.01f;
-            Assert.That(frame.worldBound.width-map.worldBound.width,Is.EqualTo(20).Within(extentTolerance));Assert.That(frame.worldBound.height-map.worldBound.height,Is.EqualTo(20).Within(extentTolerance));
-            Assert.That(map.worldBound.xMin-frame.worldBound.xMin,Is.EqualTo(10).Within(pixel+.01f));Assert.That(map.worldBound.yMin-frame.worldBound.yMin,Is.EqualTo(10).Within(pixel+.01f));
-            foreach(float border in new[]{frame.style.borderLeftWidth.value,frame.style.borderRightWidth.value,frame.style.borderTopWidth.value,frame.style.borderBottomWidth.value})Assert.AreEqual(2,border);
-            foreach(var color in new[]{frame.resolvedStyle.borderLeftColor,frame.resolvedStyle.borderRightColor,frame.resolvedStyle.borderTopColor,frame.resolvedStyle.borderBottomColor})Assert.AreEqual(1,color.a);
             Assert.Greater(overlay.resolvedStyle.backgroundColor.a,.9);
-            Assert.AreEqual(map.style.width.value.value,map.style.height.value.value,"Logical tactical map dimensions are square");
-            Assert.That(map.worldBound.width,Is.EqualTo(map.worldBound.height).Within(pixel+.01f));
-            Inside(overlay.worldBound,map.worldBound,"tactical map");
+            if(mapVisible)
+            {
+                Assert.AreEqual(1,frame.resolvedStyle.backgroundColor.a);Inside(overlay.worldBound,frame.worldBound,"opaque map frame");
+                foreach(float padding in new[]{frame.style.paddingLeft.value.value,frame.style.paddingRight.value.value,frame.style.paddingTop.value.value,frame.style.paddingBottom.value.value})Assert.AreEqual(8,padding);
+                // Pixel rounding at fractional panel scale can move each rendered edge by a pixel.
+                float extentTolerance=2*pixel+.01f;
+                Assert.That(frame.worldBound.width-map.worldBound.width,Is.EqualTo(20).Within(extentTolerance));Assert.That(frame.worldBound.height-map.worldBound.height,Is.EqualTo(20).Within(extentTolerance));
+                Assert.That(map.worldBound.xMin-frame.worldBound.xMin,Is.EqualTo(10).Within(pixel+.01f));Assert.That(map.worldBound.yMin-frame.worldBound.yMin,Is.EqualTo(10).Within(pixel+.01f));
+                foreach(float border in new[]{frame.style.borderLeftWidth.value,frame.style.borderRightWidth.value,frame.style.borderTopWidth.value,frame.style.borderBottomWidth.value})Assert.AreEqual(2,border);
+                foreach(var color in new[]{frame.resolvedStyle.borderLeftColor,frame.resolvedStyle.borderRightColor,frame.resolvedStyle.borderTopColor,frame.resolvedStyle.borderBottomColor})Assert.AreEqual(1,color.a);
+                Assert.AreEqual(map.style.width.value.value,map.style.height.value.value,"Logical tactical map dimensions are square");
+                Assert.That(map.worldBound.width,Is.EqualTo(map.worldBound.height).Within(pixel+.01f));
+                Inside(overlay.worldBound,map.worldBound,"tactical map");
+            }
             Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(seat,"bottom").style.display.value);Assert.AreEqual(DisplayStyle.None,Get<PlayableMapSurface>(seat,"compactMap").parent.style.display.value);
             var table=overlay.Q("tactical-team");
             if(Get<bool>(seat,"spectatorMode")||Get<bool>(seat,"inLobby"))
@@ -395,14 +448,19 @@ namespace Spacewars.Input.Tests
             Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(seat,"top").style.display.value,"The table owns the tactical economy");
             Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(seat,"armyComposition").style.display.value,"The table owns the tactical army count");
             Inside(root.worldBound,table.worldBound,"team table");
-            Assert.False(frame.worldBound.Overlaps(table.worldBound),"Team panel must leave the entire map usable");
+            if(mapVisible)Assert.False(frame.worldBound.Overlaps(table.worldBound),"Team panel must leave the entire map usable");
+            else
+            {
+                var colors=Get<Button>(seat,"tacticalColorsToggle");
+                Assert.False(colors.worldBound.Overlaps(table.worldBound),"The color toggle must clear the roster.");
+            }
             var diagnostics=Get<VisualElement>(app,"panelRoot");
             foreach(var counterName in new[]{"device-fps","device-tps"})
             {
                 var counter=diagnostics.Q<Label>(counterName);
                 if(counter?.resolvedStyle.display!=DisplayStyle.Flex)continue;
                 Assert.False(counter.worldBound.Overlaps(table.worldBound),"Counters must clear the RT toggle");
-                Assert.False(counter.worldBound.Overlaps(frame.worldBound),"Counters must clear the tactical map");
+                if(mapVisible)Assert.False(counter.worldBound.Overlaps(frame.worldBound),"Counters must clear the tactical map");
             }
         }
         [UnityTest] public IEnumerator SharedMinimapReturnsOnlyAfterAllTacticalScreensClose()
@@ -514,11 +572,11 @@ namespace Spacewars.Input.Tests
         {
             yield return StartOrdinary(3,configureRoster:roster=>{for(int i=0;i<roster.Participants.Count;i++)roster.Participants[i].Team=i<2?1:2;});
             var self=Seats[0];var ally=Get<PlayableSnapshot>(Seats[1],"view");var enemy=Get<PlayableSnapshot>(Seats[2],"view");
-            Call(self,"ToggleMap");yield return null;Call(app,"UpdateFrame");
+            Call(self,"ToggleMap");Tap(pads[0],pads[0].rightTrigger);yield return null;Call(app,"UpdateFrame");
             var list=Get<ScrollView>(self,"tacticalTeamRows");
             Assert.AreEqual(1,list.Q("tactical-player-"+ally.OwnerId).Q("tactical-player-status").style.opacity.value);
             Assert.AreEqual(1,list.Q("tactical-player-"+enemy.OwnerId).Q<Label>("tactical-player-name").style.opacity.value);
-            yield return Capture("team-roster-before-elimination",captureWidth:1920,captureHeight:1200,captureChecks:()=>AssertTacticalScreen(self));
+            yield return Capture("team-roster-before-elimination",captureWidth:1920,captureHeight:1200,captureChecks:()=>AssertTacticalScreen(self,mapVisible:false));
             Assert.True(Runtime.RequestSurrender(ally.OwnerId));Assert.True(Runtime.RequestSurrender(enemy.OwnerId));
             yield return Wait(()=>Runtime.OfflineFrame.Views[ally.OwnerId].OwnerEliminated&&Runtime.OfflineFrame.Views[enemy.OwnerId].OwnerEliminated,"ally and enemy surrender");
             Call(app,"UpdateFrame");
@@ -537,7 +595,7 @@ namespace Spacewars.Input.Tests
             Assert.IsEmpty(hostile.Query<ModelPortrait>().ToList());
             Assert.AreEqual(1,list.Q("tactical-player-"+Get<PlayableSnapshot>(self,"view").OwnerId).Q("tactical-player-status").style.opacity.value);
             yield return Capture("team-roster-eliminated",captureWidth:1920,captureHeight:1200,captureChecks:()=>{
-                AssertTacticalScreen(self);
+                AssertTacticalScreen(self,mapVisible:false);
                 Assert.AreEqual(1,list.Q("tactical-allies-heading").resolvedStyle.opacity);
                 Assert.AreEqual(1,hostile.Q("tactical-opponent-team").resolvedStyle.opacity);
             });
@@ -568,9 +626,9 @@ namespace Spacewars.Input.Tests
 
             Tap(pad,pad.selectButton);
             Assert.True(Get<bool>(first,"mapOpen"));
-            bool collapsed=Get<bool>(first,"tacticalTeamCollapsed");
+            bool expanded=Get<bool>(first,"splitTacticalTeamExpanded");
             ButtonFrame(pad,pad.rightTrigger,true);
-            Assert.AreEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"),"RT must wait for the short/long decision");
+            Assert.AreEqual(expanded,Get<bool>(first,"splitTacticalTeamExpanded"),"RT must wait for the short/long decision");
             yield return new WaitForSecondsRealtime(.45f);
             InputSystem.Update();Call(app,"UpdateFrame");
 
@@ -585,12 +643,12 @@ namespace Spacewars.Input.Tests
             Assert.AreEqual(secondOwn,secondMap.OwnerPaint(PlayableOwner.Enemy));
             Assert.AreEqual(sharedOwn,sharedMap.OwnerPaint(PlayableOwner.Player));
             Assert.That(chatLine.text,Does.Contain("#FFF18B"));
-            Assert.AreEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"));
+            Assert.AreEqual(expanded,Get<bool>(first,"splitTacticalTeamExpanded"));
 
             ButtonFrame(pad,pad.rightTrigger,false);
-            Assert.AreEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"),"Releasing a hold must not open the roster");
+            Assert.AreEqual(expanded,Get<bool>(first,"splitTacticalTeamExpanded"),"Releasing a hold must not open the roster");
             Tap(pad,pad.rightTrigger);
-            Assert.AreNotEqual(collapsed,Get<bool>(first,"tacticalTeamCollapsed"));
+            Assert.AreNotEqual(expanded,Get<bool>(first,"splitTacticalTeamExpanded"));
             Assert.AreEqual(blue,firstMap.OwnerPaint(PlayableOwner.Player));
 
             ButtonFrame(pad,pad.rightTrigger,true);
@@ -600,6 +658,7 @@ namespace Spacewars.Input.Tests
             Assert.AreEqual(originalOwn,firstMap.OwnerPaint(PlayableOwner.Player));
             Assert.AreEqual(originalAlly,firstMap.OwnerPaint(PlayableOwner.Enemy));
             Assert.AreEqual(originalChat,chatLine.text);
+            Assert.True(Get<bool>(first,"splitTacticalTeamExpanded"),"Holding RT keeps the roster open.");
             Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
 
@@ -619,9 +678,47 @@ namespace Spacewars.Input.Tests
             yield return null;Call(app,"UpdateFrame");
             Tap(pads[0],pads[0].selectButton);Tap(pads[1],pads[1].selectButton);
             yield return null;Call(app,"UpdateFrame");
+            var map=Get<PlayableMapSurface>(first,"tacticalMap");
             foreach(var seat in Seats)
             {
+                Assert.False(Get<bool>(seat,"splitTacticalTeamExpanded"));
+                Assert.AreEqual(DisplayStyle.Flex,Get<PlayableMapSurface>(seat,"tacticalMap").parent.style.display.value);
+                Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(seat,"tacticalTeamBody").style.display.value);
                 AssertTacticalScreen(seat);
+            }
+            yield return Capture("team-table-collapsed",captureWidth:1920,captureHeight:1080,captureChecks:()=>AssertTacticalScreen(first));
+
+            var point=new NavPoint(4,-6);
+            PadCursor(first,point);
+            Tap(pads[0],pads[0].rightTrigger);
+            Assert.True(Get<bool>(first,"splitTacticalTeamExpanded"));
+            Assert.False(Get<bool>(second,"splitTacticalTeamExpanded"));
+            Assert.AreEqual(DisplayStyle.None,map.parent.style.display.value);
+            Assert.AreEqual(DisplayStyle.Flex,Get<PlayableMapSurface>(second,"tacticalMap").parent.style.display.value);
+            Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(first,"tacticalTeamBody").style.display.value);
+            Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(first,"battleCursorVisual").style.display.value);
+            yield return Capture("team-table-open",captureWidth:1920,captureHeight:1080,captureChecks:()=>
+            {
+                AssertTacticalScreen(first,mapVisible:false);
+                AssertTacticalScreen(second);
+                Assert.Greater(Get<VisualElement>(first,"tacticalTeam").worldBound.width,320);
+            });
+
+            long sequence=Get<long>(first,"sequence");
+            Tap(pads[0],pads[0].buttonWest);
+            Tap(pads[0],pads[0].buttonSouth);
+            Set(pads[0].leftStick,Vector2.right);InputSystem.Update();
+            yield return null;Call(app,"UpdateFrame");
+            Assert.AreEqual(point,Get<NavPoint>(first,"padCursorGround"));
+            Assert.AreEqual(sequence,Get<long>(first,"sequence"),"The table cannot issue field orders.");
+            Assert.True(Get<bool>(first,"mapOpen"),"A cannot jump the camera from the table.");
+            Set(pads[0].leftStick,Vector2.zero);InputSystem.Update();
+
+            Tap(pads[1],pads[1].rightTrigger);
+            yield return null;Call(app,"UpdateFrame");
+            foreach(var seat in Seats)
+            {
+                AssertTacticalScreen(seat,mapVisible:false);
                 var own=Get<PlayableSnapshot>(seat,"view");
                 var frame=Get<OfflinePresentationFrame>(seat,"ownerFrame");
                 var visible=Get<ScrollView>(seat,"tacticalTeamRows").contentContainer.Children().Where(r=>r.style.display.value==DisplayStyle.Flex).ToArray();
@@ -672,32 +769,22 @@ namespace Spacewars.Input.Tests
                 Put(seat,"ownerFrame",frame);Call(seat,"RefreshTacticalTeam");
             }
 
-            var map=Get<PlayableMapSurface>(first,"tacticalMap");
-            float openWidth=0;
-            yield return Capture("team-table-open",captureWidth:1920,captureHeight:1080,captureChecks:()=>
-            {
-                AssertTacticalScreen(first);
-                openWidth=map.worldBound.width;
-            });
-            var point=new NavPoint(4,-6);
-            PadCursor(first,point);
             Tap(pads[0],pads[0].rightTrigger);
             yield return null;Call(app,"UpdateFrame");
-            Assert.True(Get<bool>(first,"tacticalTeamCollapsed"));
-            Assert.False(Get<bool>(second,"tacticalTeamCollapsed"));
+            Assert.False(Get<bool>(first,"splitTacticalTeamExpanded"));
+            Assert.True(Get<bool>(second,"splitTacticalTeamExpanded"));
+            Assert.AreEqual(DisplayStyle.Flex,map.parent.style.display.value);
             Assert.AreEqual(point,Get<NavPoint>(first,"padCursorGround"));
-            Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(first,"tacticalTeamBody").style.display.value);
-            yield return Capture("team-table-collapsed",captureWidth:1920,captureHeight:1080,captureChecks:()=>
-            {
-                AssertTacticalScreen(first);
-                Assert.Greater(map.worldBound.width,openWidth,"RT should enlarge the map in this split viewport");
-            });
             Set(pads[0].leftStick,Vector2.right);InputSystem.Update();
             yield return null;Call(app,"UpdateFrame");
             Assert.Greater(Get<NavPoint>(first,"padCursorGround").X,point.X);
             Set(pads[0].leftStick,Vector2.zero);InputSystem.Update();
-            Tap(pads[0],pads[0].rightTrigger);
-            Assert.False(Get<bool>(first,"tacticalTeamCollapsed"));
+
+            Tap(pads[1],pads[1].selectButton);
+            Assert.False(Get<bool>(second,"mapOpen"));
+            Tap(pads[1],pads[1].selectButton);
+            Assert.True(Get<bool>(second,"mapOpen"));
+            Assert.False(Get<bool>(second,"splitTacticalTeamExpanded"),"Reopening TAB starts on the map.");
             Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
         [UnityTest] public IEnumerator OrdinaryPadCommandsMapAndNeutralFocusUseTheSameOwnerSequence()
@@ -751,7 +838,7 @@ namespace Spacewars.Input.Tests
         [UnityTest] public IEnumerator HumanAfterBotsUsesOwnOrdinaryPerspectiveFromPreparation()
         {
             yield return StartOrdinary(1,true);var perspective=Get<PlayableSnapshot>(app,"view");Assert.AreEqual((PlayableOwner)2,perspective.Owner);Assert.AreEqual("foundry-3",(string)typeof(PlayableBootstrap).GetProperty("LocalOwnerId",F).GetValue(app));
-            var own=perspective.Entities.First(e=>e.Owner==perspective.Owner);Call(app,"Submit",PlayableCommandKind.Stop,new[]{own.Id},default(NavPoint),0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace);
+            var own=perspective.Entities.First(e=>e.Owner==perspective.Owner);Call(app,"Submit",PlayableCommandKind.Stop,new[]{own.Id},default(NavPoint),0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace,0,null);
             yield return Wait(()=>Runtime.OfflineFrame.Receipts.Any(r=>r.Receipt.OwnerId=="foundry-3"&&r.Receipt.Sequence==1&&r.Receipt.Status==PlayableCommandStatus.Applied),"non-first human stop");
             Call(app,"UpdateFrame");Assert.AreEqual((PlayableOwner)2,Get<PlayableSnapshot>(app,"view").Owner);Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }

@@ -114,7 +114,7 @@ public sealed class PlayableBattleHudTests
         Set("sharedMapTerrain",terrain);
         Set("sharedLocalMap",surface);
         Set("sharedMapFrame",new VisualElement());
-        Set("sharedMapClock",new Label());
+        Set("sharedMapClock",new Button());
         var seats=Get<List<PlayableBootstrap>>("localPresentations");
         seats.Add(hud);
         try
@@ -214,6 +214,97 @@ public sealed class PlayableBattleHudTests
         Call("CloseMap");CollectionAssert.AreEqual(layerOrder,Get<VisualElement>("root").Children().ToArray(),"Closing restores the ordinary HUD/modal layer order.");Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("armyComposition").style.display.value);Assert.AreEqual(DisplayStyle.None,counts[0].style.display.value);
         Get<Button>("hudFocusButton").Focus();Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>("armyComposition").style.display.value);Get<VisualElement>("root").Focus();Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("armyComposition").style.display.value);
     }
+    [TestCase(false)]
+    [TestCase(true)]
+    public void HangarOffersCruiserPurchaseAndRepeatAtTierThree(bool upgraded)
+    {
+        var hangar=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Hangar,default,250,1,0,0,default);
+        var science=new PlayableBuildingSnapshot(8,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,default,250,1,0,0,default,scientificCenterUpgraded:upgraded);
+        Set("view",Snapshot(buildings:new[]{hangar,science}));
+        Get<HashSet<int>>("selection").Add(hangar.Id);
+        Call("UpdateHud");
+        var action=Get<OfflinePadAction[]>("battleActions").Single(a=>a.ProductionUnit==PlayableEntityKind.Leviathan);
+        Assert.AreEqual(upgraded, action.Command!=null);
+        Assert.AreEqual(upgraded, action.HoldCommand!=null);
+        if(upgraded)
+        {
+            Assert.AreEqual(PlayableCommandKind.QueueLeviathan,action.Command.Kind);
+            Assert.AreEqual(PlayableEntityKind.Leviathan,action.HoldCommand.Unit);
+        }
+    }
+
+    [UnityTest] public IEnumerator ProductionCardsDistinguishPriceAndBuildingRequirements()
+    {
+        var defaults=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
+        var store=new NativeBalanceStore(defaults,authoring:false,startOnRelease:true);
+        Set("profile",store.Active);
+        var root=Get<VisualElement>("root");
+        var panel=host.GetComponent<UIDocument>().panelSettings;
+        const int width=1680,height=1080;
+        var target=new RenderTexture(width,height,24);
+        target.Create();panel.targetTexture=target;
+        root.style.width=1280;root.style.height=860;root.style.backgroundColor=OrbitalTheme.Background;
+        var folder=Environment.GetEnvironmentVariable("UNIT_CARD_EVIDENCE");
+        try
+        {
+            foreach(var state in new[]{"available","credits","building","both","queue"})
+            {
+                bool upgraded=state!="building" && state!="both";
+                bool funded=state!="credits" && state!="both";
+                bool canOrder=upgraded && funded && state!="queue";
+                var orders=Enumerable.Range(1,state=="queue"?6:0).Select(id=>new PlayableProductionOrderSnapshot(id,PlayableEntityKind.Hawk,200,3,15,15,false)).ToArray();
+                var hangar=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Hangar,default,250,1,orders.Length,0,default,orders:orders);
+                var science=new PlayableBuildingSnapshot(8,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,default,250,1,0,0,default,scientificCenterUpgraded:upgraded);
+                Set("view",Snapshot(buildings:new[]{hangar,science},credits:funded?1000:250));
+                Get<HashSet<int>>("selection").Add(hangar.Id);
+                for(int i=0;i<4;i++){Call("UpdateHud");yield return null;}
+                var ring=Get<OrbitalBattleRing>("battleRing");
+                var order=Get<OfflinePadAction[]>("battleActions").Single(a=>a.ProductionUnit==PlayableEntityKind.Leviathan);
+                Assert.AreEqual(canOrder,order.Command!=null);
+                Assert.AreEqual(upgraded,order.HoldCommand!=null);
+                var button=ring.Q<Button>("radial-"+order.Sector.Id);
+                var padlock=button.Q("radial-sector-lock");
+                Assert.AreEqual(!upgraded,padlock.resolvedStyle.display==DisplayStyle.Flex);
+                var expectedFill=(Color)(canOrder ? new Color32(23,57,72,255) : new Color32(51,59,64,255));
+                Assert.AreEqual(expectedFill,OrbitalBattleRing.SectorFill(order));
+                using(var leave=PointerLeaveEvent.GetPooled()){leave.target=button;button.SendEvent(leave);}
+                for(int i=0;i<4;i++)yield return null;
+                Capture(state+"-idle",ring.worldBound,ring.worldBound);
+                using(var evt=PointerEnterEvent.GetPooled()){evt.target=button;button.SendEvent(evt);}
+                for(int i=0;i<5;i++)yield return null;
+                var card=ring.Q("radial-context-card");
+                Assert.That(card.Query<Label>("radial-stat-label").ToList().Select(l=>l.text),Does.Contain("Производство"));
+                foreach(var kind in Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>())
+                {
+                    var lines=PlayableMenuDescriptions.Unit(store.Active,kind).Split('\n').Skip(2).Where(line=>line.Length>0).ToArray();
+                    Assert.True(lines.All(line=>line.IndexOf(':')>0),kind+" has an unlabelled stat");
+                    Assert.AreEqual(1,lines.Count(line=>line.StartsWith("Стоимость:")),kind.ToString());
+                }
+                Assert.AreEqual(expectedFill,OrbitalBattleRing.SectorFill(order));
+                Assert.NotNull(card.Q<Image>("mouse-select")?.image);
+                if(upgraded)Assert.NotNull(card.Q<Image>("mouse-right")?.image);
+                if(canOrder)Assert.NotNull(card.Q<Image>("mouse-left")?.image);
+                Capture(state,ring.worldBound,card.worldBound);
+            }
+            void Capture(string filename,Rect rect,Rect detail)
+            {
+                if(string.IsNullOrEmpty(folder))return;
+                System.IO.Directory.CreateDirectory(folder);
+                float scale=100/(RuntimePanelUtils.ScreenToPanel(root.panel,new Vector2(100,0)).x-RuntimePanelUtils.ScreenToPanel(root.panel,Vector2.zero).x);
+                int left=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(rect.xMin,detail.xMin)*scale)-12);
+                int top=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(rect.yMin,detail.yMin)*scale)-12);
+                int right=Mathf.Min(width,Mathf.CeilToInt(Mathf.Max(rect.xMax,detail.xMax)*scale)+12);
+                int bottom=Mathf.Min(height,Mathf.CeilToInt(Mathf.Max(rect.yMax,detail.yMax)*scale)+12);
+                var prev=RenderTexture.active;RenderTexture.active=target;
+                var image=new Texture2D(right-left,bottom-top,TextureFormat.RGB24,false);
+                try{image.ReadPixels(new Rect(left,height-bottom,image.width,image.height),0,0);image.Apply();System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,filename+".png"),image.EncodeToPNG());}
+                finally{RenderTexture.active=prev;UnityEngine.Object.DestroyImmediate(image);}
+            }
+            Debug.Log("Unit card profile "+store.ActiveIdentity);
+        }
+        finally{panel.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);}
+    }
+
     [TestCase(false)][TestCase(true)] public void RingKeepsRepeatWhenPurchaseUnavailableAndBlocksStaleAction(bool hangar)
     {
         var lifecycle=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,1,300,false);
@@ -548,7 +639,7 @@ public sealed class PlayableBattleHudTests
     [UnityTest] public IEnumerator PrecisionPanelsRenderPopulatedQueuesAtBothViewports()
     {
         var root=Get<VisualElement>("root");var panel=host.GetComponent<UIDocument>().panelSettings;
-        Set("notice","");Get<Label>("mapClock").text="03:42";Get<PlayableMapSurface>("compactMap").SetPublic(Array.Empty<PlayableMapMark>(),64);
+        Set("notice","");Get<Button>("mapClock").text="03:42";Get<PlayableMapSurface>("compactMap").SetPublic(Array.Empty<PlayableMapMark>(),64);
         var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/precision-hud"));System.IO.Directory.CreateDirectory(folder);
         root.style.backgroundColor=new Color(.055f,.08f,.10f);
         // Real runtime world artwork is rendered by an Editor camera, never a Player build.

@@ -18,7 +18,7 @@ namespace Spacewars.Tests.PlayMode
         [UnityTest,Timeout(180000)] public IEnumerator TwelveMemberCounterflowKeepsFrozenLanesAndNaturallyArrives()
         {
             const int members=6,horizon=1800;const double wall=120;
-            string output=Environment.GetEnvironmentVariable("RECAST_FORMATION_OUTPUT")??throw new InvalidOperationException("Unique output required");Assert.False(Directory.Exists(output));Directory.CreateDirectory(output);Assert.True(NativeSilentStartup.IsSilent);
+            string output=ScenarioOutput("RECAST_FORMATION_OUTPUT");Assert.False(Directory.Exists(output));Directory.CreateDirectory(output);Assert.True(NativeSilentStartup.IsSilent);
             var p=PlayableProfile.RecastGroupCorridorDefault;var map=(ThreeCrossingsMap)p.AuthoredMap;var config=RecastOpposingFormationInputs.Create(p,out var rejected,out var roster,scenarioCount:members-1);
             var goals=new[]{new NavPoint(-26.8,15),new NavPoint(30.4,15)};var preGoals=new[]{new NavPoint(34,58.2),new NavPoint(-34,58.2)};
             PlayableRuntime runtime=null;UnityHostRouteService host=null;PlayableDomain domain=null;CleanupReceipt census=null;var errors=new ConcurrentQueue<string>();var queue=new ConcurrentQueue<Frame[]>();var frames=new List<Frame[]>();var formations=new[]{new FormationObservation(horizon),new FormationObservation(horizon)};

@@ -155,6 +155,19 @@ namespace Spacewars.Simulation
         public double hawkDebrisSpeed=3;
         public double hawkDebrisGravity=9.81;
         public double hawkDebrisCount=6;
+        public int leviathanHealth = 300;
+        public int leviathanCost = 400;
+        public int leviathanSupply = 8;
+        public double leviathanDuration = 45.0;
+        public double leviathanRange = 8.0;
+        public double leviathanSpeed = 3.5;
+        public double leviathanDamage = 20.0;
+        public double leviathanPreparation = 1.0;
+        public double leviathanInterval = 0.4;
+        public double leviathanReload = 5.0;
+        public double leviathanWidth = 6.0;
+        public double leviathanBlast = 1.0;
+        public double leviathanShellSpeed = 16.0;
         public int cerberusHealth = 400;
         public int cerberusCreditCost = 400;
         public int cerberusPopulation = 10;
@@ -267,6 +280,11 @@ namespace Spacewars.Simulation
         public double tankChassisCost, tankChassisSeconds, tankChassisSpeed;
         // tank-chassis-health-v1
         public double tankChassisHealthBonusPercent=20;
+        public bool typedCombat;
+        public double lightDamageBonusPercent, strongDamageBonusPercent;
+        public double tankHullHealth=140, tankHullCost=250, tankHullSeconds=45;
+        public double hawkWarheadsCost=200, hawkWarheadsSeconds=45;
+        public double iglaPiercingCost=250, iglaPiercingSeconds=45, iglaPierceRetention=.7;
         // combat-stat-rounding-v1
         public double maximumHealthRoundingStep=5, damageRoundingStep=0.1;
         public double weaponSystemsLevel3Cost=400;
@@ -633,6 +651,17 @@ namespace Spacewars.Simulation
         public double TurretBurstPauseMs => sourceData.turretBurstPauseMs;
         public double TurretSpreadDeg => sourceData.turretSpreadDeg;
         public double TurretProjectileSpeed => sourceData.turretProjectileSpeed;
+        public bool TypedCombat => sourceData.typedCombat;
+        public double LightDamageBonusPercent => sourceData.lightDamageBonusPercent;
+        public double StrongDamageBonusPercent => sourceData.strongDamageBonusPercent;
+        public double TankHullHealth => sourceData.tankHullHealth;
+        public double TankHullCost => sourceData.tankHullCost;
+        public double TankHullSeconds => sourceData.tankHullSeconds;
+        public double HawkWarheadsCost => sourceData.hawkWarheadsCost;
+        public double HawkWarheadsSeconds => sourceData.hawkWarheadsSeconds;
+        public double IglaPiercingCost => sourceData.iglaPiercingCost;
+        public double IglaPiercingSeconds => sourceData.iglaPiercingSeconds;
+        public double IglaPierceRetention => sourceData.iglaPierceRetention;
         public double GaussDamage => sourceData.gaussDamage;
         public double RepairTowerHealthPerSecond {get; private set;}
         public double TurretCreditCost {get; private set;}
@@ -682,6 +711,8 @@ public double HawkDebrisSeconds {get; private set;}
 public double HawkDebrisSpeed {get; private set;}
 public double HawkDebrisGravity {get; private set;}
 public double HawkDebrisCount {get; private set;}
+        private static readonly PlayableProfileData CruiserDefaults=new PlayableProfileData();
+        internal bool HasCustomLeviathanTerms=>PlayableProfileMetadata.LeviathanFields.Any(f=>f.Read(sourceData)!=f.Read(CruiserDefaults));
         internal bool HasCustomCerberusTerms => CerberusHealth!=400 || CerberusCreditCost!=400 || CerberusPopulation!=10 || CerberusDuration!=45 || CerberusSpeed!=2.4 || CerberusTurn!=45 || CerberusRange!=4 || CerberusAngle!=30 || CerberusDamage!=20 || CerberusFireTime!=2 || CerberusCooldown!=1;
         internal bool HasCustomSkatTerms => SkatHealth != 60 || SkatCreditCost != 200 || SkatPopulationCost != 3 ||
             SkatProductionSeconds != 20 || SkatSpeed != 6 || SkatRepairRange != 6 || SkatRepairRate != 3;
@@ -708,6 +739,19 @@ public double HawkDebrisCount {get; private set;}
         public double IglaHalfAngle => sourceData.iglaHalfAngle;
         public double IglaHullTurn => sourceData.iglaHullTurn;
         internal bool HasCustomIglaTerms => IglaHealth != 90 || IglaCreditCost != 250 || IglaPopulation != 3 || IglaDuration != 25.0 || IglaDamage != 16.0 || IglaReload != 1.08 || IglaPreparation != 0.2 || IglaSpeed != 4.0 || IglaRange != 10.0 || IglaVision != 13.0 || IglaHalfAngle != 15.0 || IglaHullTurn != 4.5;
+        public int LeviathanHealth => sourceData.leviathanHealth;
+        public int LeviathanCost => sourceData.leviathanCost;
+        public int LeviathanSupply => sourceData.leviathanSupply;
+        public double LeviathanDuration => sourceData.leviathanDuration;
+        public double LeviathanRange => sourceData.leviathanRange;
+        public double LeviathanSpeed => sourceData.leviathanSpeed;
+        public double LeviathanDamage => sourceData.leviathanDamage;
+        public double LeviathanPreparation => sourceData.leviathanPreparation;
+        public double LeviathanInterval => sourceData.leviathanInterval;
+        public double LeviathanReload => sourceData.leviathanReload;
+        public double LeviathanWidth => sourceData.leviathanWidth;
+        public double LeviathanBlast => sourceData.leviathanBlast;
+        public double LeviathanShellSpeed => sourceData.leviathanShellSpeed;
         public int CerberusHealth => sourceData.cerberusHealth;
         public int CerberusCreditCost => sourceData.cerberusCreditCost;
         public int CerberusPopulation => sourceData.cerberusPopulation;
@@ -1332,7 +1376,7 @@ HawkMissileRadius=data.hawkMissileRadius;
         public static PlayableProfile RecastLayerQualification {get{var data=DefaultData();data.groundRouteBackend=1;return Create(data,new StackedRampQualificationMap(),"recast-layer-qualification-v1");}}
         public static PlayableProfile RecastGroupCorridorDefault {get{var data=DefaultData();data.groundRouteBackend=1;return Create(data,ThreeCrossingsMap.Default,"recast-group-corridor-v1");}}
         public static PlayableProfile ThreeCrossingsDefault=>Create(DefaultData(),ThreeCrossingsMap.Default);
-        public static PlayableProfile CertifiedGroupCorridorDefault {get{var data=DefaultData();data.groupCorridorMaximumExcessPercent=15;var result=Create(data,ThreeCrossingsMap.Default);result.DisplayName="certified-group-corridor-v1";return result;}}
+        public static PlayableProfile CertifiedGroupCorridorDefault {get{var data=DefaultData();data.groundRouteBackend=0;data.groupCorridorMaximumExcessPercent=15;var result=Create(data,ThreeCrossingsMap.Default);result.DisplayName="certified-group-corridor-v1";return result;}}
         public static PlayableProfile Default { get { return Create(DefaultData()); } }
 
         public static void Validate(PlayableProfileData data)
@@ -1933,6 +1977,21 @@ new PlayableProfileField("explorer.muzzleOffset", "Explorer", "Muzzle distance",
             new PlayableProfileField("igla.halfAngle","Игла","Сектор в одну сторону","Предельный угол отклонения орудия по обе стороны от продольной оси корпуса.","°",1,90,1,p=>p.iglaHalfAngle,nameof(PlayableProfileData.iglaHalfAngle)),
             new PlayableProfileField("igla.hullTurn","Игла","Разворот корпуса","Предельная угловая скорость корпуса.","рад/с",0.1,20,0.1,p=>p.iglaHullTurn,nameof(PlayableProfileData.iglaHullTurn)),
         };
+        public static readonly IReadOnlyList<PlayableProfileField> LeviathanFields = new[]{
+            new PlayableProfileField("leviathan.health","Левиафан","Прочность","Прочность тяжёлого воздушного крейсера.","HP",1,5000,1,p=>p.leviathanHealth,nameof(PlayableProfileData.leviathanHealth)),
+            new PlayableProfileField("leviathan.cost","Левиафан","Цена","Цена тяжёлого воздушного крейсера.","кр.",0,5000,1,p=>p.leviathanCost,nameof(PlayableProfileData.leviathanCost)),
+            new PlayableProfileField("leviathan.supply","Левиафан","Лимит армии","Лимит армии тяжёлого воздушного крейсера.","ед.",1,100,1,p=>p.leviathanSupply,nameof(PlayableProfileData.leviathanSupply)),
+            new PlayableProfileField("leviathan.duration","Левиафан","Время выпуска","Время выпуска тяжёлого воздушного крейсера.","с",1,300,0.1,p=>p.leviathanDuration,nameof(PlayableProfileData.leviathanDuration)),
+            new PlayableProfileField("leviathan.range","Левиафан","Дальность","Дальность тяжёлого воздушного крейсера.","м",1,50,0.1,p=>p.leviathanRange,nameof(PlayableProfileData.leviathanRange)),
+            new PlayableProfileField("leviathan.speed","Левиафан","Скорость","Скорость тяжёлого воздушного крейсера.","м/с",0.1,30,0.1,p=>p.leviathanSpeed,nameof(PlayableProfileData.leviathanSpeed)),
+            new PlayableProfileField("leviathan.damage","Левиафан","Урон разрыва","Урон разрыва тяжёлого воздушного крейсера.","HP",1,500,0.1,p=>p.leviathanDamage,nameof(PlayableProfileData.leviathanDamage)),
+            new PlayableProfileField("leviathan.preparation","Левиафан","Подготовка","Подготовка тяжёлого воздушного крейсера.","с",0.1,10,0.1,p=>p.leviathanPreparation,nameof(PlayableProfileData.leviathanPreparation)),
+            new PlayableProfileField("leviathan.interval","Левиафан","Интервал пар","Интервал пар тяжёлого воздушного крейсера.","с",0.1,3,0.1,p=>p.leviathanInterval,nameof(PlayableProfileData.leviathanInterval)),
+            new PlayableProfileField("leviathan.reload","Левиафан","Перезарядка","Перезарядка тяжёлого воздушного крейсера.","с",0.1,30,0.1,p=>p.leviathanReload,nameof(PlayableProfileData.leviathanReload)),
+            new PlayableProfileField("leviathan.width","Левиафан","Ширина полосы","Ширина полосы тяжёлого воздушного крейсера.","м",1,20,0.1,p=>p.leviathanWidth,nameof(PlayableProfileData.leviathanWidth)),
+            new PlayableProfileField("leviathan.blast","Левиафан","Радиус разрыва","Радиус разрыва тяжёлого воздушного крейсера.","м",0.1,8,0.1,p=>p.leviathanBlast,nameof(PlayableProfileData.leviathanBlast)),
+            new PlayableProfileField("leviathan.shellSpeed","Левиафан","Скорость снаряда","Скорость снаряда тяжёлого воздушного крейсера.","м/с",1,60,0.1,p=>p.leviathanShellSpeed,nameof(PlayableProfileData.leviathanShellSpeed)),
+        };
         public static readonly IReadOnlyList<PlayableProfileField> CerberusFields = new[]{
             new PlayableProfileField("cerberus.health","Цербер","Прочность","Базовый запас здоровья.","HP",1,10000,1,p=>p.cerberusHealth,nameof(PlayableProfileData.cerberusHealth)),
             new PlayableProfileField("cerberus.creditCost","Цербер","Цена","Стоимость заказа на фабрике.","кр.",0,10000,1,p=>p.cerberusCreditCost,nameof(PlayableProfileData.cerberusCreditCost)),
@@ -2078,7 +2137,20 @@ new PlayableProfileField("hawk.missileVisualScale","Ястреб · hawk-match-v
             new PlayableProfileField("domination.displacement","Доминирование","Вытеснение очков","Сколько чужих очков в секунду убывает при перехвате.","очки/с",.1,10,.1,p=>p.dominationDisplacement,nameof(PlayableProfileData.dominationDisplacement)),
             new PlayableProfileField("domination.decay","Доминирование","Спад при равенстве","Сколько очков в секунду убывает без перевеса по вышкам.","очки/с",.1,10,.1,p=>p.dominationDecay,nameof(PlayableProfileData.dominationDecay))
         };
-        public static readonly IReadOnlyList<PlayableProfileField> Fields=DominationFields.Concat(PreCrowdFields).Concat(OrbitalProfileMetadata.Fields).Concat(OrbitalProfileMetadata.ReinforcementFields).Concat(OrbitalProfileMetadata.StasisFields).Concat(OrbitalProfileMetadata.RepairFields).Concat(OrbitalProfileMetadata.BoostFields).Concat(OrbitalNuclearRules.Fields).Concat(WreckFields).Concat(TankReverseFields).Concat(HawkFields).Concat(SkatFields).Concat(CerberusFields).Concat(IglaFields).Concat(new[]{CerberusEngagementField}).Concat(NewUnitTermFields).Concat(ExplorerRocketFields).Concat(HawkVisualFields).Concat(FactoryFields).Concat(CrowdFields).Concat(new[]{AccruedCreditField, OrbitalProfileMetadata.MineEnemyClearanceField, RelayTransferIncomeGapField,
+        public static readonly IReadOnlyList<PlayableProfileField> TypedCombatFields = new[]{
+            new PlayableProfileField("combat.lightDamageBonusPercent","Общие механики","Лёгкий бонус","Дополнительный урон оружия по указанному типу цели.","%",0,300,1,p=>p.lightDamageBonusPercent,nameof(PlayableProfileData.lightDamageBonusPercent)),
+            new PlayableProfileField("combat.strongDamageBonusPercent","Общие механики","Сильный бонус","Дополнительный урон оружия по указанному типу цели.","%",0,300,1,p=>p.strongDamageBonusPercent,nameof(PlayableProfileData.strongDamageBonusPercent)),
+            new PlayableProfileField("research.tankHull.health","Усиленный корпус","Базовый максимум HP","Максимум HP Вепря после усиления корпуса до общей защиты.","HP",1,10000,1,p=>p.tankHullHealth,nameof(PlayableProfileData.tankHullHealth)),
+            new PlayableProfileField("research.tankHull.cost","Усиленный корпус","Цена","Кредиты, которые списываются при начале исследования.","кредиты",0,10000,1,p=>p.tankHullCost,nameof(PlayableProfileData.tankHullCost)),
+            new PlayableProfileField("research.tankHull.seconds","Усиленный корпус","Длительность","Время исследования.","с",0.5,300,0.5,p=>p.tankHullSeconds,nameof(PlayableProfileData.tankHullSeconds)),
+            new PlayableProfileField("research.hawkWarheads.cost","Бронебойные боеголовки","Цена","Кредиты, которые списываются при начале исследования.","кредиты",0,10000,1,p=>p.hawkWarheadsCost,nameof(PlayableProfileData.hawkWarheadsCost)),
+            new PlayableProfileField("research.hawkWarheads.seconds","Бронебойные боеголовки","Длительность","Время исследования.","с",0.5,300,0.5,p=>p.hawkWarheadsSeconds,nameof(PlayableProfileData.hawkWarheadsSeconds)),
+            new PlayableProfileField("research.iglaPiercing.cost","Сквозной импульс","Цена","Кредиты, которые списываются при начале исследования.","кредиты",0,10000,1,p=>p.iglaPiercingCost,nameof(PlayableProfileData.iglaPiercingCost)),
+            new PlayableProfileField("research.iglaPiercing.seconds","Сквозной импульс","Длительность","Время исследования.","с",0.5,300,0.5,p=>p.iglaPiercingSeconds,nameof(PlayableProfileData.iglaPiercingSeconds)),
+            new PlayableProfileField("research.iglaPiercing.retention","Сквозной импульс","Доля урона второй цели","Доля базовой мощности луча после первой цели. Броня второй цели определяет бонус к этому урону.","×",0,1,.01,p=>p.iglaPierceRetention,nameof(PlayableProfileData.iglaPierceRetention))
+        };
+
+        public static readonly IReadOnlyList<PlayableProfileField> Fields=TypedCombatFields.Concat(DominationFields).Concat(PreCrowdFields).Concat(OrbitalProfileMetadata.Fields).Concat(OrbitalProfileMetadata.ReinforcementFields).Concat(OrbitalProfileMetadata.StasisFields).Concat(OrbitalProfileMetadata.RepairFields).Concat(OrbitalProfileMetadata.BoostFields).Concat(OrbitalNuclearRules.Fields).Concat(WreckFields).Concat(TankReverseFields).Concat(HawkFields).Concat(SkatFields).Concat(CerberusFields).Concat(LeviathanFields).Concat(IglaFields).Concat(new[]{CerberusEngagementField}).Concat(NewUnitTermFields).Concat(ExplorerRocketFields).Concat(HawkVisualFields).Concat(FactoryFields).Concat(CrowdFields).Concat(new[]{AccruedCreditField, OrbitalProfileMetadata.MineEnemyClearanceField, RelayTransferIncomeGapField,
             new PlayableProfileField("artillery.baseBlastRadiusMultiplier","Ракета и взрыв · shkval-blast-upgrade-v1","Радиус базового Шквала · множитель","Доля полного радиуса взрыва до Наведения. После исследования используется полный радиус. Фиксируется при запуске ракеты.","×",0.1,1,0.01,p=>p.shkvalBaseBlastRadiusMultiplier,nameof(PlayableProfileData.shkvalBaseBlastRadiusMultiplier)),
             new PlayableProfileField("artillery.directHitDamage","Юниты · Шквал · shkval-direct-hit-v1","Урон прямого попадания","Итоговый базовый урон физически задетому телу вместо площадного; множитель оружия и округление применяются при запуске.","HP",0,1000,1,p=>p.shkvalDirectHitDamage,nameof(PlayableProfileData.shkvalDirectHitDamage)),
             new PlayableProfileField("combat.default.pursuitSeconds","Базовый бой · unit-default-combat-v1","Время преследования","Предел короткой погони перед возвратом на исходную позицию. Смена цели не продлевает время.","с",0,10,.1,p=>p.defaultCombatPursuitSeconds,nameof(PlayableProfileData.defaultCombatPursuitSeconds)),

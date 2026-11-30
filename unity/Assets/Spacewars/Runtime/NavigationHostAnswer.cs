@@ -43,7 +43,7 @@ namespace Spacewars.Runtime
             if (HasGeometryQualification) throw new InvalidOperationException("Route was already qualified.");
             QualificationFailure = NavigationSession.QualifyOwnedRoute(this, reservation);
             if (QualificationFailure == null && Answer.Request.Entity >= 0)
-                ExecutionPoints = NavRetainedArray<NavPoint>.CopyAppending(routeRoot, Answer.Request.Goal, reservation.TryReserve);
+                ExecutionPoints = NavRetainedArray<NavPoint>.CopyAppending(routeRoot, Answer.Corridor.ExecutionEndpoint.Position, reservation.TryReserve);
             PrepareEntryQualification(reservation, terrain);
             HasGeometryQualification = true;
         }
@@ -73,7 +73,7 @@ namespace Spacewars.Runtime
                         { Location = request.StartLocation.Value };
                     checkedTerrain = terrain;
                     entrySuffixQualified =
-                        crowd.ValidateRoute(actor, request.Start, actor.Location, request.Goal, routeRoot, request.GoalLocation, out _) &&
+                        crowd.ValidateRoute(actor, request.Start, actor.Location, Answer.Corridor.ExecutionEndpoint.Position, routeRoot, Answer.Corridor.ExecutionEndpoint, out _) &&
                         crowd.Traverse(actor.Location, routeRoot[0], actor.Radius, out firstEntry);
                 }
             }
@@ -188,7 +188,7 @@ namespace Spacewars.Runtime
             {
                 executionPoints = NavPhysicalMacro.ReadEdge<NavRetainedArray<NavPoint>>(reader);
                 if (status != NavSolveStatus.Ready || route == null || executionPoints.Count != route.Count + 1 ||
-                    !executionPoints[route.Count].Equals(request.Request.Goal))
+                    !executionPoints[route.Count].Equals(corridor.Corridor.ExecutionEndpoint.Position))
                     throw new ArgumentException("Invalid installed execution endpoint.");
                 for (int i = 0; i < route.Count; i++)
                     if (!route[i].Equals(executionPoints[i])) throw new ArgumentException("Execution points differ from the accepted route.");

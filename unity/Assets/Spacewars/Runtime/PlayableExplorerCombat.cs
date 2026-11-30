@@ -35,7 +35,7 @@ namespace Spacewars.Runtime
             // Web burst projectiles are physical points (radius 0), not tracer-thickness collision capsules.
             projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Faction=u.Owner,Target=u.Target,Kind=u.Kind,
                 DirectLaunchTick=Tick,DirectBarrel=(burst-u.BurstRemaining)%2,
-                Position=muzzle,Height=muzzleHeight,VerticalSlope=slope,DirectionX=x,DirectionZ=z,Radius=0,Speed=speed,Damage=WeaponDamage(u.Owner,profile.ExplorerDamage),
+                Position=muzzle,Height=muzzleHeight,VerticalSlope=slope,DirectionX=x,DirectionZ=z,Radius=0,Speed=speed,Damage=CapturedWeaponDamage(u.Owner,profile.ExplorerDamage),
                 Remaining=Math.Max(0,travel-offset)});
         }
     }

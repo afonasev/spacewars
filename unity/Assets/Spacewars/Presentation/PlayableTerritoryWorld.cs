@@ -122,7 +122,7 @@ namespace Spacewars.Presentation
                     UpdateMineSite(territoryPads[state.Site.Id+":0"],state.MineReserve,state.MineReserveCapacity,center!=null||RememberedMine(view,state.Site.Position),camera);
                 if(state.Ready)readyPadSites.Add(state.Site.Id);else readyPadSites.Remove(state.Site.Id);
                 if(!state.Ready)continue;
-                foreach(var slot in state.Site.Slots.Concat(state.Site.DefenseSlots(profile)))
+                foreach(var slot in state.Site.ConstructionSlots(profile))
                 {
                     var observed=view.Buildings.FirstOrDefault(b=>b.SiteId==state.Site.Id&&b.SlotId==slot.Id&&b.Phase!=ConstructionPhase.Pending);
                     string key=state.Site.Id+":"+slot.Id;

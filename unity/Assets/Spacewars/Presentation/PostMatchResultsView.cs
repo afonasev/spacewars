@@ -45,6 +45,7 @@ namespace Spacewars.Presentation
                 MatchVictoryReason.Domination=>"Победа по доминированию",
                 MatchVictoryReason.Surrender=>"Победа по сдаче соперников",
                 MatchVictoryReason.Destruction=>"Победа по уничтожению",
+                MatchVictoryReason.Disconnected=>"Соперники выбыли после потери связи",
                 _=>null
             };
             if(reason!=null)heading.Add(Text(reason,13,OrbitalTheme.Muted));

@@ -21,7 +21,7 @@ namespace Spacewars.Tests.PlayMode
 {
     public sealed class NavigationCorridorActivationTests
     {
-        private const int CurrentDefaultRevision=22;
+        private const int CurrentDefaultRevision=27;
         private const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
         private string directory;
         private static PlayableProfile Baseline()=>PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text)));
@@ -51,7 +51,8 @@ namespace Spacewars.Tests.PlayMode
             var store=NativeBalanceStore.ForApplication(baseline,path);
             GuardDefault(store);
             var ai=store.ActiveAiProfile;
-            Assert.AreEqual(8,ai.Revision);
+            Assert.AreEqual(NativeBalanceStore.DefaultId,ai.Id);
+            Assert.AreEqual(CurrentDefaultRevision,ai.Revision);
             int[] rates={14,32,40,240,240}, bursts={2,3,4,8,8};
             double[] minimum={1.5,.7,.2,.1,.1}, maximum={2,1,.4,.1,.1}, cooldown={2,1,.4,.1,.1};
             Assert.AreEqual(1,ai.Value("economy.continuityEnabled"));
@@ -201,10 +202,10 @@ namespace Spacewars.Tests.PlayMode
         }
         [UnityTest,Timeout(180000)] public IEnumerator NormalPrepareLobbyMatchUsesPackagedPolicyAndInitialGroupRequest()
         {
-            GameObject host=null;PlayableBootstrap app=null;PlayableRuntime runtime=null;UnityHostRouteService service=null;NavigationSession navigation=null;object domain=null;object census=null;var records=new System.Collections.Generic.List<object>();var gate=new object();bool seen=false,policy=false;string stage="created";long sequence=0,groupSequence=-1;int[] tanks=Array.Empty<int>();
+            GameObject host=null;PlayableBootstrap app=null;PlayableRuntime runtime=null;UnityHostRouteService service=null;NavigationSession navigation=null;object domain=null;object census=null;var records=new System.Collections.Generic.Dictionary<int,(long Group,long Request,bool Recast)>();var gate=new object();bool seen=false,policy=false;string stage="created";long sequence=0,groupSequence=-1;int[] tanks=Array.Empty<int>();
+            var groupEvidence=new System.Collections.Generic.List<object>();
             Keyboard ownedKeyboard=null;Mouse ownedMouse=null;NativeBalanceStore activationStore=null;bool preparationQueued=false;int runtimeEntries=0;var entryStates=new System.Collections.Generic.List<object>();var artifactErrors=new System.Collections.Generic.List<string>();
             object Inventory()=>InputSystem.devices.Select(d=>(object)new{d.deviceId,d.layout,d.displayName,d.added}).ToArray();var originalInventory=Inventory();
-            var hook=typeof(LayeredNavigationScheduler).GetField("CertifiedQueryReadyObserver",BindingFlags.Static|BindingFlags.NonPublic);Delegate previous=(Delegate)hook.GetValue(null);Assert.IsNull(previous,"do not replace foreign observer");
             T Get<T>(string name)=>(T)typeof(PlayableBootstrap).GetField(name,Hidden).GetValue(app);void Put(string name,object value)=>typeof(PlayableBootstrap).GetField(name,Hidden).SetValue(app,value);object Call(string name,params object[] args)=>typeof(PlayableBootstrap).GetMethods(Hidden).Single(m=>m.Name==name&&m.GetParameters().Length==args.Length).Invoke(app,args);
             void Entry(string marker,bool protect=false)
             {
@@ -214,7 +215,36 @@ namespace Spacewars.Tests.PlayMode
             }
             double deadline=Time.realtimeSinceStartupAsDouble+180;
             IEnumerator Until(Func<bool> ready,string phase){stage=phase;while(!ready()&&Time.realtimeSinceStartupAsDouble<deadline){Call("UpdateFrame");runtime=Get<PlayableRuntime>("runtime");if(runtime!=null){if(runtimeEntries==0){runtimeEntries=1;Entry("runtime-first-observed");}Assert.IsNull(runtime.Latest?.Failure,phase);Assert.False(runtime.IsStopped,phase);}yield return null;}Assert.True(ready(),phase+" tick="+runtime?.Latest?.Tick);}
-            Action<NavScheduledRequest,object> observe=(request,work)=>{lock(gate){if(request.Subscription.CommandSequence!=groupSequence||!tanks.Contains((int)request.Subscription.EntityId))return;seen=true;policy=request.CertifiedGroupCorridor;records.Add(new{request.Subscription.EntityId,request.Subscription.CommandSequence,request.GroupQuery,request.CertifiedGroupCorridor,request.CompileKey,request.ArtifactKey,request.Profile.ExactProfileBinding});}};
+            void Route(string phase,NavigationRequest request)
+            {
+                if(!tanks.Contains(request.Entity))return;
+                var group=navigation.GroupFor(request.Entity);
+                lock(gate)
+                {
+                    if(groupEvidence.Count>=24)return;
+                    groupEvidence.Add(new{Phase=phase,request.Entity,request.Request,request.Start,request.Goal,
+                        Group=group?.GroupId,Command=group?.CommandSequence,Owner=group?.OwnerId,Formation=group?.FormationPlan?.Phase.ToString(),
+                        RequestGroup=request.MemberIdentity?.GroupId,request.ProfileRevision});
+                }
+            }
+            void Requested(NavigationRequest request)=>Route("requested",request);
+            void Activated(NavigationRequest request)=>Route("activated",request);
+            void Failed(NavigationRequest request,NavigationOutcome outcome)=>Route(outcome.ToString(),request);
+            void Accepted(NavigationAnswer answer)
+            {
+                var request=answer.Request;
+                var corridor=answer.Corridor;
+                if(!tanks.Contains(request.Entity)||corridor?.CommandSequence!=groupSequence)return;
+                lock(gate)
+                {
+                    if(records.ContainsKey(request.Entity))return;
+                    bool recast=corridor.RecastPlan!=null&&request.MemberIdentity?.GroupId==corridor.Group
+                        &&request.ProfileRevision==CurrentDefaultRevision;
+                    records.Add(request.Entity,(corridor.Group,request.Request,recast));
+                    seen=records.Count==tanks.Length;
+                    policy=seen&&records.Values.All(route=>route.Recast)&&records.Values.Select(route=>route.Group).Distinct().Count()==1;
+                }
+            }
             try{
                 Entry("before-owned-device-setup");ownedKeyboard=InputSystem.AddDevice<Keyboard>();ownedMouse=InputSystem.AddDevice<Mouse>();ownedKeyboard.MakeCurrent();ownedMouse.MakeCurrent();
                 host=new GameObject("Normal corridor activation");app=host.AddComponent<PlayableBootstrap>();app.enabled=false;var baseline=Baseline();Put("profile",baseline);var store=NativeBalanceStore.ForApplication(baseline,Path.Combine(directory,"normal-history.json"));activationStore=store;GuardDefault(store);Put("balanceStore",store);
@@ -222,7 +252,7 @@ namespace Spacewars.Tests.PlayMode
                 Assert.AreSame(ownedKeyboard,Get<Keyboard>("lobbyKeyboard"));Assert.AreSame(ownedMouse,Get<Mouse>("lobbyMouse"));Assert.True(ownedKeyboard.added&&ownedMouse.added);Assert.AreSame(ownedKeyboard,Get<Spacewars.Input.PlayableInput>("input").AssignedKeyboard);Assert.AreSame(ownedMouse,Get<Spacewars.Input.PlayableInput>("input").AssignedMouse);
                 Assert.IsNull(setup.Validate(Get<PlayableProfile>("profile"),ownedKeyboard.added,ownedMouse.added),Get<Label>("lobbyStatus").text);Assert.True(Get<Button>("launchButton").enabledSelf,Get<Label>("lobbyStatus").text);Assert.True(Get<bool>("inLobby"));Assert.False(Get<bool>("preparing"));GuardDefault(store);
                 Call("LaunchLobbyMatch");Entry("after-launch");Assert.True(Get<bool>("preparing"),"normal Launch must enter preparation");Assert.True(Get<bool>("preparingPresentation"));Assert.NotNull(Get<NativeLobbyConfiguration>("matchSetup"));preparationQueued=true;Entry("preparation-entry-confirmed");
-                yield return Until(()=>Get<PlayableRuntime>("runtime")!=null&&!Get<bool>("preparing"),"normal PrepareLobbyMatch");runtime=Get<PlayableRuntime>("runtime");service=Get<UnityHostRouteService>("routeService");var active=runtime.Latest.ActiveProfile;Assert.AreEqual(PlayableProfile.RequiredProfileId,active.ProfileId);StringAssert.Contains(NativeBalanceStore.DefaultId+" @"+CurrentDefaultRevision,active.DisplayName);Assert.AreEqual(CurrentDefaultRevision,active.Revision);Assert.AreEqual(15,active.Navigation.GroupCorridorMaximumExcessPercent);Assert.AreEqual(19092026,runtime.Latest.Seed);Assert.True(active.AuthoredMap is ThreeCrossingsMap);
+                yield return Until(()=>Get<PlayableRuntime>("runtime")!=null&&!Get<bool>("preparing"),"normal PrepareLobbyMatch");runtime=Get<PlayableRuntime>("runtime");service=Get<UnityHostRouteService>("routeService");var active=runtime.Latest.ActiveProfile;Assert.AreEqual(PlayableProfile.RequiredProfileId,active.ProfileId);StringAssert.Contains(NativeBalanceStore.DefaultId+" @"+CurrentDefaultRevision,active.DisplayName);Assert.AreEqual(CurrentDefaultRevision,active.Revision);Assert.AreEqual(15,active.Navigation.GroupCorridorMaximumExcessPercent);Assert.AreEqual(19092026,runtime.Latest.Seed);Assert.True(active.AuthoredMap is ThreeCrossingsMap);Assert.True(active.UsesRecastGroundRoutes);
                 var frozen=NavigationAdmission.ExactProfileBinding(active.Navigation);store.Select(NativeBalanceStore.DefaultId,7);Assert.Zero(store.Active.Navigation.GroupCorridorMaximumExcessPercent);Assert.AreNotEqual(frozen,NavigationAdmission.ExactProfileBinding(store.Active.Navigation));Assert.AreSame(active,runtime.Latest.ActiveProfile);Assert.AreEqual(frozen,NavigationAdmission.ExactProfileBinding(runtime.Latest.ActiveProfile.Navigation),"store changes never rebind current match");
                 // A normal lobby starts with an Explorer. Obtain the two Tank
                 // members through unchanged build/production ingress, not spawn edits.
@@ -230,17 +260,40 @@ namespace Spacewars.Tests.PlayMode
                 Assert.True(runtime.TrySubmit(new PlayableCommand(runtime.Generation,++sequence,runtime.Latest.OwnerId,PlayableCommandKind.BuildAt,Array.Empty<int>(),slot.Position,siteId:home.SiteId,slotId:slot.Id,buildingKind:PlayableBuildingKind.Factory,parentId:home.Id)).Accepted);
                 yield return Until(()=>runtime.Latest.Buildings.Any(b=>b.Owner==PlayableOwner.Player&&b.Kind==PlayableBuildingKind.Factory&&b.Phase==ConstructionPhase.Ready),"normal factory ready");var factory=runtime.Latest.Buildings.Single(b=>b.Owner==PlayableOwner.Player&&b.Kind==PlayableBuildingKind.Factory);
                 for(int i=1;i<=2;i++){yield return Until(()=>runtime.Latest.Credits>=active.TankCreditCost,"normal earned production credits");Assert.True(runtime.TrySubmit(new PlayableCommand(runtime.Generation,++sequence,runtime.Latest.OwnerId,PlayableCommandKind.QueueTank,new[]{factory.Id})).Accepted);int count=i;yield return Until(()=>runtime.Latest.Entities.Count(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank)>=count,"normal tank production "+i);}
-                tanks=runtime.Latest.Entities.Where(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank).Select(e=>e.Id).OrderBy(x=>x).Take(2).ToArray();groupSequence=++sequence;hook.SetValue(null,Delegate.CreateDelegate(hook.FieldType,observe.Target,observe.Method));
-                Assert.True(runtime.TrySubmit(new PlayableCommand(runtime.Generation,groupSequence,runtime.Latest.OwnerId,PlayableCommandKind.Move,tanks,new NavPoint(36,46))).Accepted);yield return Until(()=>{lock(gate)return seen;},"first actual normal group request policy");lock(gate)Assert.True(policy,"initial actual group request must select mode96");Assert.AreEqual(frozen,NavigationAdmission.ExactProfileBinding(runtime.Latest.ActiveProfile.Navigation));stage="activation-assertions-passed";
+                tanks=runtime.Latest.Entities.Where(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank).Select(e=>e.Id).OrderBy(x=>x).Take(2).ToArray();groupSequence=++sequence;
+                var routes=(PlayableDomain)typeof(PlayableRuntime).GetField("domain",Hidden).GetValue(runtime);
+                navigation=routes.Navigation;
+                navigation.RouteRequested+=Requested;
+                navigation.RouteActivated+=Activated;
+                navigation.RouteFailed+=Failed;
+                navigation.ReadyRouteAccepted+=Accepted;
+                // The seed can put the human on either bank. Keep the crossing
+                // witness on the opposite bank from the actual production site.
+                var goal=home.Position.X>0?new NavPoint(-36,-46):new NavPoint(36,46);
+                Assert.True(active.AuthoredMap.TryLocate(goal,active.TankCollisionRadius,out var target));
+                var order=new PlayableCommand(runtime.Generation,groupSequence,runtime.Latest.OwnerId,PlayableCommandKind.Move,tanks,goal)
+                    .WithResolvedLocation(target);
+                Assert.True(runtime.TrySubmit(order).Accepted);
+                yield return Until(()=>{lock(gate)return seen;},"first actual Recast group crossing");
+                lock(gate)Assert.True(policy,"Both first member routes must use the same current Recast command");
+                Assert.AreEqual(frozen,NavigationAdmission.ExactProfileBinding(runtime.Latest.ActiveProfile.Navigation));
+                stage="activation-assertions-passed";
             }finally{
-                Entry("finally-before-cleanup",true);try{
-                hook.SetValue(null,previous);runtime=runtime??(app==null?null:Get<PlayableRuntime>("runtime"));service=service??(app==null?null:Get<UnityHostRouteService>("routeService"));
+                Entry("finally-before-cleanup",true);
+                var commands=runtime?.ReceiptsAfter(0).Where(receipt=>receipt.Sequence==groupSequence).Select(receipt=>
+                    new{receipt.OwnerId,receipt.Sequence,receipt.AppliedTick,receipt.Status,receipt.Message}).ToArray();
+                var members=runtime?.Latest?.Entities.Where(e=>tanks.Contains(e.Id)).Select(e=>
+                    new{e.Id,e.Position,e.NavigationOutcome,e.Moving,Stamp=e.OrderStamp?.Sequence,Order=e.CurrentOrder?.Destination,Pending=e.Queue?.Pending?.Anchor}).ToArray();
+                var publication=service?.CertifiedPublication;
+                try{
+                runtime=runtime??(app==null?null:Get<PlayableRuntime>("runtime"));service=service??(app==null?null:Get<UnityHostRouteService>("routeService"));
                 var worker=service==null?null:(CertifiedRouteWorker)typeof(UnityHostRouteService).GetField("worker",Hidden).GetValue(service);
                 if(runtime!=null){domain=typeof(PlayableRuntime).GetField("domain",Hidden).GetValue(runtime);navigation=(NavigationSession)domain.GetType().GetProperty("Navigation",Hidden).GetValue(domain);runtime.Dispose();}service?.Dispose();if(runtime!=null)Assert.True(SpinWait.SpinUntil(()=>runtime.IsStopped&&(worker==null||worker.IsStopped),5000));if(host!=null)UnityEngine.Object.DestroyImmediate(host);
-                if(navigation!=null){navigation.ReleaseCommittedHostRoot();domain.GetType().GetMethod("DestroyOwnedNavigation",Hidden).Invoke(domain,null);census=new{navigation.PhysicalHostBudget.PhysicalBytes,navigation.PhysicalHostBudget.HeldBytes,navigation.PhysicalHostBudget.ActiveScopes};}
+                if(navigation!=null){navigation.RouteRequested-=Requested;navigation.RouteActivated-=Activated;navigation.RouteFailed-=Failed;navigation.ReadyRouteAccepted-=Accepted;navigation.ReleaseCommittedHostRoot();domain.GetType().GetMethod("DestroyOwnedNavigation",Hidden).Invoke(domain,null);census=new{navigation.PhysicalHostBudget.PhysicalBytes,navigation.PhysicalHostBudget.HeldBytes,navigation.PhysicalHostBudget.ActiveScopes};}
                 }finally{
                     try{if(ownedMouse?.added==true)InputSystem.RemoveDevice(ownedMouse);}finally{if(ownedKeyboard?.added==true)InputSystem.RemoveDevice(ownedKeyboard);}
-                    var report=new{stage,preparationQueued,runtimeEntries,seen,policy,tanks,groupSequence,tick=runtime?.Latest?.Tick,profile=runtime?.Latest?.ActiveProfile?.ProfileId,profileVersion=runtime?.Latest?.ActiveProfile?.DisplayName,originalInventory,FinalInventory=Inventory(),OwnedKeyboardRemoved=ownedKeyboard?.added!=true,OwnedMouseRemoved=ownedMouse?.added!=true,entryStates=entryStates.ToArray(),artifactErrors=artifactErrors.ToArray(),records=records.ToArray(),census};TestContext.WriteLine("A2_NORMAL_ACTIVATION "+JsonConvert.SerializeObject(report));var output=Environment.GetEnvironmentVariable("SPACEWARS_ACTIVATION_OUTPUT");if(!string.IsNullOrWhiteSpace(output)){Directory.CreateDirectory(output);File.WriteAllText(Path.Combine(output,"activation.json"),JsonConvert.SerializeObject(report,Formatting.Indented));}
+                    var report=new{stage,preparationQueued,runtimeEntries,seen,policy,tanks,groupSequence,tick=runtime?.Latest?.Tick,profile=runtime?.Latest?.ActiveProfile?.ProfileId,profileVersion=runtime?.Latest?.ActiveProfile?.DisplayName,originalInventory,FinalInventory=Inventory(),OwnedKeyboardRemoved=ownedKeyboard?.added!=true,OwnedMouseRemoved=ownedMouse?.added!=true,entryStates=entryStates.ToArray(),artifactErrors=artifactErrors.ToArray(),records=records.Select(row=>new{Entity=row.Key,row.Value.Group,row.Value.Request,row.Value.Recast}).ToArray(),groupEvidence=groupEvidence.ToArray(),
+                        Commands=commands,Members=members,Recast=publication?.RecastLongQueries,Projection=publication?.ProjectionFailure,census};TestContext.WriteLine("A2_NORMAL_ACTIVATION "+JsonConvert.SerializeObject(report));var output=Environment.GetEnvironmentVariable("SPACEWARS_ACTIVATION_OUTPUT");if(!string.IsNullOrWhiteSpace(output)){Directory.CreateDirectory(output);File.WriteAllText(Path.Combine(output,"activation.json"),JsonConvert.SerializeObject(report,Formatting.Indented));}
                 }
                 if(navigation!=null){Assert.Zero(navigation.PhysicalHostBudget.PhysicalBytes);Assert.Zero(navigation.PhysicalHostBudget.HeldBytes);Assert.Zero(navigation.PhysicalHostBudget.ActiveScopes);}
             }

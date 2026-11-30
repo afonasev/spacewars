@@ -92,7 +92,7 @@ namespace Spacewars.Runtime
         {
             // Called only after navigation admission succeeds in the prepared lane.
             BindTransactionTerms();profile=candidate;termProfiles[profile.Revision]=profile;
-            foreach(var u in units.Values){u.Health=Math.Min(u.Health,UnitMaximumHealth(u.Owner,u.Kind));if(u.Air!=null){u.Air.Actor.Speed=PlayableUnitRules.Speed(profile,u.Kind);u.Air.Actor.TurnSpeed=PlayableUnitRules.Turn(profile,u.Kind);}else navigation.Crowd.SetMobility(u.Id,PlayableUnitRules.Speed(profile,u.Kind,u.Kind==PlayableEntityKind.Tank&&UnitUpgraded(u)),PlayableUnitRules.Turn(profile,u.Kind));}
+            foreach(var u in units.Values){u.Health=Math.Min(u.Health,UnitMaximumHealth(u.Owner,u.Kind));if(u.Air!=null){u.Air.Actor.Speed=PlayableUnitRules.Speed(profile,u.Kind);u.Air.Actor.TurnSpeed=PlayableUnitRules.Turn(profile,u.Kind);}else navigation.Crowd.SetMobility(u.Id,PlayableUnitRules.Speed(profile,u.Kind,UnitChassis(u)),PlayableUnitRules.Turn(profile,u.Kind));}
             foreach(var b in buildings.Values)b.Health=Math.Min(b.Health,BuildingMaximumHealth(b.Owner,b.Kind));
             foreach(var owner in Owners)RecordArmy(owner);
         }

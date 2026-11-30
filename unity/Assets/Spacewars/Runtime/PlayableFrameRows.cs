@@ -79,9 +79,9 @@ namespace Spacewars.Runtime
             internal ShkvalCellsSnapshot ShkvalCells;
             internal double MaterializationProgress;
             internal double StasisRemaining;
-            internal bool RocketLauncher;
+            internal bool RocketLauncher,Warheads,Chassis,Piercing;
             internal CerberusWeaponPose? Flames;
-            internal BallisticPoint? IglaBeam;
+            internal BallisticPoint? IglaBeam; internal LeviathanSweep? Sweep;
 
             internal PlayableEntitySnapshot Build()
             {
@@ -92,7 +92,7 @@ namespace Spacewars.Runtime
                     Queue.Build(), MaxHealth, ExactHealth, WeaponSystemsLevel, DefensiveSystemsLevel,
                     Altitude, Pitch, Roll, Departing, WeaponPitch, WeaponSequence, WeaponReload,
                     ShkvalCells, MaterializationProgress, StasisRemaining, RocketLauncher, Flames,
-                    IglaBeam);
+                    IglaBeam,Sweep,Warheads,Chassis,Piercing);
             }
         }
 
@@ -153,7 +153,7 @@ namespace Spacewars.Runtime
             double altitude=0, double pitch=0, double roll=0, bool departing=false, double weaponPitch=0,
             int weaponSequence=0, double weaponReload=0, ShkvalCellsSnapshot shkvalCells=null,
             double materializationProgress=1, double stasisRemaining=0, bool rocketLauncher=false,
-            CerberusWeaponPose? flames=null, BallisticPoint? iglaBeam=null)
+            CerberusWeaponPose? flames=null, BallisticPoint? iglaBeam=null, LeviathanSweep? sweep=null,bool warheads=false,bool chassis=false,bool piercing=false)
         {
             rows.CaptureEntity(new EntityFrameRow
             {
@@ -167,7 +167,7 @@ namespace Spacewars.Runtime
                 Roll = roll, Departing = departing, WeaponPitch = weaponPitch,
                 WeaponSequence = weaponSequence, WeaponReload = weaponReload, ShkvalCells = shkvalCells,
                 MaterializationProgress = materializationProgress, StasisRemaining = stasisRemaining,
-                RocketLauncher = rocketLauncher, Flames = flames, IglaBeam = iglaBeam
+                RocketLauncher = rocketLauncher, Warheads = warheads, Chassis = chassis, Piercing = piercing, Flames = flames, IglaBeam = iglaBeam, Sweep = sweep
             });
         }
 

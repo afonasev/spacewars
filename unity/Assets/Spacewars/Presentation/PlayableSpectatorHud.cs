@@ -46,6 +46,7 @@ namespace Spacewars.Presentation
         }
         private void ReadPresentationFrame()
         {
+            if(RemoteMatch){view=ReadLanView(LocalOwnerId);return;}
             if(spectatorMode){ownerFrame=localBinding!=null?runtime.OfflineFrame:null;spectatorFrame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);view=spectatorFrame?.Perspective(spectatorPerspective);ValidateInspection();}else {ownerFrame=matchSetup?.Participants!=null?runtime.OfflineFrame:null;view=ownerFrame!=null?ownerFrame.Views[LocalOwnerId]:runtime.Latest;}
         }
         private void CreateSpectatorHud()
@@ -114,9 +115,9 @@ namespace Spacewars.Presentation
         private static VisualElement SpectatorRow(){var r=new VisualElement();r.style.flexDirection=FlexDirection.Row;r.style.alignItems=Align.Center;r.style.height=32;r.style.flexShrink=0;return r;}
         private static Label SpectatorCell(string text,float width){var l=new Label(text);l.style.width=width;l.style.minWidth=width;l.style.flexShrink=0;l.style.fontSize=11;l.style.marginLeft=0;l.style.marginRight=0;l.style.paddingLeft=8;l.style.unityTextAlign=TextAnchor.MiddleLeft;l.style.overflow=Overflow.Hidden;return l;}
         private VisualElement SpectatorIcons(float width){var e=new VisualElement();e.style.width=width;e.style.flexShrink=0;e.style.flexDirection=FlexDirection.Row;e.style.alignItems=Align.Center;e.style.overflow=Overflow.Hidden;return e;}
-        private void SpectatorIcon(VisualElement parent,string glyph,string tooltip,double progress=-1,string badge=null)
+        private void SpectatorIcon(VisualElement parent,string glyph,string tooltip,double progress=-1,string badge=null,bool unitPortrait=false)
         {
-            SpectatorTile(parent,glyph).Update(glyph,tooltip,progress,badge);
+            SpectatorTile(parent,glyph).Update(glyph,tooltip,progress,badge,unitPortrait:unitPortrait);
         }
 
         private SpectatorIconTile SpectatorTile(VisualElement parent,string glyph)
@@ -145,10 +146,10 @@ namespace Spacewars.Presentation
                 focusable=true;style.width=22;style.height=26;style.flexShrink=0;style.marginRight=2;style.backgroundColor=new Color(.12f,.19f,.21f,.9f);
                 icon=new OrbitalGlyph(glyph){pickingMode=PickingMode.Ignore};icon.style.width=21;icon.style.height=22;Add(icon);
             }
-            internal void Update(string glyph,string text,double progress,string badge,bool unitCount=false)
+            internal void Update(string glyph,string text,double progress,string badge,bool unitCount=false,bool unitPortrait=false)
             {
                 tooltip=text;overflow?.RemoveFromHierarchy();
-                if(icon.parent!=this)Insert(0,icon);icon.Kind=glyph;
+                if(icon.parent!=this)Insert(0,icon);icon.SetArtwork(glyph,fitSquarePortrait:unitPortrait||unitCount);
                 if(progress>=0){
                     if(bar==null){bar=new VisualElement{pickingMode=PickingMode.Ignore};bar.style.position=Position.Absolute;bar.style.left=0;bar.style.bottom=0;bar.style.height=2;bar.style.backgroundColor=Amber;}
                     if(bar.parent!=this)Insert(1,bar);
@@ -200,7 +201,7 @@ namespace Spacewars.Presentation
             spectatorTooltip.text=spectatorTooltipTarget.tooltip;
         }
 
-        private static readonly PlayableEntityKind[] SpectatorUnitKinds={PlayableEntityKind.Explorer,PlayableEntityKind.Tank,PlayableEntityKind.Shkval,PlayableEntityKind.Hawk,PlayableEntityKind.Skat,PlayableEntityKind.Igla,PlayableEntityKind.Cerberus};
+        private static readonly PlayableEntityKind[] SpectatorUnitKinds={PlayableEntityKind.Explorer,PlayableEntityKind.Tank,PlayableEntityKind.Shkval,PlayableEntityKind.Hawk,PlayableEntityKind.Skat,PlayableEntityKind.Igla,PlayableEntityKind.Cerberus,PlayableEntityKind.Leviathan};
         private void UpdateSpectatorUnits(VisualElement units,PlayableSnapshot player)
         {
             var counts=player.Entities.Where(e=>e.Owner==player.Owner&&e.Health>0)
@@ -228,20 +229,20 @@ namespace Spacewars.Presentation
         private void UpdateSpectatorProduction(VisualElement production,PlayableSnapshot player)
         {
             var buildings=player.Buildings.Where(b=>b.Owner==player.Owner&&b.Health>0).OrderBy(b=>b.Id);
-            var work=new List<(string Glyph,string Name,double Progress,string Badge)>();
+            var work=new List<(string Glyph,string Name,double Progress,string Badge,bool UnitPortrait)>();
             foreach(var building in buildings)
             {
                 var state=building.PrivateState;
                 var name=BuildingName(building.Kind);
                 if(building.Phase==ConstructionPhase.Constructing)
-                    work.Add((OrbitalPrecision.BuildingGlyph(building.Kind),name,building.Progress,null));
+                    work.Add((OrbitalPrecision.BuildingGlyph(building.Kind),name,building.Progress,null,false));
                 if(state==null)continue;
 
                 var producerUpgrade=state.Orders.FirstOrDefault(order=>order.Active&&order.IsUpgrade);
                 var scienceUpgrade=state.Research.FirstOrDefault(order=>order.Active&&order.Kind==PlayableResearchKind.ScientificCenterUpgrade);
                 if(producerUpgrade!=null||scienceUpgrade!=null||state.Upgrade?.Active==true)
                     work.Add((OrbitalPrecision.BuildingArtwork(building.Kind,true),"Улучшение · "+name,
-                        producerUpgrade?.Progress??scienceUpgrade?.Progress??state.Upgrade.Progress,null));
+                        producerUpgrade?.Progress??scienceUpgrade?.Progress??state.Upgrade.Progress,null,false));
             }
             foreach(var building in buildings)
             {
@@ -249,10 +250,10 @@ namespace Spacewars.Presentation
                 if(state==null)continue;
                 foreach(var order in state.Orders.Where(order=>order.Active&&!order.IsUpgrade))
                     work.Add((SpectatorUnitGlyph(order.Kind),UnitName(order.Kind),order.Progress,
-                        state.Repeat&&state.RepeatKind==order.Kind?"∞":null));
+                        state.Repeat&&state.RepeatKind==order.Kind?"∞":null,true));
             }
             production.userData=0;
-            foreach(var item in work.Take(3))SpectatorIcon(production,item.Glyph,item.Name,item.Progress,item.Badge);
+            foreach(var item in work.Take(3))SpectatorIcon(production,item.Glyph,item.Name,item.Progress,item.Badge,item.UnitPortrait);
             if(work.Count>3)
             {
                 var names=work.GroupBy(item=>item.Name)
@@ -280,7 +281,7 @@ namespace Spacewars.Presentation
                     ResearchName(order.Kind)+(order.Complete?" ✓":" · в работе"))));
             FinishSpectatorCell(upgrades);
         }
-        private static string SpectatorUnitGlyph(PlayableEntityKind kind)=>kind==PlayableEntityKind.Igla?"igla":kind==PlayableEntityKind.Cerberus?"cerberus":kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Hawk?"hawk":kind==PlayableEntityKind.Explorer?"explorer":kind==PlayableEntityKind.Shkval?"shkval":"tank";
+        private static string SpectatorUnitGlyph(PlayableEntityKind kind)=>RadialActionPresentation.UnitArtwork(kind,false);
         private string SpectatorName(PlayableSnapshot player)=>matchSetup==null?player.OwnerId:matchSetup.ParticipantName((int)player.Owner);
         private Color SpectatorPaint(PlayableOwner owner)=>matchSetup!=null?MatchPaint(owner):Color.HSVToRGB((int)owner/8f,.5f,.9f);
         private int SpectatorTeam(PlayableSnapshot player)=>player.Team;

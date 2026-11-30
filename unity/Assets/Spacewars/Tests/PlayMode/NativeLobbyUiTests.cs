@@ -628,9 +628,14 @@ public sealed class NativeLobbyUiTests
             var settings=NativeSettingsView.Open(root,navigation,()=>{});
             for(int i=0;i<5;i++)yield return null;
             var fields=settings.Query<DropdownField>().ToList();
-            CollectionAssert.AreEquivalent(new[]{"settings-resolution","settings-fps-limit","settings-graphics-aa"},fields.Select(field=>field.name));
+            CollectionAssert.AreEquivalent(new[]{"settings-resolution","settings-fps-limit","settings-graphics-aa","settings-keyboard-layout"},fields.Select(field=>field.name));
             foreach(var field in fields)
             {
+                if (field.name == "settings-keyboard-layout")
+                {
+                    navigation.ActivateElement(settings.Q<Button>("settings-tab-Управление"));
+                    yield return null;
+                }
                 field.GetFirstAncestorOfType<ScrollView>().ScrollTo(field);
                 yield return null;
                 var anchor=field.worldBound.center;
@@ -741,6 +746,80 @@ public sealed class NativeLobbyUiTests
         }
         finally{if(menu!=null)UnityEngine.Object.DestroyImmediate(menu.gameObject);}
     }
+    [UnityTest] public IEnumerator NetworkLaunchKeepsRoomChatVisibleThroughCountdown()
+    {
+        typeof(PlayableBootstrap).GetField("nativeMainMenuEnabled", Flags).SetValue(app, true);
+        Call("ShowMainMenu");
+        yield return null;
+        Call("OpenLanGames");
+        typeof(PlayableBootstrap).GetField("lanRoomName", Flags).SetValue(app, new TextField { value = "Countdown QA" });
+        typeof(PlayableBootstrap).GetMethod("CreateLanRoom", Flags).Invoke(app, new object[] { "Host" });
+        var room = Get<LanRoomHost>("lanHost");
+        Assert.That(room, Is.Not.Null);
+        Assert.That(room.AddBot(), Is.True);
+        Call("PumpLan");
+        var start = Get<Button>("lanStart");
+        Assert.That(start.enabledInHierarchy, Is.True);
+
+        Call("BeginLanHostMatch");
+        var chat = Get<Label>("lanRoomChat");
+        double deadline = Time.realtimeSinceStartupAsDouble + 12;
+        var digits = new[] { "5", "4", "3", "2", "1" };
+        for (int count = 1; count <= digits.Length; count++)
+        {
+            string expected = string.Join("\n", digits.Take(count));
+            while (chat.text != expected)
+            {
+                Assert.That(Time.realtimeSinceStartupAsDouble, Is.LessThan(deadline));
+                yield return null;
+                Call("PumpLan");
+            }
+            Assert.That(start.enabledInHierarchy, Is.False);
+            Assert.That(Get<VisualElement>("lanScreen"), Is.Not.Null);
+            Assert.That(Get<bool>("preparing"), Is.False);
+            Assert.That(Get<PlayableRuntime>("runtime"), Is.Null);
+        }
+
+        while (!Get<bool>("preparing"))
+        {
+            Assert.That(Time.realtimeSinceStartupAsDouble, Is.LessThan(deadline));
+            yield return null;
+            Call("PumpLan");
+        }
+        Assert.That(Get<VisualElement>("lanScreen"), Is.Null);
+    }
+
+    [UnityTest] public IEnumerator InstalledMenuSkipsCampaignAndOpensNetworkCatalog()
+    {
+        typeof(PlayableBootstrap).GetField("nativeMainMenuEnabled",Flags).SetValue(app,true);
+        Call("ShowMainMenu");
+        yield return null;
+        var menu=Get<NativeMainMenu>("nativeMainMenu");
+        try
+        {
+            var root=Get<VisualElement>("root");
+            var network=menu.ScreenRoot.Q<Button>("main-network");
+            Assert.IsTrue(network.enabledInHierarchy);
+            Assert.IsFalse(NativeMenuNavigation.Visible(menu.ScreenRoot.Q<Button>("main-campaign")));
+            menu.RestoreFocus();
+            menu.Navigation.Move(Vector2.down);
+            Assert.AreSame(network,root.focusController.focusedElement);
+            menu.Navigation.Activate();
+            yield return null;
+            var catalog=root.Q("native-lan-screen");
+            Assert.NotNull(catalog);
+            Assert.NotNull(catalog.Q<Button>("lan-mode-local"));
+            Assert.NotNull(catalog.Q<Button>("lan-mode-internet"));
+            Assert.IsNull(Get<Spacewars.Runtime.PlayableRuntime>("runtime"));
+
+            menu.Navigation.Back();
+            yield return null;
+            Assert.IsNull(root.Q("native-lan-screen"));
+            Assert.AreSame(network,root.focusController.focusedElement);
+        }
+        finally{if(menu!=null)UnityEngine.Object.DestroyImmediate(menu.gameObject);}
+    }
+
     [UnityTest] public IEnumerator DominationWinnerHearsOneLosingCommanderBeforeResults()
     {
         void Set(string field,object value)=>typeof(PlayableBootstrap).GetField(field,Flags).SetValue(app,value);

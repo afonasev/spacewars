@@ -95,6 +95,24 @@ public sealed class ProvingResetTests
         Capture("before-reset");yield return PressReset("Сбросить");AssertEmpty();
         for(int i=0;i<5;i++)yield return null;Capture("after-reset");
     }
+    [UnityTest] public IEnumerator LandscapeSelectionClearsBothSidesAndResetKeepsSelectedMap()
+    {
+        var layer=Get<VisualElement>("provingGroundLayer");
+        var navigation=Get<NativeMenuNavigation>("menuNavigation");
+        var old=Get<PlayableRuntime>("runtime");
+        navigation.ActivateElement(layer.Q<Button>("proving-landscape"));
+        Assert.AreEqual(DisplayStyle.Flex,layer.Q("proving-landscape-choices").style.display.value);
+        for(int i=0;i<3;i++)yield return null;
+        Capture("landscape-choices");
+        navigation.ActivateElement(layer.Q<Button>("proving-landscape-Narrow"));
+        yield return Until(()=>!Get<bool>("provingGroundBusy")&&!ReferenceEquals(old,Get<PlayableRuntime>("runtime"))&&Get<PlayableRuntime>("runtime").IsPrepared);
+        Assert.True(old.IsStopped);
+        Assert.AreEqual(ProvingGroundLandscape.Narrow,Get<ProvingGroundSetup>("provingGround").Landscape);
+        AssertEmpty();
+        yield return PressReset("Сбросить");
+        Assert.AreEqual(ProvingGroundLandscape.Narrow,Get<ProvingGroundSetup>("provingGround").Landscape);
+        AssertEmpty();
+    }
     [UnityTest] public IEnumerator ReturnToPreparationPreservesRecipeThenResetClearsIt()
     {
         Set("provingGroundBattle",true);yield return PressReset("К расстановке");

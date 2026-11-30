@@ -57,11 +57,10 @@ namespace Spacewars.Presentation
             chatCompose.style.display=DisplayStyle.None;chatPanel.Add(chatCompose);
             chatChannelLabel=new Label{name="chat-channel",pickingMode=PickingMode.Ignore};
             chatCompose.Add(chatChannelLabel);
-            chatInput=new TextField{name="chat-input",maxLength=NativeMatchChat.TextLimit,multiline=false};
+            chatInput=CreateChatInput();
             chatCompose.Add(chatInput);
             chatText=chatInput.Q(className:TextField.inputUssClassName).Q<TextElement>();
             StyleChatText(chatChannelLabel);
-            StyleChatText(chatText);
             chatInput.RegisterValueChangedCallback(evt=>{var normalized=NativeMatchChat.Normalize(evt.newValue);if(normalized!=evt.newValue)chatInput.SetValueWithoutNotify(normalized);});
             // The match keyboard handler owns send/cancel; leave editing keys to the TextField.
             chatInput.RegisterCallback<KeyDownEvent>(evt=>
@@ -77,6 +76,12 @@ namespace Spacewars.Presentation
                 if(chatOpen&&!ChatFieldContainsFocus(evt.relatedTarget))
                     CloseChat(false);
             });
+        }
+        private TextField CreateChatInput()
+        {
+            var field = new TextField { name = "chat-input", maxLength = NativeMatchChat.TextLimit, multiline = false };
+            StyleChatText(field.Q(className: TextField.inputUssClassName).Q<TextElement>());
+            return field;
         }
         private bool ChatFieldContainsFocus(Focusable target)
         {
@@ -98,7 +103,11 @@ namespace Spacewars.Presentation
         }
         private void BindChatInput()
         {
+            menuNavigation.ChatOwnsEnter = () => lanPauseBanner != null && menuNavigation.Scope == lanPauseBanner &&
+                LanFieldFrozen && (LanGuest?.LostAt.HasValue != true || LanGuest.CanCommunicateWhileWaiting);
             input.OpenChat=OpenChat;
+            input.FrozenFieldInput=()=>LanFieldFrozen;
+            input.OpenFrozenMap=OpenLanSignalMap;
             input.IsTextEntryActive=()=>chatOpen;
             input.ChatOverridesHudFocus=SpectatorHudHasChatPriority;
             input.SubmitTextEntry=SubmitChat;
@@ -107,7 +116,8 @@ namespace Spacewars.Presentation
         }
         private void OpenChat(bool all)
         {
-            if(chatOpen||!SeatUsesKeyboard||MenuOwnsInput||view==null||view.Outcome!=Spacewars.Simulation.PlayableMatchOutcome.Playing||SharedChat==null)return;
+            if (LanGuest?.LostAt.HasValue == true && !LanGuest.CanCommunicateWhileWaiting) return;
+            if(chatOpen||!SeatUsesKeyboard||MenuOwnsInput&&!LanFieldFrozen||view==null||view.Outcome!=Spacewars.Simulation.PlayableMatchOutcome.Playing||SharedChat==null)return;
             if(IsChatSpectator&&!SharedChat.CanWrite(ChatAuthorId))SharedChat.RegisterSpectator(ChatAuthorId,"Зритель");
             if(!SharedChat.CanWrite(ChatAuthorId))return;
             input.ClearMode();battleGestures.Cancel();CloseMap();
@@ -115,6 +125,7 @@ namespace Spacewars.Presentation
             chatChannelLabel.text=NativeMatchChat.AudienceLabel(chatChannel)+":";
             chatInput.SetValueWithoutNotify("");chatOpen=true;
             chatPanel.style.display=chatCompose.style.display=DisplayStyle.Flex;
+            if(LanFieldFrozen){if(menuNavigation.Scope==lanPauseBanner)menuNavigation.SetScope(null);chatPanel.BringToFront();}
             chatText.Focus();
             // The hidden field may still have its previous layout during the opening key edge.
             if(!ChatFieldContainsFocus(root.focusController.focusedElement))
@@ -125,7 +136,11 @@ namespace Spacewars.Presentation
         }
         private void SubmitChat()
         {
-            if(chatOpen)SharedChat?.Send(ChatAuthorId,chatChannel,chatInput.value,Time.unscaledTimeAsDouble);
+            if(chatOpen)
+            {
+                if(LanMatch)SendLanChat(generation,ChatAuthorId,chatChannel,NativeMatchChat.Normalize(chatInput.value).Trim());
+                else SharedChat?.Send(ChatAuthorId,chatChannel,chatInput.value,Time.unscaledTimeAsDouble);
+            }
             CloseChat();UpdateChatHud();
         }
         private void CloseChat(bool restoreFocus=true)
@@ -144,7 +159,7 @@ namespace Spacewars.Presentation
                 PresentAiGreetings();
                 PresentBotRemark();
             }
-            bool visible=!inLobby&&!preparing&&(!paused||runtime?.Result!=null)&&!ResultsVisible&&view!=null;
+            bool visible=!inLobby&&!preparing&&(!paused||LanMatch||runtime?.Result!=null)&&!ResultsVisible&&view!=null;
             if(!visible){CloseChat();chatPanel.style.display=DisplayStyle.None;return;}
             double now=Time.unscaledTimeAsDouble;
             var messages=(SharedChat?.Visible(ChatAuthorId,IsChatSpectator,now)??Array.Empty<NativeMatchChat.Message>())
@@ -185,10 +200,15 @@ namespace Spacewars.Presentation
                 paint = MatchPaint((PlayableOwner)message.Author);
             else if (message.Color >= 0)
                 ColorUtility.TryParseHtmlString(NativeLobbyConfiguration.ColorHex[message.Color], out paint);
+            return NativeMatchChat.AudienceLabel(message.Team)+" "+ChatLineText(message.Name,message.Text,paint);
+        }
+
+        private static string ChatLineText(string name,string text,Color paint)
+        {
             // Escape every user '<' independently, including literal closing tags.
             string Literal(string value) => value.Replace("<","<noparse><</noparse>");
-            return NativeMatchChat.AudienceLabel(message.Team)+" <color=#"+ColorUtility.ToHtmlStringRGB(paint)+
-                "><b>"+Literal(message.Name)+":</b></color> "+Literal(message.Text);
+            return "<color=#"+ColorUtility.ToHtmlStringRGB(paint)+
+                "><b>"+Literal(name)+":</b></color> "+Literal(text);
         }
 
         private void ReadAiCommunications()

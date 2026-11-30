@@ -44,6 +44,42 @@ class QaContractTests(unittest.TestCase):
     def test_complete_contract(self):
         self.assertEqual(18, self.validate(self.document())['passed'])
 
+    def test_release_plan_contains_core_and_exact_affected_contract(self):
+        output = io.StringIO()
+        args = ['check_qa.py', '--scope', 'release', '--release-area', 'maps', '--plan']
+        with patch('sys.argv', args), redirect_stdout(output):
+            self.assertEqual(0, check_qa.run())
+        result = json.loads(output.getvalue())
+        self.assertFalse(result['full_gameplay_gate'])
+        self.assertEqual('NotRun', result['result'])
+        play = result['expected_methods']['PlayMode']
+        self.assertEqual(1, play['NativeLobbyUiTests.AllAiLobbyStartsViewerAndResetsOnHumanSession'])
+        self.assertEqual(11, play['Spacewars.Tests.PlayMode.RelayAllMapsOrdinaryTests.PreparedRelayGroundLoadsFromLobbyTwice'])
+        self.assertFalse(any('EveryLobbyMapContinuesWithoutErrors' in method for method in play))
+
+    def test_noncampaign_release_preserves_only_nunit_explicit_as_not_run(self):
+        root = self.document()
+        root.set('total', '19')
+        root.set('skipped', '1')
+        name = 'NativeDiagnostics.CaptureOptionalReplay'
+        skipped = ET.SubElement(root, 'test-case', fullname=name, result='Skipped',
+                                runstate='Explicit', label='Explicit')
+        result = check_qa.validate_nunit_run(root, release_noncampaign=True)
+        self.assertEqual(18, result['passed'])
+        self.assertEqual([name], result['explicit_not_run'])
+        self.assertNotIn(name, result['tests'])
+        with self.assertRaises(ValueError):
+            check_qa.validate_nunit_run(root)
+        skipped.set('runstate', 'Runnable')
+        with self.assertRaises(ValueError):
+            check_qa.validate_nunit_run(root, release_noncampaign=True)
+        skipped.set('runstate', 'Explicit')
+        root[0].set('fullname', 'PreparedMapSceneTests.ChangedProfileRebuildsThenPersistsAndWorldsOwnTheirFogMeshesAndGate')
+        with self.assertRaises(ValueError):
+            check_qa.validate_nunit_run(root, release_noncampaign=True)
+        root[0].set('fullname', 'InstalledMenu.InstalledMenuSkipsCampaignAndOpensNetworkCatalog')
+        self.assertEqual(18, check_qa.validate_nunit_run(root, release_noncampaign=True)['passed'])
+
     def test_missing_current_research_layout_regression_fails(self):
         root = self.document()
         case = next(c for c in root if c.get('fullname').endswith('.PopulatedResearchStaysBesideMapWithoutCoveringHeaderAt800'))

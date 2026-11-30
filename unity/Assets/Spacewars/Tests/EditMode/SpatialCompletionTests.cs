@@ -104,15 +104,6 @@ namespace Spacewars.Tests.EditMode
         {
             int id=Spawn(-12,-12);Send(id,default(NavPoint),PlayableCommandKind.Hold);Send(id,new NavPoint(-10,-12));Restore(Save());Arrive(id);
         }
-        [TestCase(false)][TestCase(true)] public void ExactLegacyV9LayoutsDoNotInventReceipts(bool preA1)
-        {
-            int id=Spawn(-12,-12);Send(id,new NavPoint(-10,-12));Deliver();Step(4);var state=PlayableWorldState.Decode(Save());var binding=state.Binding.ToArray();
-            // The positional domain and history bytes are unchanged; omit only the new tagged tail.
-            state=PlayableWorldState.Decode(QueueLegacyLayout.Convert(state.Encode(),PlayableProfile.Default,preA1,nav.Crowd.Units.Count));
-            Assert.AreEqual(9,state.Version);Restore(state.Encode());Step(200);Assert.Null(Receipt(id));
-            CollectionAssert.AreEqual(binding,PlayableWorldState.Decode(Save()).Binding);
-            Send(id,new NavPoint(-12,-10));Arrive(id);Assert.AreEqual(2,Receipt(id).Order.Sequence);
-        }
         [TestCase(0)][TestCase(1)][TestCase(2)][TestCase(3)] public void UnknownTruncatedDuplicateAndInvalidReceiptExtensionRejects(int corruption)
         {
             actualHost=new UnityHostRouteService();

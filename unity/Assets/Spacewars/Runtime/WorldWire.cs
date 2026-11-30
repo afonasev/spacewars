@@ -851,6 +851,11 @@ namespace Spacewars.Runtime
             }}if(!legacyQueue){w.Write(p.UnitOrderQueueLimit);Number(w,p.CameraEdgePanSpeed);Number(w,p.CameraEdgePanZonePixels);}
             if(!legacyQueue&&!legacyMarch){Number(w,p.GroupMarchMaximumStretch);Number(w,p.IncomeMarkerFontPixels);Number(w,p.IncomeMarkerRisePixels);Number(w,p.IncomeMarkerDurationSeconds);Number(w,p.RallyFlagHeight);}
             if(legacyQueue||legacyMarch){if(!p.Navigation.HasCrowdV1Defaults)throw new ArgumentException("Legacy binding requires v1 crowd defaults.");}else p.Navigation.WriteCrowdBinding(w);if(p.HasAccruedCreditExtension){w.Write(0x41434331);w.Write(p.MaxAccruedCredits);}if(p.UsesRecastGroundRoutes){w.Write(0x52435331);w.Write(1);}if(!legacyQueue&&!legacyMarch)WriteEffectiveProfileBindingV1(w,p);foreach(var f in OrbitalProfileMetadata.Fields)Number(w,f.Read(profileData));
+            if(p.TypedCombat)
+            {
+                w.Write(0x54595031);
+                foreach(var field in PlayableProfileMetadata.TypedCombatFields)Number(w,field.Read(profileData));
+            }
             if(p.ShkvalGuidanceFireIntervalMultiplier!=1)
             {
                 w.Write(0x53475231); // SGR1
@@ -968,6 +973,7 @@ namespace Spacewars.Runtime
                 var data=p.CopyData();
                 foreach(var field in PlayableProfileMetadata.NewUnitTermFields)Number(w,field.Read(data));
             }
+            if(p.HasCustomLeviathanTerms){w.Write(0x4C455649);var terms=p.CopyData();foreach(var field in PlayableProfileMetadata.LeviathanFields)Number(w,field.Read(terms));}
             if(p.HasCustomIglaTerms){w.Write(0x49474c41);var igla=p.CopyData();foreach(var field in PlayableProfileMetadata.IglaFields)Number(w,field.Read(igla));}
             if(p.HasCustomCerberusEngagementRange){w.Write(0x43455245);Number(w,p.CopyData().cerberusEngagementRange);}
             if(p.HasCustomCerberusTerms)

@@ -757,11 +757,11 @@ namespace Spacewars.Tests.EditMode
             Assert.True(ledger.Accept(entry));int before=ledger.Liquid;
             Assert.AreEqual(PlayableCommandStatus.Applied,Call("QueueResearch",center,PlayableOwner.Player,PlayableResearchKind.ExplorerAssaultGuns,null));
             bool paid=(bool)Call("AiCommandPaid",action);Assert.False(paid);Assert.True(ledger.Reconcile(entry.Id,receipt,PlayableAiDeliveryStatus.Applied,paid));
-            Call("ReconcileAiPayments",ledger);Assert.AreEqual(before,ledger.Liquid);Assert.AreEqual(1,ledger.Capture().Unpaid.Count);Assert.Zero(ledger.PaidTotal);
-            Call("AdvanceResearch",profile.TankChassisSeconds);Call("ReconcileAiPayments",ledger);
+            Call("ReconcileAiPayments",ledger,null);Assert.AreEqual(before,ledger.Liquid);Assert.AreEqual(1,ledger.Capture().Unpaid.Count);Assert.Zero(ledger.PaidTotal);
+            Call("AdvanceResearch",profile.TankChassisSeconds);Call("ReconcileAiPayments",ledger,null);
             Assert.Zero(ledger.Unpaid);Assert.AreEqual((long)Math.Ceiling(profile.ExplorerAssaultCost),ledger.PaidTotal);Assert.AreEqual(before-(int)Math.Ceiling(profile.ExplorerAssaultCost),ledger.Liquid);
             Assert.IsEmpty(ledger.Capture().Unpaid);Assert.AreEqual(1,ledger.Capture().Paid.Count);
-            Call("ReconcileAiPayments",ledger);Assert.AreEqual((long)Math.Ceiling(profile.ExplorerAssaultCost),ledger.PaidTotal);
+            Call("ReconcileAiPayments",ledger,null);Assert.AreEqual((long)Math.Ceiling(profile.ExplorerAssaultCost),ledger.PaidTotal);
         }
     }
 }

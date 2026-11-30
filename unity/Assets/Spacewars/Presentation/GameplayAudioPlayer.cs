@@ -46,13 +46,16 @@ namespace Spacewars.Presentation
             bool pending = false;
             foreach (var unit in view.Entities)
             {
-                if (unit.Owner != view.Owner || unit.Kind != PlayableEntityKind.Hawk ||
+                if (unit.Owner != view.Owner || (unit.Kind != PlayableEntityKind.Hawk &&
+                    unit.Kind != PlayableEntityKind.Leviathan && unit.Kind != PlayableEntityKind.Shkval) ||
                     !flight.FlightSequences.TryGetValue(unit.Id, out var sequence)) continue;
                 var stamp = unit.OrderStamp;
                 if (stamp == null || stamp.Sequence < sequence) { pending = true; continue; }
                 if (stamp.Sequence != sequence || stamp.Origin != PlayableOrderOrigin.Human ||
                     stamp.Kind != flight.Command.Kind) continue;
-                if (!unit.Moving && unit.NavigationOutcome == NavigationOutcome.Arrived && unit.CurrentOrder == null) return unit.Id;
+                if (unit.Completion?.Order?.Sequence == sequence &&
+                    unit.Completion.Order.Revision == stamp.Revision) return unit.Id;
+                if (unit.Kind != PlayableEntityKind.Shkval && !unit.Moving && unit.NavigationOutcome == NavigationOutcome.Arrived && unit.CurrentOrder == null) return unit.Id;
                 if (unit.Moving || unit.CurrentOrder != null) pending = true;
             }
             return pending ? 0 : -1;
@@ -84,13 +87,13 @@ namespace Spacewars.Presentation
 
         public void Initialize()
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             if(voices!=null)return;
             profile=NativeGameplayAudioProfile.Current;profile.Validate();
             plan=new GameplayAudioPlan(profile);
             var shkvalImpacts=Enumerable.Range(0,GameplayAudioPlan.MaxShkvalImpactUnits+1).Select(GameplayAudioPlan.ShkvalImpactClip);
             var weaponClips=new[]{GameplayAudioPlan.IglaShotClip,GameplayAudioPlan.HawkRocketLaunchClip,GameplayAudioPlan.HawkRocketImpactClip,
-                GameplayAudioPlan.VeprBuildingImpactClip,GameplayAudioPlan.VeprShotClip,
+                "leviathan-shot","leviathan-impact",GameplayAudioPlan.VeprBuildingImpactClip,GameplayAudioPlan.VeprShotClip,
                 GameplayAudioPlan.VeprUnitImpactClip,GameplayAudioPlan.ExplorerBurstShotClip,
                 GameplayAudioPlan.SentryTurretShotClip,GameplayAudioPlan.GaussTowerShotClip};
             foreach(var key in new[]{"ability-reinforcement","ability-reinforcement-ready","ability-stasis","ability-stasis-release","ability-nanobots","ability-production-boost","ability-nuclear-descent","ability-nuclear-impact","ability-system-failure","ability-scan","ability-mine","ability-hack","tank-shot","burst-shot","impact","explosion","building-collapse","order","reject","movement-loop","construction","demolition","repair","motion-start","motion-stop","damage","queued","work-start","ready","cancel","warning","select","ui","match-start","pause","result"}.Concat(shkvalImpacts).Concat(weaponClips))
@@ -99,7 +102,7 @@ namespace Spacewars.Presentation
                 {
                     GameplayAudioPlan.HawkRocketLaunchClip or GameplayAudioPlan.VeprShotClip or GameplayAudioPlan.ExplorerBurstShotClip or GameplayAudioPlan.SentryTurretShotClip => 4,
                     GameplayAudioPlan.VeprUnitImpactClip => 8,
-                    "tank-shot" or "burst-shot" or "impact" or "explosion" or "construction" or "demolition" or "repair" or "damage" => 3,
+                    "leviathan-shot" or "tank-shot" or "burst-shot" or "impact" or "explosion" or "construction" or "demolition" or "repair" or "damage" => 3,
                     _ => 1,
                 };
                 clips[key]=Enumerable.Range(1,n).Select(i=>Resources.Load<AudioClip>("Sfx/Hybrid/"+key+"-"+i)).ToArray();
@@ -138,7 +141,7 @@ namespace Spacewars.Presentation
         public void Command(PlayableCommand command,bool accepted) => Command(command, accepted, null);
         internal void Command(PlayableCommand command,bool accepted,RadioOrder order)
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             Initialize();if(command==null||command.Origin==PlayableOrderOrigin.Ai||command.Kind==PlayableCommandKind.Restart||command.Kind==PlayableCommandKind.SignalAttack||command.Kind==PlayableCommandKind.SignalDefend||command.Kind==PlayableCommandKind.SignalRecon)return;
             string key=command.Generation+":"+command.PlayerId+":"+command.Sequence;
             double now=Time.unscaledTimeAsDouble;
@@ -154,7 +157,7 @@ namespace Spacewars.Presentation
         }
         public void Receipt(PlayableCommandReceipt receipt,long commandGeneration)
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             if(receipt==null||receipt.Status==PlayableCommandStatus.Accepted)return;
             string key=commandGeneration+":"+receipt.OwnerId+":"+receipt.Sequence;
             if(!pendingCommands.Remove(key))return;
@@ -167,7 +170,7 @@ namespace Spacewars.Presentation
             if(receipt.Status!=PlayableCommandStatus.Applied&&receipt.Status!=PlayableCommandStatus.Cancelled&&commandKeys.TryGetValue(key,out var at)&&Time.unscaledTimeAsDouble-at<2)
                 Signal(false,Time.unscaledTimeAsDouble);
         }
-        public void TeamSignal(){if(NativeSilentStartup.IsSilent)return;Initialize();SignalClip("order",Time.unscaledTimeAsDouble,1);}
+        public void TeamSignal(){if(NativeSilentStartup.SuppressPlayback)return;Initialize();SignalClip("order",Time.unscaledTimeAsDouble,1);}
         private void Signal(bool accepted,double now)
         {
             SignalClip(accepted?"order":"reject",now,1);
@@ -182,19 +185,19 @@ namespace Spacewars.Presentation
         }
         public static void Ui()
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             var player=FindAnyObjectByType<GameplayAudioPlayer>();
             if(player&&player.isActiveAndEnabled){player.Initialize();player.SignalClip("ui",Time.unscaledTimeAsDouble);}
         }
         public void Selection(string owner,string signature,PlayableSnapshot view=null,ICollection<int> selected=null)
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             Initialize();radio.Select(view,selected,Time.unscaledTimeAsDouble);if(selections.TryGetValue(owner,out var previous)&&previous==signature)return;
             selections[owner]=signature;SignalClip("select",Time.unscaledTimeAsDouble);
         }
         public void PresentationState(long matchGeneration,bool active,bool paused,bool finished)
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             Initialize();string clip=null;
             if(finished&&!stateFinished)clip="result";
             else if(paused!=statePaused&&stateGeneration==matchGeneration)clip="pause";
@@ -204,7 +207,7 @@ namespace Spacewars.Presentation
         }
         public void Tick(IReadOnlyList<GameplayAudioScreen> screens,bool active,double seconds)
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             Initialize();
             if(!ReferenceEquals(profile,NativeGameplayAudioProfile.Current))
             {ResetAudio();foreach(var v in voices)Destroy(v.Source.gameObject);Destroy(notification.gameObject);Destroy(dominationTimer.gameObject);voices=null;Initialize();}

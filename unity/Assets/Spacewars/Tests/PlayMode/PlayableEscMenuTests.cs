@@ -56,13 +56,40 @@ public sealed class PlayableEscMenuTests
             var units=layer.Q<Button>("proving-tab-"+side+"-units");var research=layer.Q<Button>("proving-tab-"+side+"-research");
             Assert.True(units.ClassListContains("proving-tab-active"));Assert.False(research.ClassListContains("proving-tab-active"));
             Assert.AreNotEqual(units.style.backgroundColor.value,research.style.backgroundColor.value);
-            foreach(var kind in new[]{PlayableEntityKind.Tank,PlayableEntityKind.Explorer,PlayableEntityKind.Shkval,PlayableEntityKind.Hawk}){
+            foreach(var kind in new[]{PlayableEntityKind.Tank,PlayableEntityKind.Explorer,PlayableEntityKind.Shkval,PlayableEntityKind.Hawk,PlayableEntityKind.Leviathan}){
                 var button=layer.Q<Button>("proving-unit-"+side+"-"+kind);
-                Assert.False(button.text.Contains("поставить"));Assert.AreEqual(kind.ToString().ToLowerInvariant(),button.Q<OrbitalGlyph>().Kind);
+                Assert.NotNull(button);
+                Assert.False(button.text.Contains("поставить"));
+                var artwork=RadialActionPresentation.UnitArtwork(kind,false);
+                var portrait=button.Q<Image>("proving-unit-portrait");
+                Assert.NotNull(portrait);
+                Assert.AreSame(DockArtwork.TextureFor(artwork),portrait.image);
+                Assert.AreEqual(PortraitFraming.SquareUvFor(artwork),portrait.uv);
+                Assert.AreEqual(portrait.uv,button.Q<Image>("portrait-outline").uv);
                 Assert.False(button.focusable,"Mouse-only controls must preserve camera key ownership");
                 using(var enter=PointerEnterEvent.GetPooled()){enter.target=button;button.SendEvent(enter);}
                 var card=layer.Q("proving-unit-detail");Assert.IsNotNull(card);Assert.AreEqual(DisplayStyle.Flex,card.style.display.value);
-                Assert.AreEqual(PlayableMenuDescriptions.Unit(PlayableProfile.Default,kind,freeEconomy:true),card.Q<Label>().text);
+                var description=PlayableMenuDescriptions.Unit(PlayableProfile.Default,kind,freeEconomy:true);
+                var descriptionLabel=card.Q<Label>("proving-unit-description");
+                var armour=card.Q("proving-armour-detail");
+                if(armour==null)
+                {
+                    Assert.AreEqual(description,descriptionLabel.text);
+                }
+                else
+                {
+                    const string marker="\nЗдоровье: ";
+                    int healthStart=description.IndexOf(marker,StringComparison.Ordinal)+1;
+                    int healthEnd=description.IndexOf('\n',healthStart);
+                    Assert.Greater(healthStart,0);
+                    Assert.Greater(healthEnd,healthStart);
+                    var health=description.Substring(healthStart,healthEnd-healthStart);
+                    var tag=ArmourStat.Split(ref health,out _,out _);
+                    Assert.AreEqual(description.Substring(0,healthStart).TrimEnd(),descriptionLabel.text);
+                    CollectionAssert.AreEqual(new[]{health,tag,description.Substring(healthEnd).TrimStart()},
+                        armour.Query<Label>().ToList().Select(label=>label.text));
+                }
+                Assert.AreSame(DockArtwork.TextureFor(artwork),card.Q<ModelPortrait>().Texture);
                 using(var leave=PointerLeaveEvent.GetPooled()){leave.target=button;button.SendEvent(leave);}
                 Assert.AreEqual(DisplayStyle.None,card.style.display.value);
             }

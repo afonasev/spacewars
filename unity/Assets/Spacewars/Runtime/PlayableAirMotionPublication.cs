@@ -48,6 +48,8 @@ namespace Spacewars.Runtime
             internal NavPoint Nominal,Final;
             internal double AssignedHeight,NominalClearance,CruiseSpeed;
             internal bool HeightAssigned,WaitForPolicy;
+            internal LanAirSection? LanSection;
+            internal bool LanWait;
         }
         private readonly struct AirVisibility
         {internal readonly PlayableOwner Owner;internal readonly NavPoint Point;internal AirVisibility(PlayableOwner owner,NavPoint point){Owner=owner;Point=point;}}
@@ -127,7 +129,7 @@ namespace Spacewars.Runtime
         private static Unit CloneAirUnit(Unit source)
         {
             var u=source.CopyForAir();var a=source.Air;var n=a.Actor;
-            u.Air=new AirState{Actor=n.CopyMovementHeader(),Height=a.Height,PreviousHeight=a.PreviousHeight,Pitch=a.Pitch,Roll=a.Roll,YawVelocity=a.YawVelocity,ShortRemaining=a.ShortRemaining,Short=a.Short,Escape=a.Escape,Departing=a.Departing,FacingTarget=a.FacingTarget,Velocity=a.Velocity,YieldGoal=a.YieldGoal,Yielding=a.Yielding};
+            u.Air=new AirState{Actor=n.CopyMovementHeader(),LanSection=a.LanSection,Height=a.Height,PreviousHeight=a.PreviousHeight,Pitch=a.Pitch,Roll=a.Roll,YawVelocity=a.YawVelocity,ShortRemaining=a.ShortRemaining,Short=a.Short,Escape=a.Escape,Departing=a.Departing,FacingTarget=a.FacingTarget,Velocity=a.Velocity,YieldGoal=a.YieldGoal,Yielding=a.Yielding};
             foreach(var command in a.Deferred)u.Air.Deferred.Enqueue(command);
             if(source.DefaultCombat!=null){var d=source.DefaultCombat;u.DefaultCombat=new DefaultCombatState{Phase=d.Phase,Anchor=d.Anchor,Deadline=d.Deadline,Engaged=d.Engaged,MovementRequested=d.MovementRequested,WithdrawalGoal=d.WithdrawalGoal};}
             return u;
@@ -149,7 +151,7 @@ namespace Spacewars.Runtime
         // real solids/building tops and the existing visibility observations.
         private bool AirVisible(PlayableOwner owner,NavPoint point)=>visions.TryGetValue(TeamOf(owner),out var vision)&&vision.IsVisible(point);
         private void WriteAirInputs(BinaryWriter w,double dt,AirVisibility[] observations,INavStorageReservation reservation,
-            ref AirStaticInputRanges ranges,Unit[] aircraft,int policyWaits,PlayableOrderStamp[] denied,ref int grant,AirTrace[] traces=null,byte[] captured=null)
+            ref AirStaticInputRanges ranges,Unit[] aircraft,int policyWaits,PlayableOrderStamp[] denied,ref int grant,AirTrace[] traces=null,byte[] captured=null,AirTrace[] lanTraces=null)
         {
             using var measured=PerformanceProfile.Measure(ProfileStage.AirMotionInputs);
             w.Write(1);w.Write(navigation.Generation);w.Write(Tick);Number(w,dt);w.Write(nextOrderRevision);
@@ -188,6 +190,24 @@ namespace Spacewars.Runtime
                 }
                 if(written!=policyWaits)throw new AirMotionUnavailableException("Air policy wait eligibility changed.");
             }
+            // Bind external ingress to this preparation. Later TCP arrivals are
+            // eligible for the next step while the world inputs are revalidated below.
+            var guidance = lanTraces ?? traces;
+            if (guidance != null && guidance.Any(trace => trace.LanWait || trace.LanSection.HasValue))
+            {
+                w.Write(0x4c415231);
+                w.Write(Geometry.Revision);
+                w.Write(guidance.Count(trace => trace.LanWait || trace.LanSection.HasValue));
+                for (int i = 0; i < guidance.Length; i++)
+                {
+                    var trace = guidance[i];
+                    if (!trace.LanWait && !trace.LanSection.HasValue) continue;
+                    w.Write(aircraft[i].Id);
+                    w.Write(trace.LanWait);
+                    w.Write(trace.LanSection.HasValue);
+                    if (trace.LanSection.HasValue) WriteLanAirSection(w, trace.LanSection.Value);
+                }
+            }
             if(immobilityUntil>elapsed)
             {
                 var frozen=units.Values.Where(u=>u.Air!=null&&Frozen(u)).OrderBy(u=>u.Id).ToArray();
@@ -206,6 +226,7 @@ namespace Spacewars.Runtime
             internal Unit[] After;
             internal int PolicyWaits;
             internal AirVisibility[] Observations;
+            internal AirTrace[] LanTraces;
             internal AirMotionReceiver[] Rows;
             internal NavigationCaptureBytes Inputs,Output;
             internal int LivePins;
@@ -232,6 +253,9 @@ namespace Spacewars.Runtime
                                 if(trace.WaitForPolicy)s.PolicyWaits++;
                             }
                         }
+                        d.PrepareLanAir(frame);
+                        if (frame.Traces.Any(trace => trace.LanWait || trace.LanSection.HasValue))
+                            s.LanTraces = frame.Traces;
                         using(PerformanceProfile.Measure(ProfileStage.AirMotionLaw))d.CalculateHawks(frame,dt);
                         s.After=frame.Units;s.NextRevision=frame.NextRevision;s.Observations=frame.Observations.ToArray();
                         if(d.airAuthority!=null){
@@ -448,9 +472,9 @@ namespace Spacewars.Runtime
                     int validationGrant = step.Remaining;
                     bool matches;
                     if(reuse)
-                        matches=NavigationCaptureBytes.MatchesWrite(candidate.Inputs.Bytes,r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,candidate.After,candidate.PolicyWaits,denied,ref validationGrant,captured:captured));
+                        matches=NavigationCaptureBytes.MatchesWrite(candidate.Inputs.Bytes,r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,candidate.After,candidate.PolicyWaits,denied,ref validationGrant,captured:captured,lanTraces:candidate.LanTraces));
                     else{
-                        using var current=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,candidate.After,candidate.PolicyWaits,denied,ref validationGrant));
+                        using var current=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref staticInputs,candidate.After,candidate.PolicyWaits,denied,ref validationGrant,lanTraces:candidate.LanTraces));
                         matches=candidate.Inputs.Bytes.AsSpan().SequenceEqual(current.Bytes);
                     }
                     step.Remaining = validationGrant;
@@ -458,7 +482,7 @@ namespace Spacewars.Runtime
 #if UNITY_INCLUDE_TESTS
                     if(reuse&&VerifyAirInputReuseForTests){
                         AirStaticInputRanges fresh=default;int oracleGrant=4096;
-                        using var oracle=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref fresh,candidate.After,candidate.PolicyWaits,denied,ref oracleGrant));
+                        using var oracle=NavigationCaptureBytes.Write(r,w=>WriteAirInputs(w,dt,candidate.Observations,r,ref fresh,candidate.After,candidate.PolicyWaits,denied,ref oracleGrant,lanTraces:candidate.LanTraces));
                         if(!oracle.Bytes.AsSpan().SequenceEqual(candidate.Inputs.Bytes))throw new InvalidOperationException("Reused Air input wire differs from a complete write.");
                         Interlocked.Increment(ref VerifiedAirInputReusesForTests);
                         if(airInputTemplate!=null)Interlocked.Increment(ref VerifiedAirInputTemplatesForTests);
@@ -482,7 +506,7 @@ namespace Spacewars.Runtime
         }
         private static void InstallAirUnit(Unit live,Unit after)
         {
-            var a=live.Air;var b=after.Air;a.Actor.CopyMovementValuesFrom(b.Actor);a.Height=b.Height;a.PreviousHeight=b.PreviousHeight;a.Pitch=b.Pitch;a.Roll=b.Roll;a.YawVelocity=b.YawVelocity;a.ShortRemaining=b.ShortRemaining;a.Short=b.Short;a.Escape=b.Escape;a.Departing=b.Departing;a.FacingTarget=b.FacingTarget;a.Velocity=b.Velocity;a.YieldGoal=b.YieldGoal;a.Yielding=b.Yielding;if(a.Deferred.Count!=b.Deferred.Count)a.Deferred.Dequeue();
+            var a=live.Air;var b=after.Air;a.Actor.CopyMovementValuesFrom(b.Actor);a.LanSection=b.LanSection;a.Height=b.Height;a.PreviousHeight=b.PreviousHeight;a.Pitch=b.Pitch;a.Roll=b.Roll;a.YawVelocity=b.YawVelocity;a.ShortRemaining=b.ShortRemaining;a.Short=b.Short;a.Escape=b.Escape;a.Departing=b.Departing;a.FacingTarget=b.FacingTarget;a.Velocity=b.Velocity;a.YieldGoal=b.YieldGoal;a.Yielding=b.Yielding;if(a.Deferred.Count!=b.Deferred.Count)a.Deferred.Dequeue();
             // The law can only reset default combat and dequeue one command.
             // Keep existing live identities; no prepared mutable backing escapes.
             live.DroneRepair=after.DroneRepair;if(after.DefaultCombat==null)live.DefaultCombat=null;live.LastOrder=after.LastOrder;live.CurrentOrder=after.CurrentOrder;
@@ -522,7 +546,11 @@ namespace Spacewars.Runtime
         private void ReadAirMotionSources(BinaryReader r,NavigationDecodeTransaction transaction)
         {
             if(r.BaseStream.Position==r.BaseStream.Length)return;
-            if(r.ReadInt32()!=0x41495231)throw new ArgumentException("Invalid air source extension.");long watermark=r.ReadInt64();int count=r.ReadInt32();if(watermark<1||count<0||count>100000)throw new ArgumentException("Invalid air source registry.");
+            long start=r.BaseStream.Position;
+            int marker=r.ReadInt32();
+            if(marker==ProjectileWarheadsMarker){r.BaseStream.Position=start;return;}
+            if(marker!=0x41495231)throw new ArgumentException("Invalid air source extension.");
+            long watermark=r.ReadInt64();int count=r.ReadInt32();if(watermark<1||count<0||count>100000)throw new ArgumentException("Invalid air source registry.");
             AirRegistry registry=null;
             try{registry=AirRegistry.Change(null,watermark,null,false,false,transaction.Reservation);for(int i=0;i<count;i++){bool committed=Boolean(r);var source=AirSource.Read(r,transaction.Reservation);try{if(source.Generation!=navigation.Generation||source.Operation>watermark||source.Tick>Tick||registry.Find(source.Operation)>=0)throw new ArgumentException("Invalid saved air source binding.");var next=AirRegistry.Change(registry,watermark,source,committed,false,transaction.Reservation);registry.ReleaseOwner();registry=next;}finally{source.ReleaseOwner();}}airSources=registry;registry=null;}finally{registry?.ReleaseOwner();}
         }

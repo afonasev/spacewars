@@ -59,7 +59,7 @@ namespace Spacewars.Runtime
                 previous=leg;
             }
             if(!route.Legs[0].From.Equals(recipe.Subscription.Origin)||
-                !previous.To.Equals(recipe.Subscription.AssignedEndpoint))
+                !route.IsVerifiedPrefix&&!previous.To.Equals(recipe.Subscription.AssignedEndpoint))
                 throw new ArgumentException("Ready corridor endpoint changed.");
         }
         private static NavCorridorDescriptor Build(int topology,NavigationHostRequest request,
@@ -77,7 +77,7 @@ namespace Spacewars.Runtime
                     leg.Cost,Section(route,index),0,0)));
             descriptor.RecastPlan=route.RecastPlan;route.RecastPlan?.Validate(route);return descriptor;
         }
-        private static NavCorridorSection Section(NavTypedRoute route,int index)=>route.RecastPlan==null?NavCorridorSection.IndividualConnector:index<route.RecastPlan.OriginLegs?NavCorridorSection.IndividualConnector:index<route.RecastPlan.TerminalLeg?NavCorridorSection.SharedTrunk:NavCorridorSection.TerminalConnector;
+        private static NavCorridorSection Section(NavTypedRoute route,int index)=>route.IsVerifiedPrefix?NavCorridorSection.VerifiedPrefix:route.RecastPlan==null?NavCorridorSection.IndividualConnector:index<route.RecastPlan.OriginLegs?NavCorridorSection.IndividualConnector:index<route.RecastPlan.TerminalLeg?NavCorridorSection.SharedTrunk:NavCorridorSection.TerminalConnector;
         private void Own(NavigationHostRequest request,NavigationHostProvider provider,
             NavDeclarationStorage recipe,NavTypedRoute route)
         {

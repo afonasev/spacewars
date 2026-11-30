@@ -172,7 +172,7 @@ namespace Spacewars.Runtime
         }
 
         private DamageEstimate Weapon(PlayableEntitySnapshot source,PlayableEntitySnapshot target)=>
-            PlayableUnitRules.Weapon(profile,source,PlayableUnitRules.TargetFor(target.Kind));
+            PlayableUnitRules.Weapon(profile,source,PlayableUnitRules.TargetFor(target.Kind),armour:PlayableUnitRules.Armour(target.Kind));
 
         private bool CanEngage(PlayableEntitySnapshot source,PlayableEntitySnapshot target)
         {
@@ -187,7 +187,7 @@ namespace Spacewars.Runtime
             var weapon=Weapon(unit,target);
             return weapon.Dps>0&&Distance(unit.Position,target.Position)<=weapon.Range+Speed(unit)*terms.orbitalStasisSeconds;
         }
-        private double Speed(PlayableEntitySnapshot unit) => PlayableUnitRules.Speed(profile, unit.Kind, unit.Upgraded);
+        private double Speed(PlayableEntitySnapshot unit) => PlayableUnitRules.Speed(profile,unit);
         private static double Health(PlayableEntitySnapshot unit) => unit.ExactHealth ?? unit.Health;
         private static double Distance(NavPoint a, NavPoint b)
         {

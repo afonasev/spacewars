@@ -20,13 +20,27 @@ public class PortraitActionWheelTests
         foreach(var key in new[]{"factoryUpgraded","hangarUpgraded","refineryUpgraded","scientificCenterUpgraded","tankHybridUpgraded","explorerUpgraded","shkval-guidance-3","hawkUpgraded"})
         {
             art.Set(key,true);Assert.AreEqual(DisplayStyle.Flex,art.Q<PortraitUpgradeMark>().style.display.value);
-            Assert.AreEqual(DisplayStyle.None,art.Q<Label>("upgrade-mark").style.display.value);
+            Assert.IsNull(art.Q<Label>("upgrade-mark"));
             art.Set(key,true,available:false);Assert.False(art.Q<PortraitUpgradeMark>().Available);
             art.Set(key,false);Assert.AreEqual(DisplayStyle.None,art.Q<PortraitUpgradeMark>().style.display.value);
         }
-        art.Set("tankHybrid");Assert.AreEqual(DisplayStyle.None,art.Q<Label>("upgrade-mark").style.display.value);
+        foreach(var kind in new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.TankHull,
+            PlayableResearchKind.HawkSalvoSystems,PlayableResearchKind.HawkWarheads,PlayableResearchKind.IglaPiercing})
+        {
+            var key=RadialActionPresentation.ResearchArtwork(kind);
+            foreach(var available in new[]{true,false})
+            {
+                art.Set(key,upgraded:true,available:available,fitResearchArtwork:true);
+                var image=art.Q<OrbitalGlyph>().Q<Image>("glyph-artwork");
+                Assert.IsNotNull(image.image,key);
+                Assert.AreSame(OrbitalGlyph.TextureFor(key),image.image,key);
+                Assert.IsNull(art.Q<Label>("upgrade-mark"),key);
+            }
+        }
+        art.Set("tankHybrid");Assert.IsNull(art.Q<Label>("upgrade-mark"));
         Assert.AreEqual(DisplayStyle.None,art.Q<PortraitUpgradeMark>().style.display.value);
-        art.Set("weapon-systems-1");Assert.AreEqual(DisplayStyle.None,art.Q<Label>("upgrade-mark").style.display.value);
+        art.Set("weapon-systems-1");Assert.IsNull(art.Q<Label>("upgrade-mark"));
+        Assert.AreEqual("I",art.Children().OfType<ResearchIcon>().Single().Q<Label>("research-level").text);
     }
     [Test] public void VariantACardKeepsValuesAndClearsActionSpecificHints()
     {

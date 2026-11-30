@@ -8,7 +8,7 @@ namespace Spacewars.Runtime
 {
     public sealed partial class NavigationSession
     {
-        private static void WriteReadyArrival(BinaryWriter w,NavigationArrivalWork.ReadyCheckpoint s)
+        internal static void WriteReadyArrival(BinaryWriter w,NavigationArrivalWork.ReadyCheckpoint s)
         {
             w.Write(s!=null);if(s==null)return;
             var bytes=Pack(inner=>WriteReadyArrivalPayload(inner,s));ByteArray(w,bytes);

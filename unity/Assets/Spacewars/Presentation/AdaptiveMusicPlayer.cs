@@ -32,7 +32,7 @@ namespace Spacewars.Presentation
 
         public void Initialize()
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             if(initialized)return;
             var config=Resources.Load<TextAsset>("AdaptiveMusicProfile");
             if(!config)throw new InvalidOperationException("Missing AdaptiveMusicProfile.");
@@ -69,7 +69,7 @@ namespace Spacewars.Presentation
 
         public void Tick(GameMusicMode nextMode,long nextGeneration,int seed,int events,bool paused,double seconds)
         {
-            if(NativeSilentStartup.IsSilent)return;
+            if(NativeSilentStartup.SuppressPlayback)return;
             Initialize();double now=AudioSettings.dspTime;
             bool changed=mode!=nextMode||nextMode==GameMusicMode.Match&&generation!=nextGeneration;
             if(changed)

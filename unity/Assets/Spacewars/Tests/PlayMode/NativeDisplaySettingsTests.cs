@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Input;
 using Spacewars.Presentation;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -13,7 +14,7 @@ using UnityEngine.UIElements;
 
 public sealed class NativeDisplaySettingsTests
 {
-    private readonly string[] ints={"spacewars.display.fullscreen","spacewars.display.shadows","spacewars.display.vsync","spacewars.display.width","spacewars.display.height"};
+    private readonly string[] ints={PlayableKeyboardLayout.PreferenceKey,"spacewars.display.fullscreen","spacewars.display.shadows","spacewars.display.vsync","spacewars.display.width","spacewars.display.height",NativeDevicePreferences.Prefix+"showPing"};
     private readonly string[] floats={"spacewars.controls.mapCursorSpeed","spacewars.controls.cameraSpeed",NativeCameraScrollSettings.EdgeKey,NativeCameraScrollSettings.ArrowKey};
     private readonly Dictionary<string,int> oldInts=new Dictionary<string,int>();
     private readonly Dictionary<string,float> oldFloats=new Dictionary<string,float>();
@@ -170,6 +171,10 @@ public sealed class NativeDisplaySettingsTests
             var arrows=page.Q<Slider>("settings-camera-arrows");arrows.value=arrows.lowValue;
             Assert.AreEqual(edge.highValue,NativeCameraScrollSettings.EdgeSpeed(8));Assert.AreEqual(arrows.lowValue,NativeCameraScrollSettings.ArrowSpeed(12));
             navigation.ActivateElement(page.Q<Button>("settings-tab-Управление"));
+            var keyboardLayout = page.Q<DropdownField>("settings-keyboard-layout");
+            Assert.AreEqual(0, keyboardLayout.index);
+            keyboardLayout.value = keyboardLayout.choices[1];
+            Assert.IsTrue(PlayableKeyboardLayout.IsAlternative);
             Assert.IsNull(page.Q<Slider>("settings-pad-cursorSpeed"));
             Assert.IsNull(page.Q<Slider>("settings-pad-cursorRecenterIdleMs"));
             var mapCursor=page.Q<Slider>("settings-pad-mapCursorSpeed");mapCursor.value=mapCursor.highValue;
@@ -183,6 +188,7 @@ public sealed class NativeDisplaySettingsTests
             page.Q<Toggle>("settings-shadows").value=false;
             navigation.Back();page=NativeSettingsView.Open(root,navigation,()=>{},reloaded);
             yield return null;yield return null;
+            Assert.AreEqual(1, page.Q<DropdownField>("settings-keyboard-layout").index);
             Assert.AreEqual(edge.highValue,page.Q<Slider>("settings-camera-edge").value);Assert.AreEqual(arrows.lowValue,page.Q<Slider>("settings-camera-arrows").value);
             Assert.IsFalse(page.Q<Toggle>("settings-fullscreen").value);Assert.IsFalse(page.Q<Toggle>("settings-shadows").value);
             Assert.IsTrue(page.Q<Toggle>("settings-vsync").value);Assert.IsTrue(NativeDisplaySettings.VSync);
@@ -207,9 +213,65 @@ public sealed class NativeDisplaySettingsTests
             if(!string.IsNullOrEmpty(directory))Capture(target,Path.Combine(directory,"settings-1280x800.png"));
             scroll.scrollOffset=new Vector2(0,100);yield return null;yield return null;
             if(!string.IsNullOrEmpty(directory))Capture(target,Path.Combine(directory,"settings-camera-scroll-1280x800.png"));
+            navigation.ActivateElement(page.Q<Button>("settings-tab-Управление"));
+            var layoutField = page.Q<DropdownField>("settings-keyboard-layout");
+            navigation.SetScope(page, () => {}, layoutField);
+            scroll.scrollOffset = Vector2.zero;
+            yield return null;
+            yield return null;
+            if (!string.IsNullOrEmpty(directory))
+                Capture(target, Path.Combine(directory, "settings-keyboard-layout-1280x800.png"));
+
+            navigation.ActivateElement(layoutField);
+            yield return null;
+            yield return null;
+            var layoutInput = layoutField.Q(className: DropdownField.inputUssClassName);
+            var popup = root.Q("menu-dropdown-overlay").Q(className: "unity-base-dropdown");
+            Assert.LessOrEqual(popup.worldBound.width, 200);
+            Assert.AreEqual(layoutInput.worldBound.width, popup.worldBound.width, .5f);
+            Assert.AreEqual(layoutInput.worldBound.xMin, popup.worldBound.xMin, .5f);
+            if (!string.IsNullOrEmpty(directory))
+                Capture(target, Path.Combine(directory, "settings-keyboard-layout-options-1280x800.png"));
+            navigation.Back();
         }
         finally{panel.targetTexture=null;UnityEngine.Object.DestroyImmediate(target);}
     }
+    [UnityTest] public IEnumerator PingCounterIsOptionalAndOnlyVisibleInNetworkMatches()
+    {
+        host=new GameObject("Network diagnostics test");
+        panel=ScriptableObject.CreateInstance<PanelSettings>();
+        panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");
+        var document=host.AddComponent<UIDocument>();
+        document.panelSettings=panel;
+        var root=document.rootVisualElement;
+        bool networkMatch=false;
+        int? milliseconds=null;
+        OrbitalTheme.ConfigurePanel(panel,root,pingSource:()=>(networkMatch,milliseconds));
+        var ping=root.Q<Label>("device-ping");
+        Assert.IsFalse(NativeDevicePreferences.ShowPing);
+        NativeDevicePreferences.ShowPing=true;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.AreEqual(DisplayStyle.None,ping.style.display.value);
+
+        networkMatch=true;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.AreEqual(DisplayStyle.Flex,ping.style.display.value);
+        Assert.AreEqual("— PING",ping.text);
+        Assert.AreEqual(PickingMode.Ignore,ping.pickingMode);
+
+        milliseconds=42;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.AreEqual("42 PING",ping.text);
+
+        milliseconds=0;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.AreEqual("0 PING",ping.text);
+
+        NativeDevicePreferences.ShowPing=false;
+        yield return new WaitForSecondsRealtime(.6f);
+        Assert.AreEqual(DisplayStyle.None,ping.style.display.value);
+    }
+
     [UnityTest] public IEnumerator SmallWindowAt125PercentFitsCaptionsAndGamepadGlyphs()
     {
         var restore=NativePreferenceWriter.Capture();

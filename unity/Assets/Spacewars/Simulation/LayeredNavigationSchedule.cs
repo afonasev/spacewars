@@ -828,7 +828,9 @@ namespace Spacewars.Simulation
             if(replacing&&ReferenceEquals(lru[existing].Field,job.Field))return;
             if(attemptKey!=null&&cachedFields.Count!=0&&!replacing)return;
             long size=FieldBytes(job.Field),previous=replacing?lru[existing].Bytes:0;
-            if(size+cachedGraphBytes>MaxCacheBytes||!HasRoom(Math.Max(0,size-previous)))return;
+            // ActiveBytes already accounts for this field. Publishing the same
+            // owner moves that charge to the cache without duplicating its pages.
+            if(size+cachedGraphBytes>MaxCacheBytes)return;
             bool evicted=!replacing&&(lru.Count>=MaxCachedFields||cacheBytes+size>MaxCacheBytes);
             var victim=evicted?lru.First:null;long removed=victim?.Bytes??0;
             if(evicted&&(maintenanceQuota==0||victim==null)||cacheBytes-previous-removed+size>MaxCacheBytes)return;

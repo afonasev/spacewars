@@ -21,6 +21,7 @@ public sealed class PlayableProductionHudTests
         host=new GameObject("production HUD test");hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;
         root=new VisualElement();Set("root",root);Set("profile",PlayableProfile.Default);
         Set("hawkButton",new Button());Set("skatButton",new Button());Set("shkvalButton",new Button());Set("explorerButton",new Button());Set("tankButton",new Button());Set("queueLabel",new Label());Set("selectionLabel",new Label());Set("progress",new ProgressBar());
+        Set("iglaButton",new Button());Set("leviathanButton",new Button());Set("cerberusButton",new Button());
         Call("CreateProductionHud",root);
     }
     [TearDown] public void Cleanup()=>UnityEngine.Object.DestroyImmediate(host);

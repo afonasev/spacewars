@@ -23,10 +23,12 @@ public sealed class GameplayAudioPlaybackTests
         {var full=NativeAudioSettings.Prefix+key;if(PlayerPrefs.HasKey(full))saved[full]=PlayerPrefs.GetFloat(full);PlayerPrefs.DeleteKey(full);}
         listenerVolume=AudioListener.volume;AudioListener.volume=0;GameplayAudioPlayer.DiagnosticSuppressOutput=true;
         host=new GameObject("Gameplay audio test");
+        OfflineAudioRecording.Begin(host);
     }
     [TearDown] public void Cleanup()
     {
-        if(host)UnityEngine.Object.DestroyImmediate(host);
+        try { if(host)UnityEngine.Object.DestroyImmediate(host); }
+        finally { NativeSilentStartup.StopOfflineAudioRecordingForTests(); }
         foreach(var key in new[]{"music","effects","notifications"})
         {var full=NativeAudioSettings.Prefix+key;if(saved.TryGetValue(full,out var v))PlayerPrefs.SetFloat(full,v);else PlayerPrefs.DeleteKey(full);}
         if(savedAudioProfile==null)PlayerPrefs.DeleteKey(NativeGameplayAudioProfile.Key);else PlayerPrefs.SetString(NativeGameplayAudioProfile.Key,savedAudioProfile);NativeGameplayAudioProfile.Reload();
@@ -136,7 +138,10 @@ public sealed class GameplayAudioPlaybackTests
         p.Tick(new[]{Screen(frame)},true,.1);Assert.AreEqual(1,p.PlayedEvents,"Resume baselines old event.");
         p.Tick(new[]{Screen(Frame(2,new[]{Shot(2,2)}))},true,.1);Assert.AreEqual(2,p.PlayedEvents);
         p.Tick(new[]{Screen(Frame(0,new[]{Shot(1,0)},generation:2))},true,.1);Assert.Zero(p.ActiveVoices);
-        Assert.AreEqual(13,host.GetComponentsInChildren<AudioSource>().Length);
+        var sources=host.GetComponentsInChildren<AudioSource>();
+        Assert.AreEqual(16,sources.Length);
+        foreach(var name in new[]{"Unit acknowledgements","Human command","Domination countdown","Spoken signals"})
+            Assert.AreEqual(1,sources.Count(source=>source.name==name),name);
     }
     [Test] public void SingleSourceVolumeFollowsCameraDistanceWithoutBudgetFlattening()
     {
@@ -177,7 +182,7 @@ public sealed class GameplayAudioPlaybackTests
         p.Command(new PlayableCommand(1,12,"enemy-1",PlayableCommandKind.Attack,new[]{9},origin:PlayableOrderOrigin.Ai),true);
         p.Receipt(new PlayableCommandReceipt(12,1,PlayableCommandStatus.InvalidTarget,null,0,"enemy-1"),1);
         Assert.AreEqual(1,p.PlayedNotifications);
-        yield return new WaitForSecondsRealtime(.4f);
+        yield return OfflineAudioRecording.WaitForDsp(.4);
         p.Receipt(new PlayableCommandReceipt(10,2,PlayableCommandStatus.InvalidTarget,null,0,"player-1"),1);
         p.Receipt(new PlayableCommandReceipt(10,2,PlayableCommandStatus.InvalidTarget,null,0,"player-1"),1);
         Assert.AreEqual(2,p.PlayedNotifications);
@@ -235,15 +240,15 @@ public sealed class GameplayAudioPlaybackTests
     [UnityTest] public IEnumerator MatchPauseResultAndSelectionSignalsAreEdgesAndSurviveInactiveFrames()
     {
         var p=Player();p.PresentationState(1,true,false,false);Assert.AreEqual(1,p.PlayedNotifications);
-        yield return new WaitForSecondsRealtime(.5f);
+        yield return OfflineAudioRecording.WaitForDsp(.5);
         p.PresentationState(1,true,false,false);Assert.AreEqual(1,p.PlayedNotifications);
         p.Selection("player-1","1:0:0");p.Selection("player-1","1:0:0");
         Assert.AreEqual(2,p.PlayedNotifications);Assert.AreEqual("select-1",host.GetComponentsInChildren<AudioSource>().Single(s=>s.name=="Human command").clip.name);
-        yield return new WaitForSecondsRealtime(.3f);
+        yield return OfflineAudioRecording.WaitForDsp(.3);
         p.Tick(Array.Empty<GameplayAudioScreen>(),false,.1);p.PresentationState(1,false,true,false);Assert.AreEqual(3,p.PlayedNotifications);
         p.Tick(Array.Empty<GameplayAudioScreen>(),false,.1);p.PresentationState(1,false,true,false);
         Assert.IsTrue(host.GetComponentsInChildren<AudioSource>().Single(s=>s.name=="Human command").isPlaying);
-        yield return new WaitForSecondsRealtime(.3f);
+        yield return OfflineAudioRecording.WaitForDsp(.3);
         p.PresentationState(1,false,false,true);Assert.AreEqual(4,p.PlayedNotifications);
         Assert.AreEqual("result-1",host.GetComponentsInChildren<AudioSource>().Single(s=>s.name=="Human command").clip.name);
         p.PresentationState(1,false,false,true);Assert.AreEqual(4,p.PlayedNotifications);

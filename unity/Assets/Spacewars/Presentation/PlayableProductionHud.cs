@@ -34,6 +34,7 @@ namespace Spacewars.Presentation
             },TrickleDown.TrickleDown);
             shkvalButton.tooltip="ЛКМ — оплатить Шквал. ПКМ — повтор.";
             iglaButton.RegisterCallback<PointerDownEvent>(evt=>{if(evt.button!=1)return;if(productionFactory!=0)Submit(PlayableCommandKind.ToggleRepeatProduction,new[]{productionFactory},unitKind:PlayableEntityKind.Igla);root.Focus();evt.StopImmediatePropagation();},TrickleDown.TrickleDown);
+            leviathanButton.RegisterCallback<PointerDownEvent>(evt=>{if(evt.button!=1)return;if(productionFactory!=0)Submit(PlayableCommandKind.ToggleRepeatProduction,new[]{productionFactory},unitKind:PlayableEntityKind.Leviathan);root.Focus();evt.StopImmediatePropagation();},TrickleDown.TrickleDown);
             cerberusButton.RegisterCallback<PointerDownEvent>(evt=>{if(evt.button!=1)return;if(productionFactory!=0)Submit(PlayableCommandKind.ToggleRepeatProduction,new[]{productionFactory},unitKind:PlayableEntityKind.Cerberus);root.Focus();evt.StopImmediatePropagation();},TrickleDown.TrickleDown);
             shkvalButton.RegisterCallback<PointerDownEvent>(evt=>{if(evt.button!=1)return;if(productionFactory!=0)Submit(PlayableCommandKind.ToggleRepeatProduction,new[]{productionFactory},unitKind:PlayableEntityKind.Shkval);root.Focus();evt.StopImmediatePropagation();},TrickleDown.TrickleDown);
             explorerButton.tooltip="ЛКМ — оплатить Исследователя. ПКМ — повтор.";
@@ -88,10 +89,10 @@ namespace Spacewars.Presentation
             tankButton.style.display=factory==null||factory.Kind==PlayableBuildingKind.Hangar?DisplayStyle.None:DisplayStyle.Flex;explorerButton.style.display=tankButton.style.display;iglaButton.style.display=cerberusButton.style.display=shkvalButton.style.display=tankButton.style.display;
             hawkButton.style.display=factory?.Kind==PlayableBuildingKind.Hangar?DisplayStyle.Flex:DisplayStyle.None;
 
-            skatButton.style.display=hawkButton.style.display;
+            leviathanButton.style.display=skatButton.style.display=hawkButton.style.display;
             queueLabel.style.display=factory==null?DisplayStyle.None:DisplayStyle.Flex;
             var state=factory?.PrivateState;
-            foreach(var item in new[]{(hawkButton,PlayableEntityKind.Hawk),(skatButton,PlayableEntityKind.Skat),(tankButton,PlayableEntityKind.Tank),(explorerButton,PlayableEntityKind.Explorer),(cerberusButton,PlayableEntityKind.Cerberus),(iglaButton,PlayableEntityKind.Igla),(shkvalButton,PlayableEntityKind.Shkval)})item.Item1.tooltip=PlayableMenuDescriptions.Unit(profile,item.Item2,view.OwnerResearch,freeEconomy:provingGround!=null,healthMultiplier:view.OwnerHealthMultiplier)+"\nЛКМ — разовый заказ. ПКМ — повтор.";
+            foreach(var item in new[]{(hawkButton,PlayableEntityKind.Hawk),(skatButton,PlayableEntityKind.Skat),(leviathanButton,PlayableEntityKind.Leviathan),(tankButton,PlayableEntityKind.Tank),(explorerButton,PlayableEntityKind.Explorer),(cerberusButton,PlayableEntityKind.Cerberus),(iglaButton,PlayableEntityKind.Igla),(shkvalButton,PlayableEntityKind.Shkval)})item.Item1.tooltip=PlayableMenuDescriptions.Unit(profile,item.Item2,view.OwnerResearch,freeEconomy:provingGround!=null,healthMultiplier:view.OwnerHealthMultiplier)+"\nЛКМ — разовый заказ. ПКМ — повтор.";
             bool enabled=!spectatorMode&&factory!=null&&!factory.SystemsDisabled&&factory.Phase==ConstructionPhase.Ready&&state?.Lifecycle?.Selling!=true&&view.Outcome==PlayableMatchOutcome.Playing&&!paused&&!restarting;
             hawkButton.SetEnabled(enabled);hawkButton.text="Ястреб · "+(provingGround!=null?"бесплатно":profile.HawkCreditCost.ToString())+(state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Hawk?" · Повтор ВКЛ":"");
             bool shkvalReady=OfflinePadWorldActions.ShkvalAvailable(view);
@@ -104,11 +105,15 @@ namespace Spacewars.Presentation
             iglaButton.SetEnabled(enabled&&(iglaReady||repeatIgla));
             iglaButton.text="Игла · "+(provingGround!=null?"бесплатно":profile.IglaCreditCost.ToString())+(repeatIgla?" · Повтор ВКЛ":"");
             if(!iglaReady)iglaButton.tooltip+="\nНужен готовый собственный Научный центр";
-            bool cerberusReady=OfflinePadWorldActions.CerberusAvailable(view);
+            bool tierThreeReady=OfflinePadWorldActions.TierThreeAvailable(view);
+            bool repeatCruiser=state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Leviathan;
+            leviathanButton.SetEnabled(enabled&&(tierThreeReady||repeatCruiser));
+            leviathanButton.text="Левиафан · "+(provingGround!=null?"бесплатно":profile.LeviathanCost.ToString())+(repeatCruiser?" · Повтор ВКЛ":"");
+            if(!tierThreeReady)leviathanButton.tooltip+="\nНужен готовый улучшенный Научный центр";
             bool repeatCerberus=state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Cerberus;
-            cerberusButton.SetEnabled(enabled&&(cerberusReady||repeatCerberus));
+            cerberusButton.SetEnabled(enabled&&(tierThreeReady||repeatCerberus));
             cerberusButton.text="Цербер · "+(provingGround!=null?"бесплатно":profile.CerberusCreditCost.ToString())+(repeatCerberus?" · Повтор ВКЛ":"");
-            if(!cerberusReady)cerberusButton.tooltip+="\nНужен готовый улучшенный Научный центр";
+            if(!tierThreeReady)cerberusButton.tooltip+="\nНужен готовый улучшенный Научный центр";
             shkvalButton.SetEnabled(enabled&&(shkvalReady||state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Shkval));
             if(!shkvalReady)shkvalButton.tooltip+="\nНужен готовый собственный Научный центр";shkvalButton.text="Шквал · "+(provingGround!=null?"бесплатно":profile.ShkvalCreditCost.ToString())+(state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Shkval?" · Повтор ВКЛ":"");
             explorerButton.SetEnabled(enabled);explorerButton.text="Исследователь · "+(provingGround!=null?"бесплатно":profile.ExplorerCreditCost.ToString())+(state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Explorer?" · Повтор ВКЛ":"");

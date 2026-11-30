@@ -21,7 +21,7 @@ namespace Spacewars.Runtime
             public int SpeedRevision;
         }
         private bool UpgradeCenterReady(PlayableOwner owner)=>buildings.Values.Any(b=>b.Owner==owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Ready&&b.Health>0&&b.Sale==null);
-        private bool UnitPrerequisite(PlayableOwner owner,PlayableEntityKind kind)=>kind==PlayableEntityKind.Cerberus?buildings.Values.Any(b=>b.Owner==owner&&b.Ready&&b.Health>0&&b.Sale==null&&CenterUpgraded(b.Id)):(kind!=PlayableEntityKind.Igla&&kind!=PlayableEntityKind.Shkval&&kind!=PlayableEntityKind.Skat)||UpgradeCenterReady(owner);
+        private bool UnitPrerequisite(PlayableOwner owner,PlayableEntityKind kind)=>PlayableUnitRules.RequiresTierThree(kind)?buildings.Values.Any(b=>b.Owner==owner&&b.Ready&&b.Health>0&&b.Sale==null&&CenterUpgraded(b.Id)):(kind!=PlayableEntityKind.Igla&&kind!=PlayableEntityKind.Shkval&&kind!=PlayableEntityKind.Skat)||UpgradeCenterReady(owner);
         private string ProducerUpgradeBlocked(Building b)
         {
             if(BoostRemaining(b.Id)>0)return BoostBlockedMessage;
@@ -67,7 +67,7 @@ namespace Spacewars.Runtime
                 // Only a currently obstructed ground corridor is reported as blocked.
                 if(!o.IsUpgrade&&o.Remaining<=0&&b.Kind==PlayableBuildingKind.Factory&&
                     (b.LaunchPhase==FactoryReleaseRules.Closed||
-                     b.LaunchPhase==FactoryReleaseRules.Driving&&!FactoryCorridorFree(b,o.Kind,out _)))return ProducerExitObstructed;
+                     b.LaunchPhase==FactoryReleaseRules.Driving&&!FactoryCorridorFree(b,o.Kind,out _,out _)))return ProducerExitObstructed;
                 return null;
             }
             if(b.LaunchPhase!=0)return "Ожидает завершения выпуска";
@@ -106,8 +106,8 @@ namespace Spacewars.Runtime
         {
             var b=Producer(id,owner);message="Select a ready factory.";
             if(b==null||!PlayableUnitRules.Supported(kind)||(b.Kind==PlayableBuildingKind.Hangar)!=PlayableUnitRules.Aircraft(kind))return PlayableCommandStatus.InvalidEntity;
-            if(!UnitPrerequisite(owner,kind)){message=kind==PlayableEntityKind.Cerberus?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
-            if (kind == PlayableEntityKind.Cerberus && AiCerberusOrderRejection(owner) is string rejection)
+            if(!UnitPrerequisite(owner,kind)){message=PlayableUnitRules.RequiresTierThree(kind)?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
+            if (PlayableUnitRules.RequiresTierThree(kind) && AiHeavyOrderRejection(owner, kind) is string rejection)
             {
                 message = rejection;
                 return PlayableCommandStatus.Rejected;
@@ -145,19 +145,19 @@ namespace Spacewars.Runtime
             return AiEconomyAdmission.IglaCoverAllowsOrder(cover, committed);
         }
 
-        private string AiCerberusOrderRejection(PlayableOwner owner)
+        private string AiHeavyOrderRejection(PlayableOwner owner, PlayableEntityKind kind)
         {
             if (!IsAiOwner(owner)) return null;
             int committed = 0, supportingPopulation = 0;
             foreach (var unit in units.Values)
             {
                 if (unit.Owner != owner || unit.Health <= 0) continue;
-                if (unit.Kind == PlayableEntityKind.Cerberus) committed++;
+                if (unit.Kind == kind) committed++;
                 else supportingPopulation += PlayableUnitRules.Population(profile, unit.Kind);
             }
             committed += buildings.Values.Where(building => building.Owner == owner)
-                .Sum(building => building.Orders.Count(order => !order.IsUpgrade && order.Kind == PlayableEntityKind.Cerberus));
-            return AiEconomyAdmission.CerberusOrderRejection(offline.Seed, offline.Roster[(int)owner].Id,
+                .Sum(building => building.Orders.Count(order => !order.IsUpgrade && order.Kind == kind));
+            return AiEconomyAdmission.HeavyOrderRejection(offline.Seed, offline.Roster[(int)owner].Id, kind,
                 committed, supportingPopulation);
         }
 
@@ -189,7 +189,7 @@ namespace Spacewars.Runtime
             if(b.RepeatTank&&b.RepeatKind==kind)b.RepeatTank=false;
             else
             {
-                if(!UnitPrerequisite(owner,kind)){message=kind==PlayableEntityKind.Cerberus?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
+                if(!UnitPrerequisite(owner,kind)){message=PlayableUnitRules.RequiresTierThree(kind)?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
                 if(kind==PlayableEntityKind.Igla&&IsAiOwner(owner))
                 {message="AI Igla orders require individual admission";return PlayableCommandStatus.Rejected;}
                 // Repeat is an unpaid tail intent; existing paid work keeps its order and progress.
@@ -236,7 +236,7 @@ namespace Spacewars.Runtime
                 foreach(var b in factories)
                 {
                     if(b.Owner!=owner||!b.RepeatTank||b.Orders.Count!=0||b.LaunchPhase!=0||usage+PlayableUnitRules.Population(profile,b.RepeatKind)>profile.ArmyCapacity||!CanAfford(owner,PlayableUnitRules.Cost(profile,b.RepeatKind))||!UnitPrerequisite(owner,b.RepeatKind))continue;
-                    if (b.RepeatKind == PlayableEntityKind.Cerberus && AiCerberusOrderRejection(owner) != null) continue;
+                    if (PlayableUnitRules.RequiresTierThree(b.RepeatKind) && AiHeavyOrderRejection(owner, b.RepeatKind) != null) continue;
                     bool? repeat=aiProductionRepeat==null?true:aiProductionRepeat(owner,b.Id,b.RepeatKind);
                     if(repeat==null)b.RepeatTank=false;
                     if(repeat!=true)continue;
@@ -292,7 +292,7 @@ namespace Spacewars.Runtime
             =>FactoryProductionAnchors.Candidates(b.Position,BuildingRadius(b.Kind),PlayableUnitRules.Radius(profile,kind),new[]{FactoryExit(b)});
         private bool TryFactoryExit(Building b,PlayableEntityKind kind,out NavPoint spawn)
         {
-            if(b.Kind==PlayableBuildingKind.Factory)return FactoryCorridorFree(b,kind,out spawn);
+            if(b.Kind==PlayableBuildingKind.Factory)return FactoryCorridorFree(b,kind,out spawn,out _);
             double radius=PlayableUnitRules.Radius(profile,kind);
             foreach(var candidate in FactoryExitCandidates(b,kind))
             {

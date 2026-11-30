@@ -11,8 +11,9 @@ namespace Spacewars.Runtime
             {
                 if(b.Kind!=PlayableBuildingKind.Factory||!b.Ready||b.Sale!=null||b.Orders.Count==0||b.LaunchPhase==FactoryReleaseRules.Closing)continue;
                 var order=b.Orders[0];if(!order.Active||order.Remaining>0)continue;
-                var exit=FactoryReleaseRules.Exit(profile,b.Position,b.Heading,order.Kind);
-                double radius=actor.Radius+PlayableUnitRules.Radius(profile,order.Kind)+profile.FactoryAssemblyGap;
+                double unitRadius=PlayableUnitRules.Radius(profile,order.Kind);
+                if(!TryFactoryRollout(b,order.Kind,unitRadius,out var exit,out _))continue;
+                double radius=actor.Radius+unitRadius+profile.FactoryAssemblyGap;
                 bool inCorridor=SegmentDistance(actor.Position,b.Position,exit)<radius;
                 if(!inCorridor)
                 {
@@ -29,7 +30,9 @@ namespace Spacewars.Runtime
                     if(!inCorridor&&delta.X*delta.X+delta.Z*delta.Z<=profile.Navigation.ArrivalTolerance*profile.Navigation.ArrivalTolerance)continue;
                     return delta;
                 }
-                if(!inCorridor)continue;
+                // A blind push in a narrow passage takes priority over route
+                // repair. An ordered actor can use its certified detour instead.
+                if(!inCorridor||actor.Moving)continue;
                 var away=new NavPoint(actor.Position.X-b.Position.X,actor.Position.Z-b.Position.Z);
                 return away.Equals(default(NavPoint))?new NavPoint(Math.Cos(b.Heading),Math.Sin(b.Heading)):away;
             }
@@ -73,11 +76,39 @@ namespace Spacewars.Runtime
             // encountered en route use the original safe physical chain policy.
             return best;
         }
-        private bool FactoryCorridorFree(Building b,PlayableEntityKind kind,out NavPoint exit)
+        private bool TryFactoryRollout(Building b,PlayableEntityKind kind,double radius,out NavPoint exit,out double length)
         {
+            double preferred=FactoryReleaseRules.ExitDistance(profile,kind);
+            length=preferred;
             exit=FactoryReleaseRules.Exit(profile,b.Position,b.Heading,kind);
-            if(!navigation.Crowd.CanPlace(exit,PlayableUnitRules.Radius(profile,kind)))return false;
-            double length=FactoryReleaseRules.ExitDistance(profile,kind),dx=Math.Cos(b.Heading),dz=Math.Sin(b.Heading);
+            // Active releases from older saves can still face their original
+            // radial heading. Finish them using their original rollout.
+            if(b.Heading!=TerritoryRules.BuildingHeading)
+                return Geometry.IsFree(exit,radius)&&navigation.Crowd.Locate(exit,radius,out _);
+
+            // The façade faces south. Check the swept strip from the point
+            // where the entire hull clears both the gate and the foundation.
+            const double contactTolerance=1e-6;
+            double clear=Math.Max(FactoryReleaseRules.GateClearanceDistance(profile,kind),
+                BuildingRadius(b.Kind)+radius+contactTolerance);
+            var first=new NavPoint(b.Position.X,b.Position.Z-clear);
+            if(!Geometry.IsFree(first,radius)||!navigation.Crowd.Locate(first,radius,out var location))return false;
+            if(preferred>=clear&&Geometry.SegmentFree(first,exit,radius)&&navigation.Crowd.Traverse(location,exit,radius,out _))
+                return true;
+
+            // Stop as soon as the hull is clear when the apron is too short.
+            // Never rewind an already visible rollout if an obstacle appears.
+            if(b.LaunchPhase==FactoryReleaseRules.Driving&&b.LaunchTime>clear/profile.FactoryRolloutSpeed)return false;
+            exit=first;
+            length=clear;
+            return true;
+        }
+
+        private bool FactoryCorridorFree(Building b,PlayableEntityKind kind,out NavPoint exit,out double length)
+        {
+            double radius=PlayableUnitRules.Radius(profile,kind);
+            if(!TryFactoryRollout(b,kind,radius,out exit,out length)||!navigation.Crowd.CanPlace(exit,radius))return false;
+            double dx=Math.Cos(b.Heading),dz=Math.Sin(b.Heading);
             // The factory footprint owns the inside of the bay. Observe all current
             // ground occupants along the outward corridor. Normal movement clears
             // production pressure before this readiness check; never spawn overlaps.
@@ -85,7 +116,7 @@ namespace Spacewars.Runtime
             {
                 double x=actor.Position.X-b.Position.X,z=actor.Position.Z-b.Position.Z;
                 double along=Math.Max(0,Math.Min(length,x*dx+z*dz));
-                double sx=x-along*dx,sz=z-along*dz,r=actor.Radius+PlayableUnitRules.Radius(profile,kind)+profile.FactoryAssemblyGap;
+                double sx=x-along*dx,sz=z-along*dz,r=actor.Radius+radius+profile.FactoryAssemblyGap;
                 if(sx*sx+sz*sz<r*r)return false;
             }
             return true;
@@ -102,7 +133,7 @@ namespace Spacewars.Runtime
             var order=b.Orders[0];
             if(b.LaunchPhase==0)
             {
-                if(!FactoryCorridorFree(b,order.Kind,out _))return;
+                if(!FactoryCorridorFree(b,order.Kind,out _,out _))return;
                 b.LaunchPhase=FactoryReleaseRules.Opening;b.LaunchTime=0;
             }
             if(b.LaunchPhase==FactoryReleaseRules.Opening)
@@ -111,8 +142,8 @@ namespace Spacewars.Runtime
                 if(b.LaunchTime>=profile.FactoryGateSeconds){b.LaunchPhase=FactoryReleaseRules.Driving;b.LaunchTime=0;}
                 return;
             }
-            if(!FactoryCorridorFree(b,order.Kind,out var exit))return;
-            double duration=FactoryReleaseRules.Duration(profile,order.Kind);
+            if(!FactoryCorridorFree(b,order.Kind,out var exit,out var length))return;
+            double duration=length/profile.FactoryRolloutSpeed;
             b.LaunchTime=Math.Min(duration,b.LaunchTime+dt);
             if(b.LaunchTime<duration)return;
             int id;

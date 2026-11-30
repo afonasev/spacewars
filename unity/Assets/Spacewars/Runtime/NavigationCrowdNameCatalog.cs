@@ -185,7 +185,7 @@ namespace Spacewars.Runtime
                 names.Routes[index] = NavPreparedUnitRoute.PrepareOwned(Crowd, actor, request.Goal,
                     answer.ReadOnlyRouteBacking, request.GoalLocation, scope.OwnedReservation(),
                     terrain is IRecastPhysicalTerrain ? owner?.CorridorOwner?.TypedRoute : null,
-                    owner?.ExecutionPoints, qualifiedEntry);
+                    owner?.ExecutionPoints, qualifiedEntry, answer.Corridor?.ExecutionEndpoint);
                 if (qualifiedEntry && names.Routes[index] != null) QualifiedEntryPreparations++;
             }
             if(names.Routes[index]==null)return false;

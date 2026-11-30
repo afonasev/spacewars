@@ -289,12 +289,12 @@ namespace Spacewars.Tests.EditMode
             if (occupiedGoal) Spawn(goal);
 
             var peers = AirRows(s, ids.ToArray());
-            var args = new object[] { peers.GetValue(0), peers, default(NavPoint) };
+            var args = new object[] { peers.GetValue(0), goal, peers, default(NavPoint) };
             bool found = (bool)s.Call("TryAirTrafficWaypoint", args);
             Assert.AreEqual(!occupiedGoal, found);
             if (found)
             {
-                var waypoint = (NavPoint)args[2];
+                var waypoint = (NavPoint)args[3];
                 Assert.AreNotEqual(start, waypoint);
                 Assert.AreNotEqual(goal, waypoint);
             }

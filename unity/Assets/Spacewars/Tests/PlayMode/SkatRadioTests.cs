@@ -160,6 +160,69 @@ public sealed class SkatRadioTests
         finally { Object.DestroyImmediate(host); }
     }
 
+    [Test]
+    public void LeviathanCaptainUsesAllApprovedClipsOnTheirCommands()
+    {
+        var bank = Resources.LoadAll<AudioClip>("Sfx/UnitVoices").Where(c => c.name.StartsWith("leviathan-")).ToArray();
+        Assert.AreEqual(21, bank.Length);
+        const int id = 74;
+        var owner = PlayableOwner.Player;
+        var stamp = new PlayableOrderStamp(id, owner, 1, 1, 5, 1, PlayableOrderOrigin.Human, PlayableCommandKind.Move, null, 0, 0);
+        var unit = new PlayableEntitySnapshot(id, owner, PlayableEntityKind.Leviathan, default, 10, false, 0, 0, 0,
+            navigationOutcome: NavigationOutcome.Arrived, orderStamp: stamp);
+        var view = Frame(owner, "a", extraUnit:unit);
+        var host = new GameObject("Captain radio");
+        try
+        {
+            double now = 1;
+            var source = NativeQuietStartup.AddSource(host);
+            var roll = new RadioRoll();
+            var radio = new UnitRadio(source, () => now, roll);
+            var heard = new HashSet<string>();
+            void Listen(System.Action offer, int percentile, string expected)
+            {
+                roll.Percentile = percentile;
+                offer();
+                radio.Flush(true, false, 1, now);
+                Assert.AreEqual("leviathan-" + expected, source.clip?.name);
+                heard.Add(source.clip.name);
+                now += source.clip.length + .1;
+            }
+            void Order(PlayableCommandKind kind, string cue, PlayableOrderMode mode = PlayableOrderMode.Replace)
+            {
+                var command = new PlayableCommand(1, 5, "a", kind, new[]{id}, mode:mode);
+                Listen(() => radio.Order(command, view), 0, cue+"-1");
+                Listen(() => radio.Order(command, view), 85, cue+"-2");
+            }
+            void Select() => radio.Select(view, new[]{id}, now);
+            for (int series = 0; series < 2; series++)
+            {
+                Listen(Select, 0, "select-1");
+                Listen(Select, 85, "select-2");
+                Listen(Select, 0, "select-1");
+                Listen(Select, 0, "repeat");
+            }
+            Order(PlayableCommandKind.Move,"move");
+            Order(PlayableCommandKind.Follow,"follow");
+            Order(PlayableCommandKind.AttackMove,"advance");
+            Order(PlayableCommandKind.Attack,"attack");
+            var attack = new PlayableCommand(1, 5, "a", PlayableCommandKind.Attack, new[]{id});
+            Listen(() => radio.Order(attack, view), 99, "rare-attack");
+            Listen(() => radio.Order(attack, view), 99, "log");
+            Order(PlayableCommandKind.Stop,"stop");
+            var stop = new PlayableCommand(1, 5, "a", PlayableCommandKind.Stop, new[]{id});
+            Listen(() => radio.Order(stop, view), 99, "tea");
+            Order(PlayableCommandKind.Hold,"hold");
+            Order(PlayableCommandKind.Move,"queue",PlayableOrderMode.Append);
+            var flight = new GameplayAudioPlayer.RadioOrder();
+            flight.Applied(new PlayableCommand(1, 5, "a", PlayableCommandKind.Move, new[]{id}).AsHuman());
+            Assert.AreEqual(id, GameplayAudioPlayer.ObserveFlight(flight, view));
+            Listen(() => radio.Arrived(view, id), 0, "arrived");
+            CollectionAssert.AreEquivalent(bank.Select(c => c.name), heard);
+        }
+        finally { Object.DestroyImmediate(host); }
+    }
+
     [TestCase(PlayableEntityKind.Igla)]
     [TestCase(PlayableEntityKind.Cerberus)]
     public void OfficerUsesApprovedRecordingsOnlyOnMatchingOrders(PlayableEntityKind kind)

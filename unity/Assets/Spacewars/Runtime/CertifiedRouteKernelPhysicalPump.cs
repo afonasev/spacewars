@@ -212,7 +212,9 @@ namespace Spacewars.Runtime
                         if(local>0&&CapturePumpFrontier().SolveConsumed<CapturePumpFrontier().SolveWorkLimit)break;
                         NavigationRequest deferred=null;
                         if(port.QueuedRequestCount>1&&port.TryObservePhysicalIngress(out var head,out var ingressPin)){
-                            using(ingressPin)if(recastPreparation?.NeedsMoreWork(head)==true)deferred=head;
+                            using(ingressPin)
+                                if(recastPreparation?.NeedsMoreWork(head)==true || port.LanRoutes?.IsWaiting(head.Request)==true)
+                                    deferred=head;
                         }
                         if(!PublishPhysicalFrame(port,WithCounters(CapturePumpFrontier(),PumpStage.Ready),deferred))return;break;
                     case PumpStage.Ready:

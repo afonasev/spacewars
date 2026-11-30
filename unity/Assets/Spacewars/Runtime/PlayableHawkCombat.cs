@@ -104,7 +104,8 @@ namespace Spacewars.Runtime
             double best = double.PositiveInfinity;
             foreach (double range in SpatialApproachRanges(profile.HawkRange))
             {
-                foreach (var candidate in PlayableUnitRules.AttackApproachCandidates(profile, u.Air.Actor.Position, point, range))
+                double boundary=profile.TypedCombat&&u.ExplicitTarget&&range==profile.HawkRange?range-1e-6:0;
+                foreach (var candidate in PlayableUnitRules.AttackApproachCandidates(profile, u.Air.Actor.Position, point, range,boundary))
                 {
                     double cost = Distance(u.Air.Actor.Position, candidate);
                     if (permit?.Invoke(candidate) == false || cost >= best || !AirInside(candidate) ||
@@ -179,7 +180,7 @@ namespace Spacewars.Runtime
             var end=new BallisticPoint(goal.X,TargetHeight(target,goal),goal.Z);var direction=HawkRocketFlight.Sub(end,start);var normalized=HawkRocketFlight.Normal(direction);
             double lifetime = HawkTravel(n.Position, u.Air.Height, start) / profile.HawkMissileSpeed;
             if(lifetime<=0)return false;
-            projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Target=target,Faction=u.Owner,Kind=PlayableEntityKind.Hawk,Damage=WeaponDamage(u.Owner,profile.HawkDamage),Radius=profile.HawkMissileRadius,Speed=profile.HawkMissileSpeed,Position=start.Ground,Height=start.Y,Spatial=true,DirectionX=normalized.X,DirectionY=normalized.Y,DirectionZ=normalized.Z,
+            projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Target=target,Faction=u.Owner,Kind=PlayableEntityKind.Hawk,Warheads=Warheads(u),Damage=CapturedWeaponDamage(u.Owner,profile.HawkDamage),Radius=profile.HawkMissileRadius,Speed=profile.HawkMissileSpeed,Position=start.Ground,Height=start.Y,Spatial=true,DirectionX=normalized.X,DirectionY=normalized.Y,DirectionZ=normalized.Z,
                 Hawk=new HawkRocketFlight(target,start,direction,profile.HawkMissileSpeed,0,lifetime)});
             RememberDefaultShot(u);Sound(PlayableSoundKind.Shot,n.Position,u.Kind,u.Owner,unitId:u.Id,altitude:u.Air.Height,shotSide:side);
             return true;
@@ -198,7 +199,7 @@ namespace Spacewars.Runtime
             direction=HawkRocketFlight.Add(HawkRocketFlight.Scale(direction,Math.Cos(spread)),HawkRocketFlight.Scale(tangent,Math.Sin(spread)));
             double offset=profile.ExplorerMuzzleOffset;start=HawkRocketFlight.Add(start,HawkRocketFlight.Scale(direction,offset));
             projectiles.Add(new Projectile{TermsRevision=profile.Revision,Id=nextProjectile++,Owner=u.Id,Target=u.Target,Faction=u.Owner,Kind=u.Kind,DirectLaunchTick=Tick,DirectBarrel=(u.BurstSize-u.BurstRemaining)%2,
-                Damage=WeaponDamage(u.Owner,profile.ExplorerDamage),Radius=0,Speed=profile.ExplorerProjectileSpeed,Position=start.Ground,Height=start.Y,Spatial=true,DirectionX=direction.X,DirectionY=direction.Y,DirectionZ=direction.Z,
+                Damage=CapturedWeaponDamage(u.Owner,profile.ExplorerDamage),Radius=0,Speed=profile.ExplorerProjectileSpeed,Position=start.Ground,Height=start.Y,Spatial=true,DirectionX=direction.X,DirectionY=direction.Y,DirectionZ=direction.Z,
                 Remaining=Math.Max(0,ProjectileTravel(profile.ExplorerRange)-offset)});
             RememberDefaultShot(u);Sound(PlayableSoundKind.Shot,from,u.Kind,u.Owner,unitId:u.Id);
         }
@@ -219,13 +220,14 @@ namespace Spacewars.Runtime
                 before.Advance(dt,target,velocity,turnOnlyWhileReceding:p.Kind==PlayableEntityKind.Hawk);to=before.Position;
             }
             else{move=Math.Min(p.Speed*dt,p.Remaining);to=new BallisticPoint(from.X+p.DirectionX*move,from.Y+p.DirectionY*move,from.Z+p.DirectionZ*move);}
+            if(p.Kind==PlayableEntityKind.Leviathan)return AdvanceCruiserShell(p,from,to,move);
             if(AirContact(from,to,p.Radius,p.Owner,null,true,out int hit,out var contact,out _,p.Target,p.Faction))
             {
                 units.TryGetValue(hit,out var unit);
                 double healthBefore=unit?.Health??0;
                 bool hostile=unit!=null?Hostile(unit.Owner,p.Faction):
                     buildings.TryGetValue(hit,out var building)&&Hostile(building.Owner,p.Faction);
-                if((hostile||wrecks.ContainsKey(hit))&&!TryDamageWithOwner(hit,p.Damage,p.Owner,p.Faction,incoming:new NavPoint(to.X-from.X,to.Z-from.Z)))
+                if((hostile||wrecks.ContainsKey(hit))&&!TryDamageWithOwner(hit,ProjectileDamage(p,hit,p.Damage),p.Owner,p.Faction,incoming:new NavPoint(to.X-from.X,to.Z-from.Z)))
                 {if(before!=null)p.Hawk=HawkRocketFlight.Restore(p.Target,from,oldDirection,before.Speed,before.TurnSpeed,oldLife);return false;}
                 bool damagedUnit=unit!=null&&unit.Health<healthBefore;
                 var fact=new PlayableDirectContact(p.Id,hit,from,contact,rocket:p.Hawk!=null,damagedUnit:damagedUnit);
@@ -237,11 +239,11 @@ namespace Spacewars.Runtime
         }
         // Earliest contact wins: a wall behind a unit cannot consume its hit. Motion is
         // relative to the same authority step, never a renderer collider or target teleport.
-        private bool AirContact(BallisticPoint from,BallisticPoint to,double radius,int source,PlayableOwner? observer,bool moving,out int hit,out BallisticPoint point,out double fraction,int explicitWreck=0,PlayableOwner? firingOwner=null)
+        private bool AirContact(BallisticPoint from,BallisticPoint to,double radius,int source,PlayableOwner? observer,bool moving,out int hit,out BallisticPoint point,out double fraction,int explicitWreck=0,PlayableOwner? firingOwner=null,bool groundOnly=false)
         {
             hit=0;point=to;
             fraction=AirTerrainContactFraction(from,to,radius);
-            FindAirBodyContact(from,to,radius,source,observer,moving,explicitWreck,firingOwner,ref hit,ref fraction);
+            FindAirBodyContact(from,to,radius,source,observer,moving,explicitWreck,firingOwner,ref hit,ref fraction,groundOnly);
             if(double.IsPositiveInfinity(fraction))return false;
             point=LerpAir(from,to,fraction);
             if(buildings.TryGetValue(hit,out var contactedBuilding))point=BuildingCombat(contactedBuilding).Closest(point);
@@ -267,11 +269,11 @@ namespace Spacewars.Runtime
         }
 
         private void FindAirBodyContact(BallisticPoint from,BallisticPoint to,double radius,int source,
-            PlayableOwner? observer,bool moving,int explicitWreck,PlayableOwner? firingOwner,ref int hit,ref double fraction)
+            PlayableOwner? observer,bool moving,int explicitWreck,PlayableOwner? firingOwner,ref int hit,ref double fraction,bool groundOnly=false)
         {
             foreach(var u in units.Values)
             {
-                if(u.Id==source||firingOwner.HasValue&&!Hostile(u.Owner,firingOwner.Value)||!TryActor(u.Id,out var n)||observer.HasValue&&u.Owner!=observer&&!Vision(observer.Value).IsVisible(n.Position))continue;
+                if((groundOnly&&u.Air!=null)||u.Id==source||firingOwner.HasValue&&!Hostile(u.Owner,firingOwner.Value)||!TryActor(u.Id,out var n)||observer.HasValue&&u.Owner!=observer&&!Vision(observer.Value).IsVisible(n.Position))continue;
                 double bodyHeight=u.Air!=null?PlayableUnitRules.AircraftBodyHeight(profile,u.Kind):2*PlayableUnitRules.Radius(profile,u.Kind);
                 double y=u.Air?.Height??GroundHeight(n),oldY=moving?(u.Air?.PreviousHeight??GroundHeight(u.PreviousPosition)):y;
                 var previous=moving?u.PreviousPosition:n.Position;double r=PlayableUnitRules.Radius(profile,u.Kind)+radius,vertical=bodyHeight/2+radius,scale=r/vertical;

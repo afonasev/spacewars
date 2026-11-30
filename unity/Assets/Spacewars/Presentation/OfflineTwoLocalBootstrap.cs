@@ -275,7 +275,7 @@ namespace Spacewars.Presentation
             foreach(var site in v.View.DiscoveredSites){
                 var center=v.View.Buildings.FirstOrDefault(b=>b.SiteId==site.Id&&b.SlotId==0&&b.Phase!=ConstructionPhase.Pending);
                 if(center?.Owner==v.View.Owner&&center.Phase==ConstructionPhase.Ready){
-                    foreach(var slot in site.Slots.Concat(site.DefenseSlots(profile)))if(!v.View.Buildings.Any(b=>b.SiteId==site.Id&&b.SlotId==slot.Id)&&TerritoryRules.Contains(v.Cursor,slot.Position,TerritoryRules.DefenseSlot(slot.Id)?profile.TurretFootprintRadius:profile.OrdinaryPadRadius,true,false,slot.Heading)){
+                    foreach(var slot in site.ConstructionSlots(profile))if(!v.View.Buildings.Any(b=>b.SiteId==site.Id&&b.SlotId==slot.Id)&&TerritoryRules.Contains(v.Cursor,slot.Position,TerritoryRules.DefenseSlot(slot.Id)?profile.TurretFootprintRadius:profile.OrdinaryPadRadius,true,false,slot.Heading)){
                         v.Selection.Clear();v.Anchor=0;v.Site=site.Id;v.Slot=slot.Id;v.Parent=center.Id;gestures.SetMode("buildingWheel");return;
                     }
                 }
@@ -311,7 +311,7 @@ namespace Spacewars.Presentation
             if(aircraft!=0)exact=v.View.Entities.First(e=>e.Id==aircraft);
             if(exact!=null){AddUnit(exact);return;}
             var b=v.View.Buildings.Where(b=>b.Owner==v.View.Owner).OrderBy(b=>Distance(b.Position,p)).FirstOrDefault();if(b!=null&&Distance(b.Position,p)<=profile.BuildingPickRadius){v.Selection.Add(b.Id);return;}
-            foreach(var site in v.View.Sites.Where(site=>site.Owner==v.View.Owner&&site.Ready))foreach(var slot in site.Site.Slots.Concat(site.Site.DefenseSlots(profile)))if(!v.View.Buildings.Any(building=>building.SiteId==site.Site.Id&&building.SlotId==slot.Id)&&Distance(slot.Position,p)<=(TerritoryRules.DefenseSlot(slot.Id)?profile.TurretFootprintRadius:profile.OrdinaryPadRadius)){v.Site=site.Site.Id;v.Slot=slot.Id;v.Parent=site.CenterId;return;}
+            foreach(var site in v.View.Sites.Where(site=>site.Owner==v.View.Owner&&site.Ready))foreach(var slot in site.Site.ConstructionSlots(profile))if(!v.View.Buildings.Any(building=>building.SiteId==site.Site.Id&&building.SlotId==slot.Id)&&Distance(slot.Position,p)<=(TerritoryRules.DefenseSlot(slot.Id)?profile.TurretFootprintRadius:profile.OrdinaryPadRadius)){v.Site=site.Site.Id;v.Slot=slot.Id;v.Parent=site.CenterId;return;}
             int nearby=v.World.PickNearbyOwnUnit(v.Camera,v.View,pointer,true);
             if(nearby!=0&&!AtEntity(index,p)&&v.World.PickHawk(v.Camera,v.View,nativePointer,false)==0)
                 AddUnit(v.View.Entities.First(e=>e.Id==nearby));

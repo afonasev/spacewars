@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Reflection;
 using NUnit.Framework;
 using Spacewars.Runtime;
@@ -33,6 +34,60 @@ namespace Spacewars.Tests.EditMode
         }
         PlayableCommandStatus Queue(int center,PlayableResearchKind kind)=>d.Apply(new PlayableCommand(813,++sequence,"player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:kind),out _);
         void Centers(out int a,out int b){Build(PlayableBuildingKind.Factory,5);a=Build(PlayableBuildingKind.ScientificCenter,1);b=Build(PlayableBuildingKind.ScientificCenter,2);}
+        [Test] public void StartingProfileOrdersChassisBeforeHullAndKeepsExactSave()
+        {
+            var store=new NativeBalanceStore(PlayableProfile.Default,
+                Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json"),authoring:false,startOnRelease:true);
+            p=store.Active;d=new PlayableDomain(p,813,false);owned.Add(d);
+            Call("AddCredits",PlayableOwner.Player,10000d);
+            Centers(out int center,out _);
+            int tank=(int)Call("SpawnUnit",new NavPoint(-12,8),PlayableOwner.Player,PlayableEntityKind.Tank);
+            PlayableEntitySnapshot Tank()=>View.Entities.Single(u=>u.Id==tank);
+            OfflinePadAction Hull()=>OfflinePadWorldActions.Building(View,p,center)
+                .Single(a=>a.Sector.Id.EndsWith(":TankHull",StringComparison.Ordinal));
+            Assert.That(View.ResearchAvailability.Single(a=>a.Kind==PlayableResearchKind.TankHull).BlockedReason,
+                Is.EqualTo("Требуется: Улучшенное шасси"));
+            Assert.IsEmpty(OfflinePadWorldActions.Building(View,p,center)
+                .Where(a=>a.Sector.Id.EndsWith(":TankHull",StringComparison.Ordinal)));
+            Assert.That(Queue(center,PlayableResearchKind.TankHull),Is.EqualTo(PlayableCommandStatus.Rejected));
+            Assert.That(Queue(center,PlayableResearchKind.ShkvalGuidance),Is.EqualTo(PlayableCommandStatus.Rejected));
+            Assert.That(Queue(center,PlayableResearchKind.IglaPiercing),Is.EqualTo(PlayableCommandStatus.Rejected));
+            Assert.That(Queue(center,PlayableResearchKind.ScientificCenterUpgrade),Is.EqualTo(PlayableCommandStatus.Applied));
+            Call("AdvanceResearch",p.ScientificCenterUpgradeSeconds);
+            Assert.That(Queue(center,PlayableResearchKind.TankChassis),Is.EqualTo(PlayableCommandStatus.Applied));
+            Assert.That(Order(PlayableResearchKind.TankChassis).PaidCost,Is.EqualTo(150));
+            Assert.That(Order(PlayableResearchKind.TankChassis).Duration,Is.EqualTo(30));
+            Call("AdvanceResearch",29d);
+            Assert.That(Queue(center,PlayableResearchKind.TankHull),Is.EqualTo(PlayableCommandStatus.Rejected));
+            Assert.IsEmpty(OfflinePadWorldActions.Building(View,p,center)
+                .Where(a=>a.Sector.Id.EndsWith(":TankHull",StringComparison.Ordinal)));
+            Call("AdvanceResearch",1d);
+            Assert.That(Tank().MaxHealth,Is.EqualTo(110));
+            Assert.That(Tank().Upgraded,Is.False);
+            Assert.That(PlayableUnitRules.Speed(p,Tank()),Is.EqualTo(6));
+            Assert.That(Hull().Sector.Enabled,Is.True);
+            Assert.That(Queue(center,PlayableResearchKind.TankHull),Is.EqualTo(PlayableCommandStatus.Applied));
+            Assert.That(Order(PlayableResearchKind.TankHull).PaidCost,Is.EqualTo(250));
+            Assert.That(Order(PlayableResearchKind.TankHull).Duration,Is.EqualTo(45));
+            Call("AdvanceResearch",45d);
+            Assert.That(Tank().MaxHealth,Is.EqualTo(140));
+            Assert.That(Tank().Upgraded,Is.True);
+            Assert.That(PlayableUnitRules.Speed(p,Tank()),Is.EqualTo(6));
+            var bytes=d.CaptureWorldBytes(7,"starting-rebalance");
+            var restored=PlayableDomain.RestoreWorldBytes(bytes,p,7,"starting-rebalance");
+            owned.Add(restored);
+            CollectionAssert.AreEqual(bytes,restored.CaptureWorldBytes(7,"starting-rebalance"));
+            Assert.That(Queue(center,PlayableResearchKind.IglaPiercing),Is.EqualTo(PlayableCommandStatus.Applied));
+            Assert.That(Order(PlayableResearchKind.IglaPiercing).PaidCost,Is.EqualTo(250));
+            Assert.That(Order(PlayableResearchKind.IglaPiercing).Duration,Is.EqualTo(45));
+            var factory=View.Buildings.Single(b=>b.Kind==PlayableBuildingKind.Factory);
+            Assert.That(d.Apply(new PlayableCommand(813,++sequence,"player-1",PlayableCommandKind.QueueIgla,
+                new[]{factory.Id}),out _),Is.EqualTo(PlayableCommandStatus.Applied));
+            var production=View.Buildings.Single(b=>b.Id==factory.Id).PrivateState.Orders.Single();
+            Assert.That(production.PopulationCost,Is.EqualTo(4));
+            Assert.That(production.PaidCost,Is.EqualTo(250));
+        }
+
         [Test] public void TwoCentersAdvanceIndependentlyWithGlobalUniquenessAndLocalCancellation()
         {
             Centers(out int a,out int b);double before=Balance;

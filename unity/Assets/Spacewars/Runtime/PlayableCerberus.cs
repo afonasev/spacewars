@@ -286,7 +286,7 @@ namespace Spacewars.Runtime
             foreach (var candidate in targetSpatialIndex.Candidates)
             {
                 if (!FlameContact(unit,body.Location,candidate.Id,muzzle,out _,direction,damageLength:clearRange)) continue;
-                flameHits.Add((candidate.Id,unit.Id,unit.Owner,profile.CerberusDamage*WeaponMultiplier(unit.Owner)*active));
+                flameHits.Add((candidate.Id,unit.Id,unit.Owner,PlayableUnitRules.TypedDamage(profile,profile.CerberusDamage*WeaponMultiplier(unit.Owner),ArmourOf(candidate.Id),PlayableUnitRules.DamageBonus(unit.Kind))*active));
             }
         }
 

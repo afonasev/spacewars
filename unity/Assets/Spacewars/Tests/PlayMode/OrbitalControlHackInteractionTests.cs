@@ -31,7 +31,7 @@ namespace Spacewars.Input.Tests
             Assert.True(found,"supported visible target placement");int id=(int)type.GetMethod("SpawnUnit",F).Invoke(domain,new object[]{point,enemy,PlayableEntityKind.Tank});
             var units=(System.Collections.IDictionary)type.GetField("units",F).GetValue(domain);
             foreach(var u in units.Values){u.GetType().GetField("Reload").SetValue(u,1000d);if((int)u.GetType().GetField("Id").GetValue(u)==id)u.GetType().GetField("Health").SetValue(u,40d);}
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,enemy,250d});
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,enemy,initial.Orbital.Threshold});
             Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.PendingLevel==1,"hack choice published");
             Assert.True((bool)Call(seat,"OpenOrbital",pad));
             var cards=Get<VisualElement>(seat,"orbitalCards");Assert.AreEqual(3,cards.childCount);Assert.AreEqual("Взлом управления",cards.Q("orbital-choice-8").Q<Label>("orbital-choice-title").text);

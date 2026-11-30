@@ -27,9 +27,333 @@ namespace Spacewars.Presentation
                 yield return new WaitForEndOfFrame();yield return new WaitForEndOfFrame();
                 if(lockPose&&input!=null)input.enabled=enabled;
             }
+            var arguments=Environment.GetCommandLineArgs();
+            bool scienceWheelEvidence=Array.IndexOf(arguments,"-scienceWheelEvidence")>=0;
+            int framingArg=Array.IndexOf(arguments,"-scienceWheelFramingData");
+            if(scienceWheelEvidence&&framingArg>=0&&framingArg+1<arguments.Length)
+            {
+                // A lightweight Development Player can reuse its retained assets and load the current crop data.
+                var framing=JsonUtility.FromJson<PortraitFraming>(File.ReadAllText(arguments[framingArg+1]));
+                typeof(PortraitFraming).GetField("cached",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)
+                    .SetValue(null,framing);
+            }
+            bool queueProgressOnly=Array.IndexOf(Environment.GetCommandLineArgs(),"-queueProgressEvidence")>=0;
             bool visualOnly=Array.IndexOf(Environment.GetCommandLineArgs(),"-provingGroundVisualOnly")>=0;
             yield return null;OpenLaboratory();yield return null;
-            var lab=laboratoryPage;var field=lab.Page.Q<TextField>("lab-field-tankHealth");field.value="222";
+            var lab=laboratoryPage;
+            if(Array.IndexOf(arguments,"-provingResearchLabelsEvidence")>=0)
+            {
+                Check(balanceStore.SelectedId==NativeBalanceStore.DefaultId&&balanceStore.Active.TypedCombat,
+                    "research label release profile "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion);
+                Click(lab.Page.Q<Button>("lab-proving-ground"));
+                yield return Until(()=>ProvingPreparation&&view?.Tick>0,"research label sandbox ready");
+                var choices=new[]{
+                    (PlayableResearchKind.TankChassis,"Вепрь"),
+                    (PlayableResearchKind.ExplorerAssaultGuns,"Исследователь"),
+                    (PlayableResearchKind.ShkvalGuidance,"Шквал"),
+                    (PlayableResearchKind.HawkSalvoSystems,"Ястреб I"),
+                    (PlayableResearchKind.HawkWarheads,"Ястреб II"),
+                    (PlayableResearchKind.IglaPiercing,"Игла")
+                };
+                Button Row(int side,PlayableResearchKind kind)=>root.Q<Button>("proving-research-"+side+"-"+kind);
+                string Stage(int side,PlayableResearchKind kind)=>root.Q<Label>("proving-research-stage-"+side+"-"+kind).text;
+                for(int side=0;side<2;side++)
+                {
+                    Click(root.Q<Button>("proving-tab-"+side+"-research"));
+                    foreach(var (kind,name) in choices)
+                        Check(root.Q<Label>("proving-research-label-"+side+"-"+kind)?.text==name&&Stage(side,kind)=="—",
+                            "unit name on side "+side+" "+name);
+                }
+                Click(Row(0,PlayableResearchKind.TankChassis));
+                yield return Until(()=>runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.TankChassis),"Vepr stage I applied");
+                Check(Stage(0,PlayableResearchKind.TankChassis)=="I","Vepr badge I");
+                Click(Row(0,PlayableResearchKind.TankChassis));
+                yield return Until(()=>runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.TankHull),"Vepr stage II applied");
+                Check(Stage(0,PlayableResearchKind.TankChassis)=="II","Vepr badge II");
+                Click(Row(0,PlayableResearchKind.HawkWarheads));
+                yield return Until(()=>runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.HawkWarheads),"Hawk stage II applied");
+                var hawk=Row(0,PlayableResearchKind.HawkWarheads);
+                Check(Stage(0,PlayableResearchKind.HawkWarheads)=="II"&&hawk.tooltip.StartsWith("Бронебойные боеголовки · II")&&
+                    Stage(0,PlayableResearchKind.HawkSalvoSystems)=="—","Hawk first and second rows keep independent selections and full tooltip names");
+                if(provingUnitDetail!=null)provingUnitDetail.style.display=DisplayStyle.None;
+                yield return Frame("01-research-labels");
+                File.WriteAllText(Path.Combine(evidence,"proving-result.txt"),
+                    "PASS "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion+" proving research labels");
+                runtime.RequestStop();Flush();Application.Quit();yield break;
+            }
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-provingUnitPortraitEvidence")>=0)
+            {
+                Check(balanceStore.SelectedId==NativeBalanceStore.DefaultId,"portrait release profile "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion);
+                Click(lab.Page.Q<Button>("lab-proving-ground"));
+                yield return Until(()=>ProvingPreparation&&view?.Tick>0,"portrait sandbox ready");
+                var units=Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().Where(PlayableUnitRules.RangePlaceable).ToArray();
+                for(int side=0;side<2;side++)
+                {
+                    foreach(var kind in units)
+                    {
+                        var key=RadialActionPresentation.UnitArtwork(kind,false);
+                        var button=root.Q<Button>("proving-unit-"+side+"-"+kind);
+                        var portrait=button.Q<Image>("proving-unit-portrait");
+                        Check(portrait?.image?.name==key&&portrait.uv==PortraitFraming.SquareUvFor(key)&&
+                            portrait.uv.width<1&&button.Q<Image>("portrait-outline").uv==portrait.uv,
+                            "portrait square crop side "+side+" "+kind);
+                    }
+                }
+                if(provingUnitDetail!=null)provingUnitDetail.style.display=DisplayStyle.None;
+                yield return Frame("01-proving-portraits");
+                foreach(var kind in new[]{PlayableEntityKind.Hawk,PlayableEntityKind.Leviathan})
+                {
+                    var button=root.Q<Button>("proving-unit-0-"+kind);
+                    ShowProvingUnitDetail(button,0,kind);
+                    var key=RadialActionPresentation.UnitArtwork(kind,false);
+                    var portrait=provingUnitDetail.Q<Image>("model-portrait");
+                    Check(portrait?.image?.name==key&&portrait.uv==PortraitFraming.SquareUvFor(key)&&
+                        provingUnitDetail.Q<Image>("portrait-outline").uv==portrait.uv,"hover portrait square crop "+kind);
+                    yield return Frame("02-hover-"+kind.ToString().ToLowerInvariant());
+                    Check(provingUnitDetail.worldBound.yMax<=root.worldBound.yMax,"hover card fits viewport "+kind);
+                }
+                File.WriteAllText(Path.Combine(evidence,"proving-result.txt"),
+                    "PASS "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion+" normalized proving-ground portraits");
+                runtime.RequestStop();Flush();Application.Quit();yield break;
+            }
+            if(queueProgressOnly||Array.IndexOf(Environment.GetCommandLineArgs(),"-startingRebalanceEvidence")>=0)
+            {
+                Check(balanceStore.SelectedId==NativeBalanceStore.DefaultId&&balanceStore.Active.TypedCombat,
+                    "release profile "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion);
+                var balanceSearch=lab.Page.Q<TextField>("lab-search");
+                foreach(var fieldName in new[]{"tankChassisCost","tankHullCost","iglaPiercingCost",
+                    "iglaPiercingSeconds","iglaPierceRetention","lightDamageBonusPercent","strongDamageBonusPercent"})
+                {
+                    balanceSearch.value=PlayableProfileMetadata.Fields.Single(field=>field.FieldName==fieldName).Path;
+                    yield return null;
+                    Check(lab.Page.Q<TextField>("lab-field-"+fieldName)!=null,"lab search finds "+fieldName);
+                }
+                balanceSearch.value="";
+                Click(lab.Page.Q<Button>("lab-proving-ground"));
+                yield return Until(()=>ProvingPreparation&&view?.Tick>0,"release-profile sandbox runs");
+                var site=profile.AuthoredMap.Sites(profile)[0];
+                PlaceProvingGround(site.Slots[0].Position);
+                Click(provingConstruction.Q<Button>("proving-build-Factory"));
+                yield return Until(()=>view.Buildings.Any(b=>b.Owner==LocalOwner&&b.Kind==PlayableBuildingKind.Factory&&b.Phase==ConstructionPhase.Ready),"factory ready");
+                PlaceProvingGround(site.Slots[1].Position);
+                Click(provingConstruction.Q<Button>("proving-build-ScientificCenter"));
+                yield return Until(()=>view.Buildings.Any(b=>b.Owner==LocalOwner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Phase==ConstructionPhase.Ready),"science ready");
+                var startingFactory=view.Buildings.Single(b=>b.Owner==LocalOwner&&b.Kind==PlayableBuildingKind.Factory);
+                var startingCenter=view.Buildings.Single(b=>b.Owner==LocalOwner&&b.Kind==PlayableBuildingKind.ScientificCenter);
+                if(queueProgressOnly)
+                {
+                    IEnumerator QueueFrame(string prefix,string file)
+                    {
+                        var active=root.Q<Button>(prefix+"0");
+                        var title=active.Q("order-title-row");
+                        var status=active.Q<Label>("order-status");
+                        var rail=active.Q("order-progress-rail");
+                        Check(active.worldBound.height>0&&title.worldBound.height>0&&status.worldBound.height>0&&
+                            status.text.Contains("%")&&rail.resolvedStyle.display==DisplayStyle.Flex&&rail[0].worldBound.width>0,
+                            prefix+"active time, percentage and progress");
+                        for(int i=1;i<=2;i++)
+                        {
+                            var waiting=root.Q<Button>(prefix+i);
+                            Check(!waiting.ClassListContains("dock-spare")&&waiting.Q("order-progress-rail").resolvedStyle.display==DisplayStyle.None,
+                                prefix+"waiting "+i);
+                        }
+                        yield return Frame(file);
+                        Check(title.worldBound.yMax<=status.worldBound.yMin&&status.worldBound.yMax<rail.worldBound.yMin,
+                            prefix+"title and status clear the progress rail");
+                        VisualElement artwork=active.Q<ModelPortrait>("order-artwork");
+                        if(artwork.resolvedStyle.display==DisplayStyle.None)artwork=active.Q<OrbitalGlyph>();
+                        Check(artwork.worldBound.height>0&&artwork.worldBound.yMax<rail.worldBound.yMin&&
+                            rail.worldBound.yMax<active.worldBound.yMax,prefix+"artwork clears the progress rail");
+                    }
+                    battleRing.style.opacity=0;
+                    selection.Clear();selection.Add(startingCenter.Id);
+                    foreach(var kind in new[]{PlayableResearchKind.ScientificCenterUpgrade,
+                        PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.ImprovedDefensiveSystems})
+                        Submit(PlayableCommandKind.QueueResearch,new[]{startingCenter.Id},researchKind:kind);
+                    yield return Until(()=>view.OwnerResearch.Count(o=>!o.Complete)==3&&
+                        view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.ScientificCenterUpgrade&&o.Active&&o.Progress>=.25),
+                        "science center upgrade active with two waiting orders");
+                    yield return QueueFrame("research-slot-","01-research-progress");
+                    selection.Clear();selection.Add(startingFactory.Id);
+                    foreach(var order in new[]{PlayableCommandKind.QueueTank,PlayableCommandKind.QueueExplorer,PlayableCommandKind.QueueShkval})
+                        Submit(order,new[]{startingFactory.Id});
+                    yield return Until(()=>view.Buildings.Single(b=>b.Id==startingFactory.Id).PrivateState.Orders.Count==3&&
+                        view.Buildings.Single(b=>b.Id==startingFactory.Id).PrivateState.Orders.Any(o=>o.Active&&o.Progress>=.25),
+                        "factory production active with two waiting orders");
+                    yield return QueueFrame("production-slot-","02-production-progress");
+                    File.WriteAllText(Path.Combine(evidence,"proving-result.txt"),
+                        "PASS "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion+" research and production queue progress");
+                    runtime.RequestStop();Flush();Application.Quit();yield break;
+                }
+                // This uses the same attached card and action descriptors as the
+                // ordinary wheel. Pin only focus/placement for unattended screenshots.
+                var evidenceCard=new RadialActionCard();
+                evidenceCard.style.position=Position.Absolute;
+                evidenceCard.style.width=382;
+                evidenceCard.style.left=(root.contentRect.width-382)/2;
+                evidenceCard.style.top=110;
+                root.Add(evidenceCard);
+                // Keep the live action wheel from covering the pinned card in the frame.
+                battleRing.style.opacity=0;
+                IEnumerator Card(string suffix,string file,Func<OfflinePadAction,bool> verify)
+                {
+                    var action=CurrentBattleActions().Single(a=>a.Sector.Id.EndsWith(suffix,StringComparison.Ordinal));
+                    Check(verify(action),file);
+                    evidenceCard.Set(action,false,null);
+                    evidenceCard.BringToFront();
+                    if(provingUnitDetail!=null)provingUnitDetail.style.display=DisplayStyle.None;
+                    yield return null;
+                    Check(evidenceCard.HasAction&&evidenceCard.worldBound.width>0,"focused card drawn "+file);
+                    yield return Frame(file);
+                    if(file=="03-shkval")
+                    {
+                        var rows=evidenceCard.Q("radial-stats").Children().ToArray();
+                        var annotated=rows.Where(row=>row.Q("armour-tag")!=null).ToArray();
+                        var paired=rows.Where(row=>row.childCount==2&&row.Q("armour-tag")==null).ToArray();
+                        Check(annotated.Length==3&&paired.Length==3,"Shkval stat row grouping");
+                        float divider=annotated[0].Q("armour-tag").worldBound.xMin;
+                        float number=annotated[0].Q("radial-stat-value").worldBound.xMax;
+                        Check(annotated.All(row=>
+                            Mathf.Abs(row.Q("armour-tag").worldBound.xMin-divider)<1&&
+                            Mathf.Abs(row.Q("radial-stat-value").worldBound.xMax-number)<1),"Shkval HP and bonuses share a column");
+                        Check(paired.All(row=>
+                            Mathf.Abs(row[1].worldBound.xMin-divider)<1&&
+                            Mathf.Abs(row[0].Q("radial-stat-value").worldBound.xMax-number)<1),"Shkval ordinary stats share the same grid");
+                    }
+                }
+                selectedSite=selectedSlot=0;
+                selection.Clear();selection.Add(startingFactory.Id);
+                yield return Card(":explorer","01-explorer",a=>a.Presentation.Stats.Any(s=>s.Contains("Лёгкая броня")));
+                yield return Card(":tank","02-vepr",a=>a.Presentation.Stats.Any(s=>s.Contains("Тяжёлая броня")));
+                yield return Card(":shkval","03-shkval",a=>a.Presentation.Stats.Any(s=>s.Contains("Сооружение +25%")));
+                selection.Clear();selection.Add(startingCenter.Id);
+                yield return Card(":tank-chassis","09-chassis",a=>a.Presentation.Description.Contains("быстрее"));
+                bool Offered(PlayableResearchKind kind)=>CurrentBattleActions().Any(a=>a.Label==PlayableResearchRules.Name(kind));
+                bool HiddenCenterResearch()=>Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>()
+                    .Where(kind=>PlayableResearchRules.NeedsUpgradedCenter(kind,profile)).All(kind=>!Offered(kind));
+                void CheckResearchWheel(OrbitalBattleRing ring,OfflinePadAction[] actions,string state)
+                {
+                    var upgrades=actions.Where(action=>action.Presentation?.IsResearch==true).ToArray();
+                    string[] suffixes=upgrades.Select(action=>action.Sector.Id.Split(':').Last()).ToArray();
+                    string[] general={"ImprovedWeaponSystems","ImprovedDefensiveSystems","ReinforcedConcrete"};
+                    Check(suffixes.Length>general.Length&&suffixes.Skip(suffixes.Length-general.Length).SequenceEqual(general),
+                        "specializations precede weapons, defense and concrete "+state);
+                    Check(actions.All(action=>!action.Sector.Id.EndsWith(":remove"))&&
+                        actions.Single(action=>action.Sector.Id.EndsWith(":sale")).Label=="Продать здание",
+                        "ordinary sale sector "+state);
+                    float side=0;
+                    foreach(var action in upgrades)
+                    {
+                        int index=Array.IndexOf(actions,action);
+                        var icon=ring.Q<Button>("radial-"+action.Sector.Id).Q<RadialArtwork>();
+                        if(side==0)side=icon.layout.width;
+                        var bounds=icon.layout;
+                        Check(side>0&&Mathf.Abs(bounds.width-side)<1&&Mathf.Abs(bounds.height-side)<1&&
+                            new[]{bounds.min,new Vector2(bounds.xMax,bounds.yMin),bounds.max,new Vector2(bounds.xMin,bounds.yMax)}
+                                .All(point=>OrbitalBattleRing.SectorContains(point,ring.layout.width,index,actions.Length)),
+                            "equal square artwork within petal "+state+" "+action.Sector.Id+" "+bounds+" diameter "+ring.layout.width);
+                    }
+                }
+                IEnumerator MenuFrame(string file)
+                {
+                    bool controller=battleController;
+                    evidenceCard.style.visibility=Visibility.Hidden;
+                    provingGroundLayer.style.opacity=0;
+                    battleController=true;
+                    battleDismissed=false;
+                    battleRing.style.opacity=1;
+                    yield return Until(()=>battleRing.resolvedStyle.display==DisplayStyle.Flex, "research wheel visible "+file);
+                    yield return Frame(file);
+                    if(scienceWheelEvidence)
+                    {
+                        var sandbox=CurrentBattleActions();
+                        var ordinary=OfflinePadWorldActions.Building(view,profile,startingCenter.Id,false);
+                        Check(sandbox.Select(a=>(a.Sector.Id,a.Label,a.Presentation?.Artwork)).SequenceEqual(
+                            ordinary.Select(a=>(a.Sector.Id,a.Label,a.Presentation?.Artwork))),"sandbox and match use the same sectors and artwork "+file);
+                        CheckResearchWheel(battleRing,sandbox,file);
+                        if(file=="13-follow-up-research-menu")
+                        {
+                            battleRing.style.opacity=0;
+                            var ordinaryRing=new OrbitalBattleRing();
+                            ordinaryRing.style.position=Position.Absolute;
+                            ordinaryRing.style.display=DisplayStyle.Flex;
+                            ordinaryRing.style.left=battleRing.style.left;ordinaryRing.style.top=battleRing.style.top;
+                            ordinaryRing.Resize(battleRing.layout.width);
+                            root.Add(ordinaryRing);
+                            ordinaryRing.Set(ordinary,"Научный центр",contextGlyph:"scientificCenterUpgraded");
+                            yield return null;
+                            // The live HUD refreshes its actions after the panel has measured the prices.
+                            ordinaryRing.Set(ordinary,"Научный центр",contextGlyph:"scientificCenterUpgraded");
+                            float room=root.contentRect.width-ordinaryRing.layout.xMax;
+                            ordinaryRing.PositionDetail(false,room,armyRegion.worldBound.yMin-6,ordinaryRing.layout.yMin);
+                            yield return Frame("14-match-research-layout");
+                            CheckResearchWheel(ordinaryRing,ordinary,"match view of the same center state");
+                            foreach(var action in ordinary.Where(action=>action.Presentation?.IsResearch==true))
+                            {
+                                string name="radial-"+action.Sector.Id;
+                                var sandboxIcon=battleRing.Q<Button>(name).Q<RadialArtwork>().layout;
+                                var matchIcon=ordinaryRing.Q<Button>(name).Q<RadialArtwork>().layout;
+                                Check(Vector2.Distance(sandboxIcon.center,matchIcon.center)<1&&
+                                    Vector2.Distance(sandboxIcon.size,matchIcon.size)<1,
+                                    "matching portrait position and scale "+action.Sector.Id);
+                            }
+                            ordinaryRing.RemoveFromHierarchy();
+                        }
+                    }
+                    battleRing.style.opacity=0;
+                    battleController=controller;
+                    provingGroundLayer.style.opacity=1;
+                    evidenceCard.style.visibility=Visibility.Visible;
+                }
+                Check(Offered(PlayableResearchKind.ScientificCenterUpgrade)&&HiddenCenterResearch(),"basic center hides improved-center research");
+                yield return MenuFrame("11-basic-research-menu");
+                Submit(PlayableCommandKind.QueueResearch,new[]{startingCenter.Id},researchKind:PlayableResearchKind.TankChassis);
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.TankChassis&&o.Complete),"chassis completed");
+                Check(HiddenCenterResearch(),"completed chassis does not reveal hull at a basic center");
+                Submit(PlayableCommandKind.QueueResearch,new[]{startingCenter.Id},researchKind:PlayableResearchKind.ScientificCenterUpgrade);
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.ScientificCenterUpgrade&&o.Active),"center upgrade active");
+                Check(HiddenCenterResearch(),"center upgrade in progress does not reveal gated research");
+                yield return Until(()=>view.Buildings.Single(b=>b.Id==startingCenter.Id).ScientificCenterUpgraded,"science upgraded");
+                Check(Offered(PlayableResearchKind.IglaPiercing)&&Offered(PlayableResearchKind.ShkvalGuidance)&&
+                    Offered(PlayableResearchKind.TankHull)&&!Offered(PlayableResearchKind.HawkWarheads)&&
+                    !Offered(PlayableResearchKind.ExplorerRocketLauncher),"upgraded center reveals standalone research and completed unit chains only");
+                yield return MenuFrame("12-upgraded-research-menu");
+                PlaceProvingGround(site.Slots[2].Position);
+                Click(provingConstruction.Q<Button>("proving-build-Hangar"));
+                yield return Until(()=>view.Buildings.Any(b=>b.Owner==LocalOwner&&b.Kind==PlayableBuildingKind.Hangar&&b.Phase==ConstructionPhase.Ready),"hangar ready");
+                selectedSite=selectedSlot=0;selection.Clear();selection.Add(startingCenter.Id);
+                Submit(PlayableCommandKind.QueueResearch,new[]{startingCenter.Id},researchKind:PlayableResearchKind.HawkSalvoSystems);
+                Submit(PlayableCommandKind.QueueResearch,new[]{startingCenter.Id},researchKind:PlayableResearchKind.ExplorerAssaultGuns);
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.HawkSalvoSystems&&o.Active)&&
+                    view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.ExplorerAssaultGuns&&!o.Active&&!o.Complete),"salvo active and assault guns waiting");
+                Check(!Offered(PlayableResearchKind.HawkWarheads)&&!Offered(PlayableResearchKind.ExplorerRocketLauncher),
+                    "active or waiting first research does not reveal the second");
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.HawkSalvoSystems&&o.Complete),"salvo completed");
+                Check(Offered(PlayableResearchKind.HawkWarheads)&&!Offered(PlayableResearchKind.ExplorerRocketLauncher),
+                    "only the completed Hawk chain reveals its follow-up");
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.ExplorerAssaultGuns&&o.Complete),"assault guns completed");
+                Check(Offered(PlayableResearchKind.ExplorerRocketLauncher),"completed assault guns reveal the rocket launcher");
+                yield return MenuFrame("13-follow-up-research-menu");
+                yield return Card(":TankHull","05-hull-available",a=>a.Sector.Enabled);
+                yield return Card(":IglaPiercing","07-igla-piercing",a=>a.Sector.Enabled&&
+                    a.Presentation.Artwork=="igla-piercing"&&a.Presentation.Description.Contains("70%"));
+                yield return Card(":HawkWarheads","10-hawk-warheads",a=>a.Presentation.Description.Contains("тяжёлым целям"));
+                selection.Clear();selectedSite=site.Id;selectedSlot=site.DefenseSlots(profile)[0].Id;
+                yield return Card(":GaussTower","06-pantsir",a=>a.Presentation.Stats.Any(s=>s.Contains("Сооружение")));
+                evidenceCard.RemoveFromHierarchy();
+                battleRing.style.opacity=1;
+                selectedSite=selectedSlot=0;
+                Click(provingGroundLayer.Q<Button>("proving-tab-0-research"));
+                yield return null;
+                Click(provingGroundLayer.Q<Button>("proving-research-0-TankChassis"));
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.TankHull&&o.Complete),"hull applied by proving ground control");
+                Click(provingGroundLayer.Q<Button>("proving-research-0-IglaPiercing"));
+                yield return Until(()=>view.OwnerResearch.Any(o=>o.Kind==PlayableResearchKind.IglaPiercing&&o.Complete),"Igla piercing applied by proving ground control");
+                yield return Frame("08-proving-research");
+                File.WriteAllText(Path.Combine(evidence,"proving-result.txt"),"PASS "+balanceStore.SelectedId+" @"+balanceStore.SelectedVersion+" Player cards and research menu unlocks");
+                runtime.RequestStop();Flush();Application.Quit();yield break;
+            }
+            var field=lab.Page.Q<TextField>("lab-field-tankHealth");field.value="222";
             int versions=balanceStore.Versions.Count;string before=File.Exists(balanceStore.StoragePath)?File.ReadAllText(balanceStore.StoragePath):null;
             var search=lab.Page.Q<TextField>("lab-search");search.value="provingGround.actionSeconds";yield return null;
             Check(lab.Page.Q<TextField>("lab-field-provingGroundActionSeconds")!=null,"named action duration in Lab");

@@ -199,7 +199,9 @@ namespace Spacewars.Tests.EditMode
             Assert.Less(BuildingHealth(),before);Assert.AreEqual(400,Health(target));
         }
 
-        [Test] public void LosingUpgradedCenterRetainsPaidOrderAndRejectsNewOrders()
+        [TestCase(Cerberus, PlayableBuildingKind.Factory)]
+        [TestCase(PlayableEntityKind.Leviathan, PlayableBuildingKind.Hangar)]
+        public void LosingUpgradedCenterRetainsPaidOrderAndRejectsNewOrders(PlayableEntityKind kind, PlayableBuildingKind producerKind)
         {
             var player=PlayableOwner.Player;
             long seq=0;
@@ -210,9 +212,9 @@ namespace Spacewars.Tests.EditMode
                 Call("AdvanceFoundations");Call("AdvanceBuildings",100d);
                 return View().Buildings.Single(b=>b.Kind==kind).Id;
             }
-            PlayableCommandStatus Queue(int id)=>domain.Apply(new PlayableCommand(71,++seq,"player-1",PlayableCommandKind.QueueCerberus,new[]{id}),out _);
+            PlayableCommandStatus Queue(int id)=>domain.Apply(new PlayableCommand(71,++seq,"player-1",PlayableUnitRules.ProductionCommand(kind),new[]{id}),out _);
             Call("AddCredits",player,10000d);
-            int factory=Build(PlayableBuildingKind.Factory,1),center=Build(PlayableBuildingKind.ScientificCenter,2);
+            int factory=Build(producerKind,1),center=Build(PlayableBuildingKind.ScientificCenter,2);
             Assert.AreEqual(PlayableCommandStatus.Rejected,Queue(factory));
             Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(new PlayableCommand(71,++seq,"player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:PlayableResearchKind.ScientificCenterUpgrade),out _));
             Call("AdvanceResearch",PlayableProfile.Default.ScientificCenterUpgradeSeconds);
@@ -223,16 +225,16 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableCommandStatus.Rejected,Queue(factory));
             Call("AdvanceProduction",.1d);
             var retained=View().Buildings.Single(b=>b.Id==factory).PrivateState.Orders.Single();
-            Assert.AreEqual(paid.Id,retained.Id);Assert.True(retained.Active);Assert.AreEqual(45,retained.Duration);
+            Assert.AreEqual(paid.Id,retained.Id);Assert.True(retained.Active);Assert.AreEqual(PlayableUnitRules.Duration(PlayableProfile.Default,kind),retained.Duration);
             var producer = View().Buildings.Single(b => b.Id == factory);
             var exit = FactoryReleaseRules.Exit(PlayableProfile.Default, producer.Position, producer.Heading, Cerberus);
             // Reproduce the stopped tank on the previous apron grid inside the new release corridor.
-            Spawn(player, PlayableEntityKind.Tank, exit.X + 2.12, exit.Z);
+            if(kind==Cerberus) Spawn(player, PlayableEntityKind.Tank, exit.X + 2.12, exit.Z);
             Call("AdvanceProduction",retained.Duration);
-            for(int i=0;i<180 && !View().Entities.Any(u=>u.Kind==Cerberus);i++)
+            for(int i=0;i<(kind==Cerberus?180:600) && !View().Entities.Any(u=>u.Kind==kind);i++)
                 domain.Step(1d/30);
-            var released=View().Entities.Single(u=>u.Kind==Cerberus);
-            Assert.AreEqual(player,released.Owner);Assert.AreEqual(400,released.Health);
+            var released=View().Entities.Single(u=>u.Kind==kind);
+            Assert.AreEqual(player,released.Owner);Assert.AreEqual(PlayableUnitRules.Health(PlayableProfile.Default,kind),released.Health);
         }
 
         [Test] public void OneMountKeepsFiringAlongTheEdgeOfARealWall()
@@ -355,25 +357,31 @@ namespace Spacewars.Tests.EditMode
         [TestCase(true, 4, 4, 0, "AI Cerberus limit")]
         public void AiProductionCountsLivingAndPaidCerberus(bool upgradedCenter, int preference, int alive, int queued, string reason)
         {
+            CheckHeavyAdmission(Cerberus, upgradedCenter, preference, alive, queued, reason);
+            CheckHeavyAdmission(PlayableEntityKind.Leviathan, upgradedCenter, preference, alive, queued, reason?.Replace("Cerberus","Leviathan"));
+        }
+
+        private void CheckHeavyAdmission(PlayableEntityKind kind, bool upgradedCenter, int preference, int alive, int queued, string reason)
+        {
             var profile = PlayableProfile.Default;
             var owner = PlayableOwner.Player;
             int support = 15 * Math.Min(alive + queued + 1, 4);
             int tankCost = PlayableUnitRules.Population(profile, PlayableEntityKind.Tank);
             int tanks = (support + tankCost - 1) / tankCost;
             var entities = Enumerable.Range(10, alive).Select(id =>
-                new PlayableEntitySnapshot(id, owner, Cerberus, default, 400, false, 0, 0, 0))
+                new PlayableEntitySnapshot(id, owner, kind, default, 400, false, 0, 0, 0))
                 .Concat(Enumerable.Range(100, tanks).Select(id =>
                     new PlayableEntitySnapshot(id, owner, PlayableEntityKind.Tank, default, 100, false, 0, 0, 0)))
                 .ToArray();
             var orders = Enumerable.Range(1, queued).Select(id =>
-                new PlayableProductionOrderSnapshot(id, Cerberus, 400, 10, 45, 45, false)).ToArray();
-            var factory = new PlayableBuildingSnapshot(2, owner, PlayableBuildingKind.Factory, default,
+                new PlayableProductionOrderSnapshot(id, kind, 400, 10, 45, 45, false)).ToArray();
+            var factory = new PlayableBuildingSnapshot(2, owner, AiRosterCatalog.Initial.For(kind).producer, default,
                 100, 1, queued, 0, default, orders: orders);
             var science = new PlayableBuildingSnapshot(3, owner, PlayableBuildingKind.ScientificCenter, default,
                 100, 1, 0, 0, default, scientificCenterUpgraded: upgradedCenter);
             const string ownerId = "player-1";
             int seed = Enumerable.Range(1, 100).First(candidate =>
-                AiEconomyAdmission.CerberusPreference(candidate, ownerId) == preference);
+                AiEconomyAdmission.HeavyUnitPreference(candidate, ownerId, kind) == preference);
             var snapshot = new PlayableSnapshot(profile.ProfileId, profile.Revision, 71, seed, 1, 0,
                 RuntimeStatus.Running, false, PlayableMatchOutcome.Playing, 10000, domain.Geometry,
                 entities, new[] { factory, science }, Array.Empty<PlayableProjectileSnapshot>(),
@@ -381,26 +389,40 @@ namespace Spacewars.Tests.EditMode
                 population: new PlayablePopulationSnapshot(alive * 10 + tanks * tankCost, 0, 100));
             var observation = PlayableAiObservation.From(snapshot);
             var action = new PlayableAiAction(1, observation.OwnerId, profile.ProfileId, profile.Revision,
-                observation.Generation, observation.SnapshotSequence, PlayableCommandKind.QueueCerberus,
-                new[] { factory.Id }, unitKind: Cerberus);
+                observation.Generation, observation.SnapshotSequence, PlayableUnitRules.ProductionCommand(kind),
+                new[] { factory.Id }, unitKind: kind);
             Assert.AreEqual(reason, AiEconomyAdmission.Reject(observation, profile, action));
+            if (kind == PlayableEntityKind.Leviathan && queued == 0)
+            {
+                var opening = PlayableAiOpeningComposition.Initialize(seed, ownerId);
+                var bot = new PlayableAiOwnerLoop(profile, opening, observation.Generation);
+                var plan = bot.PlanHeavyProduction(observation, kind);
+                Assert.AreEqual(reason == null, plan != null);
+                if (plan != null)
+                {
+                    Assert.AreEqual(PlayableCommandKind.QueueLeviathan, plan.Kind);
+                    CollectionAssert.AreEqual(new[]{factory.Id}, plan.EntityIds);
+                }
+            }
         }
 
-        [Test] public void CerberusChoosesReachableStrikeGroupWithFewerCerberus()
+        [TestCase(Cerberus)]
+        [TestCase(PlayableEntityKind.Leviathan)]
+        public void HeavyUnitChoosesReachableStrikeGroupWithFewerOfItsKind(PlayableEntityKind kind)
         {
             var profile = PlayableProfile.Default;
             var ai = AiProfile.Initial;
             var owner = PlayableOwner.Player;
-            var fresh = new PlayableEntitySnapshot(5, owner, Cerberus, new NavPoint(-20, -20), 400, false, 0, 0, 0);
+            var fresh = new PlayableEntitySnapshot(5, owner, kind, new NavPoint(-20, -20), 400, false, 0, 0, 0);
             var leaderOne = new PlayableEntitySnapshot(1, owner, PlayableEntityKind.Tank, new NavPoint(-10, -20), 100, false, 0, 0, 0);
             var leaderTwo = new PlayableEntitySnapshot(2, owner, PlayableEntityKind.Tank, new NavPoint(-20, -10), 100, false, 0, 0, 0);
-            var firstCerberus = new PlayableEntitySnapshot(3, owner, Cerberus, new NavPoint(-12, -20), 400, false, 0, 0, 0);
+            var firstCerberus = new PlayableEntitySnapshot(3, owner, kind, new NavPoint(-12, -20), 400, false, 0, 0, 0);
             var vision = new TeamVisionSnapshot(1, 0, 0, 128, 128, 4,
                 Array.Empty<VisionSource>(), Array.Empty<long>(),
                 new byte[PlayableVision.RasterResolution * PlayableVision.RasterResolution], Array.Empty<KnownBuilding>());
             PlayableRouteProof RouteTo(PlayableEntitySnapshot leader) =>
                 new PlayableRouteProof(fresh.Id, owner, 71, 0, 1, fresh.Position,
-                    PlayableUnitRules.Radius(profile, Cerberus), PlayableRouteTargetKind.FriendlyAnchor,
+                    PlayableUnitRules.Radius(profile, kind), PlayableRouteTargetKind.FriendlyAnchor,
                     leader.Id, leader.Position, leader.Position, new[] { leader.Position });
             PlayableAiObservation View(params PlayableRouteProof[] routes) =>
                 PlayableAiObservation.From(new PlayableSnapshot(profile.ProfileId, profile.Revision, 71, 19, 1, 0,
@@ -433,19 +455,19 @@ namespace Spacewars.Tests.EditMode
         public void AiCerberusOrderRequiresLivingSupportForEveryCommittedTank(int committed, int support, bool allowed)
         {
             const string owner = "player-1";
-            int seed = Enumerable.Range(1, 100).First(candidate => AiEconomyAdmission.CerberusPreference(candidate, owner) == 4);
-            Assert.AreEqual(allowed, AiEconomyAdmission.CerberusOrderRejection(seed, owner, committed, support) == null);
+            int seed = Enumerable.Range(1, 100).First(candidate => AiEconomyAdmission.HeavyUnitPreference(candidate, owner, Cerberus) == 4);
+            Assert.AreEqual(allowed, AiEconomyAdmission.HeavyOrderRejection(seed, owner, Cerberus, committed, support) == null);
         }
 
         [Test] public void CerberusPreferenceIsBoundToTheMatchAndOwner()
         {
             var seeds = Enumerable.Range(-20, 41).ToArray();
-            var firstOwner = seeds.Select(seed => AiEconomyAdmission.CerberusPreference(seed, "player-1")).ToArray();
+            var firstOwner = seeds.Select(seed => AiEconomyAdmission.HeavyUnitPreference(seed, "player-1", Cerberus)).ToArray();
             CollectionAssert.AreEquivalent(new[] { 0, 1, 2, 3, 4 }, firstOwner.Distinct());
             CollectionAssert.AreEqual(firstOwner,
-                seeds.Select(seed => AiEconomyAdmission.CerberusPreference(seed, "player-1")).ToArray());
+                seeds.Select(seed => AiEconomyAdmission.HeavyUnitPreference(seed, "player-1", Cerberus)).ToArray());
             Assert.False(firstOwner.SequenceEqual(
-                seeds.Select(seed => AiEconomyAdmission.CerberusPreference(seed, "enemy-1"))));
+                seeds.Select(seed => AiEconomyAdmission.HeavyUnitPreference(seed, "enemy-1", Cerberus))));
         }
 
         [Test] public void AiRosterTreatsCerberusAsAFrontLineGroundVehicle()

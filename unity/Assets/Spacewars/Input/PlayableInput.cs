@@ -19,12 +19,29 @@ namespace Spacewars.Input
         public Action<bool> OpenChat;
         public Func<bool> IsTextEntryActive,ChatOverridesHudFocus;
         public Action SubmitTextEntry,CancelTextEntry;
+        private static readonly Key[] Commands =
+        {
+            Key.Enter, Key.NumpadEnter, Key.Escape, Key.F12, Key.Tab,
+            Key.H, Key.S, Key.Space, Key.Delete, Key.Backspace
+        };
         private bool waitForNeutral;
-        public void SuppressUntilNeutral(){ClearMode();waitForNeutral=true;}
+        private bool HasHeldInput()
+        {
+            var mouse = SeatMouse;
+            return SeatKeyboard?.anyKey.isPressed == true || mouse?.leftButton.isPressed == true ||
+                mouse?.rightButton.isPressed == true || mouse?.middleButton.isPressed == true;
+        }
+        public void SuppressUntilNeutral()
+        {
+            ClearMode();
+            waitForNeutral = HasHeldInput();
+        }
         public float DoubleClickMilliseconds = 450, SelectionDragPixels = 5;
         public bool AttackMode => attackMode;
         public bool SelectionAppendHeld => SeatKeyboard?.shiftKey.isPressed==true;
         public Action<Vector2, bool, bool> Order;
+        public Func<bool> FrozenFieldInput;
+        public Action OpenFrozenMap;
         public Action Hold, Stop, TogglePause, Restart, FocusLost, Capture, ToggleMap, CloseMap;
         // 0 world, 1 compact, 2 tactical, 3 tactical backdrop (consumes input).
         public Func<Vector2,int> MapAt;
@@ -106,11 +123,16 @@ namespace Spacewars.Input
                 {
                     bool Pressed(Key key) => keyboardEvent[key].ReadValueFromEvent(evt, out var value) && value > 0 && !keyboardEvent[key].isPressed;
                     bool Held(Key key) => keyboardEvent[key].ReadValueFromEvent(evt, out var value) ? value > 0 : keyboardEvent[key].isPressed;
-                    foreach(var command in new[]{Key.Enter,Key.NumpadEnter,Key.Escape,Key.F12,Key.Tab,Key.H,Key.S,Key.Space,Key.Delete,Key.Backspace})
-                        if(Pressed(command))pointerEdges.Enqueue(new PointerEdge {Command=command,Shift=Held(Key.LeftShift)||Held(Key.RightShift)});
+                    var layout = PlayableKeyboardLayout.Current;
+                    foreach (var command in Commands)
+                    {
+                        var physicalKey = command == Key.H ? layout.Hold : command == Key.S ? layout.Stop : command;
+                        if (Pressed(physicalKey))
+                            pointerEdges.Enqueue(new PointerEdge { Command = command, Shift = Held(Key.LeftShift) || Held(Key.RightShift) });
+                    }
                     if(WorldAllowed)
                     {
-                        if(CommandAllowed&&Pressed(Key.A))pointerEdges.Enqueue(new PointerEdge {AttackAction=true});
+                        if(CommandAllowed&&Pressed(layout.Attack))pointerEdges.Enqueue(new PointerEdge {AttackAction=true});
                         bool modifier = Held(Key.LeftCtrl) || Held(Key.RightCtrl) || Held(Key.LeftShift) || Held(Key.RightShift);
                         if (!Held(Key.LeftAlt) && !Held(Key.RightAlt) && !Held(Key.LeftMeta) && !Held(Key.RightMeta))
                         {
@@ -166,8 +188,8 @@ namespace Spacewars.Input
             }
             if(waitForNeutral)
             {
-                ClearMode();var heldMouse=SeatMouse;
-                if(keyboard?.anyKey.isPressed==true||heldMouse?.leftButton.isPressed==true||heldMouse?.rightButton.isPressed==true||heldMouse?.middleButton.isPressed==true)return;
+                ClearMode();
+                if(HasHeldInput())return;
                 waitForNeutral=false;
             }
             while (pointerEdges.Count > 0)
@@ -180,11 +202,17 @@ namespace Spacewars.Input
                 {
                     if(edge.Command==Key.Enter||edge.Command==Key.NumpadEnter)
                     {
-                        if(WorldAllowed&&(!uiFocus||ChatOverridesHudFocus?.Invoke()==true))
+                        if(WorldAllowed&&(!uiFocus||ChatOverridesHudFocus?.Invoke()==true)||FrozenFieldInput?.Invoke()==true)
                         {
                             OpenChat?.Invoke(edge.Shift);
                             if(IsTextEntryActive?.Invoke()==true){ClearMode();return;}
                         }
+                        continue;
+                    }
+                    if (FrozenFieldInput?.Invoke() == true)
+                    {
+                        if (edge.Command == Key.Escape) TogglePause?.Invoke();
+                        if (edge.Command == Key.Tab) OpenFrozenMap?.Invoke();
                         continue;
                     }
                     if(uiFocus)continue;
@@ -206,8 +234,9 @@ namespace Spacewars.Input
             if(SignalModal?.Invoke()==true)return;
             if (keyboard != null && (IsKeyboardBlockingCamera??IsKeyboardInUi)?.Invoke()!=true)
             {
-                var axis = new Vector2((keyboard.rightArrowKey.isPressed ? 1 : 0) - (keyboard.leftArrowKey.isPressed ? 1 : 0),
-                    (keyboard.upArrowKey.isPressed ? 1 : 0) - (keyboard.downArrowKey.isPressed ? 1 : 0));
+                var layout = PlayableKeyboardLayout.Current;
+                int Held(Key key) => keyboard[key].isPressed ? 1 : 0;
+                var axis = new Vector2(Held(layout.Right) - Held(layout.Left), Held(layout.Up) - Held(layout.Down));
                 if (axis.sqrMagnitude > 0) Pan?.Invoke(axis.normalized);
             }
             var mouse = SeatMouse;

@@ -70,10 +70,7 @@ namespace Spacewars.Runtime
                     foreach(var value in new[]{l.Token,l.Acquisition,l.Retirement,l.World,l.Attempt,l.Request,l.Entity,l.Incarnation,l.Order,l.ProviderId})w.Write(value);
                     w.Write(l.Retiring);String(w,l.Reason??"");String(w,l.Binding);w.Write(l.PointsCapacity);w.Write(l.TypedCapacity);w.Write(l.ObservedCapacity);
                 });
-                Array(w,arrivalLedger.OrderBy(row=>row.Key).Select(row=>row.Value).ToArray(),s=>{
-                    foreach(var n in new[]{s.CommitOrder,s.Id,s.World,s.Group,s.Root,s.Command,s.IssuedTick,s.Activation,s.Entity,s.Incarnation,s.Mobility,s.Request,s.Order})w.Write(n);
-                    ArrivalLocation(w,s.Endpoint);Number(w,s.Radius);String(w,s.Proof);String(w,s.Provider);String(w,s.Profile);String(w,s.Hold);w.Write((int)s.State);
-                });
+                Array(w,arrivalLedger.OrderBy(row=>row.Key).Select(row=>row.Value).ToArray(),row=>WriteArrivalReservation(w,row));
         }
         // This writer consumes sealed capture leaves only. Live Session tables
         // may change while stream growth/admission callbacks execute off gate.
@@ -110,10 +107,16 @@ namespace Spacewars.Runtime
                 if(leaf==null)throw new ArgumentException("Missing frozen arrival lease.");var l=leaf.Data;
                 w.Write(l.Token);w.Write(l.Acquisition);w.Write(l.Retirement);w.Write(l.World);w.Write(l.Attempt);w.Write(l.Request);w.Write(l.Entity);w.Write(l.Incarnation);w.Write(l.Order);w.Write(l.Provider);w.Write(l.Retiring);String(w,leaf.CurrentReason??"");String(w,leaf.Binding.Value);w.Write(0);w.Write(0);w.Write(0);
             }
-            w.Write(capture.LedgerRows.Length);foreach(var row in capture.LedgerRows){
-                w.Write(row.CommitOrder);w.Write(row.Id);w.Write(row.World);w.Write(row.Group);w.Write(row.Root);w.Write(row.Command);w.Write(row.IssuedTick);w.Write(row.Activation);w.Write(row.Entity);w.Write(row.Incarnation);w.Write(row.Mobility);w.Write(row.Request);w.Write(row.Order);
-                ArrivalLocation(w,row.Endpoint);Number(w,row.Radius);String(w,row.Proof);String(w,row.Provider);String(w,row.Profile);String(w,row.Hold);w.Write((int)row.State);
-            }
+            w.Write(capture.LedgerRows.Length);
+            foreach(var row in capture.LedgerRows)WriteArrivalReservation(w,row);
+        }
+        internal static void WriteArrivalReservation(BinaryWriter w,NavigationArrivalReservation row)
+        {
+            w.Write(row.CommitOrder);w.Write(row.Id);w.Write(row.World);w.Write(row.Group);w.Write(row.Root);
+            w.Write(row.Command);w.Write(row.IssuedTick);w.Write(row.Activation);w.Write(row.Entity);
+            w.Write(row.Incarnation);w.Write(row.Mobility);w.Write(row.Request);w.Write(row.Order);
+            ArrivalLocation(w,row.Endpoint);Number(w,row.Radius);String(w,row.Proof);String(w,row.Provider);
+            String(w,row.Profile);String(w,row.Hold);w.Write((int)row.State);
         }
         private static void WriteFrozenArrivalProfile(BinaryWriter w,NavigationProfile profile)
         {w.Write(profile.WireValueCount);for(int i=0;i<profile.WireValueCount;i++)Number(w,profile.WireValueAt(i));}
@@ -235,6 +238,7 @@ namespace Spacewars.Runtime
                     if(version==4){
                         if(!decodedHost.ArrivalWork.TryGetValue(a.Id,out var owned)||!(owned is NavigationArrivalWork actual)||actual.PhysicalInput.StableKey!=a.Input.StableKey)
                             throw new ArgumentException("Missing or contradictory direct arrival work owner.");
+                        if(ready!=null)NavigationArrivalWork.ValidateReadyCheckpoint(actual.PhysicalInput,ready);
                         a.Input=actual.PhysicalInput;a.Work=actual;
                         if(!decodedHost.ArrivalHistory.TryGetValue(a.Id,out var history)||!(history is NavigationHostArrivalHistory actualHistory)||actualHistory.Count!=journal.Length||!actualHistory.SequenceEqual(journal))throw new ArgumentException("Arrival4 grant history differs from BODY.");
                         a.History=actualHistory;a.LegacyJournal=null;

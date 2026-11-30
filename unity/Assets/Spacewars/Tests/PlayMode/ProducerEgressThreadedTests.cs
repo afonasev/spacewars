@@ -12,6 +12,137 @@ namespace Spacewars.Tests.PlayMode
     public sealed class ProducerEgressThreadedTests
     {
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
+        [Test, Timeout(120000)]
+        public void FullyBuiltMossBaseReleasesCerberusAndTankDetoursAroundBlockedPassage()
+        {
+            const long generation = 85;
+            const int seed = 7;
+            var baseline = PlayableProfile.Create(PlayableProfile.Default.CopyData(), new MossHighlandMap());
+            var store = new Spacewars.Presentation.NativeBalanceStore(baseline,
+                System.IO.Path.GetFullPath(System.IO.Path.Combine(UnityEngine.Application.dataPath,
+                    "../../.local/dense-base-factory-egress/balance.json")), false, startOnRelease: true);
+            var p = store.Active;
+            TestContext.WriteLine($"DENSE_BASE_PROFILE {store.SelectedId}@{store.SelectedVersion} map={p.AuthoredMap.Id}");
+            var domain = new PlayableDomain(p, generation, false);
+            CertifiedRouteWorker worker = null;
+            object Call(string name, params object[] args) => typeof(PlayableDomain).GetMethod(name, F).Invoke(domain, args);
+            PlayableSnapshot View() => domain.Snapshot(1, RuntimeStatus.Running, false,
+                new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null, seed);
+            try
+            {
+                var home = TerritoryRules.Sites(p).Single(site => site.Id == 1);
+                var top = home.Slots.OrderByDescending(slot => slot.Position.Z).First();
+                var sciencePad = home.Slots.Last(slot => slot.Id != top.Id);
+                NavPoint At(double x, double z) => new NavPoint(home.Position.X + x, home.Position.Z + z);
+                BuildingSetup();
+                var factory = View().Buildings.Single(b => b.SiteId == 1 && b.SlotId == top.Id);
+                var science = View().Buildings.Single(b => b.SiteId == 1 && b.SlotId == sciencePad.Id);
+                var authority = new PlayableAuthorityTick(domain,
+                    new AiAuthorityScheduler(Array.Empty<PlayableAiOwnerLoop>()), seed);
+                worker = new CertifiedRouteWorker(authority.NavigationBinding, p.NavigationRequestsPerFrame);
+                long sequence = 0;
+                PlayableCommandStatus Send(PlayableCommandKind kind, int entity, NavPoint target = default,
+                    PlayableResearchKind research = default) => authority.Apply(new PlayableCommand(generation,
+                        ++sequence, "player-1", kind, new[] { entity }, target, researchKind: research)).Status;
+
+                Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.QueueResearch, science.Id,
+                    research: PlayableResearchKind.ScientificCenterUpgrade));
+                Call("AdvanceResearch", 100d);
+                Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.QueueCerberus, factory.Id));
+                var inward = FactoryReleaseRules.Exit(p, factory.Position, factory.Heading, PlayableEntityKind.Cerberus);
+                double cerberusRadius = PlayableUnitRules.Radius(p, PlayableEntityKind.Cerberus);
+                Assert.False(domain.Geometry.IsFree(inward, cerberusRadius),
+                    "The release hull must actually be obstructed in the old south-facing exit.");
+
+                // The wreck closes the east end of the passage, just outside
+                // the only position where the full Cerberus can clear the gate.
+                var start = At(5.8, 3.3);
+                var wreckPoint = At(4.07, 3.3);
+                var goal = At(0, 3.4);
+                int wreck = (int)Call("SpawnUnit", wreckPoint, PlayableOwner.Player, PlayableEntityKind.Tank);
+                Call("Damage", wreck, 100000);
+                int tank = (int)Call("SpawnUnit", start, PlayableOwner.Player, PlayableEntityKind.Tank);
+                var clock = Stopwatch.StartNew();
+                // Publish ordinary visibility before issuing the order. The
+                // route worker must see the wreck through this owner's vision.
+                while (domain.Tick == 0 && clock.Elapsed.TotalSeconds < 90)
+                {
+                    authority.TryAdvance();
+                    Thread.Sleep(1);
+                }
+                Assert.Greater(domain.Tick, 0);
+                bool installed = false;
+                domain.Navigation.RouteActivated += request => installed |= request.Entity == tank;
+                Assert.False(domain.Geometry.SegmentFree(start, goal, p.TankCollisionRadius),
+                    "An actual wreck must obstruct the direct passage.");
+                Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.Move, tank, goal));
+                Call("AdvanceProduction", 100d);
+                NavPoint previous = start;
+                bool moved = false, arrived = false, released = false;
+                while (domain.Tick < 900 && clock.Elapsed.TotalSeconds < 90)
+                {
+                    if (!authority.TryAdvance()) { Thread.Sleep(1); continue; }
+                    Assert.IsNull(worker.Publication.Failure);
+                    var view = authority.Latest;
+                    var actor = view.Entities.Single(e => e.Id == tank);
+                    Assert.True(domain.Geometry.SegmentFree(previous, actor.Position, p.TankCollisionRadius),
+                        "Detour must use collision-checked movement.");
+                    previous = actor.Position;
+                    moved |= Distance(actor.Position, start) > p.TankCollisionRadius;
+                    arrived = actor.NavigationOutcome == NavigationOutcome.Arrived &&
+                        Distance(actor.Position, goal) <= p.TankCollisionRadius;
+                    var cerberus = view.Entities.SingleOrDefault(e => e.Owner == PlayableOwner.Player &&
+                        e.Kind == PlayableEntityKind.Cerberus);
+                    if (cerberus != null && !released)
+                    {
+                        var producer = view.Buildings.Single(b => b.Id == factory.Id);
+                        Assert.AreEqual(FactoryReleaseRules.Closing, producer.LaunchPhase);
+                        Assert.AreEqual(TerritoryRules.BuildingHeading, producer.Heading);
+                        Assert.AreEqual(producer.Position.X, cerberus.Position.X, 1e-9);
+                        Assert.GreaterOrEqual(producer.Position.Z - cerberus.Position.Z + 1e-9,
+                            FactoryReleaseRules.GatePlane(p) + FactoryReleaseRules.ModelRadius(p, PlayableEntityKind.Cerberus));
+                        Assert.Greater(cerberus.Position.Z, inward.Z, "The hull clears the gate before the obstructed point.");
+                        Assert.True(domain.Geometry.IsFree(cerberus.Position, cerberusRadius));
+                        Assert.IsEmpty(producer.PrivateState.Orders);
+                        released = true;
+                    }
+                    if (released && arrived) break;
+                    Thread.Sleep(1);
+                }
+                TestContext.WriteLine($"DENSE_BASE tick={domain.Tick} released={released} moved={moved} " +
+                    $"arrived={arrived} installed={installed} position={previous.X:R},{previous.Z:R} pumps={worker.Publication.Pumps}");
+                Assert.True(released && installed && moved && arrived,
+                    $"Expected Cerberus release and tank detour; released={released}, installed={installed}, moved={moved}, arrived={arrived}");
+                Assert.Greater(worker.Publication.Pumps, 0);
+                Assert.True(domain.Navigation.HasCertifiedHost);
+
+                void BuildingSetup()
+                {
+                    Call("AddCredits", PlayableOwner.Player, 100000d);
+                    foreach (var slot in home.Slots.Concat(home.DefenseSlots(p)))
+                    {
+                        var kind = TerritoryRules.DefenseSlot(slot.Id) ? PlayableBuildingKind.SentryTurret :
+                            slot.Id == sciencePad.Id ? PlayableBuildingKind.ScientificCenter : PlayableBuildingKind.Factory;
+                        Assert.AreEqual(PlayableCommandStatus.Applied,
+                            Call("BuildAt", 1, slot.Id, kind, 1, PlayableOwner.Player, null));
+                        Call("AdvanceFoundations");
+                        Call("AdvanceBuildings", 100d);
+                    }
+                    Assert.AreEqual(1 + home.Slots.Count + home.DefenseSlots(p).Count,
+                        View().Buildings.Count(b => b.SiteId == 1 && b.Phase == ConstructionPhase.Ready));
+                }
+            }
+            finally
+            {
+                worker?.Dispose();
+                if (worker != null) Assert.True(SpinWait.SpinUntil(() => worker.IsStopped, 5000));
+                domain.Navigation.ReleaseCommittedHostRoot();
+                domain.DestroyOwnedNavigation();
+                Assert.Zero(domain.Navigation.PhysicalHostBudget.PhysicalBytes);
+                Assert.Zero(domain.Navigation.PhysicalHostBudget.HeldBytes);
+            }
+        }
+
         [Test,Timeout(120000)] public void RepeatedFactoryReleaseAccumulatesOnBothSidesWithFootprintGaps()
         {
             var data=PlayableProfile.Default.CopyData();data.tankProductionSeconds=1;

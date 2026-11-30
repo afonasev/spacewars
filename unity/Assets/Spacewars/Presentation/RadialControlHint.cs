@@ -19,10 +19,18 @@ namespace Spacewars.Presentation
                 var glyph=new NativeControllerGlyph(button,()=>pad,false);glyph.style.position=Position.Absolute;glyph.style.left=glyph.style.top=3;glyph.style.marginRight=0;badge.Add(glyph);
                 if(hold)badge.generateVisualContent+=ctx=>{var p=ctx.painter2D;p.strokeColor=holdColor??OrbitalTheme.Amber;p.lineWidth=1.5f;p.BeginPath();p.Arc(new Vector2(17,17),16,-70,230);p.Stroke();};
             }
+            else if(!controller && button is "Мышь" or "ЛКМ" or "ПКМ")
+            {
+                string artwork=button=="Мышь"?"mouse-select":button=="ЛКМ"?"mouse-left":"mouse-right";
+                var mouse=new Image{name=artwork,image=OrbitalGlyph.TextureFor(artwork),scaleMode=ScaleMode.ScaleToFit,pickingMode=PickingMode.Ignore,tooltip=button};
+                mouse.style.width=badge.style.width;
+                mouse.style.height=28;mouse.style.marginTop=3;
+                badge.Add(mouse);
+            }
             else
             {
                 var key=Label("radial-key",button,profile.textSize);key.style.unityFontStyleAndWeight=FontStyle.Bold;key.style.unityTextAlign=TextAnchor.MiddleCenter;key.style.position=Position.Absolute;key.style.left=key.style.right=key.style.top=key.style.bottom=0;badge.Add(key);
-                if(button=="LS")badge.generateVisualContent+=DrawStick;else badge.style.width=badge.style.minWidth=button=="Мышь"?44:34;
+                if(button=="LS")badge.generateVisualContent+=DrawStick;
             }
             var text=Label("radial-hint",caption,profile.textSize);text.style.flexShrink=1;text.style.minWidth=0;text.style.whiteSpace=WhiteSpace.Normal;text.style.unityFontStyleAndWeight=bold?FontStyle.Bold:FontStyle.Normal;Add(text);
         }

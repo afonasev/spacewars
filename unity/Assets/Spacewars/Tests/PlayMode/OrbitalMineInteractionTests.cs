@@ -19,7 +19,7 @@ namespace Spacewars.Input.Tests
             yield return StartOrdinary(2,configureRoster:d=>d.Participants[0].DeviceId=0);
             var seat=Seats[0];var other=Seats[1];Runtime.RequestPause(true);yield return Wait(()=>Runtime.Latest.Paused,"seed mine unlock");
             var initial=Get<PlayableSnapshot>(seat,"view");var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,Get<PlayableSnapshot>(other,"view").Owner,250d});
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,Get<PlayableSnapshot>(other,"view").Owner,initial.Orbital.Threshold});
             Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.PendingLevel==1,"mine choice");Assert.True((bool)Call(seat,"OpenOrbital",false));
             Put(seat,"orbitalFocus",1);Call(seat,"RefreshOrbitalMenu");
             yield return Capture("mine-choice-grid",captureWidth:1600,captureHeight:1000,captureChecks:()=>{
@@ -68,8 +68,8 @@ namespace Spacewars.Input.Tests
         {
             yield return StartOrdinary(2);var seat=Seats[0];var other=Seats[1];var pad=pads[0];
             Runtime.RequestPause(true);yield return Wait(()=>Runtime.Latest.Paused,"seed gamepad mine");
-            var owner=Get<PlayableSnapshot>(seat,"view").Owner;var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)owner,Get<PlayableSnapshot>(other,"view").Owner,250d});
+            var initial=Get<PlayableSnapshot>(seat,"view");var owner=initial.Owner;var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)owner,Get<PlayableSnapshot>(other,"view").Owner,initial.Orbital.Threshold});
             type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{owner,2});Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Count==1,"gamepad mine ready");
             Put(seat,"battleController",true);Assert.True((bool)Call(seat,"OpenOrbital",true));Call(seat,"SubmitOrbital",false,2);InputSystem.Update();Call(seat,"PollOrdinaryPad");Call(seat,"PollOrdinaryPad");
             ButtonFrame(pad,pad.buttonEast,true);ButtonFrame(pad,pad.buttonEast,false);Assert.False(Get<bool>(seat,"scanTargeting"));Assert.Zero(Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Single().Remaining);

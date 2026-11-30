@@ -37,6 +37,12 @@ namespace Spacewars.Runtime
             var forward=new BallisticPoint(Math.Cos(state.Heading)*Math.Cos(state.Pitch),Math.Sin(state.Pitch),Math.Sin(state.Heading)*Math.Cos(state.Pitch));
             // The targeting radius is measured from the building, as for the sentry.
             double length=Math.Max(0,profile.GaussRange-GaussTowerGeometry.BarrelOffset*profile.TurretModelScale);
+            if(profile.TypedCombat)
+            {
+                // Target acquisition and beam termination share the same horizontal radius.
+                double horizontalOffset=Distance(b.Position,from.Ground);
+                length=Math.Max(0,profile.GaussRange-horizontalOffset)/Math.Max(1e-9,Math.Cos(state.Pitch));
+            }
             var to=HawkRocketFlight.Add(from,HawkRocketFlight.Scale(forward,length));
             double stop=1;
             bool Clear(double t)=>PlayableBallistics.SupportLineClear(from,LerpAir(from,to,t),profile.GaussBeamRadius,SolidObstacles(),profile.BallisticWallHeight,profile.AuthoredMap);
@@ -64,7 +70,14 @@ namespace Spacewars.Runtime
             }
             var ordered=hits.Where(h=>h.t<stop).OrderBy(h=>h.t).ThenBy(h=>h.id).ToArray();
             double damage=WeaponDamage(b.Owner,profile.GaussDamage);
-            var amounts=new double[ordered.Length];for(int i=0;i<amounts.Length;i++){amounts[i]=damage;damage*=profile.GaussPierceRetention;}
+            if(profile.TypedCombat)damage=profile.GaussDamage*WeaponMultiplier(b.Owner);
+            var amounts=new double[ordered.Length];
+            for(int i=0;i<amounts.Length;i++)
+            {
+                amounts[i]=profile.TypedCombat?PlayableStatRounding.Damage(profile,PlayableUnitRules.TypedDamage(
+                    profile,damage,ArmourOf(ordered[i].id),PlayableUnitRules.DefenseBonus(b.Kind))):damage;
+                damage*=profile.GaussPierceRetention;
+            }
             b.Gauss=new GaussShotState{Start=from,End=LerpAir(from,to,stop),VisibleSeconds=profile.GaussBeamSeconds,Targets=ordered.Select(h=>h.id).ToArray(),Damage=amounts};
             b.LastCombatShotTarget=state.Target;
             state.ShotSequence++;state.Reload=profile.GaussReloadSeconds;

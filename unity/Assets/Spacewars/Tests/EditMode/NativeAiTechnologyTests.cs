@@ -16,15 +16,19 @@ namespace Spacewars.Tests.EditMode
         private static object Get(object o,string name)=>o.GetType().GetField(name,F).GetValue(o);
         private static object Owner(PlayableAuthorityTick a)=>((IEnumerable)Get(Get(a,"scheduler"),"owners")).Cast<object>().Single();
         private static AiBudgetLedger Budget(PlayableAiObservation o){var b=new AiBudgetLedger(o.OwnerId,o.Generation);b.ObserveBank(o.Credits);return b;}
-        private static PlayableAiObservation View(PlayableProfile p,PlayableEntityKind kind=PlayableEntityKind.Tank,bool center=true,PlayableResearchOrderSnapshot[] research=null,PlayableProductionOrderSnapshot[] orders=null,int credits=10000,PlayableEntityKind? secondKind=null)
+        private static PlayableAiObservation View(PlayableProfile p,PlayableEntityKind kind=PlayableEntityKind.Tank,bool center=true,PlayableResearchOrderSnapshot[] research=null,PlayableProductionOrderSnapshot[] orders=null,int credits=10000,PlayableEntityKind? secondKind=null,int unitCount=1,bool upgradedCenter=false,
+            int secondKindCount=1,int incomeBuildings=0,PlayableResearchKind[] available=null)
         {
-            var buildings=new[]{new PlayableBuildingSnapshot(4,PlayableOwner.Player,center?PlayableBuildingKind.ScientificCenter:PlayableBuildingKind.Factory,default(NavPoint),100,1,orders?.Length??0,0,default(NavPoint),orders:orders)}
-                .Concat(center?new[]{new PlayableBuildingSnapshot(5,PlayableOwner.Player,PlayableBuildingKind.Factory,new NavPoint(4,0),100,1,0,0,default(NavPoint))}:Array.Empty<PlayableBuildingSnapshot>()).ToArray();
-            var entities=new[]{new PlayableEntitySnapshot(2,PlayableOwner.Player,kind,default(NavPoint),PlayableUnitRules.Health(p,kind),false,0,0,0)}
-                .Concat(secondKind.HasValue?new[]{new PlayableEntitySnapshot(3,PlayableOwner.Player,secondKind.Value,new NavPoint(2,0),PlayableUnitRules.Health(p,secondKind.Value),false,0,0,0)}:Array.Empty<PlayableEntitySnapshot>()).ToArray();
+            var buildings=new[]{new PlayableBuildingSnapshot(4,PlayableOwner.Player,center?PlayableBuildingKind.ScientificCenter:PlayableBuildingKind.Factory,default(NavPoint),100,1,orders?.Length??0,0,default(NavPoint),orders:orders,scientificCenterUpgraded:upgradedCenter)}
+                .Concat(center?new[]{new PlayableBuildingSnapshot(5,PlayableOwner.Player,PlayableBuildingKind.Factory,new NavPoint(4,0),100,1,0,0,default(NavPoint))}:Array.Empty<PlayableBuildingSnapshot>())
+                .Concat(Enumerable.Range(0,incomeBuildings).Select(i=>new PlayableBuildingSnapshot(100+i,PlayableOwner.Player,
+                    PlayableBuildingKind.Refinery,new NavPoint(4,4+i),100,1,0,0,default(NavPoint)))).ToArray();
+            var entities=Enumerable.Range(0,unitCount).Select(i=>new PlayableEntitySnapshot(i==0?2:10+i,PlayableOwner.Player,kind,default(NavPoint),PlayableUnitRules.Health(p,kind),false,0,0,0))
+                .Concat(secondKind.HasValue?Enumerable.Range(0,secondKindCount).Select(i=>new PlayableEntitySnapshot(i==0?3:200+i,PlayableOwner.Player,
+                    secondKind.Value,new NavPoint(2,0),PlayableUnitRules.Health(p,secondKind.Value),false,0,0,0)):Array.Empty<PlayableEntitySnapshot>()).ToArray();
             return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,41,1,45,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,credits,null,
                 entities,buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
-                researchAvailability:AiResearchCatalog.All.Select(d=>new PlayableResearchAvailabilitySnapshot(d.Kind,d.Cost(p),true)).ToArray(),ownerResearch:research));
+                researchAvailability:AiResearchCatalog.All.Where(d=>available==null||available.Contains(d.Kind)).Select(d=>new PlayableResearchAvailabilitySnapshot(d.Kind,d.Cost(p),true)).ToArray(),ownerResearch:research));
         }
         private static AiBudgetLedger WithTechnologyHold(PlayableAiObservation o,PlayableProfile p,PlayableResearchKind branch,int amount)
         {
@@ -37,11 +41,31 @@ namespace Spacewars.Tests.EditMode
         [TestCase(PlayableEntityKind.Shkval,PlayableResearchKind.ShkvalGuidance)]
         public void AllBranches_UsesActualEffectsAndAffectedArmy(PlayableEntityKind unit,PlayableResearchKind kind)
         {
-            var p=PlayableProfile.Default;var o=View(p,unit);var planner=new AiTechnologyPlanner();var plan=planner.Plan(o,p,AiProfile.Initial,Budget(o).Capture());
-            CollectionAssert.AreEquivalent(Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>().Where(k=>k!=PlayableResearchKind.ReinforcedConcrete),AiResearchCatalog.All.Select(d=>d.Kind));
-            Assert.AreEqual(kind,plan.Action.ResearchKind);Assert.AreEqual(4,plan.Action.EntityIds.Single());Assert.AreEqual(Enum.GetValues(typeof(PlayableResearchKind)).Length-1,plan.Branches.Count);
-            foreach(var b in plan.Branches){Assert.AreEqual(b.Descriptor.Affects(unit)?PlayableUnitRules.Cost(p,unit):0,b.AffectedValue);Assert.AreEqual(!b.Descriptor.Global&&b.Descriptor.Unit==unit&&b.Descriptor.Kind!=PlayableResearchKind.ExplorerRocketLauncher,b.Utility>0,"global branches stay below the army threshold in this old-branch fixture");}
-            var d=AiResearchCatalog.For(kind);double expected=unit==PlayableEntityKind.Tank?p.TankChassisSpeed/p.TankSpeed-1:unit==PlayableEntityKind.Explorer?PlayableUnitRules.DamagePerSecond(p,unit,true)/PlayableUnitRules.DamagePerSecond(p,unit)-1:p.ShkvalGuidanceRange/p.ShkvalBaseRange-1;
+            var p=PlayableProfile.Default;
+            int unitCount=(int)AiProfile.Initial.Value("openingsMidgame.specializedLiving");
+            Assert.Less(unitCount,p.ArmySystemsMinimumUnits);
+            var o=View(p,unit,unitCount:unitCount,upgradedCenter:true);
+            var planner=new AiTechnologyPlanner();
+            var plan=planner.Plan(o,p,AiProfile.Initial,Budget(o).Capture());
+            var militaryKinds=Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>()
+                .Where(k=>k is not (PlayableResearchKind.ReinforcedConcrete or PlayableResearchKind.AdvancedReinforcedConcrete
+                    or PlayableResearchKind.ScientificCenterUpgrade or PlayableResearchKind.UltimateWeaponSystems
+                    or PlayableResearchKind.UltimateDefensiveSystems)).ToArray();
+            CollectionAssert.AreEquivalent(militaryKinds,AiResearchCatalog.All.Select(d=>d.Kind));
+            Assert.NotNull(plan.Action,plan.Reason);
+            Assert.AreEqual(kind,plan.Action.ResearchKind);
+            Assert.AreEqual(4,plan.Action.EntityIds.Single());
+            CollectionAssert.AreEquivalent(militaryKinds.Where(k=>PlayableResearchRules.AvailableIn(p,k)),plan.Branches.Select(b=>b.Descriptor.Kind));
+            foreach(var b in plan.Branches)
+            {
+                Assert.AreEqual(b.Descriptor.Affects(unit)?unitCount*PlayableUnitRules.Cost(p,unit):0,b.AffectedValue);
+                Assert.AreEqual(b.Descriptor.Kind==kind,b.Utility>0,"Only the first available specialization passes the fixture's gates.");
+            }
+            var d=AiResearchCatalog.For(kind);
+            double splashRadiusRatio=PlayableUnitRules.ShkvalBlastRadius(p,true)/PlayableUnitRules.ShkvalBlastRadius(p,false);
+            double expected=unit==PlayableEntityKind.Tank?p.TankChassisSpeed/p.TankSpeed*(1+p.TankChassisHealthBonusPercent/100)-1:
+                unit==PlayableEntityKind.Explorer?PlayableUnitRules.DamagePerSecond(p,unit,true)/PlayableUnitRules.DamagePerSecond(p,unit)-1:
+                p.ShkvalGuidanceRange/p.ShkvalBaseRange*splashRadiusRatio*splashRadiusRatio-1;
             Assert.AreEqual(expected,d.RelativeGain(p),1e-12);
         }
         [TestCase(2,0,0,0,false)]
@@ -67,16 +91,22 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(expected,AiTechnologyPlanner.MassAirThreat(o,AiProfile.Initial,knowledge));
         }
 
+        private static int SpecializationUnits=>(int)AiProfile.Initial.Value("openingsMidgame.specializedLiving");
+        private static int ScienceUnits=>(int)AiProfile.Initial.Value("technology.minimumUnitsForScienceCenter");
+        private static int ScienceIncomeBuildings=>(int)AiProfile.Initial.Value("technology.minimumIncomeBuildings");
+
         [Test] public void ReadyCenter_FullHoldForOwnBranchMakesThatBranchPayable()
         {
-            var p=PlayableProfile.Default;var o=View(p,PlayableEntityKind.Shkval,credits:(int)p.ShkvalGuidanceCost);var budget=WithTechnologyHold(o,p,PlayableResearchKind.ShkvalGuidance,(int)p.ShkvalGuidanceCost);
+            var p=PlayableProfile.Default;var o=View(p,PlayableEntityKind.Shkval,credits:(int)p.ShkvalGuidanceCost,unitCount:SpecializationUnits);var budget=WithTechnologyHold(o,p,PlayableResearchKind.ShkvalGuidance,(int)p.ShkvalGuidanceCost);
             var plan=new AiTechnologyPlanner().Plan(o,p,AiProfile.Initial,budget.Capture(),preferredFunding:PlayableResearchKind.ShkvalGuidance);
             Assert.AreEqual(PlayableResearchKind.ShkvalGuidance,plan.FundingGoal.Research);Assert.AreEqual(PlayableResearchKind.ShkvalGuidance,plan.Action.ResearchKind);
         }
         [Test] public void ReadyCenter_UnrelatedFreeCashStillFundsHigherUtilityBranch()
         {
             // Ledger isolation uses an intentionally expensive alternative branch; ordinary Guidance now costs 300.
-            var data=PlayableProfile.Default.CopyData();data.shkvalGuidanceCost=600;var p=PlayableProfile.Create(data);var o=View(p,PlayableEntityKind.Explorer,credits:500,secondKind:PlayableEntityKind.Shkval);var budget=WithTechnologyHold(o,p,PlayableResearchKind.ShkvalGuidance,200);
+            var data=PlayableProfile.Default.CopyData();data.shkvalGuidanceCost=600;var p=PlayableProfile.Create(data);var o=View(p,PlayableEntityKind.Explorer,credits:500,secondKind:PlayableEntityKind.Shkval,
+                unitCount:SpecializationUnits,secondKindCount:SpecializationUnits,
+                available:new[]{PlayableResearchKind.ShkvalGuidance,PlayableResearchKind.ExplorerAssaultGuns});var budget=WithTechnologyHold(o,p,PlayableResearchKind.ShkvalGuidance,200);
             Assert.AreEqual(300,budget.Available);
             var plan=new AiTechnologyPlanner().Plan(o,p,AiProfile.Initial,budget.Capture(),preferredFunding:PlayableResearchKind.ShkvalGuidance);
             Assert.AreEqual(PlayableResearchKind.ShkvalGuidance,plan.FundingGoal.Research);Assert.AreEqual(PlayableResearchKind.ExplorerAssaultGuns,plan.Action.ResearchKind);
@@ -84,17 +114,20 @@ namespace Spacewars.Tests.EditMode
         [Test] public void ReadyCenter_UnrelatedPartialHoldCannotPayForDifferentBranch()
         {
             // Ledger isolation uses an intentionally expensive alternative branch; ordinary Guidance now costs 300.
-            var data=PlayableProfile.Default.CopyData();data.shkvalGuidanceCost=600;var p=PlayableProfile.Create(data);var o=View(p,PlayableEntityKind.Explorer,credits:400,secondKind:PlayableEntityKind.Shkval);var budget=WithTechnologyHold(o,p,PlayableResearchKind.ShkvalGuidance,200);
+            var data=PlayableProfile.Default.CopyData();data.shkvalGuidanceCost=600;var p=PlayableProfile.Create(data);var o=View(p,PlayableEntityKind.Explorer,credits:400,secondKind:PlayableEntityKind.Shkval,
+                unitCount:SpecializationUnits,secondKindCount:SpecializationUnits,
+                available:new[]{PlayableResearchKind.ShkvalGuidance,PlayableResearchKind.ExplorerAssaultGuns});var budget=WithTechnologyHold(o,p,PlayableResearchKind.ShkvalGuidance,200);
             Assert.AreEqual(200,budget.Available);
             var plan=new AiTechnologyPlanner().Plan(o,p,AiProfile.Initial,budget.Capture(),preferredFunding:PlayableResearchKind.ShkvalGuidance);
             Assert.AreEqual(PlayableResearchKind.ShkvalGuidance,plan.FundingGoal.Research);Assert.IsNull(plan.Action);
         }
         [Test] public void PrerequisiteAndBudgetUseSharedSafetyAndDoNotMutateLedger()
         {
-            var p=PlayableProfile.Default;var o=View(p,center:false);var b=Budget(o);var before=b.Capture();var planner=new AiTechnologyPlanner();
+            var p=PlayableProfile.Default;var o=View(p,center:false,unitCount:ScienceUnits,incomeBuildings:ScienceIncomeBuildings);
+            var b=Budget(o);var before=b.Capture();var planner=new AiTechnologyPlanner();
             var plan=planner.Plan(o,p,AiProfile.Initial,b.Capture());Assert.NotNull(plan.Infrastructure);Assert.IsNull(plan.Action);Assert.AreEqual(PlayableBuildingKind.ScientificCenter,plan.Infrastructure.Building);
             Assert.AreEqual(before.PaidTotal,b.PaidTotal);Assert.Zero(b.Unpaid);Assert.Zero(b.Reserved);
-            b.SetSafetyReserve(o.Credits-(int)p.TankChassisCost-(int)p.ScienceCreditCost+1);Assert.IsNull(planner.Plan(o,p,AiProfile.Initial,b.Capture()).Infrastructure);
+            b.SetSafetyReserve(o.Credits-(int)p.ScienceCreditCost+1);Assert.IsNull(planner.Plan(o,p,AiProfile.Initial,b.Capture()).Infrastructure);
             b.SetSafetyReserve(0);var danger=planner.Plan(o,p,AiProfile.Initial,b.Capture(),true);Assert.IsNull(danger.Infrastructure);Assert.IsNull(danger.Action);Assert.True(danger.Branches.All(x=>x.Utility==0));
             Assert.Throws<ArgumentException>(()=>planner.Plan(o,p,AiProfile.Initial,new AiBudgetLedger("foreign",71).Capture()));
         }
@@ -102,9 +135,11 @@ namespace Spacewars.Tests.EditMode
         public void ProgressComesFromOwnerOrdersNotCenterOrAvailability(bool active,bool complete,AiResearchProgress progress)
         {
             var p=PlayableProfile.Default;var order=new PlayableResearchOrderSnapshot(11,PlayableResearchKind.TankChassis,999,active||complete?p.TankChassisCost:0,7,p.TankChassisSeconds,active,complete);
-            var o=View(p,center:false,research:new[]{order});var plan=new AiTechnologyPlanner().Plan(o,p,AiProfile.Initial,Budget(o).Capture());
+            var available=new[]{order.Kind};
+            var o=View(p,center:false,research:new[]{order},unitCount:ScienceUnits,incomeBuildings:ScienceIncomeBuildings,available:available);
+            var plan=new AiTechnologyPlanner().Plan(o,p,AiProfile.Initial,Budget(o).Capture());
             Assert.AreEqual(progress,plan.Branches.Single(x=>x.Descriptor.Kind==order.Kind).Progress);Assert.IsNull(plan.Action);Assert.AreEqual(progress==AiResearchProgress.Waiting,plan.Infrastructure!=null);
-            var lost=View(p,center:false);Assert.NotNull(new AiTechnologyPlanner().Plan(lost,p,AiProfile.Initial,Budget(lost).Capture()).Infrastructure,"Lost active order can be replanned; completed order cannot.");
+            var lost=View(p,center:false,unitCount:ScienceUnits,incomeBuildings:ScienceIncomeBuildings,available:available);Assert.NotNull(new AiTechnologyPlanner().Plan(lost,p,AiProfile.Initial,Budget(lost).Capture()).Infrastructure,"Lost active order can be replanned; completed order cannot.");
         }
         [TestCase(false)]
         [TestCase(true)]
@@ -363,7 +398,7 @@ namespace Spacewars.Tests.EditMode
             Call("Damage",center.Id,(int)config.Profile.ScienceHealth+1);
             Assert.IsEmpty(O().OwnerResearch);
             Assert.AreEqual(before,(double)Call("Balance",o.Owner));
-            Call("ReconcileAiPayments",ledger);
+            Call("ReconcileAiPayments",ledger,null);
             Assert.Zero(ledger.Unpaid);
             Assert.Zero(ledger.PaidTotal);
 
@@ -446,14 +481,29 @@ namespace Spacewars.Tests.EditMode
             using var entered=new ManualResetEventSlim();using var release=new ManualResetEventSlim();
             var nativeDomain=(PlayableDomain)domain;
             long sequence=1;var home=O().Sites.Single(s=>s.Site.Id==O().HomeSiteId);
-            var kinds=new[]{PlayableBuildingKind.ScientificCenter,PlayableBuildingKind.Factory,PlayableBuildingKind.Refinery,PlayableBuildingKind.Hangar};
+            void Build(PlayableBuildingKind kind,int slotIndex)
+            {
+                var result=a.Apply(new PlayableCommand(71,sequence++,"west-owner",PlayableCommandKind.BuildAt,Array.Empty<int>(),
+                    siteId:home.Site.Id,slotId:home.Site.Slots[slotIndex].Id,parentId:home.CenterId,buildingKind:kind));
+                Assert.AreEqual(PlayableCommandStatus.Applied,result.Status,"Controlled setup building "+kind);
+            }
             try{
-                for(int i=0;i<kinds.Length;i++)Assert.AreEqual(PlayableCommandStatus.Applied,a.Apply(new PlayableCommand(71,sequence++,"west-owner",PlayableCommandKind.BuildAt,Array.Empty<int>(),siteId:home.Site.Id,slotId:home.Site.Slots[i].Id,parentId:home.CenterId,buildingKind:kinds[i])).Status);
-                Call("AdvanceFoundations");Call("AdvanceBuildings",new[]{profile.ScienceBuildSeconds,profile.FactoryBuildSeconds,profile.RefineryBuildSeconds,profile.HangarBuildSeconds}.Max()+1);
+                Build(PlayableBuildingKind.Factory,1);
+                Build(PlayableBuildingKind.Refinery,2);
+                Build(PlayableBuildingKind.Hangar,3);
+                Call("AdvanceFoundations");
+                Call("AdvanceBuildings",new[]{profile.FactoryBuildSeconds,profile.RefineryBuildSeconds,profile.HangarBuildSeconds}.Max()+1);
+                Build(PlayableBuildingKind.ScientificCenter,0);
+                Call("AdvanceFoundations");
+                Call("AdvanceBuildings",profile.ScienceBuildSeconds+1);
                 int science=O().Buildings.Single(b=>b.Owner==O().Owner&&b.Kind==PlayableBuildingKind.ScientificCenter).Id;
-                if(!technology)foreach(PlayableResearchKind kind in Enum.GetValues(typeof(PlayableResearchKind))){
-                    Assert.AreEqual(PlayableCommandStatus.Applied,a.Apply(new PlayableCommand(71,sequence++,"west-owner",PlayableCommandKind.QueueResearch,new[]{science},researchKind:kind)).Status,"Controlled setup research "+kind);
+                if(!technology)foreach(var kind in Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>()
+                    .Where(k=>PlayableResearchRules.AvailableIn(profile,k))
+                    .OrderBy(k=>k==PlayableResearchKind.ScientificCenterUpgrade?0:1)){
+                    var receipt=a.Apply(new PlayableCommand(71,sequence++,"west-owner",PlayableCommandKind.QueueResearch,new[]{science},researchKind:kind));
+                    Assert.AreEqual(PlayableCommandStatus.Applied,receipt.Status,"Controlled setup research "+kind+": "+receipt.Message);
                     Call("AdvanceResearch",PlayableResearchRules.Duration(profile,kind)+1);
+                    Assert.True(O().OwnerResearch.Any(r=>r.Kind==kind&&r.Complete),"Completed setup research "+kind);
                 }
                 int tanks=technology?(int)AiProfile.Initial.Value("openingsMidgame.specializedLiving"):4;
                 for(int i=0;i<tanks;i++)Call("SpawnUnit",new NavPoint(home.Site.Position.X+(i%4)*2,home.Site.Position.Z+3+(i/4)*3),O().Owner,PlayableEntityKind.Tank);
@@ -463,11 +513,26 @@ namespace Spacewars.Tests.EditMode
                 bool Hold()=>((AiTechnologyFunding)Get(owner,"technologyFunding")).HasHold(ledger);
                 object Field(object item,string name)=>item.GetType().GetField(name,F|BindingFlags.Public).GetValue(item);
                 object pending=null;PlayableAiObservation covered=null;
+                var opening=(AiOpeningExecutor)Get(owner,"openingExecutor");
+                bool spareDeployed=false;
                 using(var host=new UnityHostRouteService()){
                     for(int i=0;i<900&&pending==null;i++){
                         Step(a,host);if(!technology&&Hold())continue;
+                        var current=O();
+                        if(!technology&&!spareDeployed&&opening.HomeEconomyReady(current,AiProfile.Initial)&&
+                            defense.StructurallyCoversThreats(current,profile,AiProfile.Initial,registry,Checkpoint().Records))
+                        {
+                            // The seed's opening must finish forming its own wave
+                            // before it can propose an offensive order.
+                            int next=0;
+                            var wave=opening.DesiredForce(AiProfile.Initial,(int)Get(opening,"requiredForce"));
+                            foreach(var desired in wave)
+                                for(int n=0;n<desired.Value;n++)
+                                    Call("SpawnUnit",new NavPoint(13+next++*2,10),current.Owner,desired.Key);
+                            spareDeployed=true;
+                        }
                         var item=((IEnumerable)Get(owner,"pendingItems")).Cast<object>().FirstOrDefault(x=>technology?(string)Field(x,"PolicyName")=="research":AiArmyPlanner.IsArmyPolicy((string)Field(x,"PolicyName")));
-                        if(item==null)continue;var current=O();var routes=defense.TechnologyCoverageRoutes(current,profile,registry,Checkpoint().Records);
+                        if(item==null)continue;current=O();var routes=defense.TechnologyCoverageRoutes(current,profile,registry,Checkpoint().Records);
                         if(routes.Count==0)continue;
                         var hydrated=PlayableAiObservation.From((PlayableSnapshot)Call("PlayerSnapshotWithRoutes",0L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,config.Seed,current.Owner,routes));
                         if(!defense.CoversTechnologyThreats(hydrated,profile,AiProfile.Initial,registry,Checkpoint().Records))continue;
@@ -506,6 +571,13 @@ namespace Spacewars.Tests.EditMode
                         var bytes=a.CaptureBytes();var restored=PlayableAuthorityTick.RestoreBytes(bytes,config);
                         try{CollectionAssert.AreEqual(bytes,restored.CaptureBytes(),"Current-format exact continuation preserves deferred identity and settled observed transport.");}
                         finally{restored.Stop();var restoredDomain=(PlayableDomain)Get(restored,"domain");restoredDomain.StopObservedPaths();Assert.True(SpinWait.SpinUntil(()=>restoredDomain.ObservedPathWorkerStopped,5000));restoredDomain.DestroyOwnedNavigation();}
+                        // The delivery guard reads ready proofs from the detached review lane.
+                        var view=nativeDomain.CaptureDecisionView(0,RuntimeStatus.Running,new PlayableRuntimeMetrics(0,0,0,0,0),config.Seed,O().Owner);
+                        var project=nativeDomain.CaptureDecisionRoutes(view);
+                        var review=System.Threading.Tasks.Task.Run(()=>project((PlayableAiOwnerLoop)owner));
+                        Assert.True(review.Wait(5000),"Current detached route review settles while the world is held at this tick.");
+                        var reviewed=PlayableAiObservation.From(review.Result);
+                        Assert.True(defense.CoversTechnologyThreats(reviewed,profile,AiProfile.Initial,registry,Checkpoint().Records));
                         bool ready=(bool)owner.GetType().GetMethod("GuardDefenseReadiness",F).Invoke(owner,new[]{domain});
                         Assert.True(ready,"The completed current coverage is available to delivery without synchronous solve.");
                     }

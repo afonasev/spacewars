@@ -11,22 +11,26 @@ namespace Spacewars.Presentation
         public string Title,Description,Note,Artwork;
         public string[] Stats=Array.Empty<string>();
         public bool Upgrade,AssignmentComplete,ShowDescriptionInCompact;
+        public double? ResearchCost;
+        public bool IsResearch=>ResearchCost.HasValue;
         public int? Count;public int AddCount,RemoveCount,ResultCount;
         public RadialCompositionItem[] Composition=Array.Empty<RadialCompositionItem>();
         static string N(double n)=>n.ToString("0.##");
-        public static bool Upgraded(PlayableEntityKind kind,IEnumerable<PlayableResearchOrderSnapshot> research)=>kind!=PlayableEntityKind.Igla&&kind!=PlayableEntityKind.Cerberus&&kind!=PlayableEntityKind.Skat&&research?.Any(r=>r.Complete&&r.Kind==Specialization(kind))==true;
+        public static bool Upgraded(PlayableEntityKind kind,IEnumerable<PlayableResearchOrderSnapshot> research,PlayableProfile p=null)=>kind!=PlayableEntityKind.Leviathan&&kind!=PlayableEntityKind.Igla&&kind!=PlayableEntityKind.Cerberus&&kind!=PlayableEntityKind.Skat&&research?.Any(r=>r.Complete&&r.Kind==(kind==PlayableEntityKind.Tank&&p?.TypedCombat==true?PlayableResearchKind.TankHull:Specialization(kind)))==true;
         public static PlayableResearchKind Specialization(PlayableEntityKind kind)=>kind==PlayableEntityKind.Tank?PlayableResearchKind.TankChassis:kind==PlayableEntityKind.Explorer?PlayableResearchKind.ExplorerAssaultGuns:kind==PlayableEntityKind.Shkval?PlayableResearchKind.ShkvalGuidance:PlayableResearchKind.HawkSalvoSystems;
         internal static bool UnitDisplaysLast(PlayableEntityKind kind)=>kind==PlayableEntityKind.Cerberus;
         internal static int UnitDisplayOrder(PlayableEntityKind kind)=>UnitDisplaysLast(kind)?int.MaxValue:(int)kind;
-        public static string UnitArtwork(PlayableEntityKind kind,bool upgraded,bool rocketLauncher=false)=>kind==PlayableEntityKind.Igla?"igla":kind==PlayableEntityKind.Cerberus?"cerberus":rocketLauncher?ModelPortrait.RocketLauncherArtwork:kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Tank?(upgraded?"tankHybridUpgraded":"tankHybrid"):kind==PlayableEntityKind.Explorer?(upgraded?"explorerUpgraded":"explorer"):kind==PlayableEntityKind.Shkval?(upgraded?"shkval-guidance-3":"shkval"):(upgraded?"hawkUpgraded":"hawk");
+        public static string UnitArtwork(PlayableEntityKind kind,bool upgraded,bool rocketLauncher=false)=>kind==PlayableEntityKind.Leviathan?"leviathan":kind==PlayableEntityKind.Igla?"igla":kind==PlayableEntityKind.Cerberus?"cerberus":rocketLauncher?ModelPortrait.RocketLauncherArtwork:kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Tank?(upgraded?"tankHybridUpgraded":"tankHybrid"):kind==PlayableEntityKind.Explorer?(upgraded?"explorerUpgraded":"explorer"):kind==PlayableEntityKind.Shkval?(upgraded?"shkval-guidance-3":"shkval"):(upgraded?"hawkUpgraded":"hawk");
         public static string ResearchArtwork(PlayableResearchKind kind)
         {
-            foreach(var unit in new[]{PlayableEntityKind.Tank,PlayableEntityKind.Explorer,PlayableEntityKind.Shkval,PlayableEntityKind.Hawk})if(Specialization(unit)==kind)return UnitArtwork(unit,true);
+            if(kind is PlayableResearchKind.TankChassis or PlayableResearchKind.TankHull or PlayableResearchKind.HawkSalvoSystems or PlayableResearchKind.HawkWarheads)
+                return OrbitalPrecision.ResearchGlyph(kind);
+            foreach(var unit in new[]{PlayableEntityKind.Explorer,PlayableEntityKind.Shkval})if(Specialization(unit)==kind)return UnitArtwork(unit,true);
             return OrbitalPrecision.ResearchGlyph(kind);
         }
         public static bool ResearchUsesUpgradeMark(PlayableResearchKind kind)=>PlayableResearchRules.Local(kind)||
             kind==PlayableResearchKind.TankChassis||kind==PlayableResearchKind.ExplorerAssaultGuns||kind==PlayableResearchKind.ExplorerRocketLauncher||
-            kind==PlayableResearchKind.ShkvalGuidance||kind==PlayableResearchKind.HawkSalvoSystems;
+            kind==PlayableResearchKind.ShkvalGuidance||kind==PlayableResearchKind.HawkSalvoSystems||kind==PlayableResearchKind.TankHull||kind==PlayableResearchKind.HawkWarheads||kind==PlayableResearchKind.IglaPiercing;
         static string[] Lines(string text)=>text.Split('\n').Where(s=>!string.IsNullOrWhiteSpace(s)).ToArray();
         static void Describe(RadialActionPresentation card,string text)
         {
@@ -42,7 +46,7 @@ namespace Spacewars.Presentation
                 if(a.Sector.Hold=="repeat")
                 {
                     var kind=a.HoldCommand?.Unit??(PlayableEntityKind)Enum.Parse(typeof(PlayableEntityKind),id.Split(':').Last(),true);string text=PlayableMenuDescriptions.Unit(p,kind,view.OwnerResearch,freeEconomy:free,healthMultiplier:view.OwnerHealthMultiplier);
-                    Describe(c,text);c.Artwork=UnitArtwork(kind,Upgraded(kind,view.OwnerResearch),kind==PlayableEntityKind.Explorer&&view.OwnerResearch.Any(r=>r.Complete&&r.Kind==PlayableResearchKind.ExplorerRocketLauncher));c.Upgrade=Upgraded(kind,view.OwnerResearch);
+                    Describe(c,text);c.Artwork=UnitArtwork(kind,Upgraded(kind,view.OwnerResearch,p),kind==PlayableEntityKind.Explorer&&view.OwnerResearch.Any(r=>r.Complete&&r.Kind==PlayableResearchKind.ExplorerRocketLauncher));c.Upgrade=Upgraded(kind,view.OwnerResearch,p);
                     c.Note=a.Detail.StartsWith(text)?a.Detail.Substring(text.Length).Trim(' ','·','\n'):null;
                 }
                 else if(id.StartsWith("build:"))
@@ -59,7 +63,7 @@ namespace Spacewars.Presentation
                     c.Description=building.PrivateState?.Lifecycle?.Repairing==true?"Остановить восстановление здания.":"Восстановить повреждённое здание.";
                     c.Stats=new[]{"Здоровье: "+N(building.Health)+" / "+N(TerritoryRules.MaximumHealth(p,building))};c.Note=building.PrivateState?.Lifecycle?.Repairing==true||!a.Sector.Enabled?a.Detail:"Восстановление оплачивается по мере ремонта.";
                 }
-                else if((id.EndsWith(":sale")||id.EndsWith(":remove"))&&building!=null)
+                else if(id.EndsWith(":sale")&&building!=null)
                 {
                     bool center=TerritoryRules.Center(building.Kind);
                     c.Description=center?"Удалит этот центр и все зависимые здания.":"Удалит выбранное здание.";
@@ -84,10 +88,10 @@ namespace Spacewars.Presentation
                 else if(building?.Kind==PlayableBuildingKind.ScientificCenter)
                 {
                     var kind=id.EndsWith(":tank-chassis")?PlayableResearchKind.TankChassis:id.EndsWith(":explorer-assault-guns")?PlayableResearchKind.ExplorerAssaultGuns:id.EndsWith(":shkval-guidance")?PlayableResearchKind.ShkvalGuidance:(PlayableResearchKind)Enum.Parse(typeof(PlayableResearchKind),id.Split(':').Last());
-                    c.Description=PlayableResearchRules.Description(p,kind);c.ShowDescriptionInCompact=true;
+                    c.Description=PlayableResearchRules.Description(p,kind);c.ShowDescriptionInCompact=true;c.ResearchCost=PlayableResearchRules.Cost(p,kind);
                     c.Artwork=ResearchArtwork(kind);c.Upgrade=ResearchUsesUpgradeMark(kind);
                     c.Stats=PlayableMenuDescriptions.ResearchCardStats(p,kind,view.OwnerResearch,free,view.OwnerHealthMultiplier);
-                    var availability=view.ResearchAvailability.FirstOrDefault(r=>r.Kind==kind);c.Note=a.Sector.Enabled?"Доступно к исследованию":availability?.BlockedReason??"Недостаточно кредитов";
+                    var availability=view.ResearchAvailability.FirstOrDefault(r=>r.Kind==kind);c.Note=a.Sector.Enabled?"Доступно к исследованию":a.Detail.Split('\n').Last();
                 }
             }
             return actions;

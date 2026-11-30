@@ -35,7 +35,7 @@ namespace Spacewars.Presentation
         }
         private bool OpenTeamSignal(Vector2 screen,bool pad)
         {
-            if(!CanSignal||!cameraView.pixelRect.Contains(screen))return false;
+            if(!CanSignal||TacticalRosterOnly||!cameraView.pixelRect.Contains(screen))return false;
             int map=pad&&mapOpen?2:MapAt(screen);if(map==3||map==0&&!pad&&OverUi(screen))return false;
             EnsureTeamSignalUi();signalPoint=pad&&mapOpen?padCursorGround:map>0?MapGround(map,screen):Ground(screen);signalWheelPad=pad;signalStickReady=false;
             float size=(float)profile.TeamSignalWheelPixels;var at=PanelPoint(screen);var bounds=root.contentRect;
@@ -59,8 +59,22 @@ namespace Spacewars.Presentation
             var kind=TeamSignalArtwork.Sectors[signalWheel.Selected];
             var command=kind==TeamSignalKind.Attack?PlayableCommandKind.SignalAttack:kind==TeamSignalKind.Defend?PlayableCommandKind.SignalDefend:PlayableCommandKind.SignalRecon;
             // Positional communication carries no selected entity IDs.
-            Submit(command,Array.Empty<int>(),signalPoint);CancelTeamSignal();
+            if (!SendInternetTeamSignal(command, signalPoint)) Submit(command,Array.Empty<int>(),signalPoint);
+            CancelTeamSignal();
         }
+        private bool SendInternetTeamSignal(PlayableCommandKind command, NavPoint point)
+        {
+            var host = (localCoordinator ?? this).lanHost;
+            var guest = LanGuest;
+            if (host?.InternetMode != true && guest?.InternetMode != true) return false;
+            var order = new PlayableCommand(generation, 0, LocalOwnerId, command, Array.Empty<int>(), point);
+            bool sent = host != null
+                ? host.SendInternetSignal(order, (int)view.Owner, view.Team)
+                : guest.Submit(order).Status == PlayableCommandStatus.Accepted;
+            if (!sent) notice = "Не удалось отправить сигнал.";
+            return true;
+        }
+
         private bool SignalPointer(Vector2 at,bool left,bool down,bool alt)
         {
             if(signalWheelOpen){if(!signalWheelPad){signalWheel.Choose(PanelPoint(at)-signalWheelCentre,(float)profile.TeamSignalWheelPixels*.20f);if(down){if(left)SendTeamSignal();else CancelTeamSignal();}}return true;}
@@ -83,6 +97,19 @@ namespace Spacewars.Presentation
             if(OpenTeamSignal(at,true))return true;return false;
         }
         private double TeamSignalTick=>view.Tick+(paused?0:Math.Min(1,Math.Max(0,Time.unscaledTimeAsDouble-signalObservedAt)*30));
+        private IEnumerable<PlayableTeamSignal> ProjectLocalTeamSignals()
+        {
+            if (!SignalPerspectiveActive || view.OwnerEliminated) return Array.Empty<PlayableTeamSignal>();
+            var confirmed = view.TeamSignals;
+            var host = (localCoordinator ?? this).lanHost;
+            if (host?.InternetMode == true) return confirmed.Concat(host.InternetSignals(generation, view.Team, view.Tick));
+            if (LanGuest == null) return confirmed;
+            if (LanGuest.InternetMode) return confirmed.Concat(LanGuest.InternetSignals(generation, view.Team, view.Tick));
+            var lifetime = (long)Math.Round(profile.TeamSignalLifetimeSeconds * 30);
+            var direct = LanGuest.DirectSignals(view.Team, view.Tick, lifetime);
+            return confirmed.Concat(direct.Where(signal => !confirmed.Any(marker =>
+                marker.Author == signal.Author && marker.Kind == signal.Kind && marker.Point.Equals(signal.Point))));
+        }
         private void UpdateTeamSignalPresentation()
         {
             if(root==null||view==null)return;EnsureTeamSignalUi();
@@ -90,7 +117,7 @@ namespace Spacewars.Presentation
             if(signalObservedTick!=view.Tick){signalObservedTick=view.Tick;signalObservedAt=Time.unscaledTimeAsDouble;}
             if(!CanSignal||signalWheelPad&&(SeatPad==null||!SeatPad.added))CancelTeamSignal();
             if(signalWheelOpen&&!signalWheelPad){var mouse=input.AssignedMouse??Mouse.current;if(mouse!=null)signalWheel.Choose(PanelPoint(mouse.position.ReadValue())-signalWheelCentre,(float)profile.TeamSignalWheelPixels*.20f);}
-            var manual=!SignalPerspectiveActive||view.OwnerEliminated?Array.Empty<PlayableTeamSignal>():view.TeamSignals;
+            var manual=ProjectLocalTeamSignals();
             var signals=manual.Concat(VisibleAiSignals).ToArray();
             // Union minimaps have no private layer: only each seat's own compact/tactical surfaces are updated.
             compactMap?.SetTeamSignals(signals,TeamSignalTick);tacticalMap?.SetTeamSignals(signals,TeamSignalTick);
@@ -102,7 +129,7 @@ namespace Spacewars.Presentation
         private void DrawTeamSignals(MeshGenerationContext ctx)
         {
             if(view==null||world==null||cameraView==null)return;
-            var manual=!SignalPerspectiveActive||view.OwnerEliminated?Array.Empty<PlayableTeamSignal>():view.TeamSignals;
+            var manual=ProjectLocalTeamSignals();
             foreach(var signal in manual.Concat(VisibleAiSignals))
             {
                 // Viewport-relative drawing keeps local seats and RenderTexture captures aligned.

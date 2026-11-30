@@ -4,6 +4,7 @@ using System.IO;
 using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
 using Spacewars.Simulation.Ai;
@@ -194,7 +195,7 @@ namespace Spacewars.Tests.EditMode
                 // the tank NavMesh backend. Deliver its actual native solver answer.
                 while(nav.Requests.TryDequeue(out var request))
                 {Assert.AreEqual(unitId,request.Entity);Assert.True(nav.Answers.TryEnqueue(new NavigationAnswer(request,new SharedFlowRouter(request.Geometry,request.Profile).FindPath(request.Start,request.Goal))));}
-                typeof(NavigationSession).GetMethod("PrepareDeliveryBarrier",F).Invoke(nav,null);Assert.True((bool)typeof(NavigationSession).GetProperty("DeliveryBarrierReady",F).GetValue(nav));
+                nav.PrepareDeliveryBarrier();Assert.True((bool)typeof(NavigationSession).GetProperty("DeliveryBarrierReady",F).GetValue(nav));
                 type.GetMethod("Step",F).Invoke(d,new object[]{1d/30});
             }
             var order=(PlayableTacticalOrderSnapshot)hiddenUnit.GetType().GetField("CurrentOrder").GetValue(hiddenUnit);Assert.NotNull(order);Assert.AreEqual(goal,order.Destination);
@@ -341,24 +342,47 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void HiddenBase_ActualNativeTravelFindsHiddenEconomicExpansion()
         {
-            var c=(OfflineMatchConfiguration)typeof(NativeAiExpansionTests).GetMethod("Config",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{PlayableBuildingKind.Mine,true});
-            var type=typeof(PlayableRuntime).Assembly.GetType("Spacewars.Runtime.PlayableDomain",true);var d=Activator.CreateInstance(type,F,null,new object[]{c.Profile,71L,c},null);
-            PlayableSnapshot View(bool routes)=> (PlayableSnapshot)type.GetMethod(routes?"PlayerSnapshotForAi":"PlayerSnapshot",F).Invoke(d,routes?new object[]{1L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,c.Seed,PlayableOwner.Player,true}:new object[]{1L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,c.Seed,PlayableOwner.Player});
-            var first=View(true);Assert.False(first.Vision.IsVisible(c.Sites.Single(s=>s.Id==4).Position));Assert.False(first.Buildings.Any(b=>b.SiteId==4));
-            var o=PlayableAiObservation.From(first);var k=new AiKnowledgeTracker(o.OwnerId,71);k.Observe(o,AiProfile.Initial);
-            var supplied=k.Capture();supplied=new AiKnowledgeState(o.OwnerId,71,o.Tick,supplied.Contacts,o.PublicScoutObjectives.Where(t=>t.SiteId!=4).Select(t=>new AiVisitedArea(t.SiteId,o.Tick,true,false)));
-            var planner=new AiScoutPlanner();var registry=new AiArmyRegistry(o.OwnerId,71,AiProfile.Initial,AiDifficulty.Fighter);
-            var action=planner.Plan(o,supplied,registry,c.Profile,AiProfile.Initial,2);Assert.NotNull(action,"Hidden public economic destination must have an observed-geometry route");Assert.AreEqual(4,action.SiteId);Assert.False(planner.BaseSearchSuccess(k.Capture()));planner.Commit(o,action,registry);
-            object[] apply={new PlayableCommand(71,1,o.OwnerId,PlayableCommandKind.Move,action.EntityIds.ToArray(),target:action.Target),null};var status=(PlayableCommandStatus)type.GetMethod("Apply",F).Invoke(d,apply);Assert.That(status,Is.EqualTo(PlayableCommandStatus.Accepted).Or.EqualTo(PlayableCommandStatus.Applied));Assert.False(planner.BaseSearchSuccess(k.Capture()));
-            var nav=(NavigationSession)type.GetProperty("Navigation",F).GetValue(d);
-            int steps=0;while(steps++<1000&&!planner.BaseSearchSuccess(k.Capture()))
+            var fixture=(OfflineMatchConfiguration)typeof(NativeAiExpansionTests).GetMethod("Config",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{PlayableBuildingKind.Mine,true});
+            var roster=fixture.Roster.Select(seat=>new OfflineParticipant(seat.Id,seat.LogicalPlayer,seat.Team,OfflineControl.Human,seat.HealthBonusPercent)).ToArray();
+            var c=new OfflineMatchConfiguration(fixture.Profile,fixture.SourceIdentity,fixture.MapIdentity,fixture.RouteProvenance,fixture.Seed,
+                roster,fixture.Starts.ToArray(),fixture.Sites.ToArray(),fixture.Obstacles.ToArray(),
+                new double[,]{{0,fixture.RouteCost(0,1)},{fixture.RouteCost(1,0),0}},scenarioBuildings:fixture.ScenarioBuildings.ToArray());
+            var authority=new PlayableAuthorityTick(c,71);
+            using var host=new UnityHostRouteService();
+            try
             {
-                while(nav.Requests.TryDequeue(out var request))Assert.True(nav.Answers.TryEnqueue(new NavigationAnswer(request,new SharedFlowRouter(request.Geometry,request.Profile).FindPath(request.Start,request.Goal))));
-                typeof(NavigationSession).GetMethod("PrepareDeliveryBarrier",F).Invoke(nav,null);Assert.True((bool)typeof(NavigationSession).GetProperty("DeliveryBarrierReady",F).GetValue(nav));
-                type.GetMethod("Step",F).Invoke(d,new object[]{1d/30});k.Observe(PlayableAiObservation.From(View(false)),AiProfile.Initial);
+                var d=typeof(PlayableAuthorityTick).GetField("domain",F).GetValue(authority);
+                var nav=(NavigationSession)d.GetType().GetProperty("Navigation",F).GetValue(d);
+                var first=(PlayableSnapshot)d.GetType().GetMethod("PlayerSnapshotForAi",F).Invoke(d,
+                    new object[]{1L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,c.Seed,PlayableOwner.Player,true});
+                Assert.False(first.Vision.IsVisible(c.Sites.Single(s=>s.Id==4).Position));
+                Assert.False(first.Buildings.Any(b=>b.SiteId==4));
+                var o=PlayableAiObservation.From(first);var k=new AiKnowledgeTracker(o.OwnerId,71);k.Observe(o,AiProfile.Initial);
+                var supplied=k.Capture();supplied=new AiKnowledgeState(o.OwnerId,71,o.Tick,supplied.Contacts,o.PublicScoutObjectives.Where(t=>t.SiteId!=4).Select(t=>new AiVisitedArea(t.SiteId,o.Tick,true,false)));
+                var planner=new AiScoutPlanner();var registry=new AiArmyRegistry(o.OwnerId,71,AiProfile.Initial,AiDifficulty.Fighter);
+                var action=planner.Plan(o,supplied,registry,c.Profile,AiProfile.Initial,2);
+                Assert.NotNull(action,"Hidden public economic destination must have an observed-geometry route");
+                Assert.AreEqual(4,action.SiteId);Assert.False(planner.BaseSearchSuccess(k.Capture()));planner.Commit(o,action,registry);
+                var result=authority.Apply(new PlayableCommand(71,1,o.OwnerId,PlayableCommandKind.Move,action.EntityIds.ToArray(),target:action.Target));
+                Assert.That(result.Status,Is.EqualTo(PlayableCommandStatus.Accepted).Or.EqualTo(PlayableCommandStatus.Applied),result.Message);
+                Assert.False(planner.BaseSearchSuccess(k.Capture()));
+                int steps=0;
+                while(steps++<1000&&!planner.BaseSearchSuccess(k.Capture()))
+                {
+                    for(int pump=0;!authority.TryAdvance();pump++)
+                    {
+                        Assert.Less(pump,512,"Native scout route must reach the delivery barrier.");
+                        host.Service(authority,64);
+                    }
+                    k.Observe(PlayableAiObservation.From(authority.ParticipantView(o.OwnerId)),AiProfile.Initial);
+                }
+                var scout=authority.ParticipantView(o.OwnerId).Entities.SingleOrDefault(unit=>unit.Id==action.EntityIds.Single());
+                Assert.True(planner.BaseSearchSuccess(k.Capture()),
+                    $"Actual native scout failed to discover economic base. Destination ({action.Target.X},{action.Target.Z}); position ({scout?.Position.X},{scout?.Position.Z}); outcome {scout?.NavigationOutcome}; route failure {nav.TechnicalFailureFor(action.EntityIds.Single())}");
+                Assert.True(k.Capture().Contacts.Any(x=>x.Building&&x.Kind==(int)PlayableBuildingKind.Outpost&&x.Visible));
+                Assert.Greater(steps,1);Assert.False(k.Capture().Contacts.Any(x=>x.Kind==(int)PlayableBuildingKind.Headquarters));
             }
-            Assert.True(planner.BaseSearchSuccess(k.Capture()),"Actual native scout failed to discover economic base");Assert.True(k.Capture().Contacts.Any(x=>x.Building&&x.Kind==(int)PlayableBuildingKind.Outpost&&x.Visible));
-            Assert.Greater(steps,1);Assert.False(k.Capture().Contacts.Any(x=>x.Kind==(int)PlayableBuildingKind.Headquarters));
+            finally { authority.Stop(); }
         }
         [Test] public void ForeignAndStaleObservationRejectedWithoutMutation()
         {

@@ -26,7 +26,7 @@ namespace Spacewars.Input.Tests
             yield return StartOrdinary(2,configureRoster:d=>d.Participants[0].DeviceId=0);
             var seat=Seats[0];var other=Seats[1];Runtime.RequestPause(true);yield return Wait(()=>Runtime.Latest.Paused,"seed pause");
             var initial=Get<PlayableSnapshot>(seat,"view");var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,Get<PlayableSnapshot>(other,"view").Owner,250d});
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,Get<PlayableSnapshot>(other,"view").Owner,initial.Orbital.Threshold});
             Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.PendingLevel==1,"unlock");
             Assert.True((bool)Call(seat,"OpenOrbital",false));
             Action CheckCards=()=>{
@@ -75,8 +75,8 @@ namespace Spacewars.Input.Tests
         {
             yield return StartOrdinary(2);var seat=Seats[0];var other=Seats[1];var pad=pads[0];
             Runtime.RequestPause(true);yield return Wait(()=>Runtime.Latest.Paused,"seed pause");
-            var owner=Get<PlayableSnapshot>(seat,"view").Owner;var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)owner,Get<PlayableSnapshot>(other,"view").Owner,250d});type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{owner,1});
+            var initial=Get<PlayableSnapshot>(seat,"view");var owner=initial.Owner;var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)owner,Get<PlayableSnapshot>(other,"view").Owner,initial.Orbital.Threshold});type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{owner,1});
             Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Count==1,"ready scan");
             Put(seat,"battleController",true);Assert.True((bool)Call(seat,"OpenOrbital",true));Call(seat,"SubmitOrbital",false,1);Assert.True(Get<bool>(seat,"scanTargeting"));
             InputSystem.Update();Call(seat,"PollOrdinaryPad");Call(seat,"PollOrdinaryPad");

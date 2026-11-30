@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Reflection;
 using NUnit.Framework;
 using Spacewars.Runtime;
@@ -14,7 +15,7 @@ namespace Spacewars.Tests.EditMode
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
         readonly List<PlayableDomain> owned=new List<PlayableDomain>();
         object Call(PlayableDomain d,string name,params object[] args)=>typeof(PlayableDomain).GetMethod(name,F).Invoke(d,args);
-        PlayableDomain New(){var d=new PlayableDomain(PlayableProfile.Default,813,false);owned.Add(d);Call(d,"AddCredits",PlayableOwner.Player,10000d);Build(d,PlayableBuildingKind.Factory,5);return d;}
+        PlayableDomain New(PlayableProfile profile=null){var d=new PlayableDomain(profile??PlayableProfile.Default,813,false);owned.Add(d);Call(d,"AddCredits",PlayableOwner.Player,10000d);Build(d,PlayableBuildingKind.Factory,5);return d;}
         PlayableSnapshot View(PlayableDomain d)=>d.Snapshot(1,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7);
         object Raw(PlayableDomain d,int id)=>((IDictionary)typeof(PlayableDomain).GetField("buildings",F).GetValue(d))[id];
         SentryTurretState Weapon(PlayableDomain d,int id)=>(SentryTurretState)Raw(d,id).GetType().GetField("Weapon").GetValue(Raw(d,id));
@@ -57,6 +58,157 @@ namespace Spacewars.Tests.EditMode
             int ally=(int)Call(d,"SpawnUnit",new NavPoint(at.X,at.Z+5),PlayableOwner.Player,PlayableEntityKind.Tank);d.Navigation.Crowd.Stop(ally,true);
             Tick(d,1);Assert.AreEqual(1,Weapon(d,tower).ShotSequence);Assert.AreEqual(PlayableProfile.Default.TankHealth,Hp(d,ally));Assert.AreEqual(PlayableProfile.Default.TankHealth-PlayableProfile.Default.GaussDamage,Hp(d,enemy),1e-8);
             var shot=(GaussShotState)Raw(d,tower).GetType().GetField("Gauss").GetValue(Raw(d,tower));Assert.Greater(shot.End.Z,at.Z+8);CollectionAssert.AreEqual(new[]{enemy},shot.Targets);
+        }
+        private static PlayableProfile StartingProfile()=>new NativeBalanceStore(PlayableProfile.Default,
+            Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json"),authoring:false,startOnRelease:true).Active;
+        [Test]public void StartingProfileGaussPiercesLightAndHeavyAtItsRangeBoundary()
+        {
+            var d=New(StartingProfile());int tower=Tower(d);
+            var at=View(d).Buildings.Single(b=>b.Id==tower).Position;
+            int light=Enemy(d,new NavPoint(at.X,at.Z+8),PlayableEntityKind.Explorer);
+            int heavy=Enemy(d,new NavPoint(at.X,at.Z+10));
+            int outside=Enemy(d,new NavPoint(at.X+10.1,at.Z));
+            double lightHp=Hp(d,light);
+            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{tower},targetId:outside),out _));
+            Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(813,2,"player-1",PlayableCommandKind.Attack,new[]{tower},targetId:heavy),out _));
+            Tick(d,1);
+            Assert.That(Hp(d,light),Is.EqualTo(lightHp-35).Within(1e-9));
+            Assert.That(Hp(d,heavy),Is.EqualTo(110-36.8).Within(1e-9));
+            Assert.That(Hp(d,outside),Is.EqualTo(110));
+        }
+        [TestCase(PlayableEntityKind.Igla,PlayableBuildingKind.SentryTurret,10d,9.5d,19d)]
+        [TestCase(PlayableEntityKind.Shkval,PlayableBuildingKind.GaussTower,12d,10d,50d)]
+        public void StartingProfileOrdinaryAttackStopsOutsideDefensiveRange(PlayableEntityKind attacker,
+            PlayableBuildingKind defense,double range,double defenseRange,double expectedDamage)
+        {
+            var setup=new ProvingGroundSetup(StartingProfile());
+            var site=setup.Profile.AuthoredMap.Sites(setup.Profile)[1];
+            var plot=site.DefenseSlots(setup.Profile)[0];
+            Assert.Null(setup.PlaceBuilding(1,defense,plot.Position));
+            var d=new PlayableDomain(setup.Profile,813,setup.Configuration());owned.Add(d);
+            var tower=View(d).Buildings.Single(b=>b.Kind==defense);
+            var start=new NavPoint(tower.Position.X,tower.Position.Z+range+1);
+            int shooter=(int)Call(d,"SpawnUnit",start,PlayableOwner.Player,attacker);
+            Call(d,"SpawnUnit",new NavPoint(tower.Position.X-11,tower.Position.Z),PlayableOwner.Player,PlayableEntityKind.Tank);
+            // This distance is within the attacker's vision on the open range.
+            Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{shooter},
+                targetId:tower.Id),out var message),Is.EqualTo(PlayableCommandStatus.Applied),message);
+            PlayableBuildingSnapshot Target()=>View(d).Buildings.Single(b=>b.Id==tower.Id);
+            for(int tick=0;tick<240&&Target().Health==tower.Health;tick++)
+            {
+                // The synchronous authority fixture supplies the same detached route answers
+                // that the running Player takes from its background navigation host.
+                while(d.Navigation.Requests.TryDequeue(out var request))
+                    Assert.True(d.Navigation.Answers.TryEnqueue(new NavigationAnswer(request,
+                        new SharedFlowRouter(request.Geometry,request.Profile).FindPath(request.Start,request.Goal))));
+                d.Step(1d/30);
+            }
+            var unit=View(d).Entities.Single(u=>u.Id==shooter);
+            double distance=Math.Sqrt(Math.Pow(unit.Position.X-tower.Position.X,2)+Math.Pow(unit.Position.Z-tower.Position.Z,2));
+            Assert.That(distance,Is.GreaterThan(defenseRange).And.LessThanOrEqualTo(range));
+            Assert.That(Target().Health,Is.EqualTo(tower.Health-expectedDamage));
+            Assert.That(Target().Turret.ShotSequence,Is.Zero);
+            Assert.That(unit.Position,Is.Not.EqualTo(start));
+        }
+
+        [TestCase(10d,true)]
+        [TestCase(10.1d,false)]
+        public void StartingProfileIglaOpeningRangeMatchesItsBeam(double distance,bool hitsWithoutMoving)
+        {
+            var d=New(StartingProfile());
+            var shooter=new NavPoint(-18,10);
+            int gun=(int)Call(d,"SpawnUnit",shooter,PlayableOwner.Player,PlayableEntityKind.Igla);
+            int target=Enemy(d,new NavPoint(shooter.X+distance,shooter.Z));
+            Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{gun},
+                targetId:target),out _),Is.EqualTo(PlayableCommandStatus.Applied));
+            for(int tick=0;tick<90&&Hp(d,target)==110;tick++)
+            {
+                Call(d,"RefreshVision");Call(d,"AdvanceCombat",1d/30);
+            }
+            Assert.That(Hp(d,target),Is.EqualTo(hitsWithoutMoving?81.5:110));
+            Assert.That(View(d).Entities.Single(u=>u.Id==gun).Position,Is.EqualTo(shooter));
+        }
+
+        [TestCase(false,6d,false,0d)]
+        [TestCase(true,6d,false,20d)]
+        [TestCase(true,6d,true,13.3d)]
+        [TestCase(true,10.1d,false,0d)]
+        public void StartingProfileIglaPiercingRespectsMixedArmourAndTwoTargetLimit(bool researched,
+            double secondDistance,bool heavyFirst,double secondDamage)
+        {
+            var setup=new ProvingGroundSetup(StartingProfile());
+            if(researched)setup.SetResearch(0,PlayableResearchKind.IglaPiercing,true);
+            var d=new PlayableDomain(setup.Profile,813,setup.Configuration());owned.Add(d);
+            var origin=new NavPoint(-18,10);
+            int gun=(int)Call(d,"SpawnUnit",origin,PlayableOwner.Player,PlayableEntityKind.Igla);
+            int first=Enemy(d,new NavPoint(origin.X+3,origin.Z),
+                heavyFirst?PlayableEntityKind.Tank:PlayableEntityKind.Explorer);
+            int second=Enemy(d,new NavPoint(origin.X+secondDistance,origin.Z),
+                heavyFirst?PlayableEntityKind.Explorer:PlayableEntityKind.Tank);
+            int third=secondDistance<9?Enemy(d,new NavPoint(origin.X+9,origin.Z)):0;
+            double firstHp=Hp(d,first),secondHp=Hp(d,second);
+            Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{gun},
+                targetId:first),out var message),Is.EqualTo(PlayableCommandStatus.Applied),message);
+            for(int tick=0;tick<90&&Hp(d,first)==firstHp;tick++)d.Step(1d/30);
+            var needle=View(d).Entities.Single(e=>e.Id==gun);
+            Assert.That(needle.Piercing,Is.EqualTo(researched));
+            Assert.That(needle.Upgraded,Is.False);
+            Assert.That(Hp(d,first),Is.EqualTo(firstHp-(heavyFirst?28.5:19)).Within(1e-9));
+            Assert.That(Hp(d,second),Is.EqualTo(secondHp-secondDamage).Within(1e-9));
+            if(third!=0)Assert.That(Hp(d,third),Is.EqualTo(110));
+            Assert.That(needle.IglaBeam.HasValue,Is.True);
+            Assert.That(needle.IglaBeam.Value.X-origin.X,Is.LessThanOrEqualTo(10));
+            var estimate=PlayableUnitRules.Weapon(setup.Profile,needle,DamageTarget.Ground,
+                armour:heavyFirst?TargetArmour.Heavy:TargetArmour.Light,
+                piercedArmour:secondDistance<=10?(heavyFirst?TargetArmour.Light:TargetArmour.Heavy):(TargetArmour?)null);
+            Assert.That(estimate.SecondaryHit,Is.EqualTo(secondDamage));
+        }
+
+        [Test]
+        public void StartingProfileShkvalSeparatesDirectAndGroundSplash()
+        {
+            var setup=new ProvingGroundSetup(StartingProfile());
+            var d=new PlayableDomain(setup.Profile,813,setup.Configuration());owned.Add(d);
+            int gun=(int)Call(d,"SpawnUnit",new NavPoint(-18,10),PlayableOwner.Player,PlayableEntityKind.Shkval);
+            int direct=Enemy(d,new NavPoint(-7,10));
+            int light=Enemy(d,new NavPoint(-7,11.4),PlayableEntityKind.Explorer);
+            int aircraft=Enemy(d,new NavPoint(-7,10),PlayableEntityKind.Hawk);
+            double lightBefore=Hp(d,light),airBefore=Hp(d,aircraft);
+            Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{gun},
+                targetId:direct),out var message),Is.EqualTo(PlayableCommandStatus.Applied),message);
+            for(int tick=0;tick<180&&Hp(d,direct)==110;tick++)d.Step(1d/30);
+            Assert.That(Hp(d,direct),Is.EqualTo(70));
+            Assert.That(Hp(d,light),Is.EqualTo(lightBefore-24));
+            Assert.That(Hp(d,aircraft),Is.EqualTo(airBefore));
+        }
+
+        [Test]
+        public void StartingProfileSkatRepairsThreeHpPerSecondAtSixMetres()
+        {
+            var setup=new ProvingGroundSetup(StartingProfile());
+            var d=new PlayableDomain(setup.Profile,813,setup.Configuration());owned.Add(d);
+            int drone=(int)Call(d,"SpawnUnit",new NavPoint(-18,10),PlayableOwner.Player,PlayableEntityKind.Skat);
+            int tank=(int)Call(d,"SpawnUnit",new NavPoint(-12,10),PlayableOwner.Player,PlayableEntityKind.Tank);
+            Call(d,"Damage",tank,20);
+            Call(d,"RefreshVision");
+            Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.RepairTarget,new[]{drone},
+                targetId:tank),out var message),Is.EqualTo(PlayableCommandStatus.Applied),message);
+            Call(d,"AdvanceRepairDrones",1d);
+            Assert.That(Hp(d,tank),Is.EqualTo(93).Within(1e-9));
+            Assert.That(View(d).Population.Living,Is.EqualTo(setup.Profile.TankPopulationCost+3));
+        }
+
+        [Test]public void StartingProfileGaussKillsFullVeprWithThirdShot()
+        {
+            var d=New(StartingProfile());int tower=Tower(d);
+            var at=View(d).Buildings.Single(b=>b.Id==tower).Position;
+            int enemy=Enemy(d,new NavPoint(at.X,at.Z+10));
+            Tick(d,1);
+            Assert.That(Hp(d,enemy),Is.EqualTo(57.5));
+            Tick(d,3);
+            Assert.That(Hp(d,enemy),Is.EqualTo(5));
+            Tick(d,3);
+            Assert.False(View(d).Entities.Any(e=>e.Id==enemy));
         }
         [Test]public void TwoHitsKillTankAndTargetChangeCannotResetFourSecondCooldown()
         {

@@ -125,6 +125,7 @@ namespace Spacewars.Simulation
             if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.TypedRoute,value:NavPhysicalValueKind.MotionTranscriptV1)))return NavMotionTranscript.ReadPhysicalBody(reader);
             if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.TypedRoute,value:NavPhysicalValueKind.RecastRouteV1)))throw new ArgumentException("Historical Recast v1 semantics are not current.");
             if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.TypedRoute,value:NavPhysicalValueKind.RecastRouteV2)))return NavTypedRoute.ReadPhysicalBody(reader,true);
+            if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.TypedRoute,value:NavPhysicalValueKind.VerifiedRoutePrefixV1)))return NavTypedRoute.ReadPhysicalBody(reader,prefix:true);
             if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.TypedRoute)))return NavTypedRoute.ReadPhysicalBody(reader);
             if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.Singleton,value:NavPhysicalValueKind.FlatGridSingletonV1)))return NavIncrementalSingletonRoute.ReadFlatBody(reader);
             if(tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.Singleton)))return NavIncrementalSingletonRoute.ReadPhysicalBody(reader);

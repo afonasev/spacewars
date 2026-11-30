@@ -23,6 +23,11 @@ namespace Spacewars.Simulation
         public int Id{get;} public PlayableBuildingKind Kind{get;} public NavPoint Position{get;}
         public IReadOnlyList<TerritorySlot> Slots{get;}
         readonly System.Runtime.CompilerServices.ConditionalWeakTable<PlayableProfile,System.Collections.ObjectModel.ReadOnlyCollection<TerritorySlot>> defenseSlots=new System.Runtime.CompilerServices.ConditionalWeakTable<PlayableProfile,System.Collections.ObjectModel.ReadOnlyCollection<TerritorySlot>>();
+        public IEnumerable<TerritorySlot> ConstructionSlots(PlayableProfile profile)
+        {
+            TryDefenseSlots(profile,out var defenses);
+            return Slots.Concat(defenses);
+        }
         public IReadOnlyList<TerritorySlot> DefenseSlots(PlayableProfile profile)=>defenseSlots.GetValue(profile,p=>Array.AsReadOnly(SentryPadLayout.Create(this,p)));
         public bool TryDefenseSlots(PlayableProfile profile,out IReadOnlyList<TerritorySlot> slots)
         {

@@ -13,18 +13,21 @@ namespace Spacewars.Presentation
     {
         public PortraitFrame[] frames;
         public PortraitFrame[] eventFrames;
+        public PortraitFrame[] researchFrames;
         static PortraitFraming cached;
         static PortraitFraming Framing => cached ??= JsonUtility.FromJson<PortraitFraming>(
             Resources.Load<TextAsset>("UpgradePortraitFraming").text);
 
-        public static Rect UvFor(string key) => FindUv(Framing.frames,key);
-        internal static Rect SquareUvFor(string key) => FindUv(Framing.eventFrames,key);
+        public static Rect UvFor(string key) => FindUv(Framing.frames,key)??new Rect(0,0,1,1);
+        internal static Rect SquareUvFor(string key) => FindUv(Framing.eventFrames,key)??new Rect(0,0,1,1);
+        internal static Rect ResearchUvFor(string key) => FindUv(Framing.researchFrames,key)??SquareUvFor(key);
 
-        static Rect FindUv(PortraitFrame[] frames,string key)
+        static Rect? FindUv(PortraitFrame[] frames,string key)
         {
-            foreach(var frame in frames)
-                if(frame.key==key)return frame.uv;
-            return new Rect(0,0,1,1);
+            if(frames!=null)
+                foreach(var frame in frames)
+                    if(frame.key==key)return frame.uv;
+            return null;
         }
     }
     // Every HUD context fits the same contour and model to exactly the same rectangle.
@@ -46,10 +49,10 @@ namespace Spacewars.Presentation
             foreach(var layer in new[]{outline,portrait}){layer.style.position=Position.Absolute;layer.style.left=layer.style.right=layer.style.top=layer.style.bottom=0;Add(layer);}
         }
         public void SetOutlineColor(Color color)=>outline.tintColor=color;
-        internal void FitSquareContent(float inset)
+        internal void FitSquareContent(float inset,Rect? frame=null)
         {
             if(Texture==null)return;
-            portrait.uv=outline.uv=PortraitFraming.SquareUvFor(Texture.name);
+            portrait.uv=outline.uv=frame??PortraitFraming.SquareUvFor(Texture.name);
             eventInset=inset;
             style.left=style.right=style.top=style.bottom=inset;
         }

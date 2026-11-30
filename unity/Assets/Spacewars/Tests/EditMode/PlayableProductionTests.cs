@@ -48,16 +48,24 @@ namespace Spacewars.Tests.EditMode
             for(int i=0;i<180&&View().Buildings.Single(b=>b.Id==id).LaunchPhase!=FactoryReleaseRules.Closing;i++)Advance(1d/30);
             Assert.AreEqual(FactoryReleaseRules.Closing,View().Buildings.Single(b=>b.Id==id).LaunchPhase);
             if(park)foreach(var born in nav.Crowd.Units.Where(u=>!ids.Contains(u.Id)))
-            {
-                var factory=View().Buildings.Single(b=>b.Id==id).Position;
-                var position=(from x in Enumerable.Range(-7,15) from z in Enumerable.Range(-7,15) let point=new NavPoint(x*4,z*4) where Math.Pow(point.X-factory.X,2)+Math.Pow(point.Z-factory.Z,2)>36&&nav.Crowd.CanPlace(point,born.Radius) select point).First();
-                Assert.True(nav.Crowd.CanPlace(position,born.Radius));born.Position=position;born.Location=new NavLocation(position,NavLocation.FlatSurface);
-                typeof(NavCrowd).GetMethod("BuildIndex",Flags).Invoke(nav.Crowd,null);
-            }
+                ParkOutsideFactory(nav.Crowd,born,View().Buildings.Single(b=>b.Id==id).Position);
             for(int i=0;i<30&&View().Buildings.Single(b=>b.Id==id).LaunchPhase!=0;i++)Advance(1d/30);
             Assert.AreEqual(0,View().Buildings.Single(b=>b.Id==id).LaunchPhase);
         }
 
+
+        internal static void ParkOutsideFactory(NavCrowd crowd,NavUnit born,NavPoint factory)
+        {
+            var position=(from x in Enumerable.Range(-7,15)
+                from z in Enumerable.Range(-7,15)
+                let point=new NavPoint(x*4,z*4)
+                where Math.Pow(point.X-factory.X,2)+Math.Pow(point.Z-factory.Z,2)>36&&crowd.CanPlace(point,born.Radius)
+                select point).First();
+            Assert.True(crowd.CanPlace(position,born.Radius));
+            born.Position=position;
+            born.Location=new NavLocation(position,NavLocation.FlatSurface);
+            typeof(NavCrowd).GetMethod("BuildIndex",Flags).Invoke(crowd,null);
+        }
 
         [Test] public void RealBirthCapacityRefusalKeepsPaidHeadAndRetriesExactlyOnce()
         {

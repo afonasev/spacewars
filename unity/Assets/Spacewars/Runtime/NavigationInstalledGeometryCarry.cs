@@ -68,7 +68,7 @@ namespace Spacewars.Runtime
         {
             var corridor=row.Installed?.Corridor.Corridor;
             var nextProfile=(NavigationProfile)c.Core.Profile.Facade;
-            return corridor!=null&&row.Active&&!row.Detached&&!row.Held&&row.Moving&&row.Installed.CurrentGeometry==before&&
+            return corridor!=null&&!corridor.IsVerifiedPrefix&&row.Active&&!row.Detached&&!row.Held&&row.Moving&&row.Installed.CurrentGeometry==before&&
                 !c.SourcePending.ContainsKey(row.Id)&&!c.SourceAllocating.ContainsKey(row.Id)&&
                 c.SourceGoals.TryGetValue(row.Id,out var goal)&&goal.Equals(corridor.Endpoint.Position)&&
                 c.SourceReservations.TryGetValue(row.Id,out var endpoint)&&endpoint.Equals(goal)&&
@@ -164,7 +164,7 @@ namespace Spacewars.Runtime
         {
             for(int i=0;i<c.Actors.Length;i++){
                 ref var row=ref c.Actors[i];var d=row.Installed?.Corridor.Corridor;
-                if(c.Removes(row.Id)||d==null||row.Group==null||row.Version.Data.MarchVersion!=2||!row.Active||row.Detached||row.Held||!row.Moving||row.Installed.CurrentGeometry!=before||c.SourcePending.ContainsKey(row.Id)||c.SourceAllocating.ContainsKey(row.Id)||!c.SourceGoals.TryGetValue(row.Id,out var goal)||!goal.Equals(d.Endpoint.Position)||!c.SourceReservations.TryGetValue(row.Id,out var endpoint)||!endpoint.Equals(goal)||!CurrentHeldBinding(row.Installed.Request.Request.HeldIdentity,row.Id)||row.Installed.Request.Request.ProfileRevision!=((NavigationProfile)c.Core.Profile.Facade).Revision||!SameNavigationBinding(row.Installed.State.Profile,((NavigationProfile)c.Core.Profile.Facade).ForUnit(row.Radius,row.TargetSpeed,row.TargetTurn)))continue;
+                if(c.Removes(row.Id)||d==null||d.IsVerifiedPrefix||row.Group==null||row.Version.Data.MarchVersion!=2||!row.Active||row.Detached||row.Held||!row.Moving||row.Installed.CurrentGeometry!=before||c.SourcePending.ContainsKey(row.Id)||c.SourceAllocating.ContainsKey(row.Id)||!c.SourceGoals.TryGetValue(row.Id,out var goal)||!goal.Equals(d.Endpoint.Position)||!c.SourceReservations.TryGetValue(row.Id,out var endpoint)||!endpoint.Equals(goal)||!CurrentHeldBinding(row.Installed.Request.Request.HeldIdentity,row.Id)||row.Installed.Request.Request.ProfileRevision!=((NavigationProfile)c.Core.Profile.Facade).Revision||!SameNavigationBinding(row.Installed.State.Profile,((NavigationProfile)c.Core.Profile.Facade).ForUnit(row.Radius,row.TargetSpeed,row.TargetTurn)))continue;
                 NavRetainedArray<NavPoint> empty=null;InstalledGeometryMemberV2 member=null;NavRetainedArray<NavOwnedStorage> members=null;InstalledGeometryCertificateV2 certificate=null;
                 try{
                     var local=row.Local as NavRetainedArray<NavPoint>;

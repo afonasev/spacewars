@@ -128,7 +128,9 @@ namespace Spacewars.Runtime
             var state=new PlayableWorldState{CaptureNavigation=nav};
             try{
             state.CaptureDomain=WorldWire.PackOwned(w=>{
-                bool unitLabTerms=termProfiles.Values.Any(p=>p.HasIndependentNewUnitTerms);
+                bool typedTerms=termProfiles.Values.Any(p=>p.TypedCombat);
+                bool cruiserTerms=typedTerms||termProfiles.Values.Any(p=>p.HasCustomLeviathanTerms);
+                bool unitLabTerms=cruiserTerms||termProfiles.Values.Any(p=>p.HasIndependentNewUnitTerms);
                 bool iglaTerms=unitLabTerms||termProfiles.Values.Any(p=>p.HasCustomIglaTerms);
                 bool engagementTerms=iglaTerms||termProfiles.Values.Any(p=>p.HasCustomCerberusEngagementRange);
                 bool cerberusTerms=engagementTerms||termProfiles.Values.Any(p=>p.HasCustomCerberusTerms);
@@ -140,7 +142,7 @@ namespace Spacewars.Runtime
                 bool mineClearanceTerms=independentTerms||termProfiles.Values.Any(p=>p.MineEnemyClearanceTankBodies!=OrbitalMinePlacement.DefaultTankBodies);
                 bool accruedTerms=mineClearanceTerms||termProfiles.Values.Any(p=>p.HasAccruedCreditExtension);
                 bool crowdTerms=accruedTerms||termProfiles.Values.Any(p=>!p.Navigation.HasCrowdV1Defaults);
-                if(crowdTerms){w.Write(-1);w.Write(unitLabTerms?12:iglaTerms?11:engagementTerms?10:cerberusTerms?9:dominationTerms?8:rocketTerms?7:skatTerms?6:relayTransferTerms?5:independentTerms?4:mineClearanceTerms?3:accruedTerms?2:1);}w.Write(termProfiles.Count);
+                if(crowdTerms){w.Write(-1);w.Write(typedTerms?14:cruiserTerms?13:unitLabTerms?12:iglaTerms?11:engagementTerms?10:cerberusTerms?9:dominationTerms?8:rocketTerms?7:skatTerms?6:relayTransferTerms?5:independentTerms?4:mineClearanceTerms?3:accruedTerms?2:1);}w.Write(termProfiles.Count);
                 foreach(var entry in termProfiles.OrderBy(x=>x.Key)){w.Write(entry.Key);String(w,entry.Value.DisplayName);var data=entry.Value.CopyData();foreach(var descriptor in PlayableProfileMetadata.PreCrowdFields.Concat(OrbitalProfileMetadata.Fields))Number(w,descriptor.Read(data));foreach(var descriptor in PlayableProfileMetadata.WreckFields.Concat(PlayableProfileMetadata.HawkFields).Concat(PlayableProfileMetadata.FactoryFields).Concat(PlayableProfileMetadata.TankReverseFields))Number(w,descriptor.Read(data));if(crowdTerms)foreach(var descriptor in PlayableProfileMetadata.CrowdFields)Number(w,descriptor.Read(data));if(accruedTerms){w.Write(entry.Value.HasAccruedCreditExtension);if(entry.Value.HasAccruedCreditExtension)w.Write(entry.Value.MaxAccruedCredits);}if(mineClearanceTerms)Number(w,entry.Value.MineEnemyClearanceTankBodies);
                     if(independentTerms)
                     {
@@ -156,6 +158,8 @@ namespace Spacewars.Runtime
                     if(cerberusTerms)foreach(var field in PlayableProfileMetadata.CerberusFields) Number(w,field.Read(data));
                     if(dominationTerms)foreach(var field in PlayableProfileMetadata.DominationFields) Number(w,field.Read(data));
                     if(unitLabTerms)foreach(var field in PlayableProfileMetadata.NewUnitTermFields) Number(w,field.Read(data));
+                    if(cruiserTerms)foreach(var field in PlayableProfileMetadata.LeviathanFields)Number(w,field.Read(data));
+                    if(typedTerms){w.Write(data.typedCombat);if(data.typedCombat)foreach(var field in PlayableProfileMetadata.TypedCombatFields)Number(w,field.Read(data));}
                 }
                 w.Write(scriptedEnemyPatrol);w.Write(WinnerTeam.HasValue);if(WinnerTeam.HasValue)w.Write(WinnerTeam.Value);Array(w,eliminated.OrderBy(x=>(int)x).ToArray(),x=>w.Write((int)x));w.Write(offlineSequences.Count);foreach(var pair in offlineSequences){w.Write((int)pair.Key);w.Write(pair.Value);}w.Write(ownerCredits.Count);foreach(var pair in ownerCredits){w.Write((int)pair.Key);Number(w,pair.Value);}
                 w.Write(nextAiSequence);w.Write(nextOrderRevision);w.Write(nextId);w.Write(nextProjectile);w.Write(nextProductionSequence);w.Write(nextResearchSequence);w.Write(Tick);
@@ -172,7 +176,7 @@ namespace Spacewars.Runtime
                 if(DominationEnabled)WriteDominationState(w);
                 WriteMatchHistory(w);WriteSpatialCompletionExtension(w);WriteTacticalQueueExtension(w);WriteWreckScheduling(w);
                 w.Write(0x494E4331);Array(w,incomeEvents.ToArray(),e=>{w.Write(e.Tick);w.Write(e.BuildingId);w.Write((int)e.Owner);w.Write((int)e.Kind);Number(w,e.Position.X);Number(w,e.Position.Z);Number(w,e.Amount);});
-            WriteCampaignState(w);WriteBuildingDestructions(w);WriteTeamSignals(w);WriteWrecks(w);WriteShkvalLaunches(w);WriteDefaultCombat(w);WriteOrbital(w);WriteShkvalDamage(w);WriteShkvalBlastTerms(w);WriteMines(w);WriteLingeringVision(w);WriteMineReserves(w);WriteProvingOpening(w);WriteDirectProjectileLaunches(w);WriteFlameHits(w);WriteAirMotionSources(w);
+            WriteCampaignState(w);WriteBuildingDestructions(w);WriteTeamSignals(w);WriteWrecks(w);WriteShkvalLaunches(w);WriteDefaultCombat(w);WriteOrbital(w);WriteShkvalDamage(w);WriteShkvalBlastTerms(w);WriteMines(w);WriteLingeringVision(w);WriteMineReserves(w);WriteProvingOpening(w);WriteDirectProjectileLaunches(w);WriteFlameHits(w);WriteAirMotionSources(w);WriteProjectileWarheads(w);
             },nav.CaptureBudget);
             state.Domain=state.CaptureDomain.Bytes;
             state.CaptureNavigationBytes=WorldWire.PackOwned(w=>{WorldWire.WriteOwnedWorldNavigation(w,nav);w.Flush();nav.ReleasePrivateSerializedOutputs();},nav.CaptureBudget);state.Navigation=state.CaptureNavigationBytes.Bytes;
@@ -218,7 +222,7 @@ namespace Spacewars.Runtime
             var geometry=nav.PreparedAuthority?.Geometry.Facade??transaction.Record(()=>new NavGeometry(nav.Geometry.HalfExtent,nav.Geometry.Obstacles,nav.Geometry.Revision));
             var candidate=UnpackPrivate(state.Domain,0,state.Domain.Length,r=>{
                 int termCount=r.ReadInt32();bool crowdTerms=termCount==-1;int termVersion=0;
-                if(crowdTerms){termVersion=r.ReadInt32();if(transactionFormat!=LegacyTransactionProfileFormat.Current||legacyQueue||legacyMarch||(termVersion<1||termVersion>12))throw new ArgumentException("Invalid crowd term registry version/format.");termCount=r.ReadInt32();}
+                if(crowdTerms){termVersion=r.ReadInt32();if(transactionFormat!=LegacyTransactionProfileFormat.Current||legacyQueue||legacyMarch||(termVersion<1||termVersion>14))throw new ArgumentException("Invalid crowd term registry version/format.");termCount=r.ReadInt32();}
                 if(termCount<1||termCount>10000)throw new ArgumentException("Invalid term registry.");
                 var termRows=new System.Collections.Generic.Dictionary<int,PlayableProfile>();
                 for(int i=0;i<termCount;i++){int revision=r.ReadInt32();string name=String(r);var data=profile.CopyData();data.ResetCrowdMotionV1();data.navigationMaxAccruedCredits=0;data.orbitalMineEnemyClearanceTankBodies=OrbitalMinePlacement.DefaultTankBodies;data.independentLabStatsVersion=0;data.relayTransferIncomeGap=PlayableProfile.DefaultRelayTransferIncomeGap;data.groupCorridorMaximumExcessPercent=0;data.revision=revision;if(legacyQueue)data.unitOrderQueueLimit=64;foreach(var descriptor in transactionFormat==LegacyTransactionProfileFormat.Original254?LegacyTransactionProfileCodec.Fields:legacyQueue?LegacyQueueCodec.Fields:legacyMarch?LegacyMarchCodec.Fields:PlayableProfileMetadata.PreCrowdFields.Concat(OrbitalProfileMetadata.Fields))descriptor.Write(data,Number(r));foreach(var descriptor in PlayableProfileMetadata.WreckFields.Concat(PlayableProfileMetadata.HawkFields).Concat(PlayableProfileMetadata.FactoryFields).Concat(PlayableProfileMetadata.TankReverseFields))descriptor.Write(data,Number(r));if(crowdTerms)foreach(var descriptor in PlayableProfileMetadata.CrowdFields)descriptor.Write(data,Number(r));if(termVersion>=2&&Boolean(r)){int cap=r.ReadInt32();PlayableProfileMetadata.AccruedCreditField.Write(data,cap);}if(termVersion>=3)OrbitalProfileMetadata.MineEnemyClearanceField.Write(data,Number(r));
@@ -236,8 +240,12 @@ namespace Spacewars.Runtime
                     if(termVersion>=8)foreach(var field in PlayableProfileMetadata.DominationFields) field.Write(data,Number(r));
                     PlayableProfileMetadata.ResetNewUnitTerms(data);
                     if(termVersion>=12)foreach(var field in PlayableProfileMetadata.NewUnitTermFields)field.Write(data,Number(r));
+                    if(termVersion>=13)foreach(var field in PlayableProfileMetadata.LeviathanFields)field.Write(data,Number(r));
+                    data.typedCombat=termVersion>=14&&Boolean(r);
+                    if(data.typedCombat)foreach(var field in PlayableProfileMetadata.TypedCombatFields)field.Write(data,Number(r));
                     var bound=PlayableProfile.Create(data,profile.AuthoredMap,name);if(termRows.ContainsKey(revision)||NativeBalanceFields.ValidateLiveDifference(profile,bound)!=null)throw new ArgumentException("Invalid transaction profile.");termRows.Add(revision,bound);}
-                if(termVersion==1&&!termRows.Values.Any(p=>!p.Navigation.HasCrowdV1Defaults)||
+                if(termVersion==14&&!termRows.Values.Any(p=>p.TypedCombat)||termVersion==13&&!termRows.Values.Any(p=>p.HasCustomLeviathanTerms)||
+                    termVersion==1&&!termRows.Values.Any(p=>!p.Navigation.HasCrowdV1Defaults)||
                     termVersion==2&&!termRows.Values.Any(p=>p.HasAccruedCreditExtension)||
                     termVersion==3&&!termRows.Values.Any(p=>p.MineEnemyClearanceTankBodies!=OrbitalMinePlacement.DefaultTankBodies)||
                     termVersion==4&&!termRows.Values.Any(p=>p.UsesIndependentLabStats)||
@@ -276,7 +284,7 @@ namespace Spacewars.Runtime
                     d.incomeEvents.AddRange(Array(r,()=>Record(r,()=>new PlayableIncomeEvent(r.ReadInt64(),r.ReadInt32(),EnumValue<PlayableOwner>(r),EnumValue<PlayableBuildingKind>(r),new NavPoint(Number(r),Number(r)),Number(r)))));
                     foreach(var e in d.incomeEvents)if(e.Tick<0||e.Tick>d.Tick||e.BuildingId<=0||!d.HasOwner(e.Owner)||e.Amount<=0)throw new ArgumentException("Invalid income event.");
                 }
-                d.ReadCampaignState(r);d.ReadBuildingDestructions(r);d.ReadTeamSignals(r);d.ReadWrecks(r);d.ReadShkvalLaunches(r);d.ReadDefaultCombat(r);d.ReadOrbital(r);d.ReadShkvalDamage(r);d.ReadShkvalBlastTerms(r);d.ReadMines(r);d.ReadLingeringVision(r);d.ReadMineReserves(r);d.ReadProvingOpening(r);d.ReadDirectProjectileLaunches(r);d.ReadFlameHits(r);d.ReadAirMotionSources(r,transaction);return d;
+                d.ReadCampaignState(r);d.ReadBuildingDestructions(r);d.ReadTeamSignals(r);d.ReadWrecks(r);d.ReadShkvalLaunches(r);d.ReadDefaultCombat(r);d.ReadOrbital(r);d.ReadShkvalDamage(r);d.ReadShkvalBlastTerms(r);d.ReadMines(r);d.ReadLingeringVision(r);d.ReadMineReserves(r);d.ReadProvingOpening(r);d.ReadDirectProjectileLaunches(r);d.ReadFlameHits(r);d.ReadAirMotionSources(r,transaction);d.ReadProjectileWarheads(r);return d;
             },transaction);
             foreach(var section in state.Vision){var v=UnpackPrivate(section,0,section.Length,ReadPlayableVisionState,transaction);if(v==null||!candidate.Owners.Any(x=>candidate.TeamOf(x)==v.Team)||candidate.visions.ContainsKey(v.Team))throw new ArgumentException("Invalid world vision binding.");var next=new PlayableVision(v.Team,profile.ArenaHalfExtent,profile.ArenaHalfExtent,profile.VisionCellSize,profile.FogEdgeFeather);next.RestoreState(v);candidate.visions.Add(v.Team,next);}
             foreach(var vision in candidate.visions.Values.Select(x=>x.CaptureState()))foreach(var relay in vision.KnownRelays)
@@ -321,7 +329,7 @@ namespace Spacewars.Runtime
                         authored.Kind==u.Kind&&(proving||authored.Upgraded==u.AuthoredUpgrade.Value)&&
                         units.Values.Count(x=>x.ScenarioIndex==u.ScenarioIndex)==1,"authored variant binding");
                 }
-                Require(PlayableUnitRules.Aircraft(u.Kind)==(u.Air!=null),"air kind binding");if(u.Kind==PlayableEntityKind.Skat)Require(u.DroneRepair.Target>=0&&u.DroneRepair.Target<nextId&&u.DroneRepair.BeamTarget>=0&&u.DroneRepair.BeamTarget<nextId&&(!u.DroneRepair.Returning||u.DroneRepair.Detour),"repair drone continuation");TryActor(u.Id,out var n);Require(n.Id==u.Id&&HasOwner(u.Owner)&&n.Team==TeamOf(u.Owner)&&n.CanYield==(u.Kind==PlayableEntityKind.Tank)&&n.ReverseDistance==(u.Kind==PlayableEntityKind.Tank?profile.TankReverseDistance:0)&&n.ReverseSpeedRatio==(u.Kind==PlayableEntityKind.Tank?profile.TankReverseSpeedRatio:0)&&n.ReverseConeRadians==(u.Kind==PlayableEntityKind.Tank?profile.TankReverseConeRadians:0)&&n.Radius==PlayableUnitRules.Radius(profile,u.Kind)&&n.TurnSpeed==PlayableUnitRules.Turn(profile,u.Kind)&&n.Speed==PlayableUnitRules.Speed(profile,u.Kind,u.Kind==PlayableEntityKind.Tank&&UnitUpgraded(u)),"typed crowd binding");
+                Require(PlayableUnitRules.Aircraft(u.Kind)==(u.Air!=null),"air kind binding");if(u.Kind==PlayableEntityKind.Skat)Require(u.DroneRepair.Target>=0&&u.DroneRepair.Target<nextId&&u.DroneRepair.BeamTarget>=0&&u.DroneRepair.BeamTarget<nextId&&(!u.DroneRepair.Returning||u.DroneRepair.Detour),"repair drone continuation");TryActor(u.Id,out var n);Require(n.Id==u.Id&&HasOwner(u.Owner)&&n.Team==TeamOf(u.Owner)&&n.CanYield==(u.Kind==PlayableEntityKind.Tank)&&n.ReverseDistance==(u.Kind==PlayableEntityKind.Tank?profile.TankReverseDistance:0)&&n.ReverseSpeedRatio==(u.Kind==PlayableEntityKind.Tank?profile.TankReverseSpeedRatio:0)&&n.ReverseConeRadians==(u.Kind==PlayableEntityKind.Tank?profile.TankReverseConeRadians:0)&&n.Radius==PlayableUnitRules.Radius(profile,u.Kind)&&n.TurnSpeed==PlayableUnitRules.Turn(profile,u.Kind)&&n.Speed==PlayableUnitRules.Speed(profile,u.Kind,UnitChassis(u)),"typed crowd binding");
                 if(u.LastOrder!=null){var o=u.LastOrder;Require(o.UnitId==u.Id&&o.Owner==u.Owner&&o.Generation==navigation.Generation&&o.Revision>0&&o.Revision<nextOrderRevision&&o.Sequence>0&&o.Tick>=0&&o.Tick<=Tick&&Enum.IsDefined(typeof(PlayableOrderOrigin),o.Origin)&&Enum.IsDefined(typeof(PlayableCommandKind),o.Kind),"order provenance binding");Require(o.Origin==PlayableOrderOrigin.Ai?!string.IsNullOrWhiteSpace(o.Source)&&o.JobId>0&&o.ActionId>0:o.Source==null&&o.JobId==0&&o.ActionId==0,"order origin correlation");Require(o.Kind==PlayableCommandKind.Hold||o.Kind==PlayableCommandKind.Stop||o.Kind==PlayableCommandKind.Move||o.Kind==PlayableCommandKind.AttackMove||o.Kind==PlayableCommandKind.Attack||o.Kind==PlayableCommandKind.Follow||o.Kind==PlayableCommandKind.RepairTarget&&u.Kind==PlayableEntityKind.Skat,"tactical order provenance");}
                 if(u.CurrentOrder!=null){var o=u.CurrentOrder;Require(o.UnitId==u.Id&&o.Owner==u.Owner&&o.Generation==navigation.Generation&&o.CommandSequence>0&&o.IssuedTick>=0&&o.IssuedTick<=Tick&&Ref(o.TargetId),"tactical binding");if(o.Kind==PlayableTacticalOrderKind.Follow)Require(o.TargetId>0&&o.TargetId!=u.Id&&!buildings.ContainsKey(o.TargetId),"Follow leader identity");}}
             Require(navigation.Crowd.Units.Count==units.Values.Count(u=>u.Air==null),"foreign crowd actor");

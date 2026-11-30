@@ -21,7 +21,7 @@ namespace Spacewars.Presentation
         }
         private PlayableMapSurface compactMap,tacticalMap;
         private VisualElement tacticalOverlay;
-        private Label mapClock;
+        private Button mapClock;
         private bool mapOpen,tacticalHudOpen;
         private int tacticalTopIndex,tacticalArmyIndex;
         private void CreateMaps(VisualElement row)
@@ -29,7 +29,8 @@ namespace Spacewars.Presentation
             mapTerrain=mapTerrain??new PlayableMapTerrain(profile);
             var column=new VisualElement();column.style.width=(float)profile.MinimapCompactSize+30;column.style.flexShrink=0;column.style.marginRight=4;StyleRegion(column);column.name="tactical-minimap-frame";row.Add(column);
             compactMap=new PlayableMapSurface(profile,mapTerrain.Texture){SignalPaint=SignalMapAuthorPaint,OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?MatchMapPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};compactMap.style.width=(float)profile.MinimapCompactSize;compactMap.style.height=(float)profile.MinimapCompactSize;column.Add(compactMap);
-            mapClock=new Label();mapClock.style.unityTextAlign=TextAnchor.MiddleCenter;column.Add(mapClock);
+            mapClock = CreateMapClockButton();
+            column.Add(mapClock);
             // Equal inset pairs center the panel without changing the existing usable map area.
             tacticalOverlay=Panel();tacticalOverlay.name="tactical-screen";StyleRegion(tacticalOverlay);tacticalOverlay.style.left=tacticalOverlay.style.right=tacticalOverlay.style.top=tacticalOverlay.style.bottom=0;tacticalOverlay.style.paddingLeft=tacticalOverlay.style.paddingRight=(24+140)*.5f;tacticalOverlay.style.paddingTop=tacticalOverlay.style.paddingBottom=(74+24)*.5f;tacticalOverlay.style.alignItems=Align.Center;tacticalOverlay.style.justifyContent=Justify.Center;tacticalOverlay.style.display=DisplayStyle.None;root.Add(tacticalOverlay);
             var mapFrame=new VisualElement{name="tactical-map-background"};mapFrame.style.flexShrink=0;
@@ -40,6 +41,24 @@ namespace Spacewars.Presentation
             BindTacticalMap();
             tacticalOverlay.RegisterCallback<GeometryChangedEvent>(_=>LayoutTacticalMap());
         }
+        private Button CreateMapClockButton()
+        {
+            var button = new Button(OpenMatchMenuFromHud) { name = "minimap-menu", tooltip = "Меню паузы" };
+            button.AddToClassList("minimap-menu-button");
+            return button;
+        }
+
+        private void OpenMatchMenuFromHud()
+        {
+            var coordinator = localCoordinator ?? this;
+            if (coordinator.MenuOwnsInput && !coordinator.LanFieldFrozen || coordinator.runtime == null && !coordinator.RemoteMatch || coordinator.restarting || coordinator.quitting)
+                return;
+
+            if (coordinator.LanMatch) SetLanLocalMenu(true);
+            else coordinator.Pause(true);
+            coordinator.menuNavigation?.UseKeyboardMouse();
+        }
+
         private void LayoutTacticalMap()
         {
             if(TacticalTeamActive){LayoutTacticalTeamMap();return;}
@@ -61,7 +80,7 @@ namespace Spacewars.Presentation
         private int MapAt(Vector2 screen)
         {
             if(root?.panel==null)return 0;var point=GlobalPanelPoint(screen);
-            if(mapOpen)return tacticalMap.worldBound.Contains(point)&&
+            if(mapOpen)return !TacticalRosterOnly&&tacticalMap.worldBound.Contains(point)&&
                 !(TacticalTeamActive&&tacticalColorsToggle.worldBound.Contains(point))?2:3;
             return CompactInputMap.worldBound.Contains(point)?1:0;
         }
@@ -74,7 +93,11 @@ namespace Spacewars.Presentation
             compactMap.parent.style.display=mapOpen||(localCoordinator??this).sharedMapFrame!=null?DisplayStyle.None:DisplayStyle.Flex;
             if(mapOpen)
             {
-                if(!tacticalHudOpen){tacticalTopIndex=root.IndexOf(top);tacticalArmyIndex=root.IndexOf(armyComposition);}
+                if(!tacticalHudOpen)
+                {
+                    tacticalTopIndex=root.IndexOf(top);tacticalArmyIndex=root.IndexOf(armyComposition);
+                    splitTacticalTeamExpanded=false;
+                }
                 bottom.style.display=DisplayStyle.None;battleRing.style.display=DisplayStyle.None;
                 if(!TacticalTeamActive)
                 {

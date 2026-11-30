@@ -133,7 +133,7 @@ namespace Spacewars.Runtime
                     var u=actors[r.UnitId];
                     var range=r.Kind==PlayableRouteTargetKind.VisibleEnemy?PlayableUnitRules.Weapon(p,u,DamageTarget.Building).Range:0;
                     double firingLead=Math.Max(0,range-AiOpponentSelector.Distance(r.Goal,r.Target));
-                    return Math.Max(0,AiExpansionPlanner.RouteLength(r)-firingLead)/PlayableUnitRules.Speed(p,u.Kind,u.Upgraded);
+                    return Math.Max(0,AiExpansionPlanner.RouteLength(r)-firingLead)/PlayableUnitRules.Speed(p,u);
                 }
                 // A fast forward unit does not bring home production or units
                 // on long detours into its combat window. Count what can fight
@@ -153,7 +153,7 @@ namespace Spacewars.Runtime
                     remembered=knownCenter;
                 double eta = cohort.Max(a => a.Eta);
                 var centerPoint = remembered?.Position ?? target;
-                var targetClasses=force.Select(u=>PlayableUnitRules.TargetFor(u.Kind)).Distinct().ToArray();
+                var targetClasses=AiDefensePlanner.TargetClasses(force);
                 bool CanDefend(NavPoint position, PlayableEntityKind kind, bool upgraded, double range, double unseenSeconds)
                 {
                     double reach = range + PlayableUnitRules.Speed(p, kind, upgraded) *
@@ -162,13 +162,13 @@ namespace Spacewars.Runtime
                 }
                 var enemy=o.Entities.Where(e=>o.IsHostile(e.Owner)&&e.Health>0&&AiOpponentSelector.Team(o,e.Owner)==g.Key.Team)
                     .Select(e=>(e.Id,Force:targetClasses.Where(t=>CanDefend(e.Position,e.Kind,e.Upgraded,
-                            PlayableUnitRules.Weapon(p,e,t).Range,0)).Select(t=>Power(e,p,ai,t)).DefaultIfEmpty().Max(),
+                            PlayableUnitRules.Weapon(p,e,t.Class,armour:t.Armour).Range,0)).Select(t=>Power(e,p,ai,t.Class,t.Armour)).DefaultIfEmpty().Max(),
                         Air:e.Kind==PlayableEntityKind.Hawk));
                 var known=contacts.Where(c=>AiOpponentSelector.Team(o,c.Owner)==g.Key.Team)
                     .Select(c=>
                     {
                         var kind=(PlayableEntityKind)c.Kind;
-                        double dps=targetClasses.Select(t=>PlayableUnitRules.Weapon(p,kind,t))
+                        double dps=targetClasses.Select(t=>PlayableUnitRules.Weapon(p,kind,t.Class,armour:t.Armour))
                             .Where(w=>CanDefend(c.Position,kind,false,w.Range,(o.Tick-c.LastSeenTick)/30d))
                             .Select(w=>w.Dps).DefaultIfEmpty().Max();
                         return (c.Id,Force:dps*ai.Value("utility.forceHorizonSeconds")*
@@ -189,8 +189,8 @@ namespace Spacewars.Runtime
               .OrderBy(b=>b.Team).ThenBy(b=>b.Kind).ThenBy(b=>b.Target).ToArray();
         }
 
-        private static double Power(PlayableEntitySnapshot unit,PlayableProfile p,AiProfile ai,DamageTarget target)=>
-            PlayableUnitRules.Weapon(p,unit,target).Dps*ai.Value("utility.forceHorizonSeconds")*
+        private static double Power(PlayableEntitySnapshot unit,PlayableProfile p,AiProfile ai,DamageTarget target,TargetArmour armour=TargetArmour.None)=>
+            PlayableUnitRules.Weapon(p,unit,target,armour:armour).Dps*ai.Value("utility.forceHorizonSeconds")*
             PlayableUnitRules.CombatEndurance(p,unit);
 
         internal void Write(BinaryWriter w)

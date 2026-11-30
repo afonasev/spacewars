@@ -20,6 +20,7 @@ DEPENDENCIES = {
     'tools/build_recast.py': PLUGIN_TESTS,
     'tools/native_qa.py': QA_TESTS,
     'tools/check_qa.py': QA_TESTS,
+    'tools/release_qa_cases.py': QA_TESTS,
     'tools/qa/split_scale_report.py': {'tools.test_split_scale_report'},
     'tools/qa_project_settings.py': QA_TESTS,
     'tools/unity.sh': {'tools.test_native_qa', 'tools.test_unity_quiet'},

@@ -11,7 +11,7 @@ namespace Spacewars.Presentation
         {
             // Resolve the switch before audio component initialization. Unity's native
             // switch already selects quiet output before any managed startup runs.
-            bool quiet=Enabled;
+            bool quiet=NativeSilentStartup.SuppressPlayback;
             var source=host.AddComponent<AudioSource>();
             source.playOnAwake=false;
             source.mute=quiet; // Set before assigning any clip or scheduling playback.

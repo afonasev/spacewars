@@ -141,32 +141,31 @@ namespace Spacewars.Runtime
             o.Buildings.Where(b=>b.Owner==o.Owner&&b.Kind==descriptor.producer).OrderBy(b=>b.Id);
         // One match-start draw per bot. The saved seed and owner ID reproduce
         // the draw without a mutable RNG or a separate save field.
-        internal static int CerberusPreference(int matchSeed, string ownerId) =>
-            (int)(AiRandom.Key(matchSeed, ownerId, "cerberus-preference-v1", "production-limit", 0) % 5);
-
-        // Count the proposed order against the live support available to the bot.
-        private const int SupportPopulationPerCerberus = 15;
-
-        internal static string CerberusOrderRejection(int seed, string ownerId, int committed, int supportingPopulation)
+        internal static int HeavyUnitPreference(int matchSeed, string ownerId, PlayableEntityKind kind)
         {
-            if (committed >= CerberusPreference(seed, ownerId)) return "AI Cerberus limit";
-            return supportingPopulation / SupportPopulationPerCerberus <= committed
-                ? "AI Cerberus requires more supporting troops"
-                : null;
+            string key = kind == PlayableEntityKind.Leviathan ? "leviathan-preference-v1" : "cerberus-preference-v1";
+            return (int)(AiRandom.Key(matchSeed, ownerId, key, "production-limit", 0) % 5);
         }
 
-        internal static string CerberusOrderRejection(PlayableAiObservation observation, PlayableProfile profile,
-            int pendingOrders = 0) =>
-            CerberusOrderRejection(observation.Seed, observation.OwnerId, CerberusStrength(observation) + pendingOrders,
-                observation.Entities.Where(unit => unit.Owner == observation.Owner && unit.Health > 0 &&
-                    unit.Kind != PlayableEntityKind.Cerberus)
-                    .Sum(unit => PlayableUnitRules.Population(profile, unit.Kind)));
+        private const int SupportPopulationPerHeavyUnit = 15;
 
-        private static int CerberusStrength(PlayableAiObservation observation) =>
-            observation.Entities.Count(unit => unit.Owner == observation.Owner &&
-                unit.Kind == PlayableEntityKind.Cerberus && unit.Health > 0) +
-            observation.Buildings.Where(building => building.Owner == observation.Owner && building.PrivateState != null)
-                .Sum(building => building.PrivateState.Orders.Count(order => !order.IsUpgrade && order.Kind == PlayableEntityKind.Cerberus));
+        internal static string HeavyOrderRejection(int seed, string ownerId, PlayableEntityKind kind, int committed, int supportingPopulation)
+        {
+            if (committed >= HeavyUnitPreference(seed, ownerId, kind)) return $"AI {kind} limit";
+            return supportingPopulation / SupportPopulationPerHeavyUnit <= committed
+                ? $"AI {kind} requires more supporting troops" : null;
+        }
+
+        internal static string HeavyOrderRejection(PlayableAiObservation observation, PlayableProfile profile,
+            PlayableEntityKind kind, int pendingOrders = 0)
+        {
+            var living = observation.Entities.Where(unit => unit.Owner == observation.Owner && unit.Health > 0);
+            int ordered = observation.Buildings.Where(building => building.Owner == observation.Owner && building.PrivateState != null)
+                .Sum(building => building.PrivateState.Orders.Count(order => !order.IsUpgrade && order.Kind == kind));
+            return HeavyOrderRejection(observation.Seed, observation.OwnerId, kind,
+                living.Count(unit => unit.Kind == kind) + ordered + pendingOrders,
+                living.Where(unit => unit.Kind != kind).Sum(unit => PlayableUnitRules.Population(profile, unit.Kind)));
+        }
 
         internal const int CoverPerIgla = 3;
 
@@ -225,10 +224,10 @@ namespace Spacewars.Runtime
                 var descriptor=catalog.Production(a.Kind);
                 if(descriptor==null||!string.IsNullOrWhiteSpace(descriptor.exclusionReason))return "unsupported production descriptor";
                 var kind=descriptor.kind;
-                if (kind == PlayableEntityKind.Cerberus)
+                if (PlayableUnitRules.RequiresTierThree(kind))
                 {
                     if (!PlayableResearchRules.UpgradedCenterReady(o.Buildings, o.Owner)) return "upgraded scientific center prerequisite";
-                    if (CerberusOrderRejection(o, profile) is string rejection) return rejection;
+                    if (HeavyOrderRejection(o, profile, kind) is string rejection) return rejection;
                 }
                 if(descriptor.unlockDependencies.Any(r=>!o.OwnerResearch.Any(q=>q.Kind==r&&q.Complete)))return "production unlock prerequisite";
                 if(kind==PlayableEntityKind.Igla && IglaOrderRejection(o) is string iglaRejection)return iglaRejection;
@@ -242,7 +241,7 @@ namespace Spacewars.Runtime
                     if (AiProductionDemand.Blocked(producer)) return "producer exit blocked";
                     // A special order can wait behind one ordinary paid order.
                     // A repeat line otherwise offers no idle review window.
-                    if (kind != PlayableEntityKind.Cerberus || producer.PrivateState.QueueCount > 1)
+                    if (!PlayableUnitRules.RequiresTierThree(kind) || producer.PrivateState.QueueCount > 1)
                         return "producer queue busy";
                 }
                 if(o.Population==null||o.Population.Capacity-o.Population.Living-o.Population.Reserved<catalog.PopulationCost(kind,profile))return "population capacity";

@@ -133,7 +133,7 @@ namespace Spacewars.Runtime
                     double turn=Math.Abs(Math.IEEERemainder(bearing-heading,2*Math.PI))/Math.Max(.000001,PlayableUnitRules.Turn(p,u.Kind));
                     points.Add((at,time,turn));time+=turn;
                     int steps=Math.Max(1,(int)Math.Ceiling(length/PlayableUnitRules.Radius(p,u.Kind)));
-                    double duration=length/Math.Max(.000001,PlayableUnitRules.Speed(p,u.Kind,u.Upgraded))/steps;
+                    double duration=length/Math.Max(.000001,PlayableUnitRules.Speed(p,u))/steps;
                     for(int i=0;i<steps;i++)points.Add((new NavPoint(at.X+(end.X-at.X)*(i+.5)/steps,at.Z+(end.Z-at.Z)*(i+.5)/steps),time+i*duration,duration));
                     time+=duration*steps;heading=bearing;at=end;
                 }
@@ -163,17 +163,17 @@ namespace Spacewars.Runtime
             {
                 bool gauss=tower.Kind==PlayableBuildingKind.GaussTower;
                 Incoming(u=>PlayableUnitRules.DefenseWeapon(p,tower.Kind,PlayableUnitRules.TargetFor(u.Kind),
-                        o.Buildings.Any(b=>b.Id==tower.Id)?tower.WeaponSystemsLevel:3),
+                        o.Buildings.Any(b=>b.Id==tower.Id)?tower.WeaponSystemsLevel:3,PlayableUnitRules.Armour(u.Kind)),
                     (u,at,time)=>AiPositionDevelopmentPlanner.Covers(o,p,tower.Position,tower.Kind,at,
                         PlayableUnitRules.Aircraft(u.Kind),tower.Id,u.Id),gauss);
             }
             foreach(var enemy in enemies)
             {
                 DamageEstimate Weapon(PlayableEntitySnapshot targetUnit)=>PlayableUnitRules.Weapon(p,enemy,
-                    PlayableUnitRules.TargetFor(targetUnit.Kind),splash:enemy.Kind==PlayableEntityKind.Shkval&&
+                    PlayableUnitRules.TargetFor(targetUnit.Kind),armour:PlayableUnitRules.Armour(targetUnit.Kind),splash:enemy.Kind==PlayableEntityKind.Shkval&&
                         p.ShkvalDamage>p.ShkvalDirectHitDamage);
                 Incoming(Weapon,(u,at,time)=>AiOpponentSelector.Distance(enemy.Position,at)<=Weapon(u).Range+
-                    PlayableUnitRules.Speed(p,enemy.Kind,enemy.Upgraded)*time+PlayableUnitRules.Radius(p,u.Kind),
+                    PlayableUnitRules.Speed(p,enemy)*time+PlayableUnitRules.Radius(p,u.Kind),
                     enemy.Kind==PlayableEntityKind.Shkval);
             }
             damage=forecast;dangerous=damage>0;
@@ -181,13 +181,13 @@ namespace Spacewars.Runtime
             if(departure!=null&&(departure.Started>o.Tick||departure.HealthTick>o.Tick||units.Any(u=>!departure.Health.ContainsKey(u.Id))))return false;
             double spent=departure==null?0:departure.Damage+departure.Health.Sum(x=>Math.Max(0,(departure.LastHealth.TryGetValue(x.Key,out var last)?last:x.Value)-units.Where(u=>u.Id==x.Key).Select(Health).DefaultIfEmpty(0).Single()));
             if(spent+damage>original*ai.Value("turretBypass.maximumHealthLossShare")||units.Any(u=>worst[u.Id]>=Health(u)))return Reject(o.Tick,$"health spent={spent} forecast={damage} original={original}; worst="+string.Join(",",units.Select(u=>$"{u.Id}:{worst[u.Id]}/{Health(u)}")));
-            var defenders=enemies.Where(e=>units.Any(u=>AiOpponentSelector.Distance(e.Position,paths[u.Id].Last())<=p.TankVisionRange+PlayableUnitRules.Speed(p,e.Kind,e.Upgraded)*totalSeconds)).ToArray();
+            var defenders=enemies.Where(e=>units.Any(u=>AiOpponentSelector.Distance(e.Position,paths[u.Id].Last())<=p.TankVisionRange+PlayableUnitRules.Speed(p,e)*totalSeconds)).ToArray();
             if(defenders.Any(e=>units.Any(u=>AiRosterCatalog.Initial.Targets(e.Kind,PlayableUnitRules.Aircraft(u.Kind)?"air":"ground"))&&!shooters.Any(u=>AiRosterCatalog.Initial.Targets(u.Kind,PlayableUnitRules.Aircraft(e.Kind)?"air":"ground"))))return false;
-            double Power(PlayableEntitySnapshot unit,IEnumerable<DamageTarget> targets,double health)=>
-                targets.Select(t=>PlayableUnitRules.Weapon(p,unit,t).Dps).DefaultIfEmpty().Max()*
+            double Power(PlayableEntitySnapshot unit,IEnumerable<(DamageTarget Class,TargetArmour Armour)> targets,double health)=>
+                targets.Select(t=>PlayableUnitRules.Weapon(p,unit,t.Class,armour:t.Armour).Dps).DefaultIfEmpty().Max()*
                 PlayableUnitRules.CombatEndurance(p,unit.Kind,health);
-            var defenderTargets=defenders.Select(e=>PlayableUnitRules.TargetFor(e.Kind)).Distinct().DefaultIfEmpty(DamageTarget.Building).ToArray();
-            var attackerTargets=units.Select(u=>PlayableUnitRules.TargetFor(u.Kind)).Distinct().ToArray();
+            var defenderTargets=AiDefensePlanner.TargetClasses(defenders).DefaultIfEmpty((DamageTarget.Building,TargetArmour.Structure)).ToArray();
+            var attackerTargets=AiDefensePlanner.TargetClasses(units);
             double ours=shooters.Sum(u=>Power(u,defenderTargets,Math.Max(0,Health(u)-worst[u.Id])));
             double theirs=defenders.Sum(e=>Power(e,attackerTargets,Health(e)));
             return ours>=theirs*ai.Value("turretBypass.minimumForceRatio")||Reject(o.Tick,$"force ours={ours} defenders={theirs}");

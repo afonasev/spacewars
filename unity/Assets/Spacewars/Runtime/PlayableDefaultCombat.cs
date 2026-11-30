@@ -147,6 +147,14 @@ namespace Spacewars.Runtime
             if(self.Outcome==NavigationOutcome.Arrived&&self.Goal.Equals(unit.AttackMove)&&
                 Distance(self.Position,unit.AttackMove)<=profile.Navigation.ArrivalTolerance)return;
 
+            if (!self.Moving && unit.Air == null && ResumeSuspendedAttackMove(unit, self))
+            {
+                // Contact ended. Resume the retained route before looking for
+                // another approach at the ordinary repath cadence.
+                unit.Repath = profile.AttackRepathSeconds;
+                return;
+            }
+
             if(unit.Repath>0)
             {
                 if(self.Moving&&!self.Goal.Equals(unit.AttackMove))return;
@@ -156,14 +164,34 @@ namespace Spacewars.Runtime
                 unit.Repath=profile.AttackRepathSeconds;
                 if(TryCombatApproach(unit,self,false,out var approach,out _))
                 {
-                    MoveAttackMoveAlong(unit,self,approach);
+                    // The installed course can already reach the firing position.
+                    // Keep it so combat suspension can resume the original route.
+                    if (unit.Air != null || !self.Goal.Equals(unit.AttackMove) ||
+                        !CurrentGroundLegReaches(self, approach))
+                        MoveAttackMoveAlong(unit,self,approach);
                     return;
                 }
             }
-            if(!self.Moving&&unit.Air==null&&ResumeSuspendedAttackMove(unit,self))return;
             bool away=Distance(self.Position,unit.AttackMove)>profile.Navigation.ArrivalTolerance;
             if(away&&(!self.Goal.Equals(unit.AttackMove)||!self.Moving)||!away&&self.Moving&&!self.Goal.Equals(unit.AttackMove))
                 MoveAttackMoveAlong(unit,self,unit.AttackMove);
+        }
+
+        private bool CurrentGroundLegReaches(NavUnit unit, NavPoint point)
+        {
+            if (!unit.Moving || unit.routeIndex >= unit.Route.Count) return false;
+            var next = unit.localIndex < unit.localRoute.Length
+                ? unit.localRoute[unit.localIndex]
+                : unit.Route[unit.routeIndex];
+            double dx = next.X - unit.Position.X;
+            double dz = next.Z - unit.Position.Z;
+            double lengthSquared = dx * dx + dz * dz;
+            if (lengthSquared == 0) return false;
+            double progress = ((point.X - unit.Position.X) * dx + (point.Z - unit.Position.Z) * dz) /
+                lengthSquared;
+            if (progress <= 0 || progress > 1) return false;
+            var closest = new NavPoint(unit.Position.X + dx * progress, unit.Position.Z + dz * progress);
+            return Distance(closest, point) <= profile.Navigation.ArrivalTolerance;
         }
 
         private bool TryCombatApproach(Unit unit,NavUnit self,bool retaliation,out NavPoint result,out int bestId)

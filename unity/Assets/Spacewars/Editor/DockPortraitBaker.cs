@@ -11,7 +11,7 @@ namespace Spacewars.Editor
     // Reproducible HUD portraits from approved models. Never touches scene lighting or simulation.
     public static class DockPortraitBaker
     {
-        static readonly string[] UnitKeys={"tank","tankHybrid","tankHybridUpgraded","igla","cerberus","explorer","explorerUpgraded","shkval","shkval-guidance-3","hawk","hawkUpgraded","skat"};
+        static readonly string[] UnitKeys={"tank","tankHybrid","tankHybridUpgraded","igla","cerberus","leviathan","explorer","explorerUpgraded","shkval","shkval-guidance-3","hawk","hawkUpgraded","skat"};
         [MenuItem("Spacewars/Presentation/Bake unit portraits")]
         public static void BakeUnits()=>BakeKeys(UnitKeys);
 
@@ -42,18 +42,19 @@ namespace Spacewars.Editor
         {
             var pixels=texture.GetPixels32();
             float brightness=key.StartsWith("tank",StringComparison.Ordinal)?profile.tankPortraitBrightness:profile.unitPortraitBrightness;
+            float exposure = key == "leviathan" ? .82f : 1f;
             for(int i=0;i<pixels.Length;i++)
             {
                 var p=pixels[i];if(p.a==0)continue;
                 float r=Mathf.Clamp01(p.r/255f*brightness),g=Mathf.Clamp01(p.g/255f*brightness),b=Mathf.Clamp01(p.b/255f*brightness);
                 // CSS sRGB saturation coefficients reproduce approved comparison A; alpha is coverage.
                 float l=.213f*r+.715f*g+.072f*b,s=profile.unitPortraitSaturation;
-                pixels[i]=new Color32((byte)Mathf.RoundToInt(Mathf.Clamp01(l+(r-l)*s)*255),(byte)Mathf.RoundToInt(Mathf.Clamp01(l+(g-l)*s)*255),(byte)Mathf.RoundToInt(Mathf.Clamp01(l+(b-l)*s)*255),p.a);
+                pixels[i]=new Color32((byte)Mathf.RoundToInt(Mathf.Clamp01(l+(r-l)*s)*255*exposure),(byte)Mathf.RoundToInt(Mathf.Clamp01(l+(g-l)*s)*255*exposure),(byte)Mathf.RoundToInt(Mathf.Clamp01(l+(b-l)*s)*255*exposure),p.a);
             }
             texture.SetPixels32(pixels);texture.Apply();
         }
         [MenuItem("Spacewars/Presentation/Bake dock portraits")]
-        public static void Bake() => BakeKeys(new[]{"headquarters","outpost","mine","hangar","hangarUpgraded","factory","factoryUpgraded","refinery","refineryUpgraded","scientificCenter","scientificCenterUpgraded","tank","tankHybrid","tankHybridUpgraded","igla","cerberus","explorer","explorerUpgraded","shkval","shkval-guidance-3","hawk","hawkUpgraded","skat","repair-tower","gauss-tower","sentry-turret","relay-tower"});
+        public static void Bake() => BakeKeys(new[]{"headquarters","outpost","mine","hangar","hangarUpgraded","factory","factoryUpgraded","refinery","refineryUpgraded","scientificCenter","scientificCenterUpgraded","tank","tankHybrid","tankHybridUpgraded","igla","cerberus","leviathan","explorer","explorerUpgraded","shkval","shkval-guidance-3","hawk","hawkUpgraded","skat","repair-tower","gauss-tower","sentry-turret","relay-tower"});
 
         public static void BakeUpgradedProducers(){BakeKeys(new[]{"factoryUpgraded","hangarUpgraded"});BakeResearchFraming();}
 
@@ -71,6 +72,8 @@ namespace Spacewars.Editor
                 throw new InvalidOperationException("Missing Cerberus HUD portrait or outline");
         }
 
+        public static void BakeLeviathan(){BakeKeys(new[]{"leviathan"});BakeResearchFraming();}
+
         public static void BakeIgla(){BakeKeys(new[]{"igla"});BakeResearchFraming();}
 
         public static void BakeSkat() => BakeKeys(new[]{"skat"});
@@ -87,7 +90,7 @@ namespace Spacewars.Editor
         // Measure the actual contour, retaining source PNGs and avoiding runtime pixel reads.
         public static void BakeResearchFraming()
         {
-            var frames=new[]{"tankHybridUpgraded","explorerUpgraded","shkval-guidance-3","hawkUpgraded","scientificCenterUpgraded","factory","hangar","factoryUpgraded","hangarUpgraded","refineryUpgraded"}
+            var frames=new[]{"leviathan","tankHybridUpgraded","explorerUpgraded","shkval-guidance-3","hawkUpgraded","scientificCenterUpgraded","factory","hangar","factoryUpgraded","hangarUpgraded","refineryUpgraded"}
                 .Select(key=>ReadPortraitFrame(key,false)).ToArray();
             var eventKeys=new[]
             {
@@ -95,7 +98,7 @@ namespace Spacewars.Editor
                 "refinery", "refineryUpgraded", "scientificCenter", "scientificCenterUpgraded",
                 "repair-tower", "gauss-tower", "sentry-turret", "relay-tower",
                 "tankHybridUpgraded", "explorerUpgraded", "shkval-guidance-3", "hawkUpgraded",
-                "tankHybrid", "explorer", "shkval", "hawk", "skat", "explorerRocket", "cerberus", "igla"
+                "tankHybrid", "explorer", "shkval", "hawk", "skat", "explorerRocket", "cerberus", "igla", "leviathan"
             };
             var eventFrames=eventKeys.Select(key=>ReadPortraitFrame(key,true)).ToArray();
             var framing=new PortraitFraming{frames=frames,eventFrames=eventFrames};
@@ -166,12 +169,15 @@ namespace Spacewars.Editor
             string folder=Path.Combine(Application.dataPath,"Spacewars/Content/Resources/DockPortraits");Directory.CreateDirectory(folder);
             foreach(string key in keys)
             {
-                var prefab=key=="skat"?Resources.Load<GameObject>("StyleA/Skat/close"):key=="igla"?PlayableWorld.ModelPrefab("Igla/close"):key=="cerberus"?Resources.Load<GameObject>("StyleA/Cerberus/cerberus0"):key=="factoryUpgraded"||key=="hangarUpgraded"?PlayableWorld.ModelPrefab(key):Resources.Load<GameObject>("StyleA/"+PlayableWorld.ModelAssetKey(key=="scientificCenterUpgraded"?"research-scanner-upgraded":key=="scientificCenter"?"research-scanner":key=="hawkUpgraded"?"hawk":key));if(!prefab)throw new InvalidOperationException("Missing portrait model "+key);
+                var prefab=key=="leviathan"?PlayableWorld.ModelPrefab("Leviathan/close"):key=="skat"?Resources.Load<GameObject>("StyleA/Skat/close"):key=="igla"?PlayableWorld.ModelPrefab("Igla/close"):key=="cerberus"?Resources.Load<GameObject>("StyleA/Cerberus/cerberus0"):key=="factoryUpgraded"||key=="hangarUpgraded"?PlayableWorld.ModelPrefab(key):Resources.Load<GameObject>("StyleA/"+PlayableWorld.ModelAssetKey(key=="scientificCenterUpgraded"?"research-scanner-upgraded":key=="scientificCenter"?"research-scanner":key=="hawkUpgraded"?"hawk":key));if(!prefab)throw new InvalidOperationException("Missing portrait model "+key);
                 var preview=new PreviewRenderUtility();GameObject model=null;
                 try
                 {
                     model=UnityEngine.Object.Instantiate(prefab);preview.AddSingleGO(model);
-                    if(key=="igla")IglaPresentation.BindFleetMaterials(model);
+                    if(key=="igla"||key=="leviathan")IglaPresentation.BindFleetMaterials(model);
+                    if(key=="leviathan")
+                        foreach(var node in model.GetComponentsInChildren<Transform>(true))
+                            if(node.name=="flashLeft"||node.name=="flashRight")node.gameObject.SetActive(false);
                     if(key=="hawk"||key=="hawkUpgraded"){
                         var nodes=model.GetComponentsInChildren<Transform>(true);
                         nodes.Single(t=>t.name=="baseOnly").gameObject.SetActive(key=="hawk");

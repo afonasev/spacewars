@@ -55,6 +55,53 @@ public sealed class PlayableSpectatorHudTests
         return (PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null);
     }
     void Show(PlayableSpectatorFrame frame){Set("spectatorFrame",frame);Set("view",frame.Overview);Call("UpdateHud");Call("UpdateSpectatorHud");}
+    [UnityTest] public IEnumerator SpectatorMinimapClockOpensPauseMenu()
+    {
+        using var runtime = new PlayableRuntime(PlayableProfile.Default, 91, 7,
+            autonomousOwnerAi: false, autonomousEnemyAi: false, spectator: true);
+        var panel = host.GetComponent<UIDocument>().panelSettings;
+        var target = new RenderTexture(1280, 720, 24);
+        target.Create();
+        panel.targetTexture = target;
+        Set("runtime", runtime);
+        try
+        {
+            Show(Fixture(2));
+            var root = Get<VisualElement>("root");
+            root.style.width = 1280;
+            root.style.height = 720;
+            Call("ApplyResponsiveHud", 1280f);
+            var map = Get<PlayableMapSurface>("compactMap");
+            var button = root.Q<Button>("minimap-menu");
+            Assert.AreSame(map.parent, button.parent);
+            button.text = "08:42";
+            yield return null;
+            yield return null;
+
+            Assert.That(button.worldBound.yMin, Is.EqualTo(map.worldBound.yMax).Within(.5f));
+            Assert.That(button.worldBound.width, Is.EqualTo(map.worldBound.width).Within(.5f));
+            Assert.That(button.resolvedStyle.borderTopWidth, Is.EqualTo(1f));
+            Assert.IsNull(runtime.Result);
+            Assert.False((bool)typeof(PlayableBootstrap).GetProperty("MenuOwnsInput", Flags).GetValue(hud));
+            Click(button);
+            Call("UpdateHud");
+            Assert.True(Get<bool>("menuPaused"), "Clicking the clock must request a match pause.");
+            Assert.AreEqual(DisplayStyle.Flex, Get<VisualElement>("modal").style.display.value);
+            Assert.AreEqual("Пауза", Get<Label>("modalTitle").text);
+            yield return null;
+            Click(Get<Button>("resumeButton"));
+            Assert.False(Get<bool>("menuPaused"));
+        }
+        finally
+        {
+            runtime.RequestStop();
+            Set("runtime", null);
+            panel.targetTexture = null;
+            target.Release();
+            UnityEngine.Object.DestroyImmediate(target);
+        }
+    }
+
     [UnityTest] public IEnumerator SpectatorTeamColorsMatchFlagOnMapsAndKeepPlayerShades()
     {
         var root=Get<VisualElement>("root");
@@ -699,7 +746,7 @@ public sealed class PlayableSpectatorHudTests
         var priorLights=UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Select(x=>x.GetInstanceID()).ToArray();Call("CreateWorld");var camera=Get<Camera>("cameraView");camera.orthographicSize=18;camera.transform.position=new Vector3(0,28,-22);camera.transform.LookAt(Vector3.zero);
         var world=Get<PlayableWorld>("world");world.Building(10,"Factory",true).Root.position=new Vector3(0,0,4);world.Tank(100,true,PlayableEntityKind.Tank).Root.position=Vector3.zero;var vision=new PlayableVision(-1,64,64,4,PlayableProfile.Default.FogEdgeFeather);vision.Refresh(new[]{new VisionSource(default,192)},Array.Empty<KnownBuilding>());world.Fog.Update(vision.Snapshot(),1);
         var backdrop=new RenderTexture(1600,900,24);backdrop.Create();camera.targetTexture=backdrop;var scene=new VisualElement{pickingMode=PickingMode.Ignore};scene.style.position=Position.Absolute;scene.style.left=0;scene.style.right=0;scene.style.top=0;scene.style.bottom=0;scene.style.backgroundImage=new StyleBackground(Background.FromRenderTexture(backdrop));root.Insert(0,scene);
-        Get<PlayableMapTerrain>("mapTerrain").ShowPublicTerrain();Get<PlayableMapSurface>("compactMap").SetPublic(new[]{new PlayableMapMark(1,default,PlayableBuildingKind.Headquarters,MapMarkState.Ready,PlayableOwner.Player)},64);Get<Label>("mapClock").text="08:42";
+        Get<PlayableMapTerrain>("mapTerrain").ShowPublicTerrain();Get<PlayableMapSurface>("compactMap").SetPublic(new[]{new PlayableMapMark(1,default,PlayableBuildingKind.Headquarters,MapMarkState.Ready,PlayableOwner.Player)},64);Get<Button>("mapClock").text="08:42";
         var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/spectator-native"));System.IO.Directory.CreateDirectory(folder);
         try
         {
@@ -980,6 +1027,29 @@ public sealed class PlayableSpectatorHudTests
             panel.targetTexture=null;texture.Release();UnityEngine.Object.DestroyImmediate(texture);
         }
     }
+    static void Click(Button button)
+    {
+        var point = button.worldBound.center;
+        Assert.True(button.panel.visualTree.worldBound.Contains(point), "The button must lie within the panel viewport.");
+        Assert.AreSame(button, button.panel.Pick(point));
+        var clicked = false;
+        void OnClick() => clicked = true;
+        button.clicked += OnClick;
+        using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point }))
+            button.panel.visualTree.SendEvent(move);
+        using (var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, clickCount = 1, mousePosition = point }))
+        {
+            down.target = button;
+            button.SendEvent(down);
+        }
+        Assert.True(button.HasPointerCapture(PointerId.mousePointerId), "The visible button must receive the press.");
+        using var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, button = 0, clickCount = 1, mousePosition = point });
+        up.target = button;
+        button.SendEvent(up);
+        button.clicked -= OnClick;
+        Assert.True(clicked, "Releasing the mouse over the button must dispatch a click.");
+    }
+
     static void Submit(Button button)
     {
         button.Focus();

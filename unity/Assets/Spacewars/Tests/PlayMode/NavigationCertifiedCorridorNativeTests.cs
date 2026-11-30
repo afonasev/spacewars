@@ -40,7 +40,7 @@ namespace Spacewars.Tests.PlayMode
         private static void ReleaseWork(NavigationArrivalWork w){if(w!=null)typeof(NavigationArrivalWork).GetMethod("ReleaseOwner",Hidden).Invoke(w,null);}
         private static OfflineMatchConfiguration Configuration()
         {
-            var profile=PlayableProfile.CertifiedGroupCorridorDefault;var setup=new NativeLobbyConfiguration{HasExplicitSeed=true,ExplicitSeed=19092026};setup.InitializeParticipants();foreach(var p in setup.Participants)p.Human=true;
+            var profile=PlayableProfile.CertifiedGroupCorridorDefault;Assert.False(profile.UsesRecastGroundRoutes);var setup=new NativeLobbyConfiguration{HasExplicitSeed=true,ExplicitSeed=19092026};setup.InitializeParticipants();foreach(var p in setup.Participants)p.Human=true;
             var b=NativeLobbyMatch.Create(profile,setup);var costs=new double[b.Starts.Count,b.Starts.Count];for(int i=0;i<b.Starts.Count;i++)for(int j=0;j<b.Starts.Count;j++)costs[i,j]=b.RouteCost(i,j);int player=b.Roster[0].LogicalPlayer;
             return new OfflineMatchConfiguration(profile,b.SourceIdentity,b.MapIdentity,b.RouteProvenance,b.Seed,b.Roster.ToArray(),b.Starts.ToArray(),b.Sites.ToArray(),b.Obstacles.ToArray(),costs,b.Spectators.ToArray(),new[]{new OfflineScenarioUnit(player,PlayableEntityKind.Tank,new NavPoint(-18,-1.8),0),new OfflineScenarioUnit(player,PlayableEntityKind.Tank,new NavPoint(-18,1.8),0)},profile.AuthoredMap.Id,b.ScenarioBuildings.ToArray());
         }

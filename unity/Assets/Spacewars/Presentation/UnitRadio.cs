@@ -104,9 +104,22 @@ namespace Spacewars.Presentation
             ["queue"] = new Lines("queue-1 queue-2 queue-3"),
             ["arrived"] = new Lines("arrived-1 arrived-2", rare: "arrived-signature")
         };
+        static readonly Dictionary<string, Lines> Leviathan = new Dictionary<string, Lines>
+        {
+            ["select"] = new Lines("select-1", "select-2"),
+            ["move"] = new Lines("move-1", "move-2"),
+            ["follow"] = new Lines("follow-1", "follow-2"),
+            ["advance"] = new Lines("advance-1", "advance-2"),
+            ["attack"] = new Lines("attack-1", "attack-2", "rare-attack log"),
+            ["stop"] = new Lines("stop-1", "stop-2", "tea"),
+            ["hold"] = new Lines("hold-1", "hold-2"),
+            ["queue"] = new Lines("queue-1", "queue-2"),
+            ["arrived"] = new Lines("arrived")
+        };
         static readonly Dictionary<PlayableEntityKind,string[]> ClickLines = new Dictionary<PlayableEntityKind,string[]>
         {
             [PlayableEntityKind.Skat] = new[]{ "rare-4", "rare-5" },
+            [PlayableEntityKind.Leviathan] = new[]{ "repeat" },
             [PlayableEntityKind.Explorer] = new[]{ "rare-4", "rare-5", "rare-6", "rare-7", "rare-8" },
             [PlayableEntityKind.Tank] = new[]{ "rare-1", "rare-2" }
         };
@@ -114,7 +127,8 @@ namespace Spacewars.Presentation
             new Dictionary<PlayableEntityKind, Dictionary<string, Lines>>
             {
                 [PlayableEntityKind.Skat] = Skat, [PlayableEntityKind.Explorer] = Explorer, [PlayableEntityKind.Tank] = Tank, [PlayableEntityKind.Hawk] = Hawk,
-                [PlayableEntityKind.Cerberus] = Cerberus, [PlayableEntityKind.Igla] = Igla, [PlayableEntityKind.Shkval] = Shkval
+                [PlayableEntityKind.Cerberus] = Cerberus, [PlayableEntityKind.Igla] = Igla, [PlayableEntityKind.Shkval] = Shkval,
+                [PlayableEntityKind.Leviathan] = Leviathan
             };
         readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         readonly AudioSource source;
@@ -246,7 +260,8 @@ namespace Spacewars.Presentation
                 }
                 else
                 {
-                    var jokes = ClickLines[kind].Where(k => k != repeat.LastJoke).ToArray();
+                    var jokes = ClickLines[kind];
+                    if (jokes.Length > 1) jokes = jokes.Where(k => k != repeat.LastJoke).ToArray();
                     repeat.LastJoke = key = jokes[random.Next(jokes.Length)];
                     repeat.Count = 0;
                 }

@@ -11,7 +11,7 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class NativeAiTechnologyFundingTests
     {
-        private static PlayableAiObservation View(long tick,int cash,double income=0,bool center=false,double progress=1,PlayableProfile p=null,bool prerequisite=true,bool occupied=false,PlayableEntityKind unit=PlayableEntityKind.Tank,bool secondCenter=false,int? unitCount=null,bool blocked=false,int readyIncome=3,double incomeRate=0,AiDifficulty difficulty=AiDifficulty.Fighter)
+        internal static PlayableAiObservation View(long tick,int cash,double income=0,bool center=false,double progress=1,PlayableProfile p=null,bool prerequisite=true,bool occupied=false,PlayableEntityKind unit=PlayableEntityKind.Tank,bool secondCenter=false,int? unitCount=null,bool blocked=false,int readyIncome=3,double incomeRate=0,AiDifficulty difficulty=AiDifficulty.Fighter)
         {
             p=p??PlayableProfile.Default;int count=unitCount??(int)AiProfile.Initial.Value("technology.minimumUnitsForScienceCenter");var site=TerritoryRules.Sites(p).First(s=>s.Kind==PlayableBuildingKind.Headquarters);
             var bs=new[]{new PlayableBuildingSnapshot(1,PlayableOwner.Player,PlayableBuildingKind.Headquarters,site.Position,400,1,0,0,default(NavPoint),siteId:site.Id),new PlayableBuildingSnapshot(2,PlayableOwner.Player,PlayableBuildingKind.Factory,site.Slots[0].Position,250,1,0,0,default(NavPoint),siteId:site.Id,slotId:site.Slots[0].Id,parentId:1,orders:blocked?new[]{new PlayableProductionOrderSnapshot(1,PlayableEntityKind.Tank,p.TankCreditCost,3,p.TankProductionSeconds,0,true)}:null)};

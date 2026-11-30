@@ -6,9 +6,9 @@ using Spacewars.Simulation;
 
 namespace Spacewars.Runtime
 {
-    public enum MatchVictoryReason { Destruction, Surrender, Domination }
+    public enum MatchVictoryReason { Destruction, Surrender, Domination, Disconnected }
     public enum MatchAiDecisionKind { Opening, OpeningCompleted, OpeningAborted, Strategy }
-    public enum MatchFactKind { Income, UnitCompleted, BuildingCompleted, UnitDestroyed, BuildingDestroyed, Army, HumanAction, AiDecision, UnitOrdered, BuildingOrdered, RefineryUpgradeOrdered, ResearchOrdered, ResearchCompleted, RefineryUpgradeCompleted, BuildingLost, BuildingSold, PlayerDefeated, PlayerLeft, BuildingCount, UnitCount, BuildingInventoryAtOrder, UnitInventoryAtOrder, RelayCaptured, RelayNeutralized, RelayTransferredOut, RelayTransferredIn, DominationPoints, DominationLeadGained, DominationLeadLost }
+    public enum MatchFactKind { Income, UnitCompleted, BuildingCompleted, UnitDestroyed, BuildingDestroyed, Army, HumanAction, AiDecision, UnitOrdered, BuildingOrdered, RefineryUpgradeOrdered, ResearchOrdered, ResearchCompleted, RefineryUpgradeCompleted, BuildingLost, BuildingSold, PlayerDefeated, PlayerLeft, BuildingCount, UnitCount, BuildingInventoryAtOrder, UnitInventoryAtOrder, RelayCaptured, RelayNeutralized, RelayTransferredOut, RelayTransferredIn, DominationPoints, DominationLeadGained, DominationLeadLost, UnitLost, PlayerDisconnected }
     public sealed class MatchFact
     {
         public long Tick{get;} public long Sequence{get;} public double Seconds{get;} public PlayableOwner Owner{get;}
@@ -79,6 +79,8 @@ namespace Spacewars.Runtime
         private long matchFactSequence; private int matchSeed; private bool matchManual; private MatchResult frozenResult;
         private bool dominationVictory;
         internal MatchResult Result=>frozenResult;
+        internal IReadOnlyList<MatchFact> ObservedMatchFacts => matchFacts;
+        internal double ObservedMatchDuration => elapsed;
         internal void BindMatchSeed(int seed){matchSeed=seed;}
         private void Fact(PlayableOwner owner,MatchFactKind kind,double value,int entityKind=0,string name="")
         {
@@ -95,10 +97,10 @@ namespace Spacewars.Runtime
             matchFacts.Add(new MatchFact(Tick,++matchFactSequence,elapsed,owner,kind,value,entityKind,name));
         }
         // Called only on the simulation authority, with an explicit reason; menu/device state is not a departure.
-        internal void RecordPlayerExit(PlayableOwner owner,bool left)
+        internal void RecordPlayerExit(PlayableOwner owner,bool left,bool disconnected=false)
         {
             if(!HasOwner(owner)||frozenResult!=null||matchFacts.Any(f=>f.Owner==owner&&(f.Kind==MatchFactKind.PlayerDefeated||f.Kind==MatchFactKind.PlayerLeft)))return;
-            Fact(owner,left?MatchFactKind.PlayerLeft:MatchFactKind.PlayerDefeated,0);
+            Fact(owner,disconnected?MatchFactKind.PlayerDisconnected:left?MatchFactKind.PlayerLeft:MatchFactKind.PlayerDefeated,0);
         }
         internal void RecordHumanAction(string id)
         {if(Outcome==PlayableMatchOutcome.Playing&&TryOwner(id,out var owner)&&!eliminated.Contains(owner)&&(offline==null||offline.Roster[(int)owner].Control==OfflineControl.Human))Fact(owner,MatchFactKind.HumanAction,1);}
@@ -129,12 +131,15 @@ namespace Spacewars.Runtime
         internal void FinishManually(){if(Outcome!=PlayableMatchOutcome.Playing||frozenResult!=null)return;matchManual=true;WinnerTeam=null;Outcome=PlayableMatchOutcome.ManuallyFinished;FreezeResult();}
         private void FreezeResult()
         {
-            if(frozenResult!=null)return;
+            frozenResult ??= CaptureResult();
+        }
+        internal MatchResult CaptureResult()
+        {
             var facts=matchFacts.ToArray();var players=Owners.Select((owner,index)=>new MatchResultPlayer(index,owner,TeamOf(owner),OwnerName(owner),OwnerName(owner),offline==null?owner==PlayableOwner.Enemy:offline.Roster[index].Control==OfflineControl.Ai,matchAiIdentities.TryGetValue(owner,out var identity)?identity+(matchAiStrategies.TryGetValue(owner,out var strategy)?" · итог "+strategy:""):"",facts,profile.MatchScoreEarnedCreditsDivisor)).ToArray();
             int? winner=matchManual?null:WinnerTeam??(Outcome==PlayableMatchOutcome.PlayerWon?(int?)TeamOf(PlayableOwner.Player):Outcome==PlayableMatchOutcome.PlayerLost?(int?)TeamOf(PlayableOwner.Enemy):null);
-            var lastExit=facts.LastOrDefault(f=>f.Kind is MatchFactKind.PlayerDefeated or MatchFactKind.PlayerLeft);
-            var reason=dominationVictory?MatchVictoryReason.Domination:lastExit?.Kind==MatchFactKind.PlayerLeft?MatchVictoryReason.Surrender:MatchVictoryReason.Destruction;
-            frozenResult=new MatchResult(Tick,elapsed,matchSeed,profile.ProfileId+"@"+profile.Revision,winner,matchManual,players,facts,profile.DisplayName+" · "+profile.Revision,profile,reason,DominationEnabled);
+            var lastExit=facts.LastOrDefault(f=>f.Kind is MatchFactKind.PlayerDefeated or MatchFactKind.PlayerLeft or MatchFactKind.PlayerDisconnected);
+            var reason=dominationVictory?MatchVictoryReason.Domination:lastExit?.Kind==MatchFactKind.PlayerLeft?MatchVictoryReason.Surrender:lastExit?.Kind==MatchFactKind.PlayerDisconnected?MatchVictoryReason.Disconnected:MatchVictoryReason.Destruction;
+            return new MatchResult(Tick,elapsed,matchSeed,profile.ProfileId+"@"+profile.Revision,winner,matchManual,players,facts,profile.DisplayName+" · "+profile.Revision,profile,Outcome==PlayableMatchOutcome.Playing?null:reason,DominationEnabled);
         }
         private void WriteMatchHistory(BinaryWriter w)
         {
@@ -147,7 +152,7 @@ namespace Spacewars.Runtime
             matchSeed=r.ReadInt32();matchManual=WorldWire.Boolean(r);matchFactSequence=r.ReadInt64();
             int Count(){int count=r.ReadInt32();if(count<0||count>2000000)throw new ArgumentException("Invalid match history count.");return count;}
             if(matchFactSequence<0)throw new ArgumentException("Invalid match sequence.");
-            int n=Count();long previous=0,previousTick=0;double previousSeconds=0;for(int i=0;i<n;i++){var f=new MatchFact(r.ReadInt64(),r.ReadInt64(),r.ReadDouble(),(PlayableOwner)r.ReadInt32(),(MatchFactKind)r.ReadInt32(),r.ReadDouble(),r.ReadInt32(),r.ReadString());if((f.Kind==MatchFactKind.BuildingCount||f.Kind==MatchFactKind.UnitCount||f.Kind==MatchFactKind.BuildingInventoryAtOrder||f.Kind==MatchFactKind.UnitInventoryAtOrder)&&(f.Value!=Math.Truncate(f.Value)||f.Value>int.MaxValue))throw new ArgumentException("Invalid match history fact.");if(f.Tick<previousTick||f.Tick>Tick||f.Sequence<=previous||f.Sequence>matchFactSequence||!HasOwner(f.Owner)||!Enum.IsDefined(typeof(MatchFactKind),f.Kind)||double.IsNaN(f.Value)||double.IsInfinity(f.Value)||double.IsNaN(f.Seconds)||double.IsInfinity(f.Seconds)||f.Seconds<previousSeconds||f.Seconds>elapsed+1e-8||f.Value<0||((f.Kind==MatchFactKind.UnitCompleted||f.Kind==MatchFactKind.UnitDestroyed||f.Kind==MatchFactKind.UnitOrdered||f.Kind==MatchFactKind.UnitCount||f.Kind==MatchFactKind.UnitInventoryAtOrder)&&!Enum.IsDefined(typeof(PlayableEntityKind),f.EntityKind))||((f.Kind==MatchFactKind.BuildingCompleted||f.Kind==MatchFactKind.BuildingDestroyed||f.Kind==MatchFactKind.BuildingOrdered||f.Kind==MatchFactKind.RefineryUpgradeOrdered||f.Kind==MatchFactKind.RefineryUpgradeCompleted||f.Kind==MatchFactKind.BuildingLost||f.Kind==MatchFactKind.BuildingSold||f.Kind==MatchFactKind.BuildingCount||f.Kind==MatchFactKind.BuildingInventoryAtOrder)&&!Enum.IsDefined(typeof(PlayableBuildingKind),f.EntityKind)))throw new ArgumentException("Invalid match history fact.");if((f.Kind==MatchFactKind.ResearchOrdered||f.Kind==MatchFactKind.ResearchCompleted)&&!Enum.IsDefined(typeof(PlayableResearchKind),f.EntityKind)||(f.Kind==MatchFactKind.RefineryUpgradeOrdered||f.Kind==MatchFactKind.RefineryUpgradeCompleted)&&f.EntityKind!=(int)PlayableBuildingKind.Refinery&&f.EntityKind!=(int)PlayableBuildingKind.Factory&&f.EntityKind!=(int)PlayableBuildingKind.Hangar)throw new ArgumentException("Invalid ordered upgrade fact.");if(f.Kind==MatchFactKind.AiDecision&&(!Enum.IsDefined(typeof(MatchAiDecisionKind),f.EntityKind)||f.Value!=Math.Truncate(f.Value)||(f.EntityKind==(int)MatchAiDecisionKind.Opening&&!Enum.IsDefined(typeof(PlayableAiOpening),(int)f.Value))||(f.EntityKind==(int)MatchAiDecisionKind.Strategy&&!Enum.IsDefined(typeof(PlayableAiMidgameStrategy),(int)f.Value))))throw new ArgumentException("Invalid strategic fact.");
+            int n=Count();long previous=0,previousTick=0;double previousSeconds=0;for(int i=0;i<n;i++){var f=new MatchFact(r.ReadInt64(),r.ReadInt64(),r.ReadDouble(),(PlayableOwner)r.ReadInt32(),(MatchFactKind)r.ReadInt32(),r.ReadDouble(),r.ReadInt32(),r.ReadString());if((f.Kind==MatchFactKind.BuildingCount||f.Kind==MatchFactKind.UnitCount||f.Kind==MatchFactKind.BuildingInventoryAtOrder||f.Kind==MatchFactKind.UnitInventoryAtOrder)&&(f.Value!=Math.Truncate(f.Value)||f.Value>int.MaxValue))throw new ArgumentException("Invalid match history fact.");if(f.Tick<previousTick||f.Tick>Tick||f.Sequence<=previous||f.Sequence>matchFactSequence||!HasOwner(f.Owner)||!Enum.IsDefined(typeof(MatchFactKind),f.Kind)||double.IsNaN(f.Value)||double.IsInfinity(f.Value)||double.IsNaN(f.Seconds)||double.IsInfinity(f.Seconds)||f.Seconds<previousSeconds||f.Seconds>elapsed+1e-8||f.Value<0||((f.Kind==MatchFactKind.UnitCompleted||f.Kind==MatchFactKind.UnitDestroyed||f.Kind==MatchFactKind.UnitLost||f.Kind==MatchFactKind.UnitOrdered||f.Kind==MatchFactKind.UnitCount||f.Kind==MatchFactKind.UnitInventoryAtOrder)&&!Enum.IsDefined(typeof(PlayableEntityKind),f.EntityKind))||((f.Kind==MatchFactKind.BuildingCompleted||f.Kind==MatchFactKind.BuildingDestroyed||f.Kind==MatchFactKind.BuildingOrdered||f.Kind==MatchFactKind.RefineryUpgradeOrdered||f.Kind==MatchFactKind.RefineryUpgradeCompleted||f.Kind==MatchFactKind.BuildingLost||f.Kind==MatchFactKind.BuildingSold||f.Kind==MatchFactKind.BuildingCount||f.Kind==MatchFactKind.BuildingInventoryAtOrder)&&!Enum.IsDefined(typeof(PlayableBuildingKind),f.EntityKind)))throw new ArgumentException("Invalid match history fact.");if((f.Kind==MatchFactKind.ResearchOrdered||f.Kind==MatchFactKind.ResearchCompleted)&&!Enum.IsDefined(typeof(PlayableResearchKind),f.EntityKind)||(f.Kind==MatchFactKind.RefineryUpgradeOrdered||f.Kind==MatchFactKind.RefineryUpgradeCompleted)&&f.EntityKind!=(int)PlayableBuildingKind.Refinery&&f.EntityKind!=(int)PlayableBuildingKind.Factory&&f.EntityKind!=(int)PlayableBuildingKind.Hangar)throw new ArgumentException("Invalid ordered upgrade fact.");if(f.Kind==MatchFactKind.AiDecision&&(!Enum.IsDefined(typeof(MatchAiDecisionKind),f.EntityKind)||f.Value!=Math.Truncate(f.Value)||(f.EntityKind==(int)MatchAiDecisionKind.Opening&&!Enum.IsDefined(typeof(PlayableAiOpening),(int)f.Value))||(f.EntityKind==(int)MatchAiDecisionKind.Strategy&&!Enum.IsDefined(typeof(PlayableAiMidgameStrategy),(int)f.Value))))throw new ArgumentException("Invalid strategic fact.");
                 previous=f.Sequence;previousTick=f.Tick;previousSeconds=f.Seconds;matchFacts.Add(f);}
             foreach(var map in new[]{matchAiIdentities,matchAiStrategies}){n=Count();for(int i=0;i<n;i++){var owner=(PlayableOwner)r.ReadInt32();if(!HasOwner(owner))throw new ArgumentException("Invalid match AI owner.");map.Add(owner,r.ReadString());}}
             if(matchFactSequence!=previous||matchManual!=(Outcome==PlayableMatchOutcome.ManuallyFinished))throw new ArgumentException("Invalid match terminal/sequence binding.");

@@ -21,7 +21,13 @@ namespace Spacewars.Simulation
         }
         public void RemoveBuilding(int site,int slot){Buildings.RemoveAll(b=>b.SiteId==site&&b.SlotId==slot);upgradedBuildings.Remove(site+":"+slot);}
         private readonly HashSet<PlayableResearchKind>[] research={new HashSet<PlayableResearchKind>(),new HashSet<PlayableResearchKind>()};
-        public ProvingGroundSetup(PlayableProfile source){Profile=PlayableProfile.Create(source.CopyData(),new ProvingGroundMap(),source.DisplayName);}
+        public ProvingGroundLandscape Landscape => ((ProvingGroundMap)Profile.AuthoredMap).Landscape;
+        public ProvingGroundSetup(PlayableProfile source, ProvingGroundLandscape? landscape = null)
+        {
+            var map = source.AuthoredMap as ProvingGroundMap;
+            var selected = landscape ?? map?.Landscape ?? ProvingGroundLandscape.OpenField;
+            Profile = PlayableProfile.Create(source.CopyData(), map?.Landscape == selected ? map : new ProvingGroundMap(selected), source.DisplayName);
+        }
         public IReadOnlyCollection<PlayableResearchKind> Research(int side)=>research[side].OrderBy(x=>(int)x).ToArray();
         public void SetResearch(int side,PlayableResearchKind kind,bool enabled)
         {
@@ -36,9 +42,10 @@ namespace Spacewars.Simulation
         {
             if(side<0||side>1)return "Неизвестная сторона.";
             double radius=PlayableUnitRules.Radius(Profile,kind);
-            if(!PlayableUnitRules.Supported(kind)||double.IsNaN(point.X)||double.IsNaN(point.Z)||Math.Abs(point.X)+radius>=Profile.ArenaHalfExtent||Math.Abs(point.Z)+radius>=Profile.ArenaHalfExtent||(side==0?point.X+radius>0:point.X-radius<0))return "Выберите свободную точку на своей половине.";
+            if(!PlayableUnitRules.RangePlaceable(kind)||double.IsNaN(point.X)||double.IsNaN(point.Z)||Math.Abs(point.X)+radius>=Profile.ArenaHalfExtent||Math.Abs(point.Z)+radius>=Profile.ArenaHalfExtent||(side==0?point.X+radius>0:point.X-radius<0))return "Выберите свободную точку на своей половине.";
             if(Units.Any(u=>SharesCollisionLayer(u.Kind,kind)&&Distance(u.Position,point)<radius+PlayableUnitRules.Radius(Profile,u.Kind)))return "Здесь уже стоит юнит.";
             if(PlayableUnitRules.Aircraft(kind)){Units.Add(new OfflineScenarioUnit(side+1,kind,point,side==0?0:Math.PI));return null;}
+            if (!Profile.AuthoredMap.SupportsFootprint(point, radius)) return "Место перекрыто ландшафтом.";
             foreach(var b in AllBuildings()) {double br=TerritoryRules.Radius(Profile,b.Kind);if(Math.Abs(point.X-b.Position.X)<br+radius&&Math.Abs(point.Z-b.Position.Z)<br+radius)return "Место занято зданием.";}
             double slotRadius=Math.Max(Profile.ScienceFootprintRadius,Math.Max(Profile.FactoryFootprintRadius,Profile.RefineryFootprintRadius));
             if(Profile.AuthoredMap.Sites(Profile).Any(s=>s.Slots.Any(slot=>Distance(slot.Position,point)<slotRadius+radius)))return "Оставьте строительный слот свободным.";
@@ -70,7 +77,7 @@ namespace Spacewars.Simulation
             var roster=new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("enemy-1",2,2,OfflineControl.Scenario)};
             var starts=Enumerable.Range(0,2).Select(i=>new OfflineStart("proving-"+i,i+1,map.Headquarters((PlayableOwner)i),new NavPoint(i==0?-25:25,0),i==0?0:Math.PI,i+1)).ToArray();
             var buildings=copy.AllBuildings().Where(b=>b.Kind!=PlayableBuildingKind.Headquarters).ToArray();
-            return new OfflineMatchConfiguration(copy.Profile,Identity,map.Id,"proving-ground-open-v1",7,roster,starts,map.Sites(copy.Profile),Array.Empty<NavObstacle>(),new double[,]{{0,80},{80,0}},scenario:copy.Units.ToArray(),terrain:map.Id,scenarioBuildings:buildings,provingGround:copy);
+            return new OfflineMatchConfiguration(copy.Profile,Identity,map.Id,Landscape==ProvingGroundLandscape.OpenField?"proving-ground-open-v1":"proving-ground-passage-v1",7,roster,starts,map.Sites(copy.Profile),map.MovementBlockers.ToArray(),new double[,]{{0,80},{80,0}},scenario:copy.Units.ToArray(),terrain:map.Id,scenarioBuildings:buildings,provingGround:copy);
         }
         internal static bool SharesCollisionLayer(PlayableEntityKind a,PlayableEntityKind b)
             =>PlayableUnitRules.Aircraft(a)==PlayableUnitRules.Aircraft(b);

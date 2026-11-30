@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Spacewars.Input;
 using UnityEngine;
 using UnityEngine.UIElements;
 using UnityEngine.InputSystem;
@@ -186,7 +187,17 @@ namespace Spacewars.Presentation
             var effects=new VisualElement();screen.Add(effects);
             NativeGraphicsSettingsView.AddBasic(quality,effects);
             var audio=groups["Звук"];Slider(audio,"Общая громкость","settings-volume",0,1,NativeUserSettings.Volume,"%",v=>NativeUserSettings.Volume=v,100);NativeAudioSettings.AddSliders(audio);
-            var input=groups["Управление"];Heading(input,"Клавиатура и мышь");NativeCameraScrollSettings.AddSliders(input);Heading(input,"Геймпад");controls.AddSliders(input);
+            var input=groups["Управление"];
+            Heading(input,"Клавиатура и мышь");
+            var keyboardLayout = new DropdownField("Раскладка клавиатуры",
+                new List<string> { NativeControlsHelp.ClassicTitle, NativeControlsHelp.AlternativeTitle },
+                PlayableKeyboardLayout.IsAlternative ? 1 : 0) { name = "settings-keyboard-layout" };
+            keyboardLayout.AddToClassList(NativeMenuNavigation.CompactDropdownClass);
+            keyboardLayout.RegisterValueChangedCallback(_ => Run(() =>
+                NativePreferenceWriter.SetInt(PlayableKeyboardLayout.PreferenceKey, keyboardLayout.index)));
+            input.Add(keyboardLayout);
+            NativeCameraScrollSettings.AddSliders(input);
+            Heading(input,"Геймпад");controls.AddSliders(input);
             Slider(input,"Мёртвая зона стиков","settings-deadzone",0,.5f,NativeDevicePreferences.Deadzone,"%",v=>NativeDevicePreferences.Deadzone=v,100);
             Toggle(input,"Инверсия камеры · X","settings-invert-x",NativeDevicePreferences.InvertX,v=>NativeDevicePreferences.InvertX=v);Toggle(input,"Инверсия камеры · Y","settings-invert-y",NativeDevicePreferences.InvertY,v=>NativeDevicePreferences.InvertY=v);
             input.Add(MenuAction("Схема управления",()=>{Page.style.display=DisplayStyle.None;NativeControlsHelp.Open(root,nav,()=>{Page.style.display=DisplayStyle.Flex;nav.SetScope(Page,Back,Page.Q("settings-controls"));});},"settings-controls"));
@@ -200,6 +211,9 @@ namespace Spacewars.Presentation
             Heading(ui,"Счётчики");
             Toggle(ui,"Счётчик FPS","settings-show-fps",NativeDevicePreferences.ShowFps,v=>NativeDevicePreferences.ShowFps=v);
             Toggle(ui,"Счётчик TPS","settings-show-tps",NativeDevicePreferences.ShowTps,v=>NativeDevicePreferences.ShowTps=v);
+            Toggle(ui,"Счётчик PING","settings-show-ping",NativeDevicePreferences.ShowPing,v=>NativeDevicePreferences.ShowPing=v);
+            Heading(ui,"Конфиденциальность");
+            Toggle(ui,"Телеметрия","settings-telemetry",NativeTelemetry.Enabled,NativeTelemetry.SetEnabled);
             foreach(var group in groups.Values)BindHints(group);
             ShowSection();
         }
@@ -215,6 +229,7 @@ namespace Spacewars.Presentation
             }
         }
         private static readonly Dictionary<string,string> SettingHints=new Dictionary<string,string>{
+            {"settings-telemetry",NativeTelemetry.Hint},
             {"settings-resolution","Разрешение всего окна. Меньше пикселей — ниже нагрузка на GPU, но менее чёткие сцена и интерфейс. Применяется ко всем локальным экранам; новый режим нужно подтвердить."},
             {"settings-fullscreen","Разворачивает игру на весь дисплей. Само по себе не снижает сложность сцены; для FPS также важны выбранное разрешение и Render Scale."},
             {"settings-vsync","Согласует кадры с частотой дисплея и убирает разрывы изображения. Может ограничить FPS и увеличить задержку ввода; скорость симуляции не меняется."},
@@ -239,7 +254,8 @@ namespace Spacewars.Presentation
             {"settings-audio-unitVoice","Громкость ответов юнитов относительно общей громкости."},
             {"settings-audio-voice","Громкость речевых сигналов относительно общей громкости; слышны, если голосовые сигналы включены."},
             {"settings-camera-edge","Скорость перемещения камеры при подведении курсора к краю своего экрана, в метрах в секунду."},
-            {"settings-camera-arrows","Скорость перемещения камеры стрелками клавиатуры, в метрах в секунду."},
+            {"settings-keyboard-layout","Стрелки и A / S / H в классической раскладке. WASD и Q / E / F в альтернативной. Обе раскладки можно посмотреть в схеме управления."},
+            {"settings-camera-arrows","Скорость перемещения камеры клавишами выбранной раскладки, в метрах в секунду."},
             {"settings-pad-mapCursorSpeed","Скорость курсора на открытой карте от левого стика геймпада."},
             {"settings-pad-cameraSpeed","Скорость перемещения игровой камеры от левого стика геймпада."},
             {"settings-deadzone","Размер центральной зоны стиков, в которой отклонение игнорируется. Больше — меньше дрейф, но позже начинается движение."},
@@ -250,6 +266,7 @@ namespace Spacewars.Presentation
             {"settings-contrast","Усиливает контраст поддерживаемых элементов интерфейса для лучшей читаемости. Не меняет команды и правила матча."},
             {"settings-show-fps","Показывает текущую частоту отрисовки. Помогает сравнивать настройки, но не показывает скорость симуляции в TPS."},
             {"settings-show-tps","Показывает фактические тики симуляции в секунду. На обычной скорости ожидаемый темп — 30 TPS."},
+            {"settings-show-ping","Показывает задержку до хоста сетевого матча и обратно в миллисекундах."},
             {"settings-ui-scale","Масштаб элементов интерфейса. Больше — легче читать, но меньше свободного места для меню; разрешение 3D-сцены не меняется."}
         };
         private void Toggle(VisualElement parent,string label,string name,bool value,Action<bool> changed){var field=new Toggle(label){name=name,value=value};field.RegisterValueChangedCallback(e=>Run(()=>changed(e.newValue)));parent.Add(field);}
@@ -277,8 +294,8 @@ namespace Spacewars.Presentation
                 keys=new[]{CrossingsAtmosphere.WeatherKey,CrossingsAtmosphere.DaylightKey,"spacewars.display.width","spacewars.display.height","spacewars.display.fullscreen","spacewars.display.vsync",NativeDevicePreferences.Prefix+"frameLimit","spacewars.display.shadows"};
             }
             if(group=="Звук")keys=new[]{"spacewars.ui.volume","spacewars.audio.weather","spacewars.audio.music","spacewars.audio.effects","spacewars.audio.notifications","spacewars.audio.voice","spacewars.audio.voiceEnabled","spacewars.audio.botVoiceEnabled","spacewars.audio.unitVoice","spacewars.audio.unitVoiceEnabled"};
-            if(group=="Управление")keys=new[]{"spacewars.controls.cursorSpeed","spacewars.controls.cameraSpeed","spacewars.controls.cursorRecenterIdleMs",NativeCameraScrollSettings.EdgeKey,NativeCameraScrollSettings.ArrowKey,NativeDevicePreferences.Prefix+"deadzone",NativeDevicePreferences.Prefix+"invertX",NativeDevicePreferences.Prefix+"invertY"};
-            if(group=="Интерфейс")keys=new[]{"spacewars.ui.alwaysHealth",NativeUserSettings.HideDistantHealthKey,NativeDevicePreferences.Prefix+"uiScale",NativeDevicePreferences.Prefix+"highContrast",NativeDevicePreferences.Prefix+"showFps",NativeDevicePreferences.Prefix+"showTps"};
+            if(group=="Управление")keys=new[]{PlayableKeyboardLayout.PreferenceKey,"spacewars.controls.cursorSpeed","spacewars.controls.cameraSpeed","spacewars.controls.cursorRecenterIdleMs",NativeCameraScrollSettings.EdgeKey,NativeCameraScrollSettings.ArrowKey,NativeDevicePreferences.Prefix+"deadzone",NativeDevicePreferences.Prefix+"invertX",NativeDevicePreferences.Prefix+"invertY"};
+            if(group=="Интерфейс")keys=new[]{"spacewars.ui.alwaysHealth",NativeUserSettings.HideDistantHealthKey,NativeDevicePreferences.Prefix+"uiScale",NativeDevicePreferences.Prefix+"highContrast",NativeDevicePreferences.Prefix+"showFps",NativeDevicePreferences.Prefix+"showTps",NativeDevicePreferences.Prefix+"showPing"};
             foreach(var key in keys)PlayerPrefs.DeleteKey(key);
         }
         private void Confirm(string message,Action yes,Action no,int seconds=0)

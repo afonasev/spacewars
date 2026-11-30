@@ -59,6 +59,15 @@ namespace Spacewars.Simulation
     {
         private NavOwnedStorage ownedSubscription;
         internal NavRecastMemberPlan RecastPlan;
+        internal bool IsVerifiedPrefix => clearSupport < 0;
+
+        internal void MarkVerifiedPrefix()
+        {
+            if (RecastPlan != null || Subscription.Provenance != NavRouteProvenance.CommandMember ||
+                Legs.Count == 0 || Legs[Legs.Count - 1].To.Position.Equals(Subscription.AssignedEndpoint.Position))
+                throw new ArgumentException("Invalid verified route prefix.");
+            clearSupport = -1;
+        }
         internal NavTypedRoute(NavRouteSubscription subscription,IReadOnlyList<NavTypedLeg> legs,double cost,Func<long,bool> reserve=null,bool alreadyReserved=false):base(128)
         {
             if(subscription==null||legs==null)throw new ArgumentNullException();
@@ -78,7 +87,8 @@ namespace Spacewars.Simulation
             try{var route=new NavTypedRoute(copied??subscription,legs,cost,NavStorageLayout.Before(reservation.TryReserve,128),true);try{if(recastPlan!=null){recastPlan.Validate(route);route.BindRecastPlan(recastPlan);}return route;}catch{route.ReleaseStorage();throw;}}finally{copied?.MetadataOwner.Release();}
         }
         // Derived from immutable route/provider inputs on birth and restore. Zero
-        // denotes a route for which the ordinary partition traversal is required.
+        // denotes ordinary partition traversal. Negative marks a verified LAN prefix,
+        // which has no Recast plan and cannot use the clear-section fast path.
 #if UNITY_INCLUDE_TESTS
         [ThreadStatic] internal static bool DisableClearSectionForTests;
 #endif
@@ -96,7 +106,7 @@ namespace Spacewars.Simulation
 #if UNITY_INCLUDE_TESTS
             if(DisableClearSectionForTests)return false;
 #endif
-            if(clearSupport==0 || from.SurfaceId!=Subscription.Origin.SurfaceId ||
+            if(clearSupport<=0 || from.SurfaceId!=Subscription.Origin.SurfaceId ||
                 !ReferenceEquals(provider,Legs[0].RecastAuthorityProvider))return false;
             var a=Subscription.Origin.Position;var b=Subscription.AssignedEndpoint.Position;
             double radius=RecastPlan.Spine.Radius;

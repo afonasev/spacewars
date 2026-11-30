@@ -378,7 +378,8 @@ namespace Spacewars.Runtime
                 bool homeRedirect=AiArmyPlanner.IsArmyPolicy(item.PolicyName)&&action.Kind==PlayableCommandKind.Move&&action.ParentId>0&&
                     deliveryMission.Reason=="withdrawal"&&deliveryMission.Phase is (AiArmyPhase.Regrouping or AiArmyPhase.Retreating)&&
                     armies.CaptureArmy(deliveryMission.ArmyId).Any(a=>action.EntityIds.All(a.Reinforcements.Contains));
-                withdrawal|=homeRedirect||action.Kind==PlayableCommandKind.Move&&deliveryMission.Reason==AiReinforcementPolicy.RegroupReason;
+                withdrawal|=homeRedirect||action.Kind==PlayableCommandKind.Move&&
+                    (deliveryMission.Reason==AiReinforcementPolicy.RegroupReason||item.PolicyName==AiDefensePlanner.Policy&&AiDefensePlanner.RecoveryOrder(action));
                 if(AiArmyPlanner.IsArmyPolicy(item.PolicyName)&&deliveryPlanner.OwnsPendingRepairReturn(action,item.LocalActionId))
                 {
                     repairDelivery=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
@@ -424,8 +425,8 @@ namespace Spacewars.Runtime
                     "The direct reinforcement path changed.");
                 return;
             }
-            if(AiArmyPlanner.IsArmyPolicy(item.PolicyName)&&action.Kind==PlayableCommandKind.AttackMove&&
-                !domain.ArmyDestinationObservedFree(action))
+            if((AiArmyPlanner.IsArmyPolicy(item.PolicyName)||item.PolicyName==AiDefensePlanner.Policy&&AiDefensePlanner.RecoveryOrder(action))&&
+                action.Kind==PlayableCommandKind.AttackMove&&!domain.ArmyDestinationObservedFree(action))
             {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,AiArmyPlanner.InvalidApproach);return;}
             if(item.PolicyName==AiCombatMicroPolicy.Policy)
             {
@@ -443,6 +444,9 @@ namespace Spacewars.Runtime
                 if(item.Scout&&action.Kind==PlayableCommandKind.Attack&&
                     !scoutPlanner.CanDeliverAttack(delivery,profile,nativeProfile,armies,action))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Scout contact no longer fits its health budget.");return;}
+                if(item.PolicyName==AiDefensePlanner.Policy&&AiDefensePlanner.RecoveryOrder(action)&&
+                    !defense.OwnsRecoveryOrder(delivery,armies,action))
+                {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Defense recovery group changed before delivery.");return;}
                 if(item.PolicyName==AiDefensePlanner.Policy&&action.Kind==PlayableCommandKind.Stop&&
                     (recipients.Length!=1||!AiTacticalExecutor.IsCurrentAppliedDefenseAssemblyOrder(delivery,recipients[0],records)))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Defense assembly order changed before its safety Stop was due.");return;}
@@ -461,14 +465,18 @@ namespace Spacewars.Runtime
                 var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
                 var rejection=action.UnitKind==PlayableEntityKind.Skat&&action.BuildingKind==PlayableBuildingKind.Hangar
                     ? (SkatHangarOpportunity(live)?null:"Repair support prerequisites changed.")
-                    : AiEconomicInvestmentPlanner.MixRejection(live,profile,nativeProfile,action.BuildingKind,action.SiteId,groundKind:action.UnitKind);
+                    : AiEconomicInvestmentPlanner.MixRejection(live,profile,nativeProfile,action.BuildingKind,action.SiteId,groundKind:action.UnitKind,
+                        fundedFactoryConversion:item.PolicyName=="infrastructure"&&infrastructure.IsRefineryToFactoryBuild(action));
                 if(rejection!=null){Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,rejection);return;}
             }
             if(item.PolicyName=="infrastructure"&&action.Kind==PlayableCommandKind.SellBuilding&&
                 infrastructure.Capture().SourceKind==PlayableBuildingKind.Refinery)
             {
                 var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
-                if(!AiInfrastructurePlanner.CanSellRefinery(live,profile,nativeProfile,action,budget.Available))
+                bool secondFactory=action.BuildingKind==PlayableBuildingKind.Factory;
+                var capacity=secondFactory?demand.Assess(live,profile,nativeProfile,budget.Available,roster,action.UnitKind):null;
+                bool outpost=secondFactory&&expansionFinancial.HasOutpostProspect(live,profile,nativeProfile,arbiter,expansion);
+                if(!AiInfrastructurePlanner.CanSellRefinery(live,profile,nativeProfile,action,budget.Available,capacity,outpost))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Refinery replacement no longer supports the live economy.");return;}
             }
             if(action.Kind==PlayableCommandKind.BuildAt&&action.BuildingKind==PlayableBuildingKind.GaussTower||
@@ -541,7 +549,7 @@ namespace Spacewars.Runtime
                 Attempt(()=>domain.BindAiRepairPayment(action,item.Identity));
                 Attempt(()=>domain.RecordBotCameraActivity(command));
                 if(EconomyContinuity&&item.PolicyName=="production"&&
-                    action.Kind is not (PlayableCommandKind.QueueSkat or PlayableCommandKind.QueueCerberus or PlayableCommandKind.QueueIgla)&&AiRosterCatalog.IsProduction(action.Kind))
+                    action.Kind is not (PlayableCommandKind.QueueSkat or PlayableCommandKind.QueueLeviathan or PlayableCommandKind.QueueCerberus or PlayableCommandKind.QueueIgla)&&AiRosterCatalog.IsProduction(action.Kind))
                     Attempt(()=>EnableRepeatProduction(domain,item));
                 // Preserve command cadence as a separate receipt clock, never intel success.
                 if(item.Scout&&item.Action.Kind==PlayableCommandKind.Move)lastScoutOrderTick=domain.Tick;
@@ -1033,7 +1041,7 @@ namespace Spacewars.Runtime
             armyPlanner.Observe(current,armies,nativeProfile,records,opening,openingExecutor.AllowsPressure,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
             flankPlanner.ProtectedUnit=openingExecutor.ProtectedUnit;flankPlanner.OtherTargetId=armyPlanner.Active?armyPlanner.Capture().TargetId:0;
             flankPlanner.Observe(current,armies,nativeProfile,records,opening,openingExecutor.AllowsPressure,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
-            bool newEmergency=defense.Observe(current,armies,profile);
+            bool newEmergency=defense.Observe(current,armies,profile,nativeProfile);
             // An applied, currently certified and sufficient defense already owns
             // this threat. Spare production must remain available for pressure.
             bool defenseCovered=defense.Active&&defense.CoversTechnologyThreats(current,profile,nativeProfile,armies,records);
@@ -1041,13 +1049,13 @@ namespace Spacewars.Runtime
             flankPlanner.SecondMissionSource=armyPlanner.Active?armyPlanner.Capture().ArmyId:0;
             flankPlanner.SecondMissionReserve=flankReserve.ToHashSet();
             var unavailableTacticalActors=pendingItems.SelectMany(x=>x.Action.EntityIds).Concat(current.Entities.Where(u=>expansion.ClaimsActor(u.Id)).Select(u=>u.Id)).Concat(flankReserve).Concat(utilityReserved).Concat(new[]{openingExecutor.ProtectedUnit,openingExecutor.GroundScout}.Where(id=>id>0)).ToArray();
-            if(defense.Active)AiTacticalExecutor.Observe(current,armies,defense.ArmyId,profile,
+            if(defense.Active&&!defense.Recovering)AiTacticalExecutor.Observe(current,armies,defense.ArmyId,profile,
                 defenseCovered?unavailableTacticalActors.Concat(current.Entities.Where(u=>u.Owner==current.Owner&&armies.ArmyFor(u.Id)==0).Select(u=>u.Id)):unavailableTacticalActors,AiDefensePlanner.Policy,records,nativeProfile,knowledge.Capture());
             else if(armyPlanner.Active)AiTacticalExecutor.Observe(current,armies,armyPlanner.Capture().ArmyId,profile,
                 unavailableTacticalActors.Concat(raidPreparation.HomeGuard).Concat(current.Entities.Where(u=>u.Held||u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human).Select(u=>u.Id)),AiArmyPlanner.Policy,records,nativeProfile,knowledge.Capture(),armyPlanner.AllowAutomaticReinforcement,armyPlanner.OmitExplorerReinforcements(current,armies));
             foreach(var item in pendingItems.Where(x=>x.PolicyName==AiDefensePlanner.Policy&&!defense.Active).ToArray())
             {pendingItems.Remove(item);Finish(item,0,0,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Defense army released.");}
-            if(!defense.Active&&flankPlanner.Active)AiTacticalExecutor.Observe(current,armies,flankPlanner.Capture().ArmyId,profile,unavailableTacticalActors.Concat(raidPreparation.HomeGuard),AiArmyPlanner.FlankPolicy,records,nativeProfile,knowledge.Capture(),flankPlanner.AllowAutomaticReinforcement,flankPlanner.OmitExplorerReinforcements(current,armies));
+            if((!defense.Active||defense.Recovering)&&flankPlanner.Active)AiTacticalExecutor.Observe(current,armies,flankPlanner.Capture().ArmyId,profile,unavailableTacticalActors.Concat(raidPreparation.HomeGuard),AiArmyPlanner.FlankPolicy,records,nativeProfile,knowledge.Capture(),flankPlanner.AllowAutomaticReinforcement,flankPlanner.OmitExplorerReinforcements(current,armies));
             foreach(var item in pendingItems.Where(x=>x.PolicyName==AiArmyPlanner.FlankPolicy&&!flankPlanner.Active).ToArray())
             {pendingItems.Remove(item);Finish(item,0,0,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Rejected,"Flank mission released.");}
             foreach(var item in pendingItems.Where(x=>x.PolicyName==AiArmyPlanner.Policy&&!armyPlanner.Active).ToArray())
@@ -1342,7 +1350,8 @@ namespace Spacewars.Runtime
             int continuationProtection=openingExecutor.HasContinuationCommitment(nativeProfile)?openingExecutor.HomeEconomyFundingProtection(observation,profile,nativeProfile,budget.Capture()):0;
             var continuationActions=continuationProtection>0?new HashSet<string>(openingExecutor.MacroRequests(observation,profile,nativeProfile,Array.Empty<AiEconomyCandidate>())
                 .Where(c=>c.Policy=="economy"&&(c.Legal||c.Reason=="insufficient credits")).Select(c=>AiEconomyAdmission.IntentId(c.Policy,c.Action)),StringComparer.Ordinal):null;
-            bool outpostProspect=expansion.AllowOutposts&&expansionFinancial.HasOutpostProspect(observation,profile,nativeProfile,arbiter,expansion);
+            bool factoryOutpostProspect=expansionFinancial.HasOutpostProspect(observation,profile,nativeProfile,arbiter,expansion);
+            bool outpostProspect=expansion.AllowOutposts&&factoryOutpostProspect;
             bool preferTwoProducers=openingExecutor.PrefersTwoProducers(nativeProfile,outpostProspect);
             bool oneProducer=AiEconomicInvestmentPlanner.ProducerCount(observation)==1;
             bool hasScience=AiEconomicInvestmentPlanner.HasScience(observation);
@@ -1411,10 +1420,10 @@ namespace Spacewars.Runtime
             int positionProtectedFunds=checked(protectedFunds+scoutProtection);
             int startupProtectionQuote=localMineCost==0&&!priorityResearch&&(scaling.CanScale||scaling.ScalingReason=="factory startup fund unavailable")?(int)scaling.StartupFund:0;
             int investmentProtection=investment!=null&&!preserveScience&&!priorityResearch?investment.Credits:0;
-            int ProtectGrowth(int openingQuote)
+            int ProtectGrowth(int openingQuote,bool includeStartup=true)
             {
                 int openingAndArmy=checked(initialForceProtection+openingQuote);
-                int withStartup=checked(Math.Max(commonProtection,openingAndArmy)+startupProtectionQuote);
+                int withStartup=checked(Math.Max(commonProtection,openingAndArmy)+(includeStartup?startupProtectionQuote:0));
                 return checked(Math.Max(withStartup,investmentProtection)+scoutProtection);
             }
             protectedFunds=ProtectGrowth(openingProtection);
@@ -1632,7 +1641,8 @@ namespace Spacewars.Runtime
                     Math.Max(0,budget.Available-protectedFunds)):null;
             IEnumerable<AiEconomyCandidate> infrastructureChoices=infrastructure.Plan(observation,profile,nativeProfile,scaling,
                 financialAllowed?Math.Max(0,budget.Available-protectedFunds):0,
-                doctrine.Ready?doctrine.GroundProductionKind(observation,nativeProfile):PlayableEntityKind.Tank,TechnologyPlan.FundingGoal);
+                doctrine.Ready?doctrine.GroundProductionKind(observation,nativeProfile):PlayableEntityKind.Tank,TechnologyPlan.FundingGoal,
+                factoryOutpostProspect,financialAllowed?Math.Max(0,budget.Available-ProtectGrowth(openingProtection,includeStartup:false)):0);
             if(defenseRetrofit!=null)
                 infrastructureChoices=infrastructureChoices.Append(new AiEconomyCandidate("infrastructure",defenseRetrofit,null,0));
             foreach(var candidate in infrastructureChoices.Where(c=>c.Legal&&
@@ -1686,14 +1696,15 @@ namespace Spacewars.Runtime
                 else
                 {var pr=production.Fork();Propose("production",pr.Admit(observation,candidate.Action),()=>production=pr,pr.ObserveReceipt,launches.ReservationFor(candidate.Action)!=null?1:candidate.Priority);}
             }
-            if (!threatened && !urgentRepair && Available("production") && openingExecutor.Capture().InitialForceFulfilled &&
-                budget.Available - protectedFunds >= profile.CerberusCreditCost)
+            if (!threatened && !urgentRepair && Available("production") && openingExecutor.Capture().InitialForceFulfilled)
             {
-                var cerberus = PlanCerberusProduction(observation);
-                if (cerberus != null)
+                foreach (var kind in HeavyProductionKinds)
                 {
+                    if (budget.Available - protectedFunds < PlayableUnitRules.Cost(profile, kind)) continue;
+                    var order = PlanHeavyProduction(observation, kind);
+                    if (order == null) continue;
                     var planner = production.Fork();
-                    Propose("production", planner.Admit(observation, cerberus), () => production = planner,
+                    Propose("production", planner.Admit(observation, order), () => production = planner,
                         planner.ObserveReceipt, 1, protectedFunds);
                 }
             }
@@ -1870,19 +1881,20 @@ namespace Spacewars.Runtime
                 current.Kind==(a.Kind==PlayableCommandKind.Move?PlayableTacticalOrderKind.Move:PlayableTacticalOrderKind.AttackMove)&&
                 current.Destination.Equals(a.Target);
         }
-        private PlayableAiAction PlanCerberusProduction(PlayableAiObservation observation)
+        private static readonly PlayableEntityKind[] HeavyProductionKinds = { PlayableEntityKind.Cerberus, PlayableEntityKind.Leviathan };
+        internal PlayableAiAction PlanHeavyProduction(PlayableAiObservation observation, PlayableEntityKind kind)
         {
             if (!PlayableResearchRules.UpgradedCenterReady(observation.Buildings, observation.Owner) ||
-                AiEconomyAdmission.CerberusOrderRejection(observation, profile,
-                    pendingItems.Count(item => item.Action.Kind == PlayableCommandKind.QueueCerberus)) != null)
+                AiEconomyAdmission.HeavyOrderRejection(observation, profile, kind,
+                    pendingItems.Count(item => item.Action.Kind == PlayableUnitRules.ProductionCommand(kind))) != null)
                 return null;
 
-            foreach (var factory in AiProductionDemand.Lines(observation, roster, PlayableEntityKind.Cerberus))
+            foreach (var factory in AiProductionDemand.Lines(observation, roster, kind))
             {
                 if (factory.SystemsDisabled) continue;
                 var action = new PlayableAiAction(1, observation.OwnerId, observation.ProfileId, observation.ProfileRevision,
-                    observation.Generation, observation.SnapshotSequence, PlayableCommandKind.QueueCerberus,
-                    new[] { factory.Id }, unitKind: PlayableEntityKind.Cerberus,
+                    observation.Generation, observation.SnapshotSequence, PlayableUnitRules.ProductionCommand(kind),
+                    new[] { factory.Id }, unitKind: kind,
                     seed: observation.Seed, sourceIdentity: opening.SourceIdentity);
                 if (AiEconomyAdmission.Reject(observation, profile, action, idleProducer: true, catalog: roster) == null) return action;
             }
@@ -1906,7 +1918,8 @@ namespace Spacewars.Runtime
                 (action.ParentId==0||observation.Buildings.Any(x=>x.Id==action.ParentId&&x.Owner==observation.Owner&&x.Health>0)));
         private AiIntent Proposal(string policyName,PlayableAiAction action,PlayableAiObservation o,int priority,bool pendingRepairHandoff=false,bool openingIncomeAlternative=false)
         {
-            if(nativeProfile.OpeningPlans && action.Kind==PlayableCommandKind.BuildAt)
+            bool refineryReplacement=policyName=="infrastructure"&&infrastructure.IsRefineryToFactoryBuild(action);
+            if(nativeProfile.OpeningPlans && action.Kind==PlayableCommandKind.BuildAt&&!refineryReplacement)
             {
                 bool producer=action.BuildingKind is PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar;
                 int lines=AiEconomicInvestmentPlanner.ProducerCount(o);
@@ -1945,7 +1958,8 @@ namespace Spacewars.Runtime
             var actualAdmissionRejection=(action.Kind==PlayableCommandKind.BuildAt?
                 action.UnitKind==PlayableEntityKind.Skat&&action.BuildingKind==PlayableBuildingKind.Hangar
                     ? (SkatHangarOpportunity(o)?null:"Repair support prerequisites changed.")
-                    : AiEconomicInvestmentPlanner.MixRejection(o,profile,nativeProfile,action.BuildingKind,action.SiteId,groundKind:action.UnitKind):null)??
+                    : AiEconomicInvestmentPlanner.MixRejection(o,profile,nativeProfile,action.BuildingKind,action.SiteId,
+                        groundKind:action.UnitKind,fundedFactoryConversion:refineryReplacement):null)??
                 AiEconomyAdmission.Reject(o,profile,action,catalog:roster);
             if (actualAdmissionRejection == null && action.Kind == PlayableCommandKind.QueueIgla)
                 actualAdmissionRejection = AiEconomyAdmission.IglaOrderRejection(o,
@@ -2099,7 +2113,10 @@ namespace Spacewars.Runtime
             budget.Reconcile(item.Intent.Id,item.Identity,status,gameplayPaid);
             technologyFunding.Terminal(item.Intent,status,budget,arbiter);
             launches.Terminal(item.Intent,item.Identity,status,gameplayPaid,budget,profile);
-            var terminalReceipt=new PlayableAiTraceRecord(record.ObservationIdentity,item.LocalActionId,record.DueTick,sequence,applicationTick,status,runtimeStatus,message,OwnerId,item.Action.SourceIdentity,item.Identity,item.PolicyName,item.Action.Kind);item.Receipt(terminalReceipt);
+            var terminalReceipt=new PlayableAiTraceRecord(record.ObservationIdentity,item.LocalActionId,record.DueTick,sequence,applicationTick,status,runtimeStatus,message,OwnerId,item.Action.SourceIdentity,item.Identity,item.PolicyName,item.Action.Kind);
+            if (item.PolicyName==AiDefensePlanner.Policy && AiDefensePlanner.RecoveryOrder(item.Action))
+                defense.ApplyRecoveryReceipt(item.Action,terminalReceipt,armies);
+            item.Receipt(terminalReceipt);
             if(item.Scout)scoutPlanner.ObserveReceipt(armies,item.Action,status);
             if(item.PolicyName=="expansion"&&item.Action.Kind==PlayableCommandKind.BuildAt&&status==PlayableAiDeliveryStatus.Applied)
                 scoutPlanner.ReleasePreparation(armies,item.Action.SiteId,item.Action.EntityIds.SingleOrDefault());

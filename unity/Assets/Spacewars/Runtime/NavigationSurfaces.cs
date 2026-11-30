@@ -12,7 +12,13 @@ namespace Spacewars.Runtime
             using(scope){var r=scope.OwnedReservation();foreach(var actor in Crowd.Units){
                 if(!actor.Moving)continue;
                 if(!installedExecutions.TryGetValue(actor.Id,out var installed)||installed.StorageOwner?.Corridor?.TypedRoute==null||!actor.GoalLocation.HasValue)throw new ArgumentException("Moving physical actor lost its accepted typed route.");
-                var route=installed.StorageOwner.Corridor.TypedRoute;int cursor=0;
+                var corridor=installed.StorageOwner.Corridor;
+                var route=corridor.TypedRoute;
+                if(route.RecastPlan==null){
+                    ValidateIndependentMotorSuffix(actor,corridor.Corridor.ExecutionEndpoint);
+                    continue;
+                }
+                int cursor=0;
                 if(memberGroups.TryGetValue(actor.Id,out var groupId)){var member=groups[groupId].Members.Single(m=>m.Entity==actor.Id);if(member.Recast.Request>0)cursor=member.Recast.Cursor;}
                 if(cursor<0||cursor>=route.Legs.Count||route.Legs[cursor].From.SurfaceId!=actor.Location.SurfaceId)throw new ArgumentException("Physical actor/cursor surface mismatch.");
                 var at=actor.Location;var provider=route.Legs[0].RecastAuthorityProvider;
@@ -38,7 +44,12 @@ namespace Spacewars.Runtime
             if(!physicalHostBudget.TryOpenScope(NavigationPreparationKind.Decode,Generation,0,out var scope))throw new InvalidOperationException("Authored Recast restore qualification refused.");
             using(scope){var r=scope.OwnedReservation();foreach(var actor in Crowd.Units){
                 if(!actor.Moving||actor.InstalledRequest==0)continue;
-                if(!installedExecutions.TryGetValue(actor.Id,out var installed)||installed.StorageOwner?.Corridor?.TypedRoute?.RecastPlan==null||!actor.GoalLocation.HasValue)throw new ArgumentException("Moving authored Recast actor lost its accepted typed route.");
+                if(!installedExecutions.TryGetValue(actor.Id,out var installed)||installed.StorageOwner?.Corridor?.TypedRoute==null||!actor.GoalLocation.HasValue)throw new ArgumentException("Moving authored Recast actor lost its accepted typed route.");
+                var corridor=installed.StorageOwner.Corridor;
+                if(corridor.TypedRoute.RecastPlan==null){
+                    ValidateIndependentMotorSuffix(actor,corridor.Corridor.ExecutionEndpoint);
+                    continue;
+                }
                 if(installedExecutions.IsDetached(actor.Id)){
                     // A replacement command can own membership before its route is Ready.
                     // The old motor then follows its saved waypoints without group pacing or cursor.
@@ -56,6 +67,14 @@ namespace Spacewars.Runtime
                     !NavRecastIntervals.TryContinuationRejoin(route,state,actor.Location,actor.localRoute,actor.localIndex,actor.route,actor.routeIndex,actor.GoalLocation.Value,r,out _,Crowd,actor.Id))
                     throw new ArgumentException($"Invalid current authored Recast continuation actor={actor.Id} cursor={state.Cursor} routeIndex={actor.routeIndex}.");
             }}
+        }
+        private void ValidateIndependentMotorSuffix(NavUnit actor,NavLocation endpoint)
+        {
+            var at=actor.Location;
+            foreach(var point in actor.localRoute.Skip(actor.localIndex).Concat(actor.route.Skip(actor.routeIndex)))
+                if(!geometry.SegmentFree(at.Position,point,actor.Radius,Crowd.PhysicalLayer(at))||
+                   !Crowd.Traverse(at,point,actor.Radius,out at))throw new ArgumentException("Invalid saved independent route.");
+            if(!at.Equals(endpoint))throw new ArgumentException("Saved independent route endpoint changed.");
         }
         private void ValidateAuthoredMotorSuffix(NavLocation location,NavLocation? goal,double radius,System.Collections.Generic.IEnumerable<NavPoint> remaining)
         {

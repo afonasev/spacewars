@@ -49,9 +49,16 @@ namespace Spacewars.Headless
         }
         public static void AssertOrders(ArmyRecoveryManifest input,PlayableAuthorityTick authority)
         {
-            var v=authority.ParticipantView("east-owner");
-            if(input.OriginalRaidIds.Any(id=>!v.Entities.Any(u=>u.Id==id&&u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove&&u.CurrentOrder.Destination.Equals(new NavPoint(input.Commands[0].X,input.Commands[0].Z))))||
-                !v.Entities.Any(u=>u.Id==input.GuardId&&u.Held&&!u.Moving&&u.OrderStamp?.Kind==PlayableCommandKind.Hold))throw new InvalidOperationException("Raid/guard ordinary orders not effective");
+            if(!OrdersEffective(input,authority))
+                throw new InvalidOperationException("Raid/guard ordinary orders not effective");
+        }
+        internal static bool OrdersEffective(ArmyRecoveryManifest input,PlayableAuthorityTick authority)
+        {
+            var view=authority.ParticipantView("east-owner");
+            var target=new NavPoint(input.Commands[0].X,input.Commands[0].Z);
+            return input.OriginalRaidIds.All(id=>view.Entities.Any(u=>u.Id==id&&
+                    u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove&&u.CurrentOrder.Destination.Equals(target)))&&
+                view.Entities.Any(u=>u.Id==input.GuardId&&u.Held&&!u.Moving&&u.OrderStamp?.Kind==PlayableCommandKind.Hold);
         }
     }
 }

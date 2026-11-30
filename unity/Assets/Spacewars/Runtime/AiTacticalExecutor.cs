@@ -342,7 +342,7 @@ namespace Spacewars.Runtime
             int waveSpace=fieldWave?Math.Max(0,army.MinimumViableForce+missingLine-army.Reinforcements.Length):int.MaxValue;
             var candidates=o.Entities.Where(u=>waveSpace>0&&allowReinforcement&&Eligible(u)&&(!omitExplorerEscort||u.Kind!=PlayableEntityKind.Explorer)&&
                 (u.Kind!=PlayableEntityKind.Igla||AiArmyPlanner.IsArmyPolicy(tacticalOwner)&&
-                    core.Any(c=>AiEconomyAdmission.IglaCover(c.Kind)>0))&&((u.Kind!=PlayableEntityKind.Cerberus&&(tacticalOwner==AiDefensePlanner.Policy||rebuilding))||
+                    core.Any(c=>AiEconomyAdmission.IglaCover(c.Kind)>0))&&((!PlayableUnitRules.RequiresTierThree(u.Kind)&&(tacticalOwner==AiDefensePlanner.Policy||rebuilding))||
                 AiReinforcementPolicy.PreferredReceiver(o,registry,army,u,p,ai??AiProfile.Initial,knowledge)==army.Id)&&(core.Length>0||rebuilding&&o.RouteProofs.Any(r=>r.UnitId==u.Id&&AiReinforcementPolicy.Home(o,r)&&SafeRoute(o,r,p,knowledge)))&&(tacticalOwner!=AiDefensePlanner.Policy||!u.Held&&u.CurrentOrder==null&&u.Queue==null&&u.NavigationOutcome==NavigationOutcome.Idle&&
                 core.Any(c=>o.RouteProofs.Any(r=>r.UnitId==u.Id&&r.Kind==PlayableRouteTargetKind.FriendlyAnchor&&r.TargetId==c.Id&&SafeRoute(o,r,p)))));
             if(fieldWave&&waveSpace>0&&core.Length>0)

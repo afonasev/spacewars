@@ -18,7 +18,7 @@ namespace Spacewars.Presentation
         private static readonly Unity.Profiling.ProfilerMarker FogMarker=new Unity.Profiling.ProfilerMarker("Spacewars.Main.Fog");
         private static readonly Unity.Profiling.ProfilerMarker HudMarker=new Unity.Profiling.ProfilerMarker("Spacewars.Main.Hud");
         private static readonly Unity.Profiling.ProfilerMarker MapsMarker=new Unity.Profiling.ProfilerMarker("Spacewars.Main.Maps");
-        private readonly CertifiedRouteLane routeLane=new CertifiedRouteLane();
+        private CertifiedRouteLane routeLane=new CertifiedRouteLane();
         private PlayableProfile profile;
         internal static PlayableProfile LoadNormalProfile()=>PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text)));
         private PlayableRuntime runtime;
@@ -54,9 +54,12 @@ namespace Spacewars.Presentation
         private readonly Dictionary<int,GameObject> shells=new Dictionary<int,GameObject>();
         private VisualElement root,top,bottom,modal,dragBox;
         private VisualElement hudRow,buildRegion,armyRegion,commandRegion,buildActions,modalCard;
+        private Button keyboardHoldAction, keyboardStopAction;
+        private Label keyboardCommandHint;
+        private bool? displayedAlternativeKeyboard;
         private Label creditsLabel,selectionLabel,noticeLabel,queueLabel,modalTitle,modalCaption,objective;
         private ProgressBar progress;
-        private Button hawkButton,skatButton,iglaButton,cerberusButton,shkvalButton,explorerButton,tankButton,resumeButton,modalRestartButton,modalExitButton,provingStartButton,provingLabButton,hudFocusButton,buildGauss,buildRepairTower,buildTurret,buildHangar,buildFactory,buildRefinery,buildScience,buildCenter,cancelBuilding;
+        private Button hawkButton,skatButton,leviathanButton,iglaButton,cerberusButton,shkvalButton,explorerButton,tankButton,resumeButton,modalRestartButton,modalExitButton,provingStartButton,provingLabButton,hudFocusButton,buildGauss,buildRepairTower,buildTurret,buildHangar,buildFactory,buildRefinery,buildScience,buildCenter,cancelBuilding;
         private Label siteLabel;
         private int selectedSite,selectedSlot;
         private long generation,sequence,noticeSequence,lastTick=-1;
@@ -168,7 +171,7 @@ namespace Spacewars.Presentation
                 input.Select=Select;input.Order=Order;input.Stop=()=>Submit(PlayableCommandKind.Stop);input.Hold=()=>Submit(PlayableCommandKind.Hold);
                 input.CancelContext=()=>{if(CancelScanTarget())return true;if(CancelTeamSignal())return true;if(mapOpen){CloseMap();return true;}return CloseBattleContext();};input.TogglePause=()=>Pause(!menuPaused);input.Restart=Restart;input.FocusLost=()=>{if(!battleHudUnattended&&!routePerformanceEvidence)Pause(true);};
                 input.IsPointerOverUi=OverUi;input.IsKeyboardInUi=()=>MenuOwnsInput||spectatorMode&&root?.focusController?.focusedElement is VisualElement focus&&focus!=root||!ProvingPreparation&&(root?.focusController?.focusedElement is Button||root?.focusController?.focusedElement is TextField);
-                input.MapAt=MapAt;input.MapSelect=MapSelect;input.MapPan=PanMap;input.MapOrder=MapOrder;input.ToggleMap=ToggleMap;input.CloseMap=CloseMap;
+                input.MapAt=MapAt;input.MapSelect=MapSelect;input.MapPan=PanMap;input.MapOrder=MapOrder;input.ToggleMap=ToggleMap;input.CloseMap=()=>{if(!lanSignalMap)CloseMap();};
                 input.Pan=Pan;input.Zoom=Zoom;input.Drag=DrawDrag;
                 BindKeyboardCommands();BindChatInput();
                 input.AttackModeChanged=active=>{commandCursor?.Set(false);notice="";};
@@ -177,6 +180,7 @@ namespace Spacewars.Presentation
                 CreateLobby();
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 for(int i=0;i+1<args.Length;i++)if(args[i]=="-orbitalUiEvidence")orbitalEvidence=args[i+1];
+                StartLanEvidence(args);
                 if(orbitalEvidence!=null)StartCoroutine(CaptureOrbitalUiEvidence());
                 if(earlyScoutOutput!=null)StartCoroutine(LoadingPreparation.Run(RunEarlyScoutEntry(),error=>{File.WriteAllText(Path.Combine(earlyScoutOutput,"failure.txt"),error.ToString());runtime?.RequestStop();Application.Quit(1);}));
                 if(battleBenchmark)StartCoroutine(LoadingPreparation.Run(RunBattleBenchmark(args),error=>{Debug.LogException(error);runtime?.RequestStop();Application.Quit(1);}));
@@ -186,7 +190,7 @@ namespace Spacewars.Presentation
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 if(evidence!=null&&Array.IndexOf(args,"-fleetFinishEvidence")>=0)StartCoroutine(LoadingPreparation.Run(CaptureFleetFinishEvidence(),e=>{File.WriteAllText(Path.Combine(evidence,"fleet-result.txt"),"FAIL "+e);Debug.LogException(e);runtime?.RequestStop();Flush();Application.Quit(1);}));
                 if(evidence!=null&&Array.IndexOf(args,"-provingGroundEvidence")>=0)StartCoroutine(LoadingPreparation.Run(CaptureProvingGroundEvidence(),e=>{File.WriteAllText(Path.Combine(evidence,"proving-result.txt"),"FAIL "+e);Debug.LogException(e);runtime?.RequestStop();Flush();Application.Quit();}));
-                if(lobbyEvidence!=null&&Array.IndexOf(args,"-lobbyManual")<0)StartCoroutine(CaptureLobbyEvidence());
+                if(lobbyEvidence!=null&&Array.IndexOf(args,"-lobbyManual")<0)StartCoroutine(LoadingPreparation.Run(CaptureLobbyEvidence(), FailLobbyEvidence));
                 for(int i=0;i+1<args.Length;i++)if(args[i]=="-screenAssignmentEvidence")StartScreenAssignmentEvidence(args[i+1]);
                 if(evidence!=null&&Array.IndexOf(args,"-battleHudEvidence")>=0)StartCoroutine(CaptureBattleHudEvidence());
                 if(evidence!=null&&Array.IndexOf(args,"-hawkFlightEvidence")>=0)StartCoroutine(CaptureHawkFlightEvidence());
@@ -217,7 +221,7 @@ namespace Spacewars.Presentation
         {
             var panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ConstantPixelSize;
             var doc=localCoordinator==null?gameObject.AddComponent<UIDocument>():localCoordinator.GetComponent<UIDocument>();if(localCoordinator==null){doc.panelSettings=panel;ownedPanelSettings=panel;}else{Destroy(panel);panel=doc.panelSettings;}
-            panelRoot=doc.rootVisualElement;root=new VisualElement{name="local-seat-hud"};root.style.position=Position.Absolute;root.style.left=root.style.right=root.style.top=root.style.bottom=0;panelRoot.Add(root);if(localCoordinator==null)OrbitalTheme.ConfigurePanel(panel,panelRoot,()=> (runtime?.Latest,runtime?.TargetTicksPerSecond??0));root.pickingMode=PickingMode.Ignore;root.focusable=true;root.tabIndex=-1;OrbitalTheme.Install(root);menuNavigation=new NativeMenuNavigation(root,()=>MenuPad,()=>WorldPadOwnsToolkit||WorldKeyboardOwnsToolkit,()=>MenuOwnsInput||SeatUsesKeyboard){Focused=()=>localInputFocused,WorldOwnsNavigation=()=>WorldCameraOwnsToolkit,ShowGamepadHints=()=>MenuPadHints};
+            panelRoot=doc.rootVisualElement;root=new VisualElement{name="local-seat-hud"};root.style.position=Position.Absolute;root.style.left=root.style.right=root.style.top=root.style.bottom=0;panelRoot.Add(root);if(localCoordinator==null)OrbitalTheme.ConfigurePanel(panel,panelRoot,()=> (runtime?.Latest,runtime?.TargetTicksPerSecond??0),ReadHostPing);root.pickingMode=PickingMode.Ignore;root.focusable=true;root.tabIndex=-1;OrbitalTheme.Install(root);menuNavigation=new NativeMenuNavigation(root,()=>MenuPad,()=>WorldPadOwnsToolkit||WorldKeyboardOwnsToolkit,()=>MenuOwnsInput||SeatUsesKeyboard){Focused=()=>localInputFocused,WorldOwnsNavigation=()=>WorldCameraOwnsToolkit,ShowGamepadHints=()=>MenuPadHints};
             orderMarkerLayer=new PlayableOrderMarkerLayer(location=>PlayableOrderMarkerLayer.WorldPoint(root,cameraView,profile,location));root.Insert(0,orderMarkerLayer);
             root.style.unityFont=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");root.style.fontSize=16;root.style.color=Ink;
             top=Panel();top.name="match-header";top.style.right=20;top.style.top=16;top.style.minHeight=48;top.style.flexDirection=FlexDirection.Row;top.style.flexWrap=Wrap.Wrap;top.style.alignItems=Align.Center;StyleRegion(top);root.Add(top);
@@ -246,6 +250,7 @@ namespace Spacewars.Presentation
             hawkButton=Button("Ястреб · "+profile.HawkCreditCost,()=>Submit(PlayableCommandKind.QueueHawk,new[]{productionFactory}));productionActions.Add(hawkButton);
             skatButton=Button("Скат · "+profile.SkatCreditCost,()=>Submit(PlayableCommandKind.QueueSkat,new[]{productionFactory}));
             productionActions.Add(skatButton);
+            leviathanButton=Button("Левиафан",()=>Submit(PlayableCommandKind.QueueLeviathan,new[]{productionFactory}));productionActions.Add(leviathanButton);
             iglaButton=Button("Игла",()=>Submit(PlayableCommandKind.QueueIgla,new[]{productionFactory}));productionActions.Add(iglaButton);
             shkvalButton=Button("Шквал · "+profile.ShkvalCreditCost,()=>Submit(PlayableCommandKind.QueueShkval,new[]{productionFactory}));productionActions.Add(shkvalButton);
             explorerButton=Button("Исследователь · "+profile.ExplorerCreditCost,()=>Submit(PlayableCommandKind.QueueExplorer,new[]{productionFactory}));productionActions.Add(explorerButton);
@@ -256,9 +261,11 @@ namespace Spacewars.Presentation
             StyleProgress(progress);
             queueLabel=new Label();armyRegion.Add(queueLabel);CreateProductionHud(armyRegion);CreateScienceHud(armyRegion);CreateSelectionRoster(armyRegion);armyRegion.Add(cancelBuilding);
             commandRegion=new VisualElement();commandRegion.style.width=220;commandRegion.style.marginLeft=14;commandRegion.style.display=DisplayStyle.None;hudRow.Add(commandRegion);
-            var holdAction=Button("HOLD · H",()=>Submit(PlayableCommandKind.Hold));holdAction.name="command-hold";commandRegion.Add(holdAction);
-            var stopAction=Button("Стоп · S",()=>Submit(PlayableCommandKind.Stop));stopAction.name="command-stop";commandRegion.Add(stopAction);CreateBuildingLifecycleHud(commandRegion);
-            var commandHint=new Label("ПКМ — приказ\nA — атаковать\nF6 — выбрать действие");commandHint.style.whiteSpace=WhiteSpace.Normal;commandHint.style.color=Muted;commandHint.style.fontSize=13;commandHint.style.marginTop=10;commandRegion.Add(commandHint);armyRegion.Add(lifecycleLabel);CreateBattleRing();
+            keyboardHoldAction=Button("",()=>Submit(PlayableCommandKind.Hold));keyboardHoldAction.name="command-hold";commandRegion.Add(keyboardHoldAction);
+            keyboardStopAction=Button("",()=>Submit(PlayableCommandKind.Stop));keyboardStopAction.name="command-stop";commandRegion.Add(keyboardStopAction);CreateBuildingLifecycleHud(commandRegion);
+            keyboardCommandHint=new Label();keyboardCommandHint.style.whiteSpace=WhiteSpace.Normal;keyboardCommandHint.style.color=Muted;keyboardCommandHint.style.fontSize=13;keyboardCommandHint.style.marginTop=10;commandRegion.Add(keyboardCommandHint);armyRegion.Add(lifecycleLabel);CreateBattleRing();
+            displayedAlternativeKeyboard = null;
+            UpdateKeyboardCommandHints();
             noticeLabel=new Label();noticeLabel.style.marginTop=8;noticeLabel.style.fontSize=13;noticeLabel.style.whiteSpace=WhiteSpace.Normal;noticeLabel.style.backgroundColor=PanelColor;noticeLabel.style.color=new Color(.92f,.78f,.48f);bottom.Add(noticeLabel);
             modal=new VisualElement();modal.style.position=Position.Absolute;modal.style.left=0;modal.style.right=0;modal.style.top=0;modal.style.bottom=0;modal.style.backgroundColor=new Color(.015f,.035f,.045f,.84f);modal.style.alignItems=Align.Center;modal.style.justifyContent=Justify.Center;modal.style.display=DisplayStyle.None;root.Add(modal);
             modalCard=new VisualElement{name="match-menu-card"};modalCard.AddToClassList("orbital-match-menu");modalCard.style.width=540;modalCard.style.maxWidth=Length.Percent(100);modalCard.style.paddingLeft=30;modalCard.style.paddingRight=30;modalCard.style.paddingTop=28;modalCard.style.paddingBottom=28;StyleRegion(modalCard);modal.Add(modalCard);
@@ -316,7 +323,7 @@ namespace Spacewars.Presentation
         }
         private VisualElement Panel(){var p=new VisualElement();p.style.position=Position.Absolute;p.style.backgroundColor=PanelColor;p.style.paddingLeft=16;p.style.paddingRight=16;p.style.paddingTop=10;p.style.paddingBottom=10;return p;}
         private Button Button(string text,Action action){var b=new Button(()=>{action();if(ModalVisible())SyncModalFocus();else root.Focus();}){text=text,focusable=true};StyleAction(b);return b;}
-        private bool OverUi(Vector2 p){if(cameraView!=null&&!cameraView.pixelRect.Contains(p))return true;if(root?.panel==null)return false;var q=RuntimePanelUtils.ScreenToPanel(root.panel,new Vector2(p.x,Screen.height-p.y));return orbitalOpen||OrbitalHudAtPanel(q)||ChatMessageAtPanel(q)||ProvingGroundOverUi(q)||(spectatorMode&&spectatorPanel!=null&&spectatorPanel.worldBound.Contains(q))||top.worldBound.Contains(q)||compactMap.parent.worldBound.Contains(q)||armyRegion.worldBound.Contains(q)||(armyComposition.style.display.value==DisplayStyle.Flex&&armyComposition.worldBound.Contains(q))||(battleRing.style.display.value==DisplayStyle.Flex&&battleRing.ContainsPanelPoint(q))||(ResultsVisible&&postMatch.Root.worldBound.Contains(q))||(modal.style.display==DisplayStyle.Flex&&modal.worldBound.Contains(q));}
+        private bool OverUi(Vector2 p){if(cameraView!=null&&!cameraView.pixelRect.Contains(p))return true;if(root?.panel==null)return false;var q=RuntimePanelUtils.ScreenToPanel(root.panel,new Vector2(p.x,Screen.height-p.y));return SharedMapClockAt(q)||orbitalOpen||OrbitalHudAtPanel(q)||ChatMessageAtPanel(q)||ProvingGroundOverUi(q)||(spectatorMode&&spectatorPanel!=null&&spectatorPanel.worldBound.Contains(q))||top.worldBound.Contains(q)||compactMap.parent.worldBound.Contains(q)||armyRegion.worldBound.Contains(q)||(armyComposition.style.display.value==DisplayStyle.Flex&&armyComposition.worldBound.Contains(q))||(battleRing.style.display.value==DisplayStyle.Flex&&battleRing.ContainsPanelPoint(q))||(ResultsVisible&&postMatch.Root.worldBound.Contains(q))||(modal.style.display==DisplayStyle.Flex&&modal.worldBound.Contains(q));}
 
         private void StartSession()=>StartSessionCore(true);
         private void StartSessionCore(bool initializeLocal){CloseChat();ResetSpectatorPresentation();gameplayAudio?.ResetAudio();keyboardGroups.Reset();ResetKeyboardCamera();ResetPostMatch();ClearArtilleryEffects();confirmSaleBuilding=0;menuPaused=paused=false;routeService?.Dispose();routeService=new UnityHostRouteService(routeLane);world.Clear();CloseMap();input?.ClearMode();foreach(var shell in shells.Values)Destroy(shell);shells.Clear();runtime=CreateSessionRuntime(++generation);
@@ -503,7 +510,7 @@ namespace Spacewars.Presentation
         }
         private void Submit(PlayableCommandKind kind,int[] ids=null,NavPoint target=default(NavPoint),int targetId=0,long productionOrderId=0,PlayableEntityKind unitKind=PlayableEntityKind.Tank,PlayableResearchKind researchKind=PlayableResearchKind.TankChassis,PlayableOrderMode mode=PlayableOrderMode.Replace,int relaySiteId=0,NavLocation? location=null)
         {
-            if(BotSeat||runtime==null||paused||restarting||quitting||matchSetup?.Spectator==true)return;
+            if(BotSeat||runtime==null&&!RemoteMatch||paused||restarting||quitting||matchSetup?.Spectator==true)return;
             if(inspectionEntityId!=0&&ids==null)return;
             ReconcileHumanOrders();
             var recipients=ids??selection.ToArray();
@@ -551,12 +558,12 @@ namespace Spacewars.Presentation
         }
         private void ReconcileHumanOrders()
         {
-            if(!ReferenceEquals(humanOrdersRuntime,runtime)||runtime==null||runtime.IsStopRequested||restarting||quitting){repeatOrders.Clear();humanOrders.Cancel();humanOrderCallbacks.Clear();humanOrderSenders.Clear();humanOrdersRuntime=runtime;}
+            if(!ReferenceEquals(humanOrdersRuntime,runtime)||runtime==null&&!RemoteMatch||runtime?.IsStopRequested==true||restarting||quitting){repeatOrders.Clear();humanOrders.Cancel();humanOrderCallbacks.Clear();humanOrderSenders.Clear();humanOrdersRuntime=runtime;}
         }
         private void DrainHumanOrders()
         {
             if(localCoordinator!=null){localCoordinator.DrainHumanOrders();return;}
-            ReconcileHumanOrders();if(runtime==null||runtime.IsStopRequested||restarting||quitting||paused)return;
+            ReconcileHumanOrders();if(runtime==null&&!RemoteMatch||runtime?.IsStopRequested==true||restarting||quitting||paused)return;
             try{while(humanOrders.TryTake(out var intent,out var destinations,out var relaySiteId)){
                 humanOrderCallbacks.TryGetValue(intent,out var completed);humanOrderCallbacks.Remove(intent);
                 var sender=humanOrderSenders[intent];humanOrderSenders.Remove(intent);
@@ -578,7 +585,7 @@ namespace Spacewars.Presentation
                 if (destination.Location.HasValue) command=command.WithResolvedLocation(destination.Location.Value);
                 else if(intent.TargetLocation.HasValue && intent.Target.Equals(destination.Target))
                     command=command.WithResolvedLocation(intent.TargetLocation.Value);
-                var result=runtime.TrySubmit(command);AudioCommand(command,result.Accepted,radioOrder);if(result.Accepted)orderMarkers.Submitted(view,command);
+                var result=RemoteMatch?LanGuest.Submit(command):runtime.TrySubmit(command);AudioCommand(command,result.Accepted,radioOrder);if(result.Accepted)orderMarkers.Submitted(view,command);
                 if (result.Accepted) repeatOrders.Submitted(intent, command);
                 accepted|=result.Accepted;
                 if(completed!=null){completed(command,result);continue;}
@@ -588,8 +595,30 @@ namespace Spacewars.Presentation
             return accepted;
         }
         private string Friendly(PlayableCommandStatus status){switch(status){case PlayableCommandStatus.Accepted:return "";case PlayableCommandStatus.Cancelled:return "";case PlayableCommandStatus.Applied:return "";case PlayableCommandStatus.InsufficientCredits:return "Недостаточно кредитов";case PlayableCommandStatus.OccupiedPad:return "Площадка занята";case PlayableCommandStatus.InvalidEntity:return "Недоступный объект для приказа";case PlayableCommandStatus.InvalidTarget:return "Недоступная цель";case PlayableCommandStatus.Overflow:return "Слишком много приказов, повторите";default:return "Приказ отклонён";}}
-        private void Pause(bool value){if(value)CloseOrbital();if(ProvingPreparation){provingUnit=null;CloseProvingConstruction();}if(localCoordinator!=null){localCoordinator.PauseFrom(this,value);return;}if(runtime==null||restarting||quitting||(!value&&matchSetup!=null&&!matchSetup.Spectator&&localPresentations.Any(seat=>!seat.SeatReady)))return;if(runtime.Result!=null){resultOverview=false;ShowPostMatch();return;}confirmSaleBuilding=0;finishConfirmation=false;if(finishMatch!=null)finishMatch.text="Завершить матч";menuPaused=value;paused=value||view?.Mission?.TutorialPauseHeld==true;BroadcastPause(value);if(!value){CloseChildMenu();menuNavigation?.SetScope(null);}runtime.RequestPause(value);input?.ClearMode();CloseMap();Record("pause="+value);}
-        private void Restart(){if(provingGround!=null){ResetProvingGround();return;}if(localCoordinator!=null){localCoordinator.Restart();return;}if(runtime==null||restarting||quitting)return;Record("restart requested");restarting=true;runtime.RequestStop();}
+        private void Pause(bool value)
+        {
+            // Presentation preparation registers seats before their HUDs are ready.
+            if (value && (localCoordinator ?? this).preparing) return;
+            if (LanMatch) { SetLanLocalMenu(value); return; }
+            if (value) CloseOrbital();
+            if (ProvingPreparation) { provingUnit = null; CloseProvingConstruction(); }
+            if (localCoordinator != null) { localCoordinator.PauseFrom(this, value); return; }
+            if (runtime == null || restarting || quitting ||
+                (!value && matchSetup != null && !matchSetup.Spectator && localPresentations.Any(seat => !seat.SeatReady))) return;
+            if (runtime.Result != null) { resultOverview = false; ShowPostMatch(); return; }
+            confirmSaleBuilding = 0;
+            finishConfirmation = false;
+            if (finishMatch != null) finishMatch.text = "Завершить матч";
+            menuPaused = value;
+            paused = value || view?.Mission?.TutorialPauseHeld == true;
+            BroadcastPause(value);
+            if (!value) { CloseChildMenu(); menuNavigation?.SetScope(null); }
+            runtime.RequestPause(value);
+            input?.ClearMode();
+            CloseMap();
+            Record("pause=" + value);
+        }
+        private void Restart(){if(LanMatch)return;if(provingGround!=null){ResetProvingGround();return;}if(localCoordinator!=null){localCoordinator.Restart();return;}if(runtime==null||restarting||quitting)return;Record("restart requested");restarting=true;runtime.RequestStop();}
         private void Quit(){
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if(qaDeadlinePath!=null){BeginQaFinish(routePerformanceStarted<0?"FAIL entry did not reach match":"route harness requested exit",routePerformanceStarted<0);return;}
@@ -619,9 +648,10 @@ namespace Spacewars.Presentation
         private void UpdateFrameState()
         {
             LogRuntimeFailure();
-            TickMenuInput();UpdateLobby();
+            TickMenuInput();PumpLan();UpdateLobby();
             if(preparingPresentation){if(runtime!=null)ServiceRoutes();return;} // Host preparation still needs its route pump; presentation remains covered.
-            if(returningToLobby&&(runtime==null||runtime.IsStopped)){DisposeLocalChildren();ResetLocalViewport();ResetPostMatch();returningToLobby=false;runtime=null;view=null;world.Clear();selection.Clear();CloseMap();if(returningToMain){returningToMain=false;ShowMainMenu();}else ShowLobby();return;}
+            if(lanReturnToRoom&&runtime?.IsStopped==true){CompleteLanHostReturn();return;}
+            if(returningToLobby&&(runtime==null||runtime.IsStopped)){DisposeLocalChildren();ResetLocalViewport();ResetPostMatch();returningToLobby=false;runtime=null;view=null;world.Clear();selection.Clear();CloseMap();if(LanMatch){returningToMain=false;ShowLanCatalog();}else if(returningToMain){returningToMain=false;ShowMainMenu();}else ShowLobby();return;}
             if(inLobby&&!preparing){
                 ClearIncomeMarkers();
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -629,20 +659,25 @@ namespace Spacewars.Presentation
 #endif
                 return;
             }
-            if(runtime==null)return;
-            runtime.RequestUnitWrecksEnabled(NativeGraphicsSettings.UnitWrecksEnabled);
-            if(runtime.IsStopped){if(quitting){if(Runtime.OriginalGroupDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.OriginalGroupDiagnostics.Save(Path.Combine(evidence,"original-group-disposition.bin"));Runtime.OriginalGroupDiagnostics.Stop();}if(Runtime.NavigationArrivalDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.NavigationArrivalDiagnostics.Save(Path.Combine(evidence,"arrival-diagnostic.bin"));Record("arrival-diagnostic FLUSH dropped="+Runtime.NavigationArrivalDiagnostics.Dropped);Runtime.NavigationArrivalDiagnostics.Stop();}Flush();Application.Quit();return;}if(restarting)StartSession();}
+            if(runtime==null&&!RemoteMatch)return;
+            runtime?.RequestUnitWrecksEnabled(NativeGraphicsSettings.UnitWrecksEnabled);
+            if(runtime?.IsStopped==true){if(quitting){if(Runtime.OriginalGroupDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.OriginalGroupDiagnostics.Save(Path.Combine(evidence,"original-group-disposition.bin"));Runtime.OriginalGroupDiagnostics.Stop();}if(Runtime.NavigationArrivalDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.NavigationArrivalDiagnostics.Save(Path.Combine(evidence,"arrival-diagnostic.bin"));Record("arrival-diagnostic FLUSH dropped="+Runtime.NavigationArrivalDiagnostics.Dropped);Runtime.NavigationArrivalDiagnostics.Stop();}Flush();Application.Quit();return;}if(restarting)StartSession();}
             ReadPresentationFrame();var captured=ownerFrame;if(view==null)return;DrainHumanOrders();
             RefreshLocalKeyboardBinding();input.WorldInputEnabled=!BotSeat&&childMenu==null&&!inLobby&&!preparing&&!returningToLobby&&SeatReady&&!menuPaused&&(!paused||ProvingPreparation)&&!restarting&&!quitting&&(view.Outcome==PlayableMatchOutcome.Playing||resultOverview)&&!ResultsVisible&&string.IsNullOrEmpty(view.Failure);input.CommandInputEnabled=input.WorldInputEnabled&&matchSetup?.Spectator!=true;
             input.PlacementInputEnabled=ProvingPreparation&&provingUnit.HasValue;
             RebindPresentation();
             long phase=routeFrames==null?0:System.Diagnostics.Stopwatch.GetTimestamp();
-            using(RouteServiceMarker.Auto())ServiceRoutes();routeServiceFrameMs=RouteStageElapsed(ref phase);
+            using(RouteServiceMarker.Auto())if(runtime!=null)ServiceRoutes();routeServiceFrameMs=RouteStageElapsed(ref phase);
             using(RenderMarker.Auto())Render();renderFrameMs=RouteStageElapsed(ref phase);
             using(HudMarker.Auto())UpdateHud();hudFrameMs=RouteStageElapsed(ref phase);
             using(MapsMarker.Auto())UpdateMaps();mapsFrameMs=RouteStageElapsed(ref phase);
             UpdateLifecycleMarkers();UpdateIncomeMarkers();UpdateTeamSignalPresentation();UpdateScanPresentation();UpdateMatchNotifications();PollBattleController();UpdateKeyboardPresentation();UpdateBotCamera();
-            var allReceipts=runtime.DrainReceipts().ToArray();var markerReceipts=allReceipts.Where(r=>r.OwnerId==LocalOwnerId).ToArray();foreach(var receipt in markerReceipts){if(receipt.Sequence>=noticeSequence&&!(receipt.Status==PlayableCommandStatus.Applied&&receipt.Message==null)){noticeSequence=receipt.Sequence;notice=Friendly(receipt.Status);}Record("receipt "+receipt.Sequence+" "+receipt.Status+" latency_ms="+receipt.LatencyMilliseconds);}
+            var allReceipts=RemoteMatch?LanGuest.DrainReceipts():runtime.DrainReceipts().ToArray();var markerReceipts=allReceipts.Where(r=>r.OwnerId==LocalOwnerId).ToArray();foreach(var receipt in markerReceipts){if(receipt.Sequence>=noticeSequence&&!(receipt.Status==PlayableCommandStatus.Applied&&receipt.Message==null)){noticeSequence=receipt.Sequence;notice=Friendly(receipt.Status);}Record("receipt "+receipt.Sequence+" "+receipt.Status+" latency_ms="+receipt.LatencyMilliseconds);}
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if(lanEvidence!=null)
+                foreach(var receipt in markerReceipts)
+                    if(receipt.Status==PlayableCommandStatus.Applied)lanLastAppliedReceipt=receipt.AppliedTick;
+#endif
             ObserveScanReceipts(markerReceipts);UpdateOrderMarkers(markerReceipts);if(orbitalOpen)orbitalModal.BringToFront();PresentLocalChildren(captured,allReceipts);foreach(var receipt in allReceipts)gameplayAudio?.Receipt(receipt,generation);
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             DriveResponsiveUiEvidence();
@@ -751,6 +786,17 @@ namespace Spacewars.Presentation
         private bool observerIdleHudInitialized;
         private long observerIdleHudGeneration=-1;
         private PlayableOwner observerIdleHudOwner;
+        private void UpdateKeyboardCommandHints()
+        {
+            bool alternative = PlayableKeyboardLayout.IsAlternative;
+            if (displayedAlternativeKeyboard == alternative) return;
+            displayedAlternativeKeyboard = alternative;
+            var layout = alternative ? PlayableKeyboardLayout.Alternative : PlayableKeyboardLayout.Classic;
+            keyboardHoldAction.text = $"HOLD · {layout.Hold}";
+            keyboardStopAction.text = $"Стоп · {layout.Stop}";
+            keyboardCommandHint.text = $"ПКМ — приказ\n{layout.Attack} — атаковать\nF6 — выбрать действие";
+        }
+
         private void UpdateHud()
         {
             using var measure=PerformanceProfile.Measure(ProfileStage.BattleHud);
@@ -786,11 +832,12 @@ namespace Spacewars.Presentation
             progress.style.display=building!=null&&(building.Progress<1||factory!=null)?DisplayStyle.Flex:DisplayStyle.None;
             UpdateProductionHud(factory);UpdateBuildingLifecycleHud(building);UpdateScienceHud(building);
             bool hasUnits=view.Entities.Any(e=>selection.Contains(e.Id)),hasBuilding=!spectatorMode&&building?.PrivateState!=null;
-            commandRegion.Q<Button>("command-hold").style.display=commandRegion.Q<Button>("command-stop").style.display=hasUnits?DisplayStyle.Flex:DisplayStyle.None;
+            UpdateKeyboardCommandHints();
+            keyboardHoldAction.style.display=keyboardStopAction.style.display=hasUnits?DisplayStyle.Flex:DisplayStyle.None;
             sellBuilding.style.display=repairBuilding.style.display=lifecycleLabel.style.display=hasBuilding?DisplayStyle.Flex:DisplayStyle.None;
             commandRegion.style.display=DisplayStyle.None;
             UpdateBattleHud(building);
-            noticeLabel.text=notice;modal.style.display=(!campaignTutorialShowing||menuPaused)&&childMenu==null&&LocalMenuVisible&&(menuPaused&&runtime?.Result==null||view.Outcome!=PlayableMatchOutcome.Playing&&(campaignConfiguration!=null||runtime?.Result==null)||restarting||!string.IsNullOrEmpty(view.Failure))?DisplayStyle.Flex:DisplayStyle.None;
+            noticeLabel.text=notice;modal.style.display=(!campaignTutorialShowing||menuPaused)&&childMenu==null&&LocalMenuVisible&&(menuPaused&&CurrentMatchResult==null||view.Outcome!=PlayableMatchOutcome.Playing&&(campaignConfiguration!=null||CurrentMatchResult==null)||restarting||!string.IsNullOrEmpty(view.Failure))?DisplayStyle.Flex:DisplayStyle.None;
             pauseSettings.style.display=view.Outcome==PlayableMatchOutcome.Playing&&!restarting?DisplayStyle.Flex:DisplayStyle.None;pauseMain.style.display=campaignConfiguration!=null?DisplayStyle.Flex:DisplayStyle.None;
             modalExitButton.style.display=view.Outcome==PlayableMatchOutcome.Playing?DisplayStyle.None:DisplayStyle.Flex;
             resumeButton.style.display=view.Outcome==PlayableMatchOutcome.Playing&&!restarting?DisplayStyle.Flex:DisplayStyle.None;
@@ -803,9 +850,10 @@ namespace Spacewars.Presentation
             modalTitle.style.color=!string.IsNullOrEmpty(view.Failure)||view.Outcome==PlayableMatchOutcome.PlayerLost?Danger:view.Outcome==PlayableMatchOutcome.PlayerWon?Cyan:Ink;
             UpdateProvingMenu();
             if(menuPaused&&provingGround!=null)modal.BringToFront();
-            SyncModalFocus();
+            UpdateLanPauseText();
+            if(!lanResumeCatalog&&!lanSignalMap)SyncModalFocus();
             UpdatePostMatch();
-            if(provingGround!=null)finishMatch.style.display=DisplayStyle.None;
+            if(provingGround!=null||RemoteMatch)finishMatch.style.display=DisplayStyle.None;
             UpdateResponsiveVisibility();UpdateCampaignHud();
             if(spectator)
             {
@@ -829,7 +877,14 @@ namespace Spacewars.Presentation
 #endif
             Flush();}
         private void OnDestroy(){
+            foreach (var match in backgroundMatches)
+            {
+                match.Runtime.RequestStop();
+                match.Host.Dispose();
+                match.Routes.Dispose();
+            }
+            backgroundMatches.Clear();
             if(localCoordinator==null)runtime?.RequestStop();
-            EndAtmosphere();humanOrders.Cancel();humanOrderCallbacks.Clear();humanOrderSenders.Clear();battleCursorVisual?.RemoveFromHierarchy();StopAllCoroutines();SetSystemCursorHidden(false);if(startupLoadingHost)Destroy(startupLoadingHost);if(startupLoadingPanel)Destroy(startupLoadingPanel);DisposeLocalChildren();if(ownedPanelSettings)Destroy(ownedPanelSettings);if(localCoordinator!=null){runtime=null;root?.RemoveFromHierarchy();}if(cameraView!=null)Destroy(cameraView.gameObject);if(padWhiteArrow)Destroy(padWhiteArrow);if(padRedArrow)Destroy(padRedArrow);commandCursor?.Dispose();menuNavigation?.Dispose();if(nativeMainMenu!=null)Destroy(nativeMainMenu.gameObject);ClearArtilleryEffects();if(artilleryTransparent)Destroy(artilleryTransparent);projectileVisuals.Dispose();if(lobbyTerrain)Destroy(lobbyTerrain);mapTerrain?.Dispose();tacticalFog?.Dispose();tacticalTerrain?.Dispose();world?.Dispose();routeService?.Dispose();routeFrames?.Dispose();preciseFrames?.Dispose();metrics?.Dispose();actions?.Dispose();}
+            EndAtmosphere();humanOrders.Cancel();humanOrderCallbacks.Clear();humanOrderSenders.Clear();battleCursorVisual?.RemoveFromHierarchy();StopAllCoroutines();SetSystemCursorHidden(false);if(startupLoadingHost)Destroy(startupLoadingHost);if(startupLoadingPanel)Destroy(startupLoadingPanel);DisposeLocalChildren();if(ownedPanelSettings)Destroy(ownedPanelSettings);if(localCoordinator!=null){runtime=null;root?.RemoveFromHierarchy();}if(cameraView!=null)Destroy(cameraView.gameObject);if(padWhiteArrow)Destroy(padWhiteArrow);if(padRedArrow)Destroy(padRedArrow);commandCursor?.Dispose();menuNavigation?.Dispose();DisposeLanConnections();if(nativeMainMenu!=null)Destroy(nativeMainMenu.gameObject);ClearArtilleryEffects();if(artilleryTransparent)Destroy(artilleryTransparent);projectileVisuals.Dispose();if(lobbyTerrain)Destroy(lobbyTerrain);mapTerrain?.Dispose();tacticalFog?.Dispose();tacticalTerrain?.Dispose();world?.Dispose();routeService?.Dispose();routeFrames?.Dispose();preciseFrames?.Dispose();metrics?.Dispose();actions?.Dispose();}
     }
 }

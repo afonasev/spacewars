@@ -1,0 +1,823 @@
+{
+  "schema": 2,
+  "baseline": "v0.6.21",
+  "balance_reviewed": true,
+  "entries": [
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "В сетевом каталоге появились комнаты для игры через интернет. Если прямое соединение недоступно, игра подключается через ретранслятор.",
+      "en": "The multiplayer browser now lists Internet rooms. The game uses a relay if players cannot connect directly.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Можно создать комнату в локальной сети, выбрать карту и состав, а после матча вернуться в ту же комнату.",
+      "en": "You can host a LAN room, choose a map and roster, and return to the same room after the match.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Панели состава и карты в сетевой комнате одной высоты. Чат закреплён снизу, непрозрачность его фона составляет 60%.",
+      "en": "The roster and map panels in the multiplayer room have the same height. Chat sits at the bottom and its background is 60% opaque.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.22-network-room.png",
+          "source_commit": "79b45f6f8b2249dd56c1339f476b27a0a0656063",
+          "ru": "Сетевая комната с четырьмя участниками и длинной историей чата",
+          "en": "A multiplayer room with four participants and a long chat history"
+        }
+      ]
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Перед началом сетевого матча в чате комнаты идёт отсчёт от пяти до старта.",
+      "en": "The room chat counts down from five before a multiplayer match starts."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Длинная история чата прокручивается между кнопками комнаты и полем ввода. Чат хранит до 128 сообщений.",
+      "en": "Long chat histories scroll between the room controls and the input field. Chat keeps up to 128 messages."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Кнопка назначения экрана видна только у мест, которыми управляют игроки с этого компьютера.",
+      "en": "The screen assignment button appears only for seats controlled from this computer."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Переключение окна во время подготовки матча больше не вызывает ошибку паузы.",
+      "en": "Switching windows while a match is loading no longer triggers a pause error."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Картой, местами и палитрой цветов в сетевой комнате можно управлять с геймпада.",
+      "en": "You can use a controller to select the map, manage seats, and pick colors in the room."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "В сетевой игре поддерживается разделение экрана для нескольких участников с одного компьютера.",
+      "en": "Network matches support multiple players sharing a computer in split-screen."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "В матче видна задержка связи с хостом.",
+      "en": "The match HUD shows latency to the host."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "На паузе и при потере соединения баннер показывает имя и цвет участника, которого ждёт матч.",
+      "en": "Pause and connection-loss banners show the name and color of the participant the match is waiting for."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Подключённые гости могут обмениваться сообщениями и командными сигналами, пока связь с хостом восстанавливается.",
+      "en": "Connected guests can still chat and send team pings while the host connection recovers."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "После сдачи открывается экран результатов. Из него можно вернуться в сетевой каталог.",
+      "en": "Surrender opens the results screen, with a route back to the multiplayer browser."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "При первом запуске матча на «Переправе» рельеф готовится быстрее.",
+      "en": "Three Crossings prepares terrain faster on the first match launch."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "«Сетевая игра» открывает каталог из главного меню. Пункт «Кампания» временно скрыт.",
+      "en": "Multiplayer opens the room browser from the main menu. The Campaign entry is temporarily hidden."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Главное меню показывает состояние связи с сервером.",
+      "en": "The main menu shows the server connection status."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В настройках появилась альтернативная раскладка с WASD и Q / E / F. Обе раскладки можно посмотреть в схеме управления.",
+      "en": "Settings now offer an alternate keyboard layout using WASD and Q / E / F. The controls guide previews both layouts."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В раскрывающихся списках текущий выбор отмечен отдельно от строки в фокусе.",
+      "en": "Dropdowns distinguish the selected value from the focused option.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.22-dropdown.png",
+          "source_commit": "deacb87ac187773ef86aa116117271f3fda9198c",
+          "ru": "Выбор раскладки в настройках",
+          "en": "Keyboard layout options in Settings"
+        }
+      ]
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Нажатие на часы миникарты открывает паузу, в том числе при разделённом экране.",
+      "en": "Selecting the minimap clock opens the pause menu, including in split-screen."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В разделённом экране TAB переключает карту и список участников.",
+      "en": "In split-screen, Tab switches between the map and roster."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Карточки показывают тип брони рядом с прочностью и указывают, против каких целей оружие получает бонус.",
+      "en": "Cards show armor type beside health and name the targets that take bonus damage."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В круговом меню фокус и недоступные действия теперь визуально различаются.",
+      "en": "The radial menu distinguishes focus from unavailable actions."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Описание заказа вынесено из полосы прогресса.",
+      "en": "Order text now sits outside the progress bar."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Зависимые исследования появляются после необходимых улучшений центра или юнита.",
+      "en": "Dependent research appears after the required facility or unit upgrade."
+    },
+    {
+      "category_ru": "Полигон",
+      "category_en": "Proving ground",
+      "ru": "На полигоне можно менять рельеф.",
+      "en": "You can change the terrain in the proving ground."
+    },
+    {
+      "category_ru": "Полигон",
+      "category_en": "Proving ground",
+      "ru": "Исследования на полигоне сгруппированы по ступеням и подписаны именами юнитов.",
+      "en": "Proving ground research is grouped by tier and labeled by unit."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "«Левиафан» доступен в ангаре III. Тяжёлый крейсер атакует наземные цели залпом.",
+      "en": "The tier III hangar can produce the Leviathan, a heavy cruiser that fires salvos at ground targets.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "«Вепрь» получил два отдельных исследования. Шасси II улучшает скорость, а усиленный корпус III требует шасси II.",
+      "en": "The Boar now has two separate upgrades. Tier II Chassis improves speed and is required for the tier III Reinforced Hull."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "«Игла» после исследования «Сквозной импульс» поражает лучом ещё одну цель с учётом её брони.",
+      "en": "The Needle’s Piercing Pulse upgrade lets its beam hit one additional target, with damage based on that target’s armor."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "«Ястреб» может исследовать бронебойные боеголовки для дополнительного урона по тяжёлой броне.",
+      "en": "The Hawk can research armor-piercing warheads for bonus damage against heavy armor."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "Взрыв ракеты «Шквала» поражает только наземные цели. Прямое попадание получает бонус по зданиям, взрыв получает бонус по лёгкой броне.",
+      "en": "The Squall rocket blasts ground targets only. Direct hits gain a bonus against structures and splash gains a bonus against light armor."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "Пулемёты «Исследователя», огнемёты «Цербера» и лёгкая турель получают бонус по лёгкой броне.",
+      "en": "Explorer guns, Cerberus flamethrowers, and the light turret gain bonus damage against light armor."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "«Панцирь», «Игла» и «Левиафан» получают бонус по тяжёлой броне.",
+      "en": "The Gauss Turret, Needle, and Leviathan gain bonus damage against heavy armor."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Боты могут строить «Левиафаны» в ангаре III.",
+      "en": "Bots can build Leviathans at tier III hangars."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Бот с избыточным доходом от нефтезаводов может построить вторую фабрику.",
+      "en": "A bot can spend surplus refinery income on a second factory."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "В воздушном дебюте ва-банк бот отправляет в первой волне три «Ястреба».",
+      "en": "The air all-in sends three Hawks in its first wave."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "На коротких маршрутах танки объезжают препятствия и раньше освобождают выезд с фабрики.",
+      "en": "On short routes, tanks steer around obstacles and clear the factory exit sooner."
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "Лёгкий бонус урона по типу брони",
+      "en": "Light damage bonus against an armor type",
+      "balance": {
+        "before": null,
+        "after": 25,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Боевые правила",
+      "category_en": "Combat rules",
+      "ru": "Сильный бонус урона по типу брони",
+      "en": "Strong damage bonus against an armor type",
+      "balance": {
+        "before": null,
+        "after": 50,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Цербер · урон огнемёта",
+      "en": "Cerberus flamethrower damage",
+      "balance": {
+        "before": 20,
+        "after": 16,
+        "unit": {
+          "ru": "HP/с",
+          "en": "HP/s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Цербер · скорость",
+      "en": "Cerberus speed",
+      "balance": {
+        "before": 2.4,
+        "after": 3,
+        "unit": {
+          "ru": "м/с",
+          "en": "m/s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Игла · базовый урон",
+      "en": "Needle base damage",
+      "balance": {
+        "before": 16,
+        "after": 19,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Игла · размер в армии",
+      "en": "Needle army capacity cost",
+      "balance": {
+        "before": 3,
+        "after": 4,
+        "unit": {
+          "ru": "места",
+          "en": "slots"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Вепрь · базовая прочность",
+      "en": "Boar base health",
+      "balance": {
+        "before": 100,
+        "after": 110,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Вепрь · урон снаряда",
+      "en": "Boar shell damage",
+      "balance": {
+        "before": 8,
+        "after": 11,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Шквал · площадной урон",
+      "en": "Squall splash damage",
+      "balance": {
+        "before": 20,
+        "after": 16,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Исследователь · пауза между залпами ракет по земле",
+      "en": "Explorer ground rocket reload",
+      "balance": {
+        "before": 1.1,
+        "after": 1.2,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · цена производства",
+      "en": "Leviathan production cost",
+      "balance": {
+        "before": null,
+        "after": 400,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · прочность",
+      "en": "Leviathan health",
+      "balance": {
+        "before": null,
+        "after": 350,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · урон снаряда",
+      "en": "Leviathan shell damage",
+      "balance": {
+        "before": null,
+        "after": 18,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · дальность атаки",
+      "en": "Leviathan attack range",
+      "balance": {
+        "before": null,
+        "after": 8,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · скорость",
+      "en": "Leviathan speed",
+      "balance": {
+        "before": null,
+        "after": 3.5,
+        "unit": {
+          "ru": "м/с",
+          "en": "m/s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · время производства",
+      "en": "Leviathan production time",
+      "balance": {
+        "before": null,
+        "after": 45,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "Левиафан · размер в армии",
+      "en": "Leviathan army capacity cost",
+      "balance": {
+        "before": null,
+        "after": 8,
+        "unit": {
+          "ru": "мест",
+          "en": "slots"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · оборона",
+      "category_en": "Balance · defenses",
+      "ru": "Турель · дальность",
+      "en": "Light turret range",
+      "balance": {
+        "before": 10,
+        "after": 9.5,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · оборона",
+      "category_en": "Balance · defenses",
+      "ru": "Панцирь · прочность",
+      "en": "Gauss Turret health",
+      "balance": {
+        "before": 300,
+        "after": 400,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · оборона",
+      "category_en": "Balance · defenses",
+      "ru": "Панцирь · цена",
+      "en": "Gauss Turret cost",
+      "balance": {
+        "before": 400,
+        "after": 300,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · оборона",
+      "category_en": "Balance · defenses",
+      "ru": "Панцирь · урон",
+      "en": "Gauss Turret damage",
+      "balance": {
+        "before": 50,
+        "after": 35,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · оборона",
+      "category_en": "Balance · defenses",
+      "ru": "Панцирь · перезарядка",
+      "en": "Gauss Turret reload",
+      "balance": {
+        "before": 4,
+        "after": 3,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · оборона",
+      "category_en": "Balance · defenses",
+      "ru": "Панцирь · дальность",
+      "en": "Gauss Turret range",
+      "balance": {
+        "before": 11.5,
+        "after": 10,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Улучшение фабрики · цена",
+      "en": "Factory upgrade cost",
+      "balance": {
+        "before": 300,
+        "after": 150,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Улучшение ангара · цена",
+      "en": "Hangar upgrade cost",
+      "balance": {
+        "before": 300,
+        "after": 150,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Штурмовые орудия Исследователя · цена",
+      "en": "Explorer assault guns cost",
+      "balance": {
+        "before": 200,
+        "after": 150,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Штурмовые орудия Исследователя · время исследования",
+      "en": "Explorer assault guns research time",
+      "balance": {
+        "before": 40,
+        "after": 30,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Ракеты Исследователя · цена исследования",
+      "en": "Explorer rocket research cost",
+      "balance": {
+        "before": 300,
+        "after": 250,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Шасси Вепря · цена",
+      "en": "Boar chassis cost",
+      "balance": {
+        "before": 300,
+        "after": 150,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Шасси Вепря · время исследования",
+      "en": "Boar chassis research time",
+      "balance": {
+        "before": 40,
+        "after": 30,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Шасси Вепря · бонус прочности",
+      "en": "Boar chassis health bonus",
+      "balance": {
+        "before": 20,
+        "after": null,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Усиленный корпус Вепря · цена",
+      "en": "Boar reinforced hull cost",
+      "balance": {
+        "before": null,
+        "after": 250,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Усиленный корпус Вепря · время исследования",
+      "en": "Boar reinforced hull research time",
+      "balance": {
+        "before": null,
+        "after": 45,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Усиленный корпус Вепря · базовая прочность после исследования",
+      "en": "Boar base health with the reinforced hull",
+      "balance": {
+        "before": 110,
+        "after": 140,
+        "unit": {
+          "ru": "HP",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Бронебойные боеголовки Ястреба · цена",
+      "en": "Hawk armor-piercing warheads cost",
+      "balance": {
+        "before": null,
+        "after": 200,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Бронебойные боеголовки Ястреба · время исследования",
+      "en": "Hawk armor-piercing warheads research time",
+      "balance": {
+        "before": null,
+        "after": 45,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Сквозной импульс Иглы · цена",
+      "en": "Needle Piercing Pulse cost",
+      "balance": {
+        "before": null,
+        "after": 250,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Сквозной импульс Иглы · время исследования",
+      "en": "Needle Piercing Pulse research time",
+      "balance": {
+        "before": null,
+        "after": 45,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Сквозной импульс Иглы · доля базового урона второй цели",
+      "en": "Needle Piercing Pulse base damage retained for the second target",
+      "balance": {
+        "before": null,
+        "after": 70,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Наведение Шквала · цена",
+      "en": "Squall guidance cost",
+      "balance": {
+        "before": 200,
+        "after": 250,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · исследования",
+      "category_en": "Balance · research",
+      "ru": "Наведение Шквала · время исследования",
+      "en": "Squall guidance research time",
+      "balance": {
+        "before": 40,
+        "after": 45,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    }
+  ]
+}

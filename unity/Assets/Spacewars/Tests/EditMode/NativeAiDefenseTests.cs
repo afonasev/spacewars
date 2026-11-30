@@ -641,29 +641,42 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void DefenseRecovery_AggregatePendingCapacityRoundtripsAcrossReactionLongerThanCadence()
         {
-            var basis=DefenseConfig();
-            // Capacity=1 cannot admit macro work while survival still owns every slot.
-            // Keep the 100-tick/reaction/restore contract, but place the observed threat
-            // within the existing defenders' weapon range so actual combat clears it.
-            var scenario=basis.ScenarioUnits.Select(u=>u.LogicalPlayer==2?new OfflineScenarioUnit(u.LogicalPlayer,u.Kind,new NavPoint(-12,-4),u.Heading,u.Upgraded):u).ToArray();
-            Assert.True(scenario.Where(u=>u.LogicalPlayer==1).Any(u=>AiOpponentSelector.Distance(u.Position,scenario.Single(e=>e.LogicalPlayer==2).Position)<=P.TankRange));
-            var c=new OfflineMatchConfiguration(P,basis.SourceIdentity,basis.MapIdentity,basis.RouteProvenance,basis.Seed,basis.Roster.ToArray(),basis.Starts.ToArray(),basis.Sites.ToArray(),basis.Obstacles.ToArray(),new double[,]{{0,100},{100,0}},scenario:scenario,scenarioBuildings:basis.ScenarioBuildings.ToArray());
+            var c=DefenseConfig();
             var data=AiProfile.Initial.CopyData();data.revision++;
             data.fields.Single(f=>f.path=="difficulty.fighter.reactionSeconds").value=2;
+            data.fields.Single(f=>f.path=="difficulty.fighter.control.reactionMaxSeconds").value=2;
             data.fields.Single(f=>f.path=="difficulty.fighter.actionsPerDecision").value=1;
             data.fields.Single(f=>f.path=="difficulty.recruit.actionsPerDecision").value=1;
             var ai=new AiProfile(data);var a=new PlayableAuthorityTick(c,71,ai);
             using(var host=new UnityHostRouteService())
             {
-                bool pending=false,macro=false;
+                bool pending=false,macro=false,threatCleared=false;
+                long firstPending=-1;
+                long cadence=AiProfile.SecondsToTicks(ai.DifficultyValue(AiDifficulty.Fighter,"decisionSeconds"),30);
+                var domain=Get(a,"domain");
+                var damage=domain.GetType().GetMethod("Damage",BindingFlags.Instance|BindingFlags.NonPublic);
                 for(int tick=0;tick<100;tick++)
                 {
                     Step(a,host);var owner=Owner(a);var items=((System.Collections.IEnumerable)Get(owner,"pendingItems")).Cast<object>().ToArray();
-                    pending|=items.Any(item=>(string)Get(item,"PolicyName")==AiDefensePlanner.Policy);
+                    bool hasDefense=items.Any(item=>(string)Get(item,"PolicyName")==AiDefensePlanner.Policy);
+                    if(hasDefense&&firstPending<0)firstPending=a.Tick;
+                    pending|=hasDefense;
                     macro|=items.Any(item=>new[]{"economy","production","research","scout"}.Contains((string)Get(item,"PolicyName")));
                     Assert.LessOrEqual(items.Length,1,"Aggregate accepted pending actions must obey the existing C9 capacity, including old actions plus newly selected policies");
                     Assert.DoesNotThrow(()=>{var b=PlayableAuthorityTick.RestoreBytes(a.CaptureBytes(),c,ai);CollectionAssert.AreEqual(a.CaptureBytes(),b.CaptureBytes());b.Stop();});
+                    if(!threatCleared&&hasDefense&&a.Tick-firstPending>=cadence)
+                    {
+                        // The accepted defense has survived a complete review cadence.
+                        // End the threat before delivery to exercise cancellation and slot reuse.
+                        var view=a.ParticipantView("west-owner");
+                        var threat=view.Entities.Single(entity=>entity.Owner!=view.Owner);
+                        damage.Invoke(domain,new object[]{threat.Id,100000});
+                        threatCleared=true;
+                    }
                 }
+                Assert.True(threatCleared,"Defense must occupy the pending slot through a complete ordinary decision cadence.");
+                Assert.True(((PlayableAiOwnerLoop)Owner(a)).Checkpoint.Records.Any(record=>record.Policy==AiDefensePlanner.Policy&&record.Status==PlayableAiDeliveryStatus.Cancelled),
+                    "Threat loss must release the actual scheduled defense.");
                 TestContext.WriteLine("Aggregate capacity diagnostic: pendingDefense="+pending+" pendingMacro="+macro+" bank="+a.ParticipantView("west-owner").Credits+" records="+string.Join(" | ",((PlayableAiOwnerLoop)Owner(a)).Checkpoint.Records.Select(x=>x.Policy+":"+x.Status+":"+x.DueTick+":"+x.Message)));
                 Assert.True(pending,"actual defense was admitted");Assert.True(macro,"actual affordable macro work was admitted alongside the capacity-bound defense lifecycle");a.Stop();
             }
@@ -699,7 +712,7 @@ namespace Spacewars.Tests.EditMode
         [TestCase(6)][TestCase(7)][TestCase(8)][TestCase(9)][TestCase(10)][TestCase(11)][TestCase(12)] public void DefenseRecovery_PrivateSchemaRejectsHistoricalVersionsWithoutMutation(int schema)
         {
             var c=DefenseConfig();var a=new PlayableAuthorityTick(c,71);var original=a.CaptureBytes();var state=PlayableWorldState.Decode(original);
-            Assert.AreEqual(15,BitConverter.ToInt32(state.AiAuthority,4));Buffer.BlockCopy(BitConverter.GetBytes(schema),0,state.AiAuthority,4,4);
+            Assert.AreEqual(AiStateWire.Version,BitConverter.ToInt32(state.AiAuthority,4));Buffer.BlockCopy(BitConverter.GetBytes(schema),0,state.AiAuthority,4,4);
             Assert.Throws<ArgumentException>(()=>PlayableAuthorityTick.RestoreBytes(state.Encode(),c));CollectionAssert.AreEqual(original,a.CaptureBytes());a.Stop();
         }
         [Test] public void DefenseRecovery_ProgressClockUsesObservedMovementAndDamageNotReceipts()

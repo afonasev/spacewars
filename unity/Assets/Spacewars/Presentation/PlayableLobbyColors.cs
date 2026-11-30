@@ -1,4 +1,4 @@
-using System.Linq;
+using System;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -9,9 +9,12 @@ namespace Spacewars.Presentation
     {
         private VisualElement lobbyColorOverlay;
         private Button lobbyColorAnchor;
-        private void OpenLobbyColorPicker(LobbyColorField field,NativeLobbyParticipant participant)
+        private VisualElement colorReturnScope;
+        private Action colorReturnBack;
+        private void OpenLobbyColorPicker(LobbyColorField field, Func<int,bool> occupied, VisualElement scope, Action back)
         {
             CloseLobbyScreenPicker(false);CloseLobbyColorPicker(false);lobbyColorAnchor=field.Trigger;
+            colorReturnScope=scope; colorReturnBack=back;
             lobbyColorOverlay=new VisualElement{name="lobby-color-overlay"};
             lobbyColorOverlay.style.position=Position.Absolute;
             lobbyColorOverlay.style.left=lobbyColorOverlay.style.right=lobbyColorOverlay.style.top=lobbyColorOverlay.style.bottom=0;
@@ -28,7 +31,7 @@ namespace Spacewars.Presentation
             Button selected=null;
             for(int i=0;i<NativeLobbyConfiguration.ColorHex.Length;i++)
             {
-                int color=i;bool taken=lobbySetup.Participants.Any(p=>p!=participant&&p.Color==color);
+                int color=i;bool taken=occupied(color);
                 var option=new Button(()=>{field.value=color;CloseLobbyColorPicker();}){name="lobby-color-option-"+i,tooltip=NativeLobbyConfiguration.ColorNames[i]+(taken?" · занят":"")};
                 option.style.height=optionHeight;option.style.minHeight=optionHeight;option.style.flexShrink=0;
                 option.style.marginLeft=option.style.marginRight=option.style.marginTop=option.style.marginBottom=0;
@@ -52,7 +55,7 @@ namespace Spacewars.Presentation
             var overlay=lobbyColorOverlay;var anchor=lobbyColorAnchor;lobbyColorOverlay=null;lobbyColorAnchor=null;overlay.RemoveFromHierarchy();
             if(menuNavigation?.Scope==overlay)
             {
-                if(restoreFocus)menuNavigation.SetScope(lobbyScreen,ShowMainMenu,anchor);
+                if(restoreFocus)menuNavigation.SetScope(colorReturnScope,colorReturnBack,anchor);
                 else menuNavigation.SetScope(null);
             }
             if(restoreFocus)anchor?.Focus();

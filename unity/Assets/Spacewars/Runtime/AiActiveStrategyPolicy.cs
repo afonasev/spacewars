@@ -84,8 +84,9 @@ namespace Spacewars.Runtime
                     }
                     return Exposed(at);
                 })/(double)units.Length;
-                double dps=tower.SystemsDisabled?0:PlayableUnitRules.DefenseWeapon(p,tower.Kind,
-                    DamageTarget.Ground,tower.WeaponSystemsLevel).Dps;
+                double dps=tower.SystemsDisabled?0:AiDefensePlanner.TargetClasses(units)
+                    .Select(t=>PlayableUnitRules.DefenseWeapon(p,tower.Kind,t.Class,tower.WeaponSystemsLevel,t.Armour).Dps)
+                    .DefaultIfEmpty().Max();
                 power+=dps*ai.Value("utility.forceHorizonSeconds")*exposed*(tower.Health/PlayableStatRounding.MaximumHealth(p,TerritoryRules.Health(p,tower.Kind)));
             }
             return power;
@@ -93,11 +94,11 @@ namespace Spacewars.Runtime
         internal static double CompatibleResistance(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableEntitySnapshot[] members,NavPoint point)
         {
             var local=o.Entities.Where(e=>e.Health>0&&o.IsHostile(e.Owner)&&AiOpponentSelector.Distance(e.Position,point)<=p.TankVisionRange).ToArray();
-            var compatible=local.Where(e=>members.Any(u=>PlayableUnitRules.Weapon(p,e,PlayableUnitRules.TargetFor(u.Kind)).Dps>0)).ToArray();
+            var compatible=local.Where(e=>members.Any(u=>PlayableUnitRules.Weapon(p,e,PlayableUnitRules.TargetFor(u.Kind),armour:PlayableUnitRules.Armour(u.Kind)).Dps>0)).ToArray();
             // Unanswered hostile weapons remain a threat even when the larger
             // army has a higher aggregate ground damage estimate.
             var targetClasses=AiDefensePlanner.TargetClasses(members);
-            var unanswered=compatible.Where(e=>!members.Any(u=>PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(e.Kind)).Dps>0));
+            var unanswered=compatible.Where(e=>!members.Any(u=>PlayableUnitRules.Weapon(p,u,PlayableUnitRules.TargetFor(e.Kind),armour:PlayableUnitRules.Armour(e.Kind)).Dps>0));
             return AiDefensePlanner.ForceAgainst(compatible,p,ai,targetClasses)+
                 AiDefensePlanner.ForceAgainst(unanswered,p,ai,targetClasses);
         }

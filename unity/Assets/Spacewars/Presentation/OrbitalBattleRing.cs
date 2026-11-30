@@ -48,21 +48,12 @@ namespace Spacewars.Presentation
                 Index=index;Count=count;Diameter=diameter;Disc=disc;gap=nextGap;corner=nextCorner;
             }
             public readonly RadialArtwork Icon;public readonly Label Title,Price,Badge;public readonly VisualElement Lock;
-            public SectorButton(){Icon=new RadialArtwork();Title=new Label{name="radial-sector-title"};Price=new Label{name="radial-sector-count"};Badge=new Label();Lock=new VisualElement{name="radial-sector-lock"};Lock.generateVisualContent+=DrawLock;
+            public SectorButton(){Icon=new RadialArtwork();Title=new Label{name="radial-sector-title"};Price=new Label{name="radial-sector-count"};Badge=new Label();Lock=new Image{name="radial-sector-lock",image=OrbitalGlyph.TextureFor("lock-panel"),scaleMode=ScaleMode.ScaleToFit};
                 foreach(var v in new VisualElement[]{Icon,Title,Price,Badge,Lock}){v.pickingMode=PickingMode.Ignore;v.style.position=Position.Absolute;Add(v);}
                 foreach(var v in new[]{Title,Price,Badge}){v.style.unityTextAlign=TextAnchor.MiddleCenter;v.style.fontSize=13;v.style.marginLeft=v.style.marginRight=v.style.marginTop=v.style.marginBottom=0;v.style.paddingLeft=v.style.paddingRight=v.style.paddingTop=v.style.paddingBottom=0;}
                 Price.style.color=OrbitalTheme.Muted;Badge.style.color=OrbitalTheme.Amber;Lock.style.display=DisplayStyle.None;
                 style.backgroundColor=Color.clear;style.borderTopWidth=style.borderBottomWidth=style.borderLeftWidth=style.borderRightWidth=0;
                 style.marginLeft=style.marginRight=style.marginTop=style.marginBottom=0;style.paddingLeft=style.paddingRight=style.paddingTop=style.paddingBottom=0;
-            }
-            static void DrawLock(MeshGenerationContext context)
-            {
-                // Fixed normalized padlock artwork, independent of fonts and emoji support.
-                var p=context.painter2D;var r=context.visualElement.contentRect;
-                Vector2 At(float x,float y)=>new Vector2(r.x+x*r.width,r.y+y*r.height);
-                p.strokeColor=OrbitalTheme.Muted;p.lineWidth=1.2f;
-                p.BeginPath();p.MoveTo(At(.28f,.45f));p.LineTo(At(.28f,.25f));p.BezierCurveTo(At(.28f,-.02f),At(.72f,-.02f),At(.72f,.25f));p.LineTo(At(.72f,.45f));p.Stroke();
-                p.BeginPath();p.MoveTo(At(.12f,.45f));p.LineTo(At(.88f,.45f));p.LineTo(At(.88f,.94f));p.LineTo(At(.12f,.94f));p.ClosePath();p.Stroke();
             }
             public Vector2 TextSpan(float top,float height,float anchor,float inset)
             {
@@ -155,10 +146,13 @@ namespace Spacewars.Presentation
             bool fitCached;
             (Vector2 anchor,float width,float height,float padding,float gap,float priceHeight,float rowWidth) fitKey;
             Rect fittedIcon,fittedPrice;
-            public void FitPortrait(Vector2 anchor,float desiredWidth,float desiredHeight,float padding,float rowGap)
+            public void FitPortrait(Vector2 anchor,float desiredWidth,float desiredHeight,float padding,float rowGap,string priceText=null)
             {
-                float priceHeight=string.IsNullOrEmpty(Price.text)?0:Price.style.height.value.value;
-                float priceWidth=priceHeight==0?0:Price.MeasureTextSize(Price.text,0,MeasureMode.Undefined,0,MeasureMode.Undefined).x;
+                priceText??=Price.text;
+                float priceHeight=string.IsNullOrEmpty(priceText)?0:Price.style.height.value.value;
+                float priceWidth=priceHeight==0?0:Price.MeasureTextSize(priceText,0,MeasureMode.Undefined,0,MeasureMode.Undefined).x;
+                if(priceHeight>0&&(float.IsNaN(priceWidth)||priceWidth<=0))
+                    priceWidth=priceText.Length*Price.style.fontSize.value.value*.65f;
                 bool repeat=!string.IsNullOrEmpty(Badge.text);
                 float rowWidth=priceWidth+(repeat?Badge.style.width.value.value+rowGap:0);
                 var key=(anchor,desiredWidth,desiredHeight,padding,rowGap,priceHeight,rowWidth);
@@ -353,6 +347,7 @@ namespace Spacewars.Presentation
             centre.text=title=="Строительство"?"ПОСТРОИТЬ":defenseTitle?title.ToUpperInvariant().Replace(" ","\n"):title.ToUpperInvariant();
             centre.style.fontSize=defenseTitle||title=="Строительство"?9:cardProfile.centreTextSize;centreIcon.Set(contextGlyph);
             centre.style.display=SingleDisc||size<200?DisplayStyle.None:DisplayStyle.Flex;centreIcon.style.display=SingleDisc?DisplayStyle.None:DisplayStyle.Flex;
+            float researchSide=float.PositiveInfinity;
             for(int i=0;i<next.Length;i++){
                 var a=next[i];var b=buttons[i];b.Geometry(i,next.Length,size,SingleDisc,cardProfile.sectorGap,cardProfile.petalCorner);b.style.width=size;b.style.height=size;
                 double angle=i/(double)next.Length*Math.PI*2-Math.PI/2;
@@ -401,7 +396,7 @@ namespace Spacewars.Presentation
                     b.Title.text=a.Label=="Первый штаб"?"Штаб 1":a.Label;b.Title.style.top=stackTop+portraitHeight+2;b.Title.style.whiteSpace=WhiteSpace.NoWrap;b.Title.style.height=titleHeight;b.Title.style.fontSize=cardProfile.textSize;
                 }
                 bool construction=a.Sector.Id.StartsWith("build:",StringComparison.Ordinal)&&!SingleDisc;
-                b.Lock.style.display=construction&&!a.Sector.Enabled?DisplayStyle.Flex:DisplayStyle.None;
+                b.Lock.style.display=a.MissingPrerequisite?DisplayStyle.Flex:DisplayStyle.None;
                 if(construction)
                 {
                     // The approved composition is authored at 360 px. This reference is a
@@ -438,8 +433,17 @@ namespace Spacewars.Presentation
                     b.Icon.style.left=x-side/2;
                     b.Icon.style.top=b.Icon.style.top.value.value+(iconHeight-side)/2;
                     b.Icon.style.width=b.Icon.style.height=side;
+
                 }
-                if(portrait&&!construction&&!SingleDisc&&inputMode!="baseWheel"&&!group&&!productionUnit)
+                if(a.Presentation?.IsResearch==true)
+                {
+                    float side=cardProfile.compositionSize;
+                    // Keep the same portrait position when sandbox prices are hidden.
+                    b.FitPortrait(new Vector2(x,y),side,side,cardProfile.labelGap,cardProfile.labelGap,
+                        a.Presentation.ResearchCost.Value.ToString("0"));
+                    researchSide=Mathf.Min(researchSide,b.Icon.style.width.value.value);
+                }
+                else if(portrait&&!construction&&!SingleDisc&&inputMode!="baseWheel"&&!group&&!productionUnit)
                 {
                     float desired=a.Presentation.Upgrade?cardProfile.upgradePortraitSize:cardProfile.compositionSize;
                     float aspect=iconWidth/iconHeight;
@@ -450,9 +454,18 @@ namespace Spacewars.Presentation
                     }
                     b.FitPortrait(new Vector2(x,y),aspect*desired,desired,cardProfile.labelGap,cardProfile.labelGap);
                 }
-                bool utility=a.Sector.Id=="rally"||a.Sector.Id.EndsWith(":repair")||a.Sector.Id.EndsWith(":sale")||a.Sector.Id.EndsWith(":remove");
+                bool utility=a.Sector.Id=="rally"||a.Sector.Id.EndsWith(":repair")||a.Sector.Id.EndsWith(":sale");
                 if(utility&&!SingleDisc)b.FitUtility(new Vector2(x,y),iconWidth,iconHeight,cardProfile.labelGap,cardProfile.sectorGap/2);
+                if(a.MissingPrerequisite && !construction)
+                {
+                    float iconW=b.Icon.style.width.value.value, iconH=b.Icon.style.height.value.value;
+                    float side=Mathf.Min(iconW,iconH)*.88f;
+                    b.Lock.style.width=b.Lock.style.height=side;
+                    b.Lock.style.left=b.Icon.style.left.value.value+(iconW-side)/2;
+                    b.Lock.style.top=b.Icon.style.top.value.value+(iconH-side)/2;
+                }
                 bool available=a.Sector.Enabled&&(a.Command!=null||a.Sector.Hold!="repeat");b.Title.style.color=available?OrbitalTheme.Ink:OrbitalTheme.Muted;
+                b.Price.style.color=available?OrbitalTheme.Ink:OrbitalTheme.Muted;
                 b.Title.style.unityTextAlign=b.Price.style.unityTextAlign=TextAnchor.MiddleCenter;
                 b.Title.style.textOverflow=TextOverflow.Clip;
                 b.Title.style.overflow=Overflow.Visible;
@@ -467,6 +480,20 @@ namespace Spacewars.Presentation
                 }
                 b.tooltip=a.Detail;
                 // Disabled reasons remain discoverable; host rejects unavailable and stale actions.
+            }
+            if(researchSide>0&&!float.IsPositiveInfinity(researchSide))
+            {
+                // Use the largest square that fits every research petal and its price.
+                researchSide=Mathf.Floor(researchSide);
+                for(int i=0;i<next.Length;i++)
+                {
+                    if(next[i].Presentation?.IsResearch!=true)continue;
+                    var icon=buttons[i].Icon;
+                    float inset=(icon.style.width.value.value-researchSide)/2;
+                    icon.style.left=icon.style.left.value.value+inset;
+                    icon.style.top=icon.style.top.value.value+inset;
+                    icon.style.width=icon.style.height=researchSide;
+                }
             }
             if(next.Length>0&&next[0].PlayerColor.HasValue)
             {
@@ -484,7 +511,6 @@ namespace Spacewars.Presentation
         static string ShortName(OfflinePadAction a)
         {
             string id=a.Sector.Id;if(id=="rally")return "Сбор";if(id.EndsWith(":sale"))return a.Label.StartsWith("✓")?"Подтвердить":"Продать";
-            if(id.EndsWith(":remove"))return a.Label.StartsWith("✓")?"Подтвердить":"Убрать";
             if(id.EndsWith(":repair"))return a.Label.StartsWith("Отменить")?"Стоп ремонт":"Ремонт";
             if(id.EndsWith(":tank-chassis"))return "Шасси";if(id.EndsWith(":explorer-assault-guns"))return "Орудия";if(id.EndsWith(":shkval-guidance"))return "Наведение";
             if(id.EndsWith(":ReinforcedConcrete"))return "Бетон I";if(id.EndsWith(":AdvancedReinforcedConcrete"))return "Бетон II";if(id.EndsWith(":HawkSalvoSystems"))return "Залп";
@@ -509,17 +535,15 @@ namespace Spacewars.Presentation
                 var item=actions[i];
                 bool available=item.Sector.Enabled&&(item.Command!=null||item.Sector.Hold!="repeat");
                 buttons[i].Icon.Set(item.Presentation?.Artwork??OrbitalPrecision.Glyph(item.Sector.Id),
-                    item.Presentation?.Upgrade==true,item.Sector.Id==highlighted,available,
-                    fitProductionPortrait:ProductionPortrait(item));
+                    item.Presentation?.Upgrade==true,false,available,
+                    fitProductionPortrait:ProductionPortrait(item),fitResearchArtwork:item.Presentation?.IsResearch==true);
             }
             face.MarkDirtyRepaint();
         }
-        Color OpticalFill(bool active,bool repeat=false)
+        internal static Color SectorFill(OfflinePadAction action)
         {
-            if(repeat)return OrbitalTheme.RepeatFill;
-            var color=Color.Lerp(OrbitalTheme.Panel,OrbitalTheme.Line,cardProfile.opticalSurfaceLift);
-            if(active)color=Color.Lerp(color,OrbitalTheme.Cyan,cardProfile.opticalSelectionTint);
-            color.a=1;return color;
+            bool available=action.Sector.Enabled && (action.Sector.Hold!="repeat" || action.Command!=null);
+            return available ? new Color32(23,57,72,255) : new Color32(51,59,64,255);
         }
         void OpticalSurface(Painter2D p,Color body,Action<float> contour,bool repeat=false)
         {
@@ -562,7 +586,7 @@ namespace Spacewars.Presentation
             if(SingleDisc)
             {
                 bool active=actions[0].Sector.Id==highlighted;
-                OpticalSurface(p,OpticalFill(active),t=>Disc(size*OuterRatio*t));
+                OpticalSurface(p,SectorFill(actions[0]),t=>Disc(size*OuterRatio*t));
                 OpticalEdge(p,()=>Disc(size*OuterRatio),active);
                 OpticalHighlight(p,c,size*OuterRatio-cardProfile.opticalEdgeInset,-Math.PI,0);return;
             }
@@ -575,7 +599,8 @@ namespace Spacewars.Presentation
                 void Petal()=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,size*OuterRatio,cardProfile.sectorGap,cardProfile.petalCorner);
                 bool reversing=a.Repeat&&a.Sector.Id==buildingX?.RepeatSector&&repeatCancel>0;
                 bool repeatFill=a.Repeat&&!reversing;
-                OpticalSurface(p,OpticalFill(active,repeatFill),t=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,Mathf.Lerp(size*InnerRatio,size*OuterRatio,t),cardProfile.sectorGap,cardProfile.petalCorner),repeatFill);
+                Color fill=SectorFill(a);
+                OpticalSurface(p,fill,t=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,Mathf.Lerp(size*InnerRatio,size*OuterRatio,t),cardProfile.sectorGap,cardProfile.petalCorner),repeatFill);
                 OpticalEdge(p,Petal,active);
                 float rim=size*OuterRatio-cardProfile.opticalEdgeInset;
                 double trim=RadialPetalGeometry.Inset(rim,cardProfile.sectorGap)+cardProfile.petalCorner/rim;
@@ -588,7 +613,7 @@ namespace Spacewars.Presentation
                 double progress=a.Progress??0;if(progress>0){p.strokeColor=OrbitalTheme.Cyan;p.lineWidth=4;p.BeginPath();p.MoveTo(At(start,.48f));for(int n=1;n<=24;n++)p.LineTo(At(start+(end-start)*Math.Min(1,progress)*n/24,.48f));p.Stroke();}
             }
             float centreRadius=size*InnerRatio-cardProfile.sectorGap/2;
-            OpticalSurface(p,OpticalFill(false),t=>Disc(centreRadius*t));OpticalEdge(p,()=>Disc(centreRadius),false);
+            OpticalSurface(p,Color.Lerp(OrbitalTheme.Panel,OrbitalTheme.Line,cardProfile.opticalSurfaceLift),t=>Disc(centreRadius*t));OpticalEdge(p,()=>Disc(centreRadius),false);
             OpticalHighlight(p,c,centreRadius-cardProfile.opticalEdgeInset,-Math.PI,0);
         }
 

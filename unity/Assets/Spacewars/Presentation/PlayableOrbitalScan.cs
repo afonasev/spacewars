@@ -121,7 +121,7 @@ namespace Spacewars.Presentation
             if(pad.startButton.wasPressedThisFrame){if(!ReinforcementTargeting)CancelScanTarget();(localCoordinator??this).PauseFrom(this,true);}
             else if(pad.buttonEast.wasPressedThisFrame)CancelScanTarget();
             else if(pad.selectButton.wasPressedThisFrame)ToggleMap();
-            else if(pad.buttonSouth.wasPressedThisFrame)ConfirmOrbitalTarget(padCursorGround,mapOpen,mapOpen?0:OrdinaryPadHit());
+            else if(!TacticalRosterOnly&&pad.buttonSouth.wasPressedThisFrame)ConfirmOrbitalTarget(padCursorGround,mapOpen,mapOpen?0:OrdinaryPadHit());
             return true;
         }
         private void UpdateScanPresentation()
@@ -144,7 +144,7 @@ namespace Spacewars.Presentation
             var kind=view.Orbital.ReinforcementQuote.Kind;
             bool showModels=reinforcement&&show&&!orbitalOpen&&CanOrbital;
             world?.SetReinforcementPreviewModels(showModels?points:null,kind,
-                showModels&&RadialActionPresentation.Upgraded(kind,view.OwnerResearch),valid,cameraView);
+                showModels&&RadialActionPresentation.Upgraded(kind,view.OwnerResearch,profile),valid,cameraView);
             double footprint=reinforcement?PlayableUnitRules.Radius(profile,kind):0;
             compactMap?.SetReinforcementPreview(points,kind,footprint,valid);
             tacticalMap?.SetReinforcementPreview(points,kind,footprint,valid);

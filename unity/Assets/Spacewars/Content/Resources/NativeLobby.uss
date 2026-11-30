@@ -15,6 +15,14 @@
 /* Constrain content to the popup viewport instead of measuring a wider single line. */
 .unity-base-dropdown__container-inner .unity-scroll-view__content-container { width: 100%; min-width: 0; }
 .unity-base-dropdown__item { flex-shrink: 0; }
+.menu-dropdown-popup { background-color: #0d1112; }
+.menu-dropdown-popup .unity-base-dropdown__item {
+    border-width: 0;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+.menu-dropdown-popup .menu-dropdown-selected .unity-base-dropdown__label { color: #70d9e8; }
+
 /* GenericDropdownMenu owns its ScrollView internally. Collapse both axes before layout. */
 .unity-base-dropdown .unity-scroller { visibility: hidden; }
 .unity-base-dropdown .unity-scroller--horizontal { height: 0; min-height: 0; }
@@ -67,8 +75,8 @@
 }
 .premium-participant .unity-base-field__input:focus,
 .premium-participant .unity-base-field:focus { border-color: #58d5dd; }
-#premium-lobby .unity-button { flex-direction: row; align-items: center; justify-content: center; }
-#premium-lobby .unity-button:focus { border-color: #58d5dd; background-color: #153c49; }
+.lobby-spatial-navigation .unity-button { flex-direction: row; align-items: center; justify-content: center; }
+.lobby-spatial-navigation .unity-button:focus { border-color: #58d5dd; background-color: #153c49; }
 
 
 .lobby-mode-switch {

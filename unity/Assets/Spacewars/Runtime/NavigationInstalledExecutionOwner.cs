@@ -20,7 +20,7 @@ namespace Spacewars.Runtime
             NavStorageAdmission.RequireOwned(reservation,request);NavStorageAdmission.RequireOwned(reservation,corridor);NavStorageAdmission.RequireOwned(reservation,route);
             if (verifiedPoints) return;
             int at=0;foreach(var leg in corridor.TypedRoute.Legs)if(leg.Kind==NavTypedLegKind.Surface){if(at>=route.Count-1||!route[at++].Equals(leg.To.Position))throw new ArgumentException("Installed route differs from corridor.");}
-            if(at+1!=route.Count||!route[at].Equals(request.Request.Goal))throw new ArgumentException("Installed endpoint differs from request.");
+            if(at+1!=route.Count||!route[at].Equals(corridor.Corridor.ExecutionEndpoint.Position))throw new ArgumentException("Installed endpoint differs from request.");
         }
         private static NavigationInstalledExecutionOwner Create(int entity,NavigationHostRequest request,NavigationHostCorridor corridor,NavRetainedArray<NavPoint> route,bool detached,INavStorageReservation reservation,bool owned,InstalledGeometryCertificateV2 certificate=null,bool verifiedPoints=false)
         {

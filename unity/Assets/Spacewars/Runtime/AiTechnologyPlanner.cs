@@ -85,12 +85,20 @@ namespace Spacewars.Runtime
             double danger=ownForce+hostileForce==0?0:hostileForce/(ownForce+hostileForce);
             bool viableArmy=own.Count(u=>catalog.LineWeight(u.Kind)>0)>=p.ArmySystemsMinimumUnits;
             bool militaryBasicsComplete=new[]{PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.ImprovedDefensiveSystems}.All(kind=>o.OwnerResearch.Any(r=>r.Kind==kind&&r.Complete));
-            var branches=AiResearchCatalog.All.Concat(o.ResearchAvailability.Any(r=>r.Kind==PlayableResearchKind.ReinforcedConcrete)||o.OwnerResearch.Any(r=>r.Kind==PlayableResearchKind.ReinforcedConcrete)?new[]{AiResearchCatalog.BuildingDurability}:Array.Empty<AiResearchDescriptor>()).Select(d=>{
+            var branches=AiResearchCatalog.All.Concat(o.ResearchAvailability.Any(r=>r.Kind==PlayableResearchKind.ReinforcedConcrete)||o.OwnerResearch.Any(r=>r.Kind==PlayableResearchKind.ReinforcedConcrete)?new[]{AiResearchCatalog.BuildingDurability}:Array.Empty<AiResearchDescriptor>()).Where(d=>PlayableResearchRules.AvailableIn(p,d.Kind)).Select(d=>{
                 var order=o.OwnerResearch.SingleOrDefault(r=>r.Kind==d.Kind);
                 var progress=order==null?AiResearchProgress.Available:order.Complete?AiResearchProgress.Completed:order.Active?AiResearchProgress.Active:AiResearchProgress.Waiting;
                 // Each paid queue and accepted unpaid production command contributes once; paid ledger history never does.
                 bool rocket=d.Kind==PlayableResearchKind.ExplorerRocketLauncher;
-                double affected=own.Where(u=>d.Affects(u.Kind)&&(d.Global||!u.Upgraded||rocket&&!u.RocketLauncher)).Sum(u=>PlayableUnitRules.Cost(p,u.Kind)*Math.Min(1,PlayableUnitRules.HealthRatio(p,u)))+
+                bool NeedsUpgrade(PlayableEntitySnapshot u)=>d.Kind switch
+                {
+                    PlayableResearchKind.HawkWarheads=>!u.Warheads,
+                    PlayableResearchKind.IglaPiercing=>!u.Piercing,
+                    PlayableResearchKind.TankChassis when p.TypedCombat=>!u.Chassis,
+                    PlayableResearchKind.ExplorerRocketLauncher=>!u.RocketLauncher,
+                    _=>!u.Upgraded
+                };
+                double affected=own.Where(u=>d.Affects(u.Kind)&&(d.Global||NeedsUpgrade(u))).Sum(u=>PlayableUnitRules.Cost(p,u.Kind)*Math.Min(1,PlayableUnitRules.HealthRatio(p,u)))+
                     o.Buildings.Where(b=>b.Owner==o.Owner&&b.Health>0&&b.PrivateState!=null).SelectMany(b=>b.PrivateState.Orders).Where(q=>d.Affects(q.Kind)).Sum(q=>q.PaidCost)+
                     budget.Unpaid.Where(e=>!e.AwaitingPayment&&PlayableUnitRules.ProductionKind(e.Action.Kind).HasValue&&d.Affects(PlayableUnitRules.ProductionKind(e.Action.Kind).Value)).Sum(e=>(double)e.Amount);
                 if(d.Buildings)affected=o.Buildings.Where(b=>b.Owner==o.Owner&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.Lifecycle?.Selling!=true)
@@ -140,9 +148,9 @@ namespace Spacewars.Runtime
             if(best==null)return new AiTechnologyPlan(branches,null,null,emergency?"visible center threat: defer new technology":branches.Any(b=>b.Utility>0)&&!branches.Any(b=>b.Utility>0&&ProductivePrerequisiteReady(o,b.Descriptor,catalog))?"compatible productive prerequisite unresolved":"no affordable useful available research",fundingGoal,priority);
             if(center==null)return new AiTechnologyPlan(branches,centers.Length==0?new InfrastructureRequest(best.Descriptor.Kind,best.Utility):null,null,centers.Length==0?"request science prerequisite through shared macro":"science construction pending",fundingGoal,priority);
             if(best.Progress==AiResearchProgress.Waiting)return new AiTechnologyPlan(branches,null,null,"ordinary waiting research owns its existing order/receipt");
-            if(best.Descriptor.Kind==PlayableResearchKind.ExplorerRocketLauncher)
+            if(PlayableResearchRules.NeedsUpgradedCenter(best.Descriptor.Kind,p))
                 center=centers.FirstOrDefault(b=>b.Phase==ConstructionPhase.Ready&&b.ScientificCenterUpgraded);
-            if(center==null)return new AiTechnologyPlan(branches,null,null,"rocket launchers need an upgraded science center",fundingGoal,priority);
+            if(center==null)return new AiTechnologyPlan(branches,null,null,"research needs an upgraded science center",fundingGoal,priority);
             var action=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.QueueResearch,new[]{center.Id},researchKind:best.Descriptor.Kind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
             return new AiTechnologyPlan(branches,null,action,"highest gameplay payoff research",fundingGoal,priority);
         }

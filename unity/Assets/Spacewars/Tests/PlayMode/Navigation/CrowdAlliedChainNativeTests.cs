@@ -57,7 +57,7 @@ namespace Spacewars.Tests.PlayMode.Navigation
                 yield return Until(()=>runtime.IsPrepared&&runtime.Latest!=null&&runtime.Latest.Sequence>0,180,"ordinary host startup");
                 ids=runtime.Latest.Entities.Where(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank).OrderBy(e=>e.Id).Select(e=>e.Id).ToArray();Assert.AreEqual(3,ids.Length);
                 CollectionAssert.AreEqual(origins,ids.Select(id=>runtime.Latest.Entities.Single(e=>e.Id==id).Position).ToArray());Assert.True(origins.All(p=>runtime.NavigationGeometry.IsFree(p,profile.TankCollisionRadius)));Assert.True(runtime.NavigationGeometry.IsFree(Goal,profile.TankCollisionRadius));
-                double gap=origins[2].X-origins[1].X;Assert.LessOrEqual(gap,profile.FollowDistance+profile.FollowArrivalTolerance,"frozen passive Follow has no reason to request a route");Assert.LessOrEqual(.08,profile.Navigation.ArrivalTolerance,"frozen chain contact gap");Assert.AreEqual(11,PlayableWorldState.CurrentVersion);
+                double gap=origins[2].X-origins[1].X;Assert.LessOrEqual(gap,profile.FollowDistance+profile.FollowArrivalTolerance,"frozen passive Follow has no reason to request a route");Assert.LessOrEqual(.08,profile.Navigation.ArrivalTolerance,"frozen chain contact gap");
                 domain=typeof(PlayableRuntime).GetField("domain",Fields).GetValue(runtime);var units=(IDictionary)Read(domain,"units");nav=(NavigationSession)Read(domain,"Navigation");nav.GetType().GetProperty("MovementDiagnosticObserver",Fields).SetValue(nav,new Action<NavigationSession>(_=>{}));
                 // The hook runs once after movement/velocity/Follow on the domain
                 // authority thread. The consumer receives detached immutable rows.
@@ -70,7 +70,7 @@ namespace Spacewars.Tests.PlayMode.Navigation
                 runtime.RequestPause(true);yield return Until(()=>runtime.Latest.Paused,5,"freeze passive identity");Drain();Assert.True(Passive());retained=current.Rows[1];CollectionAssert.AreEqual(origins,current.Rows.Select(r=>r.Position).ToArray(),"receivers have not initiated their own movement");
                 // Capture while authority is paused, without borrowing live state
                 // across a tick. This is current format, not an imported fixture.
-                using(var before=(PlayableWorldState)domain.GetType().GetMethod("CaptureWorldState",Fields).Invoke(domain,new object[]{Seed,config.SourceIdentity})){Assert.AreEqual(11,before.Version);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"before-move.bin"),before.Encode());}
+                using(var before=(PlayableWorldState)domain.GetType().GetMethod("CaptureWorldState",Fields).Invoke(domain,new object[]{Seed,config.SourceIdentity})){Assert.AreEqual(PlayableWorldState.CurrentVersion,before.Version);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"before-move.bin"),before.Encode());}
                 runtime.RequestPause(false);yield return Until(()=>!runtime.Latest.Paused,5,"resume initiator");Assert.True(runtime.TrySubmit(new PlayableCommand(Generation,2,config.Roster[0].Id,PlayableCommandKind.Move,new[]{ids[0]},Goal)).Accepted);
                 yield return Until(()=>runtime.ReceiptsAfter(0).Any(r=>r.Sequence==2&&r.Status==PlayableCommandStatus.Applied),60,"root-only Move applied");
                 double playUntil=Time.realtimeSinceStartupAsDouble+20;int checkedFrames=0;Frame previous=null;

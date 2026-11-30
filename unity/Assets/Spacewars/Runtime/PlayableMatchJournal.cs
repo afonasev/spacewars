@@ -233,7 +233,11 @@ namespace Spacewars.Runtime
         void JournalReceipt(PlayableCommandReceipt receipt)
         {if(matchJournal==null)return;try{matchJournal.Receipt(receipt);}catch(Exception error){JournalProblem(error);}}
         void JournalException(Exception error)
-        {if(matchJournal==null)return;try{matchJournal.Failure(error,domain.Tick);}catch(Exception secondary){JournalProblem(secondary);}}
+        {
+            try { TelemetryRuntimeFailure?.Invoke(error); }
+            catch { /* Observation cannot change the simulation. */ }
+            if(matchJournal==null)return;try{matchJournal.Failure(error,domain.Tick);}catch(Exception secondary){JournalProblem(secondary);}
+        }
         void JournalComplete()
         {if(matchJournal==null)return;try{matchJournal.Capture(authorityTick,paused!=0);matchJournal.Complete(latest,domain.Result);}catch(Exception error){JournalProblem(error);}}
     }

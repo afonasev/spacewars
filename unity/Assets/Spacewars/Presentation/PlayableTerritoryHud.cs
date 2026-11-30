@@ -27,7 +27,7 @@ namespace Spacewars.Presentation
                     selection.Clear();selectedSite=state.Site.Id;selectedSlot=0;if(center!=null&&center.Owner==LocalOwner)selection.Add(center.Id);return true;
                 }
                 if(!state.Ready)continue;
-                foreach(var slot in state.Site.Slots.Concat(state.Site.DefenseSlots(profile)))
+                foreach(var slot in state.Site.ConstructionSlots(profile))
                 {
                     var building=view.Buildings.FirstOrDefault(b=>b.SiteId==state.Site.Id&&b.SlotId==slot.Id);
                     if(building!=null&&building.Phase!=ConstructionPhase.Pending)continue;

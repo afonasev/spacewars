@@ -110,10 +110,13 @@ public sealed class ShkvalMonolithPresentationTests
  {
   const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
   var host=new GameObject("Loaded rocket geometry");var hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;
-  var art=typeof(PlayableBootstrap).GetField("projectileVisuals",flags).GetValue(hud);var type=art.GetType();var p=PlayableProfile.Default;
-  GameObject Make(string method,Color color)=> (GameObject)type.GetMethod(method).Invoke(art,method=="Rocket"?new object[]{host.transform,(float)p.ShkvalProjectileRadius,(float)p.ShkvalProjectileLength,color,true}:new object[]{host.transform,(float)p.ShkvalProjectileRadius,(float)p.ShkvalProjectileLength,color});
+  var art=(WebProjectileVisuals)typeof(PlayableBootstrap).GetField("projectileVisuals",flags).GetValue(hud);
+  var p=PlayableProfile.Default;
+  float radius=(float)p.ShkvalProjectileRadius,length=(float)p.ShkvalProjectileLength;
   try{
-   var original=Make("Rocket",Color.cyan);var loaded=Make("LoadedRocket",Color.cyan);var other=Make("LoadedRocket",Color.red);
+   var original=art.Rocket(host.transform,radius,length,Color.cyan,detailed:true);
+   var loaded=art.LoadedRocket(host.transform,radius,length,Color.cyan);
+   var other=art.LoadedRocket(host.transform,radius,length,Color.red);
    var sources=original.GetComponentsInChildren<MeshFilter>().Where(f=>!f.transform.IsChildOf(original.transform.Find("rocket-exhaust"))).ToArray();
    var filter=loaded.GetComponent<MeshFilter>();var mesh=filter.sharedMesh;var r=loaded.GetComponent<MeshRenderer>();
    Assert.AreEqual(5,sources.Length);Assert.AreEqual(5,mesh.subMeshCount);Assert.AreEqual(1,loaded.GetComponentsInChildren<MeshRenderer>(true).Length);Assert.AreEqual(2,loaded.GetComponentsInChildren<Transform>(true).Length);
@@ -128,7 +131,7 @@ public sealed class ShkvalMonolithPresentationTests
     }
    }
    host.transform.position=new Vector3(4,3,2);host.transform.rotation=Quaternion.Euler(12,35,8);
-   var cached=Make("LoadedRocket",Color.cyan);Assert.AreSame(mesh,cached.GetComponent<MeshFilter>().sharedMesh);
+   var cached=art.LoadedRocket(host.transform,radius,length,Color.cyan);Assert.AreSame(mesh,cached.GetComponent<MeshFilter>().sharedMesh);
    Assert.False(loaded.transform.Find("rocket-exhaust").gameObject.activeSelf);Assert.AreEqual(0,loaded.transform.Find("rocket-exhaust").childCount);
   }finally{UnityEngine.Object.DestroyImmediate(host);}
  }

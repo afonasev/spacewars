@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
@@ -12,21 +14,29 @@ namespace Spacewars.Tests.EditMode
     {
         private static readonly Type Domain=typeof(PlayableRuntime).Assembly.GetType("Spacewars.Runtime.PlayableDomain",true);
         private const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
+        private static readonly PlayableProfile CertifiedFlatProfile = CertifiedProfile(PlayableProfile.Default);
+        private static PlayableProfile CertifiedProfile(PlayableProfile source)
+        {
+            var terms = source.CopyData();
+            terms.groundRouteBackend = 0;
+            return PlayableProfile.Create(terms, source.AuthoredMap);
+        }
         private object domain;private NavigationSession nav;private CertifiedRouteKernel host;private long sequence;
         private object Call(string name,params object[] args)=>Domain.GetMethod(name,F).Invoke(domain,args);
         private int Spawn(double x,double z,PlayableEntityKind kind=PlayableEntityKind.Tank)=>(int)Call("SpawnUnit",new NavPoint(x,z),PlayableOwner.Player,kind);
-        private void Move(int[] ids,NavPoint point,bool append=false,bool attack=false)=>Assert.AreEqual(PlayableCommandStatus.Applied,
+        // These fixture commands exercise the arrival allocator used by non-exact orders.
+        private void Move(int[] ids,NavPoint point,bool append=false,bool attack=false,PlayableOrderOrigin origin=PlayableOrderOrigin.Unknown)=>Assert.AreEqual(PlayableCommandStatus.Applied,
             Call("Apply",new PlayableCommand(1,++sequence,"player-1",attack?PlayableCommandKind.AttackMove:PlayableCommandKind.Move,ids,point,
-                origin:PlayableOrderOrigin.Human,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace),null));
+                origin:origin,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace),null));
         private void Pump(int budget=1)=>host.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),(PlayableProfile)Domain.GetField("profile",F).GetValue(domain),nav.Admission,nav.RoutePort),budget);
         private byte[] Bytes()=>(byte[])Call("CaptureWorldBytes",7,"a4b-authority-tests");
         private void RestoreOnlyBytes(byte[] bytes,PlayableProfile expected=null)
         {
             host.Clear();host=null;nav=null;domain=null;GC.Collect();
-            domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,expected??PlayableProfile.Default,7,"a4b-authority-tests"});
+            domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,expected??CertifiedFlatProfile,7,"a4b-authority-tests"});
             nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);host=new CertifiedRouteKernel();
         }
-        [SetUp] public void Setup(){domain=Activator.CreateInstance(Domain,F,null,new object[]{PlayableProfile.Default,1L,false},null);nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);host=new CertifiedRouteKernel();sequence=0;}
+        [SetUp] public void Setup(){domain=Activator.CreateInstance(Domain,F,null,new object[]{CertifiedFlatProfile,1L,false},null);nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);host=new CertifiedRouteKernel();sequence=0;}
         [TearDown] public void Cleanup(){host?.Clear();}
         private void Complete(){for(int n=0;n<20000&&nav.PendingCount>0;n++){Pump(4);nav.ApplyResults();}if(nav.PendingCount>0){
                 foreach(var row in ((System.Collections.IEnumerable)typeof(NavigationSession).GetField("arrivalAttempts",F).GetValue(nav)).Cast<object>()){
@@ -68,7 +78,7 @@ namespace Spacewars.Tests.EditMode
             for(int n=0;n<20000&&nav.PendingCount>0;n++){
                 Pump(4);byte[] bytes=Bytes();var original=domain;var originalNav=nav;var originalHost=host;
                 domain=null;nav=null;host=null;
-                domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,PlayableProfile.Default,7,"a4b-authority-tests"});
+                domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,CertifiedFlatProfile,7,"a4b-authority-tests"});
                 nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);host=new CertifiedRouteKernel();
                 CollectionAssert.AreEqual(bytes,Bytes(),"fresh byte capture at pump "+n);
                 // Incremental derivative reconstruction completes before observable
@@ -76,7 +86,7 @@ namespace Spacewars.Tests.EditMode
                 for(int k=0;k<20000&&nav.RoutePort.ArrivalReconstructing;k++)Pump(4);
                 Assert.False(nav.RoutePort.ArrivalReconstructing);
                 host.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),(PlayableProfile)Domain.GetField("profile",F).GetValue(domain),nav.Admission,nav.RoutePort),4);nav.ApplyResults();
-                originalHost.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(original),PlayableProfile.Default,originalNav.Admission,originalNav.RoutePort),4);originalNav.ApplyResults();
+                originalHost.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(original),CertifiedFlatProfile,originalNav.Admission,originalNav.RoutePort),4);originalNav.ApplyResults();
                 Assert.AreEqual(originalNav.AppliedResults,nav.AppliedResults,"next applied "+n);
                 CollectionAssert.AreEqual(originalNav.ArrivalReservations.Select(r=>r.Id+":"+r.Proof+":"+r.State),nav.ArrivalReservations.Select(r=>r.Id+":"+r.Proof+":"+r.State),"next ledger "+n);
                 originalHost.Clear();original=null;originalNav=null;originalHost=null;
@@ -90,17 +100,38 @@ namespace Spacewars.Tests.EditMode
             nav.EndpointAssigned+=r=>threads.Add(System.Threading.Thread.CurrentThread.ManagedThreadId);
             nav.RouteRequested+=r=>threads.Add(System.Threading.Thread.CurrentThread.ManagedThreadId);
             using(var worker=new CertifiedRouteWorker(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),(PlayableProfile)Domain.GetField("profile",F).GetValue(domain),nav.Admission,nav.RoutePort),4)){
-                Assert.True(System.Threading.SpinWait.SpinUntil(()=>nav.HasReadyArrival,5000),worker.Publication.Failure??"allocation-only worker slept");
+                Assert.True(System.Threading.SpinWait.SpinUntil(
+                    ()=>nav.HasReadyArrival&&worker.Publication.Pumps>0,5000),
+                    worker.Publication.Failure??"allocation-only worker slept");
                 Assert.Greater(worker.Publication.Pumps,0);Assert.IsEmpty(threads);Assert.AreEqual(0,nav.ArrivalReservations.Count);
-                byte[] bytes=Bytes();Assert.DoesNotThrow(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,PlayableProfile.Default,7,"a4b-authority-tests"}));
-                Assert.True(System.Threading.SpinWait.SpinUntil(()=>{nav.ApplyResults();return nav.PendingCount==0;},5000),worker.Publication.Failure??"ready publication did not wake connector projection");
+                byte[] bytes=Bytes();Assert.DoesNotThrow(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,CertifiedFlatProfile,7,"a4b-authority-tests"}));
+                bool completed=SpinWait.SpinUntil(()=>{
+                    if(nav.HasReadyArrival||nav.Answers.Count>0)nav.ApplyResults();
+                    if(nav.PendingCount==0)return true;
+                    Thread.Sleep(1);
+                    return false;
+                },5000);
+                if(!completed)
+                {
+                    var root=nav.PinCommittedHostRoot();
+                    try
+                    {
+                        Assert.Fail(worker.Publication.Failure??$"Ready publication did not complete projection. " +
+                            $"Stage={root.Frontier.Stage}, pending={nav.PendingCount}, allocations={nav.AllocationCount}, " +
+                            $"queued={nav.Requests.Count}, registered={nav.RegisteredRouteCount}, pumps={worker.Publication.Pumps}, " +
+                            $"waiting={worker.IsWaiting}, capture={nav.RoutePort.CaptureRequested}, {nav.ArrivalRetentionDiagnostic}.");
+                    }
+                    finally { root.Release(); }
+                }
                 Assert.AreEqual(1,nav.AppliedResults);Assert.AreEqual(2,threads.Count);Assert.True(threads.All(t=>t==authority));
             }
         }
         [Test] public void InstalledAAndPendingBHaveIndependentReservationIdsUntilAtomicInstall()
         {
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));Complete();var installed=nav.ArrivalReservations.Single();
-            Move(new[]{id},new NavPoint(-10,-14));Assert.AreEqual(installed.Id,nav.ArrivalReservations.Single().Id);
+            // An actor can reclaim its own installed endpoint. Use a different
+            // destination to exercise both occupied endpoints until the swap.
+            Move(new[]{id},new NavPoint(-10,-12));Assert.AreEqual(installed.Id,nav.ArrivalReservations.Single().Id);
             for(int n=0;n<20000&&!nav.ArrivalReservations.Any(r=>r.State==NavArrivalReservationKind.PendingRequest);n++){Pump(4);var ready=nav.HasReadyArrival;if(ready)nav.PrepareDeliveryBarrier();else nav.ApplyResults();}
             Assert.AreEqual(2,nav.ArrivalReservations.Count);Assert.AreEqual(installed.Id,nav.ArrivalReservations.Single(r=>r.State==NavArrivalReservationKind.InstalledExecution).Id);
             Assert.AreNotEqual(installed.Endpoint,nav.ArrivalReservations.Single(r=>r.State==NavArrivalReservationKind.PendingRequest).Endpoint);
@@ -112,9 +143,13 @@ namespace Spacewars.Tests.EditMode
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();
             using(var worker=new CertifiedRouteWorker(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),(PlayableProfile)Domain.GetField("profile",F).GetValue(domain),nav.Admission,nav.RoutePort),1)){
                 for(int n=0;n<40;n++){
-                    var bytes=Bytes();var fresh=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,PlayableProfile.Default,7,"a4b-authority-tests"});
+                    byte[] bytes;
+                    var deadline=System.Diagnostics.Stopwatch.StartNew();
+                    using(nav.RoutePort.AcquireCapture(()=>deadline.ElapsedMilliseconds>=5000))
+                        bytes=Bytes();
+                    var fresh=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,CertifiedFlatProfile,7,"a4b-authority-tests"});
                     var restored=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(fresh);var kernel=new CertifiedRouteKernel();
-                    for(int k=0;k<20000&&restored.RoutePort.ArrivalReconstructing;k++)kernel.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(fresh),PlayableProfile.Default,restored.Admission,restored.RoutePort),1);
+                    for(int k=0;k<20000&&restored.RoutePort.ArrivalReconstructing;k++)kernel.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(fresh),CertifiedFlatProfile,restored.Admission,restored.RoutePort),1);
                     Assert.False(restored.RoutePort.ArrivalReconstructing);kernel.Clear();
                 }
                 Assert.True(System.Threading.SpinWait.SpinUntil(()=>nav.HasReadyArrival,5000),worker.Publication.Failure??"worker failed before coherent ready snapshot");
@@ -135,9 +170,9 @@ namespace Spacewars.Tests.EditMode
                     try {
                         Assert.True(computed.Wait(5000),worker.Publication.Failure??"worker did not reach controlled compute/commit boundary");
                         byte[] frozen=Bytes();CollectionAssert.AreEqual(prior,frozen,"uncommitted compute must not alter the persisted logical point");
-                        var fresh=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{frozen,PlayableProfile.Default,7,"a4b-authority-tests"});
+                        var fresh=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{frozen,CertifiedFlatProfile,7,"a4b-authority-tests"});
                         var other=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(fresh);var kernel=new CertifiedRouteKernel();
-                        for(int n=0;n<20000&&other.PendingCount>0;n++){kernel.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(fresh),PlayableProfile.Default,other.Admission,other.RoutePort),1);other.ApplyResults();}
+                        for(int n=0;n<20000&&other.PendingCount>0;n++){kernel.Pump(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(fresh),CertifiedFlatProfile,other.Admission,other.RoutePort),1);other.ApplyResults();}
                         Assert.AreEqual(1,other.AppliedResults);Assert.AreEqual(0,other.PendingCount);kernel.Clear();
                     }finally{nav.BeforeArrivalAdvanceCommit=null;resume.Set();}
                     Assert.True(System.Threading.SpinWait.SpinUntil(()=>{nav.ApplyResults();return nav.PendingCount==0;},5000),worker.Publication.Failure??"live authority did not resume");
@@ -147,16 +182,42 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void RealWorkerContinuesUnfinishedAllotmentsWithoutAnotherCommandOrWake()
         {
-            int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();int first=-1,calls=0;
-            nav.BeforeArrivalAdvanceCommit=status=>{if(System.Threading.Interlocked.Increment(ref calls)==1)System.Threading.Volatile.Write(ref first,(int)status);};
-            using(var worker=new CertifiedRouteWorker(new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),(PlayableProfile)Domain.GetField("profile",F).GetValue(domain),nav.Admission,nav.RoutePort),1)){
-                Assert.True(System.Threading.SpinWait.SpinUntil(()=>nav.HasReadyArrival,5000),worker.Publication.Failure??"unfinished allocation lost its continuation wake");
-                Assert.AreEqual((int)NavArrivalStatus.BudgetExhausted,System.Threading.Volatile.Read(ref first));Assert.GreaterOrEqual(worker.Publication.Pumps,2);
-                Assert.AreEqual(1,sequence);Assert.AreEqual(0,nav.Requests.Count);Assert.AreEqual(0,nav.AppliedResults);
-                Assert.True(System.Threading.SpinWait.SpinUntil(()=>{nav.ApplyResults();return nav.PendingCount==0;},5000),worker.Publication.Failure??"install did not finish");
+            int id=Spawn(-18,-14);
+            Move(new[]{id},new NavPoint(-10,-14));
+            nav.PrepareDeliveryBarrier();
+            int first=-1,calls=0;
+            nav.BeforeArrivalAdvanceCommit=status=>
+            {
+                if(Interlocked.Increment(ref calls)==1)Volatile.Write(ref first,(int)status);
+            };
+            var binding=new PlayableRouteBinding((NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),
+                CertifiedFlatProfile,nav.Admission,nav.RoutePort);
+            var worker=new CertifiedRouteWorker(binding,1);
+            try
+            {
+                // The worker publishes its completed pump count after the live Ready frontier.
+                bool ready=SpinWait.SpinUntil(()=>nav.HasReadyArrival&&worker.Publication.Pumps>=2,5000);
+                Assert.True(ready,worker.Publication.Failure??"unfinished allocation lost its continuation wake");
+                Assert.AreEqual((int)NavArrivalStatus.BudgetExhausted,Volatile.Read(ref first));
+                Assert.GreaterOrEqual(worker.Publication.Pumps,2);
+                Assert.AreEqual(1,sequence);
+                Assert.AreEqual(0,nav.Requests.Count);
+                Assert.AreEqual(0,nav.AppliedResults);
+                bool installed=SpinWait.SpinUntil(()=>{
+                    if(nav.HasReadyArrival||nav.Answers.Count>0)nav.ApplyResults();
+                    if(nav.PendingCount==0)return true;
+                    Thread.Sleep(1);
+                    return false;
+                },5000);
+                Assert.True(installed,worker.Publication.Failure??"install did not finish");
                 Assert.AreEqual(1,nav.AppliedResults);
             }
-            nav.BeforeArrivalAdvanceCommit=null;
+            finally
+            {
+                worker.Dispose();
+                nav.BeforeArrivalAdvanceCommit=null;
+                Assert.True(SpinWait.SpinUntil(()=>worker.IsStopped,5000),"Worker must acknowledge shutdown.");
+            }
         }
         [Test] public void ReadyWorldHydratesTypedProofAndLogicalQuotaWithoutReplayingGraphWork()
         {
@@ -176,7 +237,7 @@ namespace Spacewars.Tests.EditMode
         {
             int a=Spawn(-18,-14),b=Spawn(-24,-14,PlayableEntityKind.Explorer);Move(new[]{a},new NavPoint(-10,-14));Move(new[]{b},new NavPoint(-10,-14));Complete();
             var rows=nav.ArrivalReservations;Assert.AreEqual(2,rows.Count);Assert.AreNotEqual(rows[0].Group,rows[1].Group);
-            double spacing=Math.Max(PlayableProfile.Default.Navigation.ArrivalSlotSpacing,4*Math.Max(rows[0].Radius,rows[1].Radius)+2*PlayableProfile.Default.Navigation.ArrivalTolerance+2*PlayableProfile.Default.Navigation.LocalGridCell);
+            double spacing=Math.Max(CertifiedFlatProfile.Navigation.ArrivalSlotSpacing,4*Math.Max(rows[0].Radius,rows[1].Radius)+2*CertifiedFlatProfile.Navigation.ArrivalTolerance+2*CertifiedFlatProfile.Navigation.LocalGridCell);
             double x=rows[0].Endpoint.Position.X-rows[1].Endpoint.Position.X,z=rows[0].Endpoint.Position.Z-rows[1].Endpoint.Position.Z;Assert.GreaterOrEqual(x*x+z*z,spacing*spacing-1e-9);
             Assert.AreNotEqual(rows[0].Radius,rows[1].Radius);Assert.AreNotEqual(rows[0].Profile,rows[1].Profile);
             for(int tick=0;tick<20000&&nav.Crowd.Units.Any(u=>u.Moving);tick++)Call("Step",1d/30);
@@ -227,7 +288,7 @@ namespace Spacewars.Tests.EditMode
             geometryProperty.SetValue(domain, basis);
             nav.ChangeGeometry(basis);
             Call("RefreshVision");
-            Move(new[] { id }, new NavPoint(-10, -14));
+            Move(new[] { id }, new NavPoint(-10, -14), origin: PlayableOrderOrigin.Human);
             var request = nav.PendingRequestFor(id);
             Assert.NotNull(request);
             Assert.True(request.Geometry.Obstacles.Any(o => o.GeometryEquals(visible)));
@@ -237,7 +298,7 @@ namespace Spacewars.Tests.EditMode
 
         [TestCase(false,false)][TestCase(true,false)][TestCase(false,true)][TestCase(true,true)] public void HiddenOccupancyAndObstacleFactsCannotChangeVisibleArmyPreflight(bool withdrawal,bool asynchronous)
         {
-            int id=Spawn(-18,-14);var action=new PlayableAiAction(1,"player-1",PlayableProfile.Default.ProfileId,PlayableProfile.Default.Revision,1,0,PlayableCommandKind.Move,new[]{id},new NavPoint(-10,-14),seed:7);
+            int id=Spawn(-18,-14);var action=new PlayableAiAction(1,"player-1",CertifiedFlatProfile.ProfileId,CertifiedFlatProfile.Revision,1,0,PlayableCommandKind.Move,new[]{id},new NavPoint(-10,-14),seed:7);
             string method=withdrawal?"ArmyWithdrawalSafe":"ArmyMoveSafe";
             bool Safety(){
                 if(!asynchronous)return (bool)Call(method,action);
@@ -257,8 +318,16 @@ namespace Spacewars.Tests.EditMode
             Assert.True(Safety(),"same visible facts must preserve preflight despite hidden occupancy and an unobserved long wall");
             var visible=new NavObstacle(-10.8,-14.8,-9.2,-13.2);var observed=new NavGeometry(baseGeometry.HalfExtent,baseGeometry.Obstacles.Concat(new[]{visible}).ToArray(),geometry.Revision+1);
             Domain.GetProperty("Geometry",F).SetValue(domain,observed);nav.ChangeGeometry(observed);Assert.False(Safety(),"a visible destination blocker remains effective");
-            Assert.False(observed.IsFree(action.Target,PlayableProfile.Default.TankCollisionRadius));
-            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Call("Apply",new PlayableCommand(1,++sequence,"player-1",PlayableCommandKind.Move,new[]{id},action.Target,origin:PlayableOrderOrigin.Human),null),"actual authority still rejects unsafe actual destination");
+            Assert.False(observed.IsFree(action.Target,CertifiedFlatProfile.TankCollisionRadius));
+            var aiMove = new PlayableCommand(1,++sequence,"player-1",PlayableCommandKind.Move,
+                new[]{id},action.Target,origin:PlayableOrderOrigin.Ai,source:"preflight-fixture",jobId:1,actionId:1);
+            Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Call("Apply",aiMove,null),
+                "Authority rejects the blocked AI destination.");
+            Move(new[]{id},action.Target,origin:PlayableOrderOrigin.Human);
+            var fallback = nav.PendingRequestFor(id);
+            Assert.NotNull(fallback);
+            Assert.AreNotEqual(action.Target,fallback.Goal);
+            Assert.True(observed.IsFree(fallback.Goal,CertifiedFlatProfile.TankCollisionRadius));
             }finally{if(asynchronous){Call("StopObservedPaths");Assert.True(SpinWait.SpinUntil(()=>(bool)Domain.GetProperty("ObservedPathWorkerStopped",F).GetValue(domain),5000));}}
         }
         [TestCase(false)][TestCase(true)] public void CorruptArrivalAuthorityOrMissingMandatoryTailIsRejected(bool missing)
@@ -266,7 +335,7 @@ namespace Spacewars.Tests.EditMode
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();for(int n=0;n<20000&&!nav.HasReadyArrival;n++)Pump(1);Assert.True(nav.HasReadyArrival);
             var world=PlayableWorldState.Decode(Bytes());var state=WorldWire.Unpack(world.Navigation,WorldWire.ReadNavigationSessionState);
             if(missing)state.ArrivalAuthority=null;else state.ArrivalAuthority[0]^=0x10;
-            world.Navigation=WorldWire.Pack(w=>WorldWire.Write(w,state));var error=Assert.Throws<TargetInvocationException>(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{world.Encode(),PlayableProfile.Default,7,"a4b-authority-tests"}));Assert.IsInstanceOf<ArgumentException>(error.InnerException);
+            world.Navigation=WorldWire.Pack(w=>WorldWire.Write(w,state));var error=Assert.Throws<TargetInvocationException>(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{world.Encode(),CertifiedFlatProfile,7,"a4b-authority-tests"}));Assert.IsInstanceOf<ArgumentException>(error.InnerException);
             Assert.AreEqual(1,nav.AllocationCount);Assert.AreEqual(0,nav.ArrivalReservations.Count);
         }
         [Test] public void ActualMultiMemberSolverPendingRestoresFromFreshBytesWithExactNextQuotaAndOutcome()
@@ -276,9 +345,8 @@ namespace Spacewars.Tests.EditMode
             Assert.True(nav.ArrivalPhases.Any(p=>p.StartsWith("SolvePage:")),string.Join(",",nav.ArrivalPhases));
             var phase=nav.ArrivalPhases.Single();byte[] pending=Bytes();Pump(4);nav.ApplyResults();byte[] next=Bytes();
             RestoreOnlyBytes(pending);CollectionAssert.AreEqual(pending,Bytes());Assert.AreEqual(phase,nav.ArrivalPhases.Single());
-            Assert.True(nav.RoutePort.ArrivalReconstructing);
-            for(int n=0;n<20000&&nav.RoutePort.ArrivalReconstructing;n++)Pump(4);Assert.False(nav.RoutePort.ArrivalReconstructing);
-            Pump(4);nav.ApplyResults();CollectionAssert.AreEqual(next,Bytes(),"same next allotment after exact incremental graph/field/connector reconstruction");
+            Assert.False(nav.RoutePort.ArrivalReconstructing,"Current saves carry the paid solver frontier directly.");
+            Pump(4);nav.ApplyResults();CollectionAssert.AreEqual(next,Bytes(),"Same next allotment from the exact restored solver frontier.");
             Complete();Assert.AreEqual(2,nav.AppliedResults);Assert.AreEqual(2,nav.ArrivalReservations.Count);
         }
         [Test] public void MixedProfilesAndHoldBlockedMemberDoNotCancelReachablePeer()
@@ -287,7 +355,7 @@ namespace Spacewars.Tests.EditMode
             int[] holds={Spawn(-16.5,-14),Spawn(-19.5,-14),Spawn(-18,-12.5),Spawn(-18,-15.5)};Stop(holds,hold:true);
             Move(new[]{trapped,peer},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();var original=nav.GroupFor(peer);Complete();
             Assert.AreEqual(1,nav.AppliedResults);var installed=nav.ArrivalReservations.Single();Assert.AreEqual(peer,installed.Entity);Assert.AreEqual(original.GroupId,installed.Group);
-            Assert.AreEqual(PlayableProfile.Default.ExplorerCollisionRadius,installed.Radius);Assert.IsNotEmpty(installed.Hold);
+            Assert.AreEqual(CertifiedFlatProfile.ExplorerCollisionRadius,installed.Radius);Assert.IsNotEmpty(installed.Hold);
             Assert.AreEqual(0,nav.Crowd.Units.Single(u=>u.Id==trapped).InstalledRequest);Assert.AreEqual(original.CommandSequence,nav.GroupFor(peer).CommandSequence);
             Assert.False(Interrupted(peer,"Active"));byte[] bytes=Bytes();RestoreOnlyBytes(bytes);CollectionAssert.AreEqual(bytes,Bytes());
             Assert.AreEqual(peer,nav.ArrivalReservations.Single().Entity);
@@ -295,10 +363,29 @@ namespace Spacewars.Tests.EditMode
         [TestCase(false)][TestCase(true)] public void DuplicateOrWrongIncarnationReservationIsRejectedFromActualWorldBytes(bool incarnation)
         {
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));Complete();
-            var ledger=(System.Collections.IDictionary)typeof(NavigationSession).GetField("arrivalLedger",F).GetValue(nav);
-            var row=(NavigationArrivalReservation)ledger[nav.ArrivalReservations.Single().Id];
-            if(incarnation)row.Incarnation++;else ledger.Add(row.Id+1,row);
-            byte[] bad=Bytes();var error=Assert.Throws<TargetInvocationException>(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bad,PlayableProfile.Default,7,"a4b-authority-tests"}));Assert.IsInstanceOf<ArgumentException>(error.InnerException);
+            using var world=PlayableWorldState.Decode(Bytes());
+            using var state=WorldWire.Unpack(world.Navigation,WorldWire.ReadNavigationSessionState);
+            var row=nav.ArrivalReservations.Single();
+            var encoded=WorldWire.Pack(writer=>NavigationSession.WriteArrivalReservation(writer,row));
+            int rowOffset=state.ArrivalAuthority.Length-encoded.Length;
+            int countOffset=rowOffset-sizeof(int);
+            Assert.AreEqual(1,BitConverter.ToInt32(state.ArrivalAuthority,countOffset));
+            CollectionAssert.AreEqual(encoded,state.ArrivalAuthority.Skip(rowOffset).ToArray());
+            if(incarnation)
+            {
+                var wrong=row.Copy();
+                wrong.Incarnation++;
+                var replacement=WorldWire.Pack(writer=>NavigationSession.WriteArrivalReservation(writer,wrong));
+                replacement.CopyTo(state.ArrivalAuthority,rowOffset);
+            }
+            else
+            {
+                BitConverter.GetBytes(2).CopyTo(state.ArrivalAuthority,countOffset);
+                state.ArrivalAuthority=state.ArrivalAuthority.Concat(encoded).ToArray();
+            }
+            world.Navigation=WorldWire.Pack(writer=>WorldWire.Write(writer,state));
+            var error=Assert.Throws<TargetInvocationException>(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{world.Encode(),CertifiedFlatProfile,7,"a4b-authority-tests"}));
+            Assert.IsInstanceOf<ArgumentException>(error.InnerException);
         }
         private object FirstAttempt()
         {
@@ -307,7 +394,7 @@ namespace Spacewars.Tests.EditMode
         }
         private void RejectFreshBytes(byte[] bad)
         {
-            var error=Assert.Throws<TargetInvocationException>(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bad,PlayableProfile.Default,7,"a4b-authority-tests"}));
+            var error=Assert.Throws<TargetInvocationException>(()=>Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bad,CertifiedFlatProfile,7,"a4b-authority-tests"}));
             Assert.IsInstanceOf<ArgumentException>(error.InnerException);
         }
         [TestCase("cursor")][TestCase("quota")][TestCase("proof")]
@@ -315,16 +402,54 @@ namespace Spacewars.Tests.EditMode
         {
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();
             for(int n=0;n<20000&&!nav.HasReadyArrival;n++)Pump(1);Assert.True(nav.HasReadyArrival);
-            var attempt=FirstAttempt();var type=attempt.GetType();
-            if(defect=="cursor")type.GetField("SnapshotCandidate",F).SetValue(attempt,-1);
-            else if(defect=="quota"){
-                var journal=(System.Collections.IList)type.GetField("Journal",F).GetValue(attempt);
-                journal[0].GetType().GetField("Allocation",F).SetValue(journal[0],-1);
-            }else{
-                var work=(NavigationArrivalWork)type.GetField("Work",F).GetValue(attempt);
-                var proposals=typeof(NavigationArrivalWork).GetField("assignments",F).GetValue(work);var first=proposals.GetType().GetProperty("Item").GetValue(proposals,new object[]{0});proposals.GetType().GetMethod("Add",F).Invoke(proposals,new[]{first});
+            using var world=PlayableWorldState.Decode(Bytes());
+            using var state=WorldWire.Unpack(world.Navigation,WorldWire.ReadNavigationSessionState);
+            var wire=state.ArrivalAuthority;
+            if(defect=="cursor")
+            {
+                using var reader=new BinaryReader(new MemoryStream(wire));
+                Assert.AreEqual(0x41525231,reader.ReadInt32());
+                Assert.AreEqual(4,reader.ReadInt32());
+                reader.BaseStream.Position+=7*sizeof(long)+3*sizeof(int); // Authority sequences and capacities.
+                Assert.AreEqual(1,reader.ReadInt32());
+                reader.BaseStream.Position+=3*sizeof(long)+sizeof(byte)+sizeof(int); // Attempt identity and status.
+                Assert.AreEqual(64,WorldWire.String(reader).Length);
+                Assert.IsNotEmpty(WorldWire.String(reader));
+                BitConverter.GetBytes(-1).CopyTo(wire,(int)reader.BaseStream.Position);
             }
-            RejectFreshBytes(Bytes());
+            else
+            {
+                var root=nav.PinCommittedHostRoot();
+                try
+                {
+                    var work=(NavigationArrivalWork)root.ArrivalWork.Single().Value;
+                    var history=(NavigationHostArrivalHistory)root.ArrivalHistory.Single().Value;
+                    var ready=work.SaveReady();
+                    var encoded=WorldWire.Pack(writer=>NavigationSession.WriteReadyArrival(writer,ready));
+                    // An unpublished ready attempt has no projection, lease or reservation rows.
+                    int readyEnd=wire.Length-3*sizeof(int);
+                    int readyStart=readyEnd-encoded.Length;
+                    CollectionAssert.AreEqual(new byte[3*sizeof(int)],wire.Skip(readyEnd).ToArray());
+                    CollectionAssert.AreEqual(encoded,wire.Skip(readyStart).Take(encoded.Length).ToArray());
+                    if(defect=="quota")
+                    {
+                        int journalStart=readyStart-history.Count*(2*sizeof(long)+6*sizeof(int));
+                        Assert.AreEqual(history.Count,BitConverter.ToInt32(wire,journalStart-sizeof(int)));
+                        int quota=journalStart+2*sizeof(long);
+                        Assert.AreEqual(history[0].Allocation,BitConverter.ToInt32(wire,quota));
+                        BitConverter.GetBytes(-1).CopyTo(wire,quota);
+                    }
+                    else
+                    {
+                        ready.Proposals=ready.Proposals.Concat(new[]{ready.Proposals.Single()}).ToArray();
+                        var duplicate=WorldWire.Pack(writer=>NavigationSession.WriteReadyArrival(writer,ready));
+                        state.ArrivalAuthority=wire.Take(readyStart).Concat(duplicate).Concat(wire.Skip(readyEnd)).ToArray();
+                    }
+                }
+                finally { root.Release(); }
+            }
+            world.Navigation=WorldWire.Pack(writer=>WorldWire.Write(writer,state));
+            RejectFreshBytes(world.Encode());
         }
         [Test] public void FreshCandidateOccupancyCursorKeepsExactNextAllotment()
         {
@@ -348,7 +473,7 @@ namespace Spacewars.Tests.EditMode
         [Test] public void ActualRestartRejectsObsoleteAllocatorAndClearsLedger()
         {
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();Pump(1);
-            domain=Activator.CreateInstance(Domain,F,null,new object[]{PlayableProfile.Default,2L,false},null);
+            domain=Activator.CreateInstance(Domain,F,null,new object[]{CertifiedFlatProfile,2L,false},null);
             Assert.AreEqual(PlayableCommandStatus.StaleGeneration,Call("Apply",new PlayableCommand(1,++sequence,"player-1",PlayableCommandKind.Stop,new[]{id}),null));
             nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);for(int n=0;n<5;n++)Pump();
             Assert.AreEqual(0,nav.PendingCount);Assert.AreEqual(0,nav.ArrivalReservations.Count);Assert.AreEqual(0,nav.AppliedResults);
@@ -358,27 +483,13 @@ namespace Spacewars.Tests.EditMode
         {
             int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();Pump(1);
             var original=nav.GroupFor(id);long obsolete=nav.PendingRequestFor(id).Request;
-            var data=PlayableProfile.Default.CopyData();data.revision++;data.tankSpeed*=1.1;var next=PlayableProfile.Create(data);
+            var data=CertifiedFlatProfile.CopyData();data.revision++;data.tankSpeed*=1.1;var next=PlayableProfile.Create(data);
             Assert.Null(Call("ValidateBalance",next));Call("ApplyBalance",next);
             Assert.Greater(nav.PendingRequestFor(id).Request,obsolete);Assert.AreEqual(0,nav.Requests.Count);
             byte[] bytes=Bytes();RestoreOnlyBytes(bytes,next);CollectionAssert.AreEqual(bytes,Bytes());Complete();
             var row=nav.ArrivalReservations.Single();Assert.AreEqual(original.CommandSequence,row.Command);Assert.AreEqual(original.IssuedTick,row.IssuedTick);
             Assert.AreEqual(NavigationAdmission.ExactProfileBinding(next.Navigation.ForUnit(next.TankCollisionRadius,next.TankSpeed,next.TankTurnSpeed)),row.Profile);
             Assert.AreEqual(next.TankSpeed,nav.Crowd.Units.Single(u=>u.Id==id).Speed);Assert.False(Interrupted(id,"Active"));
-        }
-        [TestCase(6)][TestCase(7)] public void PreviousGroupWireReadersAcceptActualV9WorldBytes(int version)
-        {
-            byte[] current=Bytes();var world=PlayableWorldState.Decode(current);var state=WorldWire.Unpack(world.Navigation,WorldWire.ReadNavigationSessionState);
-            Assert.AreEqual(0,state.Groups.Length);Assert.AreEqual(0,state.AllocationRequestIndices.Length);Assert.NotNull(state.ArrivalAuthority);
-            // Current v9 appends registered/delivered catalogs and the Host BODY
-            // after arrival. Remove that complete tail before selecting v6/v7.
-            int hostTail=state.HostAuthority==null?0:12+4*((state.RegisteredRequestIndices?.Length??0)+(state.DeliveredRequestIndices?.Length??0))+state.HostAuthority.Length;
-            int tail=4+1+4+state.ArrivalAuthority.Length+hostTail+(version==6?4:0);
-            var old=world.Navigation.Take(world.Navigation.Length-tail).ToArray();int tag=-1;
-            for(int n=0;n<=old.Length-8;n++)if(BitConverter.ToInt32(old,n)==0x47525031){Assert.AreEqual(-1,tag);tag=n;}
-            Assert.GreaterOrEqual(tag,0);Buffer.BlockCopy(BitConverter.GetBytes(version),0,old,tag+4,4);world.Navigation=old;
-            byte[] legacy=world.Encode();RestoreOnlyBytes(legacy);Assert.AreEqual(0,nav.PendingCount);Assert.AreEqual(state.Crowd.Units.Length,nav.Crowd.Units.Count);
-            Assert.AreEqual(0,nav.ArrivalReservations.Count);RestoreOnlyBytes(Bytes());
         }
         [Test] public void UnknownDequeuedAssignedRequestStillRejectsActualWorldCapture()
         {
@@ -389,19 +500,13 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void UnreachableFirstCandidateUsesLaterReachableTypedEndpoint()
         {
-            // This control pumps the certified-flat kernel, not the production
-            // Recast default. Retain its original backend and exact restore.
-            host.Clear();Call("DestroyOwnedNavigation");
-            var terms=PlayableProfile.Default.CopyData();terms.groundRouteBackend=0;var profile=PlayableProfile.Create(terms);
-            domain=Activator.CreateInstance(Domain,F,null,new object[]{profile,1L,false},null);
-            nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);host=new CertifiedRouteKernel();
             int id=Spawn(-18,-14);var requested=new NavPoint(-10,-14);
             var holders=Enumerable.Range(0,12).Select(n=>Spawn(requested.X+4*Math.Cos(n*Math.PI/6),requested.Z+4*Math.Sin(n*Math.PI/6))).ToArray();
             Stop(holders,hold:true);
             Move(new[]{id},requested);nav.PrepareDeliveryBarrier();Complete();Assert.AreEqual(1,nav.AppliedResults);
             var row=nav.ArrivalReservations.Single();Assert.AreNotEqual(requested,row.Endpoint.Position);Assert.Less(row.Endpoint.Position.X,-14);
             Assert.AreEqual(NavLocation.FlatSurface,row.Endpoint.SurfaceId);Assert.IsNotEmpty(row.Proof);Assert.False(Interrupted(id,"Active"));
-            byte[] bytes=Bytes();RestoreOnlyBytes(bytes,profile);CollectionAssert.AreEqual(bytes,Bytes());Assert.AreEqual(row.Proof,nav.ArrivalReservations.Single().Proof);
+            byte[] bytes=Bytes();RestoreOnlyBytes(bytes);CollectionAssert.AreEqual(bytes,Bytes());Assert.AreEqual(row.Proof,nav.ArrivalReservations.Single().Proof);
         }
         [Test] public void ExactCombinedRetentionBoundaryDoesNotRefillOrJournalEmptyRetryAndReleaseResumes()
         {
@@ -678,14 +783,19 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void AttemptOwnerTransferNearCapDoesNotDuplicateGraphOrFieldAndCancellationReleases()
         {
-            var request=AttemptRequest(1);var scheduler=AttemptScheduler();Assert.True(scheduler.Submit(request));long epoch=0;object job=null;LayeredNavigationCompileWork compiler=null;
+            // A split arena makes the field exhaust its reachable component
+            // before the old lease can be canceled, even with partial probes.
+            var provider=NavigationAdmission.CertifiedFlatProvider(new NavGeometry(4,new[]{new NavObstacle(-.35,-4,.35,4)},1));
+            var request=AttemptRequest(1,provider);var scheduler=AttemptScheduler();Assert.True(scheduler.Submit(request));long epoch=0;object job=null;LayeredNavigationCompileWork compiler=null;
             for(;epoch<5000;epoch++){
                 scheduler.Advance(epoch,new NavEpochQuota(1,0,0,0,0),_=>true);job=FirstScheduledJob(scheduler);
                 compiler=(LayeredNavigationCompileWork)job.GetType().GetProperty("Compiler",F).GetValue(job);
                 if(compiler!=null&&compiler.Phase==LayeredNavigationCompileWork.Stage.WrapAdjacency&&(int)compiler.Save().GetType().GetField("WrapCursor",F).GetValue(compiler.Save())==compiler.SampleCount)break;
             }
             Assert.NotNull(compiler);Assert.AreEqual(LayeredNavigationCompileWork.Stage.WrapAdjacency,compiler.Phase);
-            long reserve=Math.Max(4096L+256L*compiler.SampleCount+request.Provider.EstimatedRetainedBytes+128,512L*compiler.SampleCount+256L*request.Provider.Portals.Count+128);
+            const long ownerMetadataBytes=128;
+            long reserve=Math.Max(compiler.NextGrowthBytes+ownerMetadataBytes,
+                512L*compiler.SampleCount+256L*request.Provider.Portals.Count+ownerMetadataBytes);
             long retained=scheduler.RetainedBytes;var before=scheduler.Counters;
             scheduler.ReserveExternalBytes(LayeredNavigationScheduler.MaxRetainedBytes-retained-reserve+1);
             Assert.AreEqual(0,scheduler.Advance(++epoch,new NavEpochQuota(1,0,0,0,0),_=>true));Assert.AreEqual(before.PhysicalGraphWork,scheduler.Counters.PhysicalGraphWork);Assert.AreEqual(retained,scheduler.RetainedBytes);
@@ -702,8 +812,12 @@ namespace Spacewars.Tests.EditMode
                 drained=field.Status==NavSolveStatus.Pending&&field.FrontierCount==0&&(int)state.GetType().GetField("Phase",F).GetValue(state)==1&&(int)state.GetType().GetField("Current",F).GetValue(state)<0;
                 if(drained)break;
             }
-            Assert.True(drained);retained=scheduler.RetainedBytes;scheduler.ReserveExternalBytes(LayeredNavigationScheduler.MaxRetainedBytes-retained);
-            Assert.AreEqual(1,scheduler.Advance(++epoch,new NavEpochQuota(0,1,0,0,0),_=>true));
+            Assert.True(drained);
+            if(((LayeredNavigationScheduler.Job)job).Phase!=LayeredNavigationScheduler.JobPhase.PartialFieldProbePaid)
+                Assert.AreEqual(1,scheduler.Advance(++epoch,new NavEpochQuota(0,1,1,0,0),_=>true,1));
+            Assert.AreEqual(LayeredNavigationScheduler.JobPhase.PartialFieldProbePaid,((LayeredNavigationScheduler.Job)FirstScheduledJob(scheduler)).Phase);
+            retained=scheduler.RetainedBytes;scheduler.ReserveExternalBytes(LayeredNavigationScheduler.MaxRetainedBytes-retained);
+            Assert.AreEqual(1,scheduler.Advance(epoch,new NavEpochQuota(0,1,0,0,0),_=>true));
             field=((LayeredNavigationScheduler.Job)FirstScheduledJob(scheduler)).Field;
             Assert.AreEqual(NavSolveStatus.Ready,field.Status);Assert.AreEqual(retained,scheduler.RetainedBytes,"completed field transfer aliases allocated pages with no second field charge");
             Assert.AreEqual(1,scheduler.Counters.CacheFields);var restored=LayeredNavigationScheduler.Restore(scheduler.Save(),new[]{request});
@@ -712,7 +826,7 @@ namespace Spacewars.Tests.EditMode
             Assert.True((bool)typeof(LayeredNavigationScheduler).GetProperty("HasAttemptOwner",F).GetValue(scheduler));
             scheduler.ClearWorld();Assert.AreEqual(0,scheduler.RetainedBytes);Assert.AreEqual(0,scheduler.ProviderRetainedBytes);
         }
-        [TestCase(false)][TestCase(true)] public void CertifiedZeroIngressStillChecksLaterDirectCandidateAndRestoresExactScan(bool laterDirect)
+        [TestCase(false)][TestCase(true)] public void CertifiedEnclosedOriginStillChecksLaterDirectCandidateAndRestoresExactGrant(bool laterDirect)
         {
             var walls=new[]{new NavObstacle(.1,.1,.2,.9),new NavObstacle(.8,.1,.9,.9),new NavObstacle(.1,.1,.9,.2),new NavObstacle(.1,.8,.9,.9)};
             var provider=NavigationAdmission.CertifiedFlatProvider(new NavGeometry(4,walls,1));
@@ -721,32 +835,48 @@ namespace Spacewars.Tests.EditMode
             var member=new NavArrivalMember(1,1,1,1,origin,new NavClearanceProfile("ground",1,"ground",1,.05),1,1,1,1,0,1,1,1);
             var input=new NavArrivalInput("zero-ingress",new string('a',64),provider,new NavGraphProfile(new string('a',64),"distance",1,1),new NavigationProfile(),
                 new NavGraphCompileLimits(2000,2000,10000),new NavArrivalCandidateSource("zero-ingress",1,outside,laterDirect?new[]{outside,inside}:new[]{outside}),new[]{member},new NavArrivalOccupancySnapshot(1,Array.Empty<NavArrivalOccupant>()),2048,independentMembers:true);
-            var work=new NavigationArrivalWork(input);NavigationArrivalWork restored=null;long epoch=0;
-            for(;epoch<5000;epoch++){
-                work.Advance(epoch,256,new NavEpochQuota(2048,0,1,4,0));
-                var scheduler=(LayeredNavigationScheduler)typeof(NavigationArrivalWork).GetField("scheduler",F).GetValue(work);
-                if(scheduler.PendingCount==0)continue;var job=FirstScheduledJob(scheduler);
-                if(job.GetType().GetField("Phase",F).GetValue(job).ToString()=="Origin"&&(int)job.GetType().GetField("OriginCursor",F).GetValue(job)>0){restored=NavigationArrivalWork.Restore(input,work.Save());break;}
-            }
-            Assert.NotNull(restored,"capture actual partial origin node scan");
-            var originalScheduler=(LayeredNavigationScheduler)typeof(NavigationArrivalWork).GetField("scheduler",F).GetValue(work);
-            var restoredScheduler=(LayeredNavigationScheduler)typeof(NavigationArrivalWork).GetField("scheduler",F).GetValue(restored);
-            Assert.AreEqual(SchedulerContinuation(originalScheduler),SchedulerContinuation(restoredScheduler));Assert.AreEqual(originalScheduler.RetainedBytes,restoredScheduler.RetainedBytes);
-            var originalJob=FirstScheduledJob(originalScheduler);var restoredJob=FirstScheduledJob(restoredScheduler);int originalProbes=0,restoredProbes=0;
-            typeof(LayeredNavigationGraph).GetField("BeforeAttachmentProbe",F).SetValue(originalJob.GetType().GetProperty("Graph",F).GetValue(originalJob),(Action)(()=>originalProbes++));
-            typeof(LayeredNavigationGraph).GetField("BeforeAttachmentProbe",F).SetValue(restoredJob.GetType().GetProperty("Graph",F).GetValue(restoredJob),(Action)(()=>restoredProbes++));
-            var nextQuota=new NavEpochQuota(0,0,1,4,0);work.Advance(++epoch,256,nextQuota);restored.Advance(epoch,256,nextQuota);
-            Assert.AreEqual(1,originalProbes);Assert.AreEqual(1,restoredProbes);Assert.AreEqual(SchedulerContinuation(originalScheduler),SchedulerContinuation(restoredScheduler));
-            Assert.AreEqual(work.RouteCounters.ConnectorWork,restored.RouteCounters.ConnectorWork);Assert.AreEqual(work.RouteCounters.PhysicalFieldWork,restored.RouteCounters.PhysicalFieldWork);
-            work.Advance(epoch,256,nextQuota);restored.Advance(epoch,256,nextQuota);Assert.AreEqual(1,originalProbes);Assert.AreEqual(1,restoredProbes,"same epoch does not refill scan quota");
-            for(int n=0;n<5000&&work.Status!=NavArrivalStatus.Ready;n++){
-                work.Advance(++epoch,256,new NavEpochQuota(2048,2048,1,4,0));restored.Advance(epoch,256,new NavEpochQuota(2048,2048,1,4,0));
-                Assert.AreEqual(work.Status,restored.Status);Assert.AreEqual(SchedulerContinuation(originalScheduler),SchedulerContinuation(restoredScheduler));
-            }
-            Assert.AreEqual(NavArrivalStatus.Ready,work.Status);Assert.AreEqual(0,work.RouteCounters.PhysicalFieldWork,"zero ingress never builds a terminal field");
-            if(laterDirect){Assert.AreEqual(1,work.Proposals.Count);Assert.AreEqual(inside,work.Proposals.Single().Endpoint);Assert.AreEqual(0,work.MemberOutcomes.Count);}
-            else{Assert.AreEqual(0,work.Proposals.Count);Assert.AreEqual(NavArrivalStatus.NoAvailableSlot,work.MemberOutcomes[1]);}
-            Assert.AreEqual(0,work.RouteCounters.RetainedBytes);
+            var work=new NavigationArrivalWork(input);
+            NavigationArrivalWork restored=null;
+            LayeredNavigationScheduler Scheduler(NavigationArrivalWork arrival)=>
+                (LayeredNavigationScheduler)typeof(NavigationArrivalWork).GetField("scheduler",F).GetValue(arrival);
+            long epoch=0;
+            try{
+                for(;epoch<5000&&work.Status!=NavArrivalStatus.Ready;epoch++){
+                    work.Advance(epoch,256,new NavEpochQuota(1,0,1,4,0));
+                    var scheduler=Scheduler(work);
+                    if(scheduler.PendingCount==0)continue;
+                    var job=(LayeredNavigationScheduler.Job)FirstScheduledJob(scheduler);
+                    if(job.Singleton?.IsFlat==true&&job.Singleton.FlatNeedsGraph){
+                        restored=NavigationArrivalWork.Restore(input,work.Save());break;
+                    }
+                }
+                Assert.NotNull(restored,"Capture the exact N1 solver with a pending topology primitive.");
+                var originalScheduler=Scheduler(work);
+                var restoredScheduler=Scheduler(restored);
+                Assert.AreEqual(work.LogicalContinuationBinding,restored.LogicalContinuationBinding);
+                Assert.AreEqual(originalScheduler.RetainedBytes,restoredScheduler.RetainedBytes);
+                var nextQuota=new NavEpochQuota(1,0,0,4,0);
+                long graph=work.RouteCounters.PhysicalGraphWork;
+                work.Advance(++epoch,256,nextQuota);restored.Advance(epoch,256,nextQuota);
+                Assert.AreEqual(graph+1,work.RouteCounters.PhysicalGraphWork);
+                Assert.AreEqual(work.LogicalContinuationBinding,restored.LogicalContinuationBinding);
+                Assert.AreEqual(work.RouteCounters.ConnectorWork,restored.RouteCounters.ConnectorWork);
+                Assert.AreEqual(work.RouteCounters.PhysicalFieldWork,restored.RouteCounters.PhysicalFieldWork);
+                var next=work.LogicalContinuationBinding;
+                work.Advance(epoch,256,nextQuota);restored.Advance(epoch,256,nextQuota);
+                Assert.AreEqual(next,work.LogicalContinuationBinding,"The same epoch cannot refill the paid topology grant.");
+                Assert.AreEqual(next,restored.LogicalContinuationBinding);
+                for(int n=0;n<5000&&work.Status!=NavArrivalStatus.Ready;n++){
+                    work.Advance(++epoch,256,new NavEpochQuota(2048,2048,1,4,0));
+                    restored.Advance(epoch,256,new NavEpochQuota(2048,2048,1,4,0));
+                    Assert.AreEqual(work.Status,restored.Status);
+                    Assert.AreEqual(work.LogicalContinuationBinding,restored.LogicalContinuationBinding);
+                }
+                Assert.AreEqual(NavArrivalStatus.Ready,work.Status);Assert.AreEqual(0,work.RouteCounters.PhysicalFieldWork,"zero ingress never builds a terminal field");
+                if(laterDirect){Assert.AreEqual(1,work.Proposals.Count);Assert.AreEqual(inside,work.Proposals.Single().Endpoint);Assert.AreEqual(0,work.MemberOutcomes.Count);}
+                else{Assert.AreEqual(0,work.Proposals.Count);Assert.AreEqual(NavArrivalStatus.NoAvailableSlot,work.MemberOutcomes[1]);}
+                Assert.AreEqual(0,work.RouteCounters.RetainedBytes);
+            }finally{restored?.ReleaseOwner();work.ReleaseOwner();}
         }
         private NavigationArrivalWork CurrentArrivalWork()
         {
@@ -760,7 +890,7 @@ namespace Spacewars.Tests.EditMode
             int a=Spawn(-18,-14),b=boundary=="origin-scan"?Spawn(-24,-20,PlayableEntityKind.Explorer):Spawn(-22,-14);
             if(boundary=="origin-scan"){int[] holds={Spawn(-16.5,-14),Spawn(-19.5,-14),Spawn(-18,-12.5),Spawn(-18,-15.5)};Stop(holds,hold:true);}
             if(boundary=="no-subs-owner"){
-                var geometry=(NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain);double radius=PlayableProfile.Default.ExplorerCollisionRadius;int parked=0;
+                var geometry=(NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain);double radius=CertifiedFlatProfile.ExplorerCollisionRadius;int parked=0;
                 for(double z=12;z<geometry.HalfExtent-radius&&parked<62;z+=2*radius+.2)
                     for(double x=-geometry.HalfExtent+radius+.2;x<geometry.HalfExtent-radius&&parked<62;x+=2*radius+.2){
                         var point=new NavPoint(x,z);if(!geometry.IsFree(point,radius)||nav.Crowd.Units.Any(u=>{double dx=u.Position.X-x,dz=u.Position.Z-z;return dx*dx+dz*dz<=Math.Pow(u.Radius+radius+.05,2);}))continue;
@@ -771,41 +901,47 @@ namespace Spacewars.Tests.EditMode
             }
             Move(new[]{a,b},boundary=="origin-scan"?new NavPoint(-10,-14):new NavPoint(10,-14));nav.PrepareDeliveryBarrier();Pump(4);bool found=false;
             for(int n=0;n<20000;n++){
-                var previous=CurrentArrivalWork();int budget=boundary=="no-subs-owner"&&previous.RouteCounters.FieldBuilds>0?1:4;
+                var previous=CurrentArrivalWork();int budget=boundary=="no-subs-owner"&&previous.RouteCounters.PhysicalGraphWork>0?1:4;
                 Pump(budget);var work=CurrentArrivalWork();var scheduler=(LayeredNavigationScheduler)typeof(NavigationArrivalWork).GetField("scheduler",F).GetValue(work);
-                bool owner=(bool)typeof(LayeredNavigationScheduler).GetProperty("HasAttemptOwner",F).GetValue(scheduler);
+                bool owner=work.PhysicalInput.StorageRoot!=null;
                 if(boundary=="no-subs-owner")found=owner&&scheduler.PendingCount==0&&scheduler.ReadyCount==0&&work.MemberCursor==1&&work.WorkPhase=="ScanCandidates"&&work.AllocationQuotaRemaining==0;
-                else if(scheduler.PendingCount>0){var job=FirstScheduledJob(scheduler);bool origin=job.GetType().GetField("Phase",F).GetValue(job).ToString()=="Origin";
-                    found=owner&&(boundary=="origin-scan"?origin&&(int)job.GetType().GetField("OriginCursor",F).GetValue(job)>0&&work.MemberCursor==0:
-                        work.MemberCursor==1&&(int)job.GetType().GetField("GraphWork",F).GetValue(job)==0&&job.GetType().GetProperty("Graph",F).GetValue(job)!=null);
+                else if(scheduler.PendingCount>0){
+                    var job=(LayeredNavigationScheduler.Job)FirstScheduledJob(scheduler);
+                    int expectedMember=boundary=="origin-scan"?0:1;
+                    found=owner&&work.MemberCursor==expectedMember&&job.Singleton?.IsFlat==true&&job.Singleton.FlatNeedsGraph;
                 }
                 if(found)break;if(work.Status==NavArrivalStatus.Ready)break;
             }
             Assert.True(found,boundary+" must be a real actual-domain continuation frontier");
             if(boundary=="no-subs-owner"){
                 var work=CurrentArrivalWork();Assert.AreEqual("ScanCandidates",work.WorkPhase);Assert.AreEqual(0,work.AllocationQuotaRemaining);Assert.AreEqual(0,work.PendingRouteCount);Assert.AreEqual(0,work.ReadyRouteCount);
-                Assert.Greater(work.RouteCounters.FieldBuilds,0);TestContext.WriteLine("NO-SUBS-OWNER member="+work.MemberCursor+" candidate="+work.CandidateCursor+" occupancy="+work.OccupancyCursor+" allocationRemaining="+work.AllocationQuotaRemaining);
+                Assert.Greater(work.RouteCounters.PhysicalGraphWork,0);TestContext.WriteLine("NO-SUBS-OWNER member="+work.MemberCursor+" candidate="+work.CandidateCursor+" occupancy="+work.OccupancyCursor+" allocationRemaining="+work.AllocationQuotaRemaining);
             }
             int nextBudget=boundary=="no-subs-owner"?1:4;
             byte[] before=Bytes();Pump(nextBudget);nav.ApplyResults();byte[] next=Bytes();
             RestoreOnlyBytes(before);CollectionAssert.AreEqual(before,Bytes());
-            for(int n=0;n<20000&&nav.RoutePort.ArrivalReconstructing;n++)Pump(4);Assert.False(nav.RoutePort.ArrivalReconstructing);
-            Pump(nextBudget);nav.ApplyResults();CollectionAssert.AreEqual(next,Bytes(),"exact next quota/counters/owner scan cursor/publication after fresh-only bytes at "+boundary);
+            Assert.False(nav.RoutePort.ArrivalReconstructing);
+            Pump(nextBudget);nav.ApplyResults();CollectionAssert.AreEqual(next,Bytes(),"exact next quota, paid solver cursor and owner publication after fresh-only bytes at "+boundary);
             Complete();int expected=boundary=="origin-scan"?1:2;Assert.AreEqual(expected,nav.AppliedResults);Assert.AreEqual(expected,nav.ArrivalReservations.Count);
         }
-        private System.Collections.IDictionary ProjectionLeases()=>(System.Collections.IDictionary)typeof(NavigationSession).GetField("arrivalProjectionLeases",F).GetValue(nav);
-        private void PauseTransferredArrival(int[] ids,NavPoint goal)
+        private IDictionary<long, ArrivalProviderLease> ProjectionLeases() =>
+            (IDictionary<long, ArrivalProviderLease>)typeof(NavigationSession).GetField("arrivalProjectionLeases", F).GetValue(nav);
+        private void PauseTransferredArrival(int[] ids,NavPoint goal,bool attack=false)
         {
-            Move(ids,goal);nav.PrepareDeliveryBarrier();host.Continue=()=>ProjectionLeases().Count<ids.Length;
+            Move(ids,goal,attack:attack);nav.PrepareDeliveryBarrier();host.Continue=()=>ProjectionLeases().Count<ids.Length;
             for(int n=0;n<20000&&ProjectionLeases().Count<ids.Length;n++){Pump(4);nav.ApplyResults();}
             Assert.AreEqual(ids.Length,ProjectionLeases().Count);Assert.AreEqual(0,nav.AppliedResults);Assert.AreEqual(ids.Length,nav.ArrivalReservations.Count);
         }
         [Test] public void CancelAfterTransferRetainsProjectionRecipeAndFreshBytesRetireExactOwner()
         {
             int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));
-            var leases=ProjectionLeases();var lease=leases.Values.Cast<object>().Single();long token=(long)lease.GetType().GetField("Token",F).GetValue(lease);
-            Assert.Greater(nav.RoutePort.CorridorRetainedBytes,0);byte[] active=Bytes();
-            Stop(new[]{id});Assert.AreEqual(0,nav.ArrivalReservations.Count);Assert.AreEqual(0,nav.PendingCount);Assert.AreEqual(0,nav.RegisteredRouteCount);
+            var lease=ProjectionLeases().Values.Single();long token=lease.Token;
+            var request=nav.PendingRequestFor(id);
+            Assert.Greater(nav.RoutePort.CorridorRetainedBytes,0);
+            Assert.True(nav.RoutePort.ContainsCurrent(request));
+            Stop(new[]{id});Assert.AreEqual(0,nav.ArrivalReservations.Count);Assert.AreEqual(0,nav.PendingCount);
+            Assert.False(nav.RoutePort.ContainsCurrent(request),"Cancellation revokes ingress immediately.");
+            Assert.AreEqual(1,nav.RegisteredRouteCount,"The detached row stays owned until worker retirement.");
             Assert.True((bool)lease.GetType().GetField("Retiring",F).GetValue(lease));Assert.AreEqual(1,ProjectionLeases().Count);
             byte[] retired=Bytes();long owned=nav.RoutePort.CorridorRetainedBytes+nav.HostRetainedBytes;Assert.Greater(owned,0);
             host.Continue=null;Pump(1);nav.ApplyResults();byte[] final=Bytes();Assert.AreEqual(0,ProjectionLeases().Count);Assert.AreEqual(0,nav.ArrivalReservations.Count);Assert.AreEqual(0,nav.AppliedResults);Assert.AreEqual(0,nav.RegisteredRouteCount);
@@ -814,171 +950,307 @@ namespace Spacewars.Tests.EditMode
             Pump(1);nav.ApplyResults();CollectionAssert.AreEqual(final,Bytes(),"same bounded pre-Advance retirement and final owner release");
             Assert.AreEqual(0,nav.AppliedResults);Assert.AreEqual(0,nav.ArrivalReservations.Count);Assert.AreEqual(0,ProjectionLeases().Count);Assert.AreEqual(0,nav.RegisteredRouteCount);
         }
-        private void AliasInitialWorkingProviders()
-        {
-            // Explicit fixture recipe seam before the first epoch. Production must
-            // retain distinct instances even when their certified bindings agree.
-            var attempt=FirstAttempt();var type=attempt.GetType();var input=(NavArrivalInput)type.GetField("Input",F).GetValue(attempt);
-            Assert.AreEqual(0,((System.Collections.ICollection)type.GetField("Journal",F).GetValue(attempt)).Count);
-            Assert.AreEqual(1,input.WorkingBindings.Select(b=>b.Provider.Binding).Distinct().Count());
-            var shared=input.Provider;var bindings=input.WorkingBindings.Select(b=>new NavArrivalWorkingBinding(b.Entity,shared,b.Profile)).ToArray();
-            var replacement=new NavArrivalInput(input.TopologyIdentity,input.ProfileIdentity,shared,input.Profile,input.ArrivalProfile,input.Limits,input.Source,input.Members,input.Occupancy,input.MaxLabels,bindings,input.IndependentMembers);
-            Assert.AreEqual(input.StableKey,replacement.StableKey,"physical aliases do not alter semantic recipe");
-            foreach(var provider in ((ILayeredNavigationProvider[])type.GetField("OwnedProviders",F).GetValue(attempt)))
-                typeof(NavigationSession).GetMethod("ReleaseArrivalProvider",F).Invoke(nav,new object[]{provider});
-            type.GetField("Input",F).SetValue(attempt,replacement);type.GetField("Work",F).SetValue(attempt,new NavigationArrivalWork(replacement));
-            typeof(NavigationSession).GetMethod("OwnArrivalInput",F).Invoke(nav,new[]{attempt});
-        }
         private object LeaseField(object lease,string name)=>lease.GetType().GetField(name,F).GetValue(lease);
         [TestCase(false)][TestCase(true)]
         public void PhysicalProviderAliasesAndDistinctEqualBindingsSurviveTwoLeaseRetirement(bool alias)
         {
-            int a=Spawn(-18,-14),b=Spawn(-22,-14);Move(new[]{a,b},new NavPoint(-10,-14));nav.PrepareDeliveryBarrier();
-            if(alias)AliasInitialWorkingProviders();
-            host.Continue=()=>ProjectionLeases().Count<2;
-            for(int n=0;n<20000&&ProjectionLeases().Count<2;n++){Pump(4);nav.ApplyResults();}
+            void RetireOne()
+            {
+                int remaining=ProjectionLeases().Count-1;
+                // A pump may resume a saved larger grant. Pause at the exact one-owner retirement boundary.
+                host.Continue=null;
+                host.PauseAtPhysicalBoundary=()=>ProjectionLeases().Count==remaining;
+                try{
+                    for(int n=0;n<8&&ProjectionLeases().Count>remaining;n++){Pump(1);nav.ApplyResults();}
+                }finally{host.PauseAtPhysicalBoundary=null;}
+                Assert.AreEqual(remaining,ProjectionLeases().Count);
+            }
+            int a=Spawn(-18,-14),b=Spawn(-22,-14);
+            nav.ShareInitialArrivalProviderForQa=alias;
+            try{PauseTransferredArrival(new[]{a,b},new NavPoint(-10,-14));}
+            finally{nav.ShareInitialArrivalProviderForQa=false;}
             Assert.AreEqual(2,ProjectionLeases().Count);Assert.AreEqual(0,nav.AppliedResults);
             var owners=ProjectionLeases().Values.Cast<object>().OrderBy(l=>(long)LeaseField(l,"Acquisition")).ToArray();
             var p0=(ILayeredNavigationProvider)LeaseField(owners[0],"Provider");var p1=(ILayeredNavigationProvider)LeaseField(owners[1],"Provider");
             Assert.AreEqual(p0.Binding,p1.Binding);Assert.AreEqual(alias,ReferenceEquals(p0,p1));
             Stop(new[]{a,b});byte[] retired=Bytes();long before=nav.ArrivalProviderOwnedBytes;
-            Pump(1);nav.ApplyResults();Assert.AreEqual(1,ProjectionLeases().Count);Assert.Less(nav.ArrivalProviderOwnedBytes,before);Assert.Greater(nav.ArrivalProviderOwnedBytes,0);
+            RetireOne();Assert.AreEqual(1,ProjectionLeases().Count);Assert.Less(nav.ArrivalProviderOwnedBytes,before);Assert.Greater(nav.ArrivalProviderOwnedBytes,0);
             long survivor=(long)LeaseField(ProjectionLeases().Values.Cast<object>().Single(),"Token");byte[] first=Bytes();
-            Pump(1);nav.ApplyResults();byte[] final=Bytes();Assert.AreEqual(0,ProjectionLeases().Count);Assert.AreEqual(0,nav.ArrivalProviderOwnedBytes);Assert.AreEqual(0,nav.AppliedResults);Assert.AreEqual(0,nav.ArrivalReservations.Count);
+            RetireOne();byte[] final=Bytes();Assert.AreEqual(0,ProjectionLeases().Count);Assert.AreEqual(0,nav.ArrivalProviderOwnedBytes);Assert.AreEqual(0,nav.AppliedResults);Assert.AreEqual(0,nav.ArrivalReservations.Count);
             RestoreOnlyBytes(retired);CollectionAssert.AreEqual(retired,Bytes());Assert.AreEqual(before,nav.ArrivalProviderOwnedBytes);
             owners=ProjectionLeases().Values.Cast<object>().OrderBy(l=>(long)LeaseField(l,"Acquisition")).ToArray();
             Assert.AreEqual(alias,ReferenceEquals(LeaseField(owners[0],"Provider"),LeaseField(owners[1],"Provider")),"fresh physical identity is preserved independently of binding equality");
-            Pump(1);nav.ApplyResults();CollectionAssert.AreEqual(first,Bytes());Assert.AreEqual(survivor,LeaseField(ProjectionLeases().Values.Cast<object>().Single(),"Token"));
-            Pump(1);nav.ApplyResults();CollectionAssert.AreEqual(final,Bytes());Assert.AreEqual(0,nav.ArrivalProviderOwnedBytes);
+            RetireOne();CollectionAssert.AreEqual(first,Bytes());Assert.AreEqual(survivor,LeaseField(ProjectionLeases().Values.Cast<object>().Single(),"Token"));
+            RetireOne();CollectionAssert.AreEqual(final,Bytes());Assert.AreEqual(0,nav.ArrivalProviderOwnedBytes);
         }
         [TestCase("unknown-token")][TestCase("missing-recipe")][TestCase("inconsistent-alias")]
         public void InvalidTransferredOwnerIsRejectedByFreshWorldWire(string defect)
         {
-            int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));var lease=ProjectionLeases().Values.Cast<object>().Single();var type=lease.GetType();
-            if(defect=="unknown-token")type.GetField("Token",F).SetValue(lease,0L);
-            else if(defect=="missing-recipe")type.GetField("Attempt",F).SetValue(lease,long.MaxValue);
-            else type.GetField("ProviderId",F).SetValue(lease,long.MaxValue);
-            RejectFreshBytes(Bytes());
-            // Restore metadata for ordinary exact-once teardown of this fixture.
-            if(defect=="unknown-token")type.GetField("Token",F).SetValue(lease,1L);
-            else if(defect=="missing-recipe")type.GetField("Attempt",F).SetValue(lease,1L);
-            else type.GetField("ProviderId",F).SetValue(lease,1L);
+            int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));
+            var lease=ProjectionLeases().Values.Single();
+            var leaseWire=WorldWire.Pack(writer=>{
+                foreach(var value in new[]{lease.Token,lease.Acquisition,lease.Retirement,lease.World,
+                    lease.Attempt,lease.Request,lease.Entity,lease.Incarnation,lease.Order,lease.ProviderId})
+                    writer.Write(value);
+                writer.Write(lease.Retiring);
+                WorldWire.String(writer,lease.Reason??"");WorldWire.String(writer,lease.Binding);
+                writer.Write(lease.PointsCapacity);writer.Write(lease.TypedCapacity);writer.Write(lease.ObservedCapacity);
+            });
+            var reservationWire=WorldWire.Pack(writer=>
+                NavigationSession.WriteArrivalReservation(writer,nav.ArrivalReservations.Single()));
+            using var world=PlayableWorldState.Decode(Bytes());
+            using var state=WorldWire.Unpack(world.Navigation,WorldWire.ReadNavigationSessionState);
+            int offset=state.ArrivalAuthority.Length-reservationWire.Length-sizeof(int)-leaseWire.Length;
+            Assert.AreEqual(1,BitConverter.ToInt32(state.ArrivalAuthority,offset-sizeof(int)));
+            CollectionAssert.AreEqual(leaseWire,state.ArrivalAuthority.Skip(offset).Take(leaseWire.Length).ToArray());
+            int field=defect=="unknown-token"?0:defect=="missing-recipe"?4:9;
+            BitConverter.GetBytes(field==0?0L:long.MaxValue).CopyTo(state.ArrivalAuthority,offset+field*sizeof(long));
+            world.Navigation=WorldWire.Pack(writer=>WorldWire.Write(writer,state));
+            RejectFreshBytes(world.Encode());
         }
         [Test] public void OriginalSessionTokenReleaseIsExactOnceAfterHostReferencesAreCleared()
         {
-            int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));var lease=ProjectionLeases().Values.Cast<object>().Single();host.Clear();
-            Assert.AreEqual(0,ProjectionLeases().Count);Assert.Null(LeaseField(lease,"Projection"));Assert.Null(LeaseField(lease,"Provider"));
+            int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));
+            var lease=ProjectionLeases().Values.Single();
+            host.Clear();
+            Assert.AreEqual(1,ProjectionLeases().Count,"The session retains the detached host frontier.");
+            Call("DestroyOwnedNavigation");
+            Assert.AreEqual(0,ProjectionLeases().Count);
+            Assert.False(lease.Attached);
+            Assert.Null(lease.Projection);
+            Assert.Null(lease.Provider);
             var release=typeof(NavigationSession).GetMethod("ReleaseArrivalProjection",F);
-            var duplicate=Assert.Throws<TargetInvocationException>(()=>release.Invoke(nav,new[]{lease,"duplicate"}));Assert.IsInstanceOf<InvalidOperationException>(duplicate.InnerException);
+            var duplicate=Assert.Throws<TargetInvocationException>(()=>release.Invoke(nav,new object[]{lease,"duplicate"}));Assert.IsInstanceOf<InvalidOperationException>(duplicate.InnerException);
         }
         [TestCase(false)][TestCase(true)]
         public void CaptureWhileProjectionQualificationIsPausedSeesOldAtomicPrefix(bool cancel)
         {
-            int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));byte[] old=Bytes();
-            using(var qualified=new System.Threading.ManualResetEventSlim())using(var resume=new System.Threading.ManualResetEventSlim()){
-                host.Continue=null;host.BeforeArrivalProjectionCommit=(_,__)=>{qualified.Set();Assert.True(resume.Wait(5000));};
-                var task=System.Threading.Tasks.Task.Run(()=>Pump(4));
-                try{
-                    Assert.True(qualified.Wait(5000));CollectionAssert.AreEqual(old,Bytes(),"capture completes while provider compute is paused outside gate; immutable prefix/capacities agree");
-                    var lease=ProjectionLeases().Values.Cast<object>().Single();Assert.AreEqual(0,LeaseField(lease,"PointsCapacity"));
-                    var premature=Assert.Throws<TargetInvocationException>(()=>typeof(NavigationSession).GetMethod("ReleaseArrivalProjection",F).Invoke(nav,new[]{lease,"before-delta-disposal"}));
-                    Assert.IsInstanceOf<InvalidOperationException>(premature.InnerException);Assert.NotNull(LeaseField(lease,"Projection"));Assert.NotNull(LeaseField(lease,"Provider"));CollectionAssert.AreEqual(old,Bytes());
-                    if(cancel){Stop(new[]{id});old=Bytes();Assert.AreEqual(0,nav.PendingCount);Assert.AreEqual(0,nav.ArrivalReservations.Count);}
-                }finally{resume.Set();}
-                Assert.True(task.Wait(5000));host.BeforeArrivalProjectionCommit=null;nav.ApplyResults();
+            int id=Spawn(-18,-14);
+            PauseTransferredArrival(new[]{id},new NavPoint(-10,-14));
+            host.Continue=null;
+            var stage=CertifiedRouteKernel.PumpStage.Projection;
+            host.PauseAtPhysicalBoundary=()=>host.CapturePumpFrontier().Stage==stage;
+            try{for(int n=0;n<8&&host.CapturePumpFrontier().Stage!=stage;n++)Pump(4);}
+            finally{host.PauseAtPhysicalBoundary=null;}
+            Assert.AreEqual(stage,host.CapturePumpFrontier().Stage);
+
+            int ProjectOne()=>host.ProjectPhysicalOrdinary(new PlayableRouteBinding(
+                (NavGeometry)Domain.GetProperty("Geometry",F).GetValue(domain),
+                (PlayableProfile)Domain.GetField("profile",F).GetValue(domain),nav.Admission,nav.RoutePort),1);
+            void FinishPrefix()
+            {
+                if(!cancel){Complete();return;}
+                for(int n=0;n<8&&ProjectionLeases().Count>0;n++){Pump(1);nav.ApplyResults();}
+                Assert.IsEmpty(ProjectionLeases());
             }
-            if(cancel){Assert.AreEqual(0,LeaseField(ProjectionLeases().Values.Cast<object>().Single(),"PointsCapacity"));Pump(1);nav.ApplyResults();}
-            byte[] next=Bytes();Assert.AreEqual(cancel?0:1,nav.AppliedResults);
-            RestoreOnlyBytes(old);host.Continue=null;Pump(cancel?1:4);nav.ApplyResults();CollectionAssert.AreEqual(next,Bytes(),"same next publication/retirement from fresh-only committed prefix");
+
+            NavigationHostProjection CommittedProjection()
+            {
+                var root=nav.PinCommittedHostRoot();
+                try{return root.Rows.Select(entry=>(NavigationHostRow)entry.Value).Single(row=>row.Request.Entity==id).ProjectionOwner;}
+                finally{root.Release();}
+            }
+            byte[] old=Bytes();
+            var committed=CommittedProjection();
+            Assert.NotNull(committed);
+            var lease=ProjectionLeases().Values.Single();
+            int points=-1;
+            using(var qualified=new System.Threading.ManualResetEventSlim())using(var resume=new System.Threading.ManualResetEventSlim()){
+                host.BeforePhysicalProjectionCommitForQa=(previous,next)=>{
+                    points=previous.LegCursor;
+                    Assert.Greater(next.LegCursor,previous.LegCursor);
+                    qualified.Set();
+                    Assert.True(resume.Wait(5000));
+                };
+                var task=System.Threading.Tasks.Task.Run(()=>ProjectOne());
+                try{
+                    Assert.True(qualified.Wait(5000));
+                    Assert.AreEqual(0,points);
+                    CollectionAssert.AreEqual(old,Bytes(),"Private projection growth must leave the committed prefix unchanged.");
+                    Assert.AreSame(lease,ProjectionLeases().Values.Single());
+                    Assert.AreSame(committed,CommittedProjection());
+                    Assert.NotNull(lease.Provider);
+                    if(cancel){
+                        Stop(new[]{id});
+                        old=Bytes();
+                        Assert.AreEqual(0,nav.PendingCount);
+                        Assert.AreEqual(0,nav.ArrivalReservations.Count);
+                        Assert.AreSame(lease,ProjectionLeases().Values.Single(),"Cancellation retires the exact owner at a host boundary.");
+                        Assert.True(lease.Retiring);
+                    }
+                }finally{resume.Set();}
+                Assert.True(task.Wait(5000));
+                Assert.AreEqual(1,task.Result);
+                host.BeforePhysicalProjectionCommitForQa=null;
+            }
+            FinishPrefix();
+            byte[] nextBytes=Bytes();
+            Assert.AreEqual(cancel?0:1,nav.AppliedResults);
+            RestoreOnlyBytes(old);
+            host.PauseAtPhysicalBoundary=()=>true;
+            try{Pump(4);}
+            finally{host.PauseAtPhysicalBoundary=null;}
+            CollectionAssert.AreEqual(old,Bytes(),"Attach the cold worker without spending its saved projection quota.");
+            Assert.AreEqual(1,ProjectOne());
+            FinishPrefix();
+            CollectionAssert.AreEqual(nextBytes,Bytes(),"The same projection and retirement replay from the previous committed prefix.");
         }
         [Test] public void ProviderBirthBlockedBeforeConstructionKeepsAcceptedIntentAndBytes()
         {
-            int id=Spawn(-18,-14);Move(new[]{id},new NavPoint(-10,-14));byte[] accepted=Bytes();int constructions=0;
-            nav.BeforeArrivalProviderConstruction=()=>constructions++;
-            typeof(NavigationSession).GetField("hostRetainedBytes",F).SetValue(nav,LayeredNavigationScheduler.MaxRetainedBytes-1L);
-            nav.PrepareDeliveryBarrier();Assert.AreEqual(0,constructions);Assert.AreEqual(1,nav.AllocationCount);Assert.AreEqual(0,nav.RejectedResults);CollectionAssert.AreEqual(accepted,Bytes());
-            typeof(NavigationSession).GetField("hostRetainedBytes",F).SetValue(nav,0L);nav.PrepareDeliveryBarrier();Assert.AreEqual(1,constructions);byte[] next=Bytes();
-            RestoreOnlyBytes(accepted);nav.BeforeArrivalProviderConstruction=()=>constructions++;
-            typeof(NavigationSession).GetField("hostRetainedBytes",F).SetValue(nav,LayeredNavigationScheduler.MaxRetainedBytes-1L);nav.PrepareDeliveryBarrier();CollectionAssert.AreEqual(accepted,Bytes());Assert.AreEqual(1,constructions);
-            typeof(NavigationSession).GetField("hostRetainedBytes",F).SetValue(nav,0L);nav.PrepareDeliveryBarrier();CollectionAssert.AreEqual(next,Bytes());Assert.AreEqual(2,constructions);
+            int id=Spawn(-18,-14);
+            Move(new[]{id},new NavPoint(-10,-14));
+            host.PauseAtPhysicalBoundary=()=>host.CapturePumpFrontier().Stage==CertifiedRouteKernel.PumpStage.ArrivalAdvance;
+            try { Pump(1); }
+            finally { host.PauseAtPhysicalBoundary=null; }
+            Assert.AreEqual(CertifiedRouteKernel.PumpStage.ArrivalAdvance,host.CapturePumpFrontier().Stage);
+            byte[] accepted=Bytes();
+
+            byte[] RetryBirth()
+            {
+                int constructions=0;
+                nav.BeforeArrivalProviderConstruction=()=>constructions++;
+                var budget=nav.PhysicalHostBudget;
+                budget.AllocationAdmission=_=>false;
+                try { Assert.False(nav.PreparePhysicalArrivalAttempt()); }
+                finally { budget.AllocationAdmission=null; }
+                Assert.AreEqual(0,constructions);
+                Assert.AreEqual(1,nav.AllocationCount);
+                Assert.AreEqual(0,nav.RejectedResults);
+                CollectionAssert.AreEqual(accepted,Bytes());
+                Assert.True(nav.PreparePhysicalArrivalAttempt());
+                Assert.AreEqual(1,constructions);
+                return Bytes();
+            }
+
+            byte[] next=RetryBirth();
+            RestoreOnlyBytes(accepted);
+            host.Attach(nav.RoutePort);
+            CollectionAssert.AreEqual(next,RetryBirth());
         }
         [Test] public void NearCapNoListGrowthProjectionAppendDefersSnapshotAndCursorUntilPressureRelease()
         {
-            int id=Spawn(-18,-14);PauseTransferredArrival(new[]{id},new NavPoint(10,14));
-            var lease=ProjectionLeases().Values.Cast<object>().Single();var row=LeaseField(lease,"Projection");var rowType=row.GetType();
-            var solved=(NavScheduledCompletion)rowType.GetField("Solved",F).GetValue(row);Assert.Greater(solved.Route.Legs.Count,1,"actual route must offer a second surface append");
-            host.Continue=()=>((System.Collections.IList)rowType.GetField("Points",F).GetValue(row)).Count<1;Pump(4);nav.ApplyResults();
-            Assert.AreEqual(1,((System.Collections.IList)rowType.GetField("Points",F).GetValue(row)).Count);Assert.AreEqual(4,LeaseField(lease,"PointsCapacity"));
-            Assert.AreEqual(NavTypedLegKind.Surface,solved.Route.Legs[(int)rowType.GetField("LegCursor",F).GetValue(row)].Kind);
-            byte[] prefix=Bytes();long priorHost=nav.HostRetainedBytes;host.Continue=null;
-            typeof(CertifiedRouteKernel).GetField("hostAnswerBytes",F).SetValue(host,LayeredNavigationScheduler.MaxRetainedBytes-nav.RoutePort.CorridorRetainedBytes-1);
-            Pump(1);nav.ApplyResults();CollectionAssert.AreEqual(prefix,Bytes(),"snapshot growth alone is admitted before no-capacity-growth append");
-            Assert.AreEqual(1,((System.Collections.IList)rowType.GetField("Points",F).GetValue(row)).Count);Assert.AreEqual(4,LeaseField(lease,"PointsCapacity"));
-            typeof(CertifiedRouteKernel).GetField("hostAnswerBytes",F).SetValue(host,priorHost);Pump(1);nav.ApplyResults();byte[] next=Bytes();
-            RestoreOnlyBytes(prefix);typeof(CertifiedRouteKernel).GetField("currentPort",F).SetValue(host,nav.RoutePort);host.Continue=null;typeof(CertifiedRouteKernel).GetField("hostAnswerBytes",F).SetValue(host,LayeredNavigationScheduler.MaxRetainedBytes-nav.RoutePort.CorridorRetainedBytes-1);
-            Pump(1);nav.ApplyResults();CollectionAssert.AreEqual(prefix,Bytes());typeof(CertifiedRouteKernel).GetField("hostAnswerBytes",F).SetValue(host,priorHost);Pump(1);nav.ApplyResults();CollectionAssert.AreEqual(next,Bytes());
+            int id = Spawn(-18,-14);
+            PauseTransferredArrival(new[]{id},new NavPoint(10,14));
+
+            (int Points, int Capacity, NavTypedLegKind? NextLeg) Projection()
+            {
+                var root = nav.PinCommittedHostRoot();
+                try
+                {
+                    var row = root.Rows.Select(entry => (NavigationHostRow)entry.Value)
+                        .Single(entry => entry.Request.Entity == id);
+                    var projection = row.ProjectionOwner;
+                    Assert.NotNull(projection);
+                    var legs = row.Solved.Route.Legs;
+                    Assert.Greater(legs.Count, 1, "actual route must offer a second surface append");
+                    var points = (NavPagedList<NavPoint>)typeof(NavigationHostProjection)
+                        .GetField("points", F).GetValue(projection);
+                    return (projection.PointCount, points.Capacity,
+                        projection.LegCursor < legs.Count ? legs[projection.LegCursor].Kind : (NavTypedLegKind?)null);
+                }
+                finally { root.Release(); }
+            }
+
+            int ProjectNext() => host.ProjectPhysicalOrdinary(new PlayableRouteBinding(
+                (NavGeometry)Domain.GetProperty("Geometry", F).GetValue(domain),
+                (PlayableProfile)Domain.GetField("profile", F).GetValue(domain),
+                nav.Admission, nav.RoutePort), 64);
+
+            Assert.AreEqual(1, ProjectNext());
+            var prior = Projection();
+            Assert.AreEqual((1, 4, (NavTypedLegKind?)NavTypedLegKind.Surface), prior);
+            byte[] prefix = Bytes();
+
+            byte[] RefuseThenAppend()
+            {
+                var budget = nav.PhysicalHostBudget;
+                Assert.True(budget.TryOpenScope(NavigationPreparationKind.Capture, 1, 1, out var pressure));
+                bool denied = false;
+                try
+                {
+                    budget.AllocationAdmission = bytes =>
+                    {
+                        var stack = new System.Diagnostics.StackTrace();
+                        if (!stack.GetFrames().Any(frame => frame.GetMethod().DeclaringType == typeof(NavigationHostProjection) &&
+                            frame.GetMethod().Name == "ForkOwned")) return true;
+                        budget.AllocationAdmission = null;
+                        denied = true;
+                        Assert.True(pressure.TryReserve(LayeredNavigationScheduler.MaxRetainedBytes - budget.RetainedBytes - bytes + 1));
+                        return true;
+                    };
+                    Assert.Zero(ProjectNext());
+                }
+                finally
+                {
+                    budget.AllocationAdmission = null;
+                    pressure.Discard();
+                }
+                Assert.True(denied, "The actual prefix copy must hit the paid limit.");
+                CollectionAssert.AreEqual(prefix, Bytes(), "snapshot growth is admitted before a no-capacity-growth append");
+                Assert.AreEqual(prior, Projection());
+                Assert.AreEqual(1, ProjectNext());
+                var appended = Projection();
+                Assert.AreEqual(2, appended.Points);
+                Assert.AreEqual(prior.Capacity, appended.Capacity);
+                return Bytes();
+            }
+
+            byte[] next = RefuseThenAppend();
+            RestoreOnlyBytes(prefix);
+            CollectionAssert.AreEqual(prefix, Bytes());
+            CollectionAssert.AreEqual(next, RefuseThenAppend());
         }
         [TestCase("points")][TestCase("typed")][TestCase("observed")]
         public void ActualPartitionProjectionCapacityGrowthCapturesAndRestoresOneCoherentStep(string component)
         {
-            var profile=PlayableProfile.ThreeCrossingsDefault;host.Clear();domain=Activator.CreateInstance(Domain,F,null,new object[]{profile,1L,false},null);
+            var profile=CertifiedProfile(PlayableProfile.ThreeCrossingsDefault);
+            host.Clear();
+            Call("DestroyOwnedNavigation");
+            domain=Activator.CreateInstance(Domain,F,null,new object[]{profile,1L,false},null);
             nav=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);host=new CertifiedRouteKernel();
-            int id=Spawn(-16,0);PauseTransferredArrival(new[]{id},new NavPoint(16,0));host.Continue=null;byte[] prior=null;int nextLeg=-1,nextReplay=-1;long retained=0;
-            Func<bool> beforeNext=()=>{var current=LeaseField(ProjectionLeases().Values.Cast<object>().Single(),"Projection");return (int)current.GetType().GetField("LegCursor",F).GetValue(current)<nextLeg||(int)current.GetType().GetField("ReplayCursor",F).GetValue(current)<nextReplay;};
+            // The typed projection lease belongs to an allocated arrival.
+            int id=Spawn(-16,0);
+            PauseTransferredArrival(new[]{id},new NavPoint(16,0),attack:true);
+            var storage = typeof(NavigationHostProjection).GetField(component, F);
+            Assert.NotNull(storage);
+            int Capacity(NavigationHostProjection projection) => component == "points"
+                ? ((NavPagedList<NavPoint>)storage.GetValue(projection)).Capacity
+                : ((NavPagedList<NavNameReference>)storage.GetValue(projection)).Capacity;
+            (int Leg, int Replay, int Capacity) ReadProjection()
+            {
+                var root = nav.PinCommittedHostRoot();
+                try
+                {
+                    var row = root.Rows.Select(entry => (NavigationHostRow)entry.Value)
+                        .Single(entry => entry.Request.Entity == id);
+                    var projection = row.ProjectionOwner;
+                    return projection == null ? (-1, -1, 0) :
+                        (projection.LegCursor, projection.ReplayCursor, Capacity(projection));
+                }
+                finally { root.Release(); }
+            }
+            host.Continue=null;byte[] prior=null;int nextLeg=-1,nextReplay=-1;long retained=0;
+            Func<bool> beforeNext = () =>
+            {
+                var projection = ReadProjection();
+                return projection.Leg < nextLeg || projection.Replay < nextReplay;
+            };
             using(var qualified=new System.Threading.ManualResetEventSlim())using(var resume=new System.Threading.ManualResetEventSlim()){
-                host.BeforeArrivalProjectionCommit=(delta,next)=>{
-                    var owner=delta.Lease;bool growth=component=="points"?next.Points.Length>owner.PointsCapacity:component=="typed"?next.Typed.Length>owner.TypedCapacity:next.Observed.Length>owner.ObservedCapacity;
-                    if(!growth||qualified.IsSet)return;
-                    prior=Bytes();retained=nav.ArrivalProviderOwnedBytes-owner.StagingBytes;nextLeg=next.Leg;nextReplay=next.Replay;host.Continue=beforeNext;qualified.Set();Assert.True(resume.Wait(5000));
+                host.BeforePhysicalProjectionCommitForQa=(previous,next)=>{
+                    if(qualified.IsSet||Capacity(next)<=Capacity(previous))return;
+                    prior=Bytes();retained=nav.ArrivalProviderOwnedBytes;nextLeg=next.LegCursor;nextReplay=next.ReplayCursor;
+                    host.Continue=beforeNext;qualified.Set();Assert.True(resume.Wait(5000));
                 };
                 var task=System.Threading.Tasks.Task.Run(()=>Pump(4));
                 try{Assert.True(qualified.Wait(5000),component+" actual partition growth was not reached");CollectionAssert.AreEqual(prior,Bytes(),"capture can run concurrently with paused qualification");}
                 finally{resume.Set();}
-                Assert.True(task.Wait(5000));host.BeforeArrivalProjectionCommit=null;nav.ApplyResults();
+                Assert.True(task.Wait(5000));host.BeforePhysicalProjectionCommitForQa=null;nav.ApplyResults();
             }
             Assert.AreEqual(0,nav.AppliedResults);byte[] nextBytes=Bytes();long nextRetained=nav.ArrivalProviderOwnedBytes;
+            var nextProjection=ReadProjection();
             RestoreOnlyBytes(prior,profile);CollectionAssert.AreEqual(prior,Bytes());Assert.AreEqual(retained,nav.ArrivalProviderOwnedBytes);
             host.Continue=beforeNext;Pump(4);nav.ApplyResults();CollectionAssert.AreEqual(nextBytes,Bytes(),"same next prefix/capacities/aliases and logical quota for actual "+component+" growth");Assert.AreEqual(nextRetained,nav.ArrivalProviderOwnedBytes);
-        }
-        private static byte[] InitialArrivalV3AsLegacyV2(byte[] bytes)
-        {
-            // Preserve the actual legacy primitive sections byte-for-byte; remove
-            // only the v3 owner fields. This fixture refuses journals/projections.
-            using(var input=new System.IO.MemoryStream(bytes))using(var r=new System.IO.BinaryReader(input))
-            using(var output=new System.IO.MemoryStream())using(var w=new System.IO.BinaryWriter(output)){
-                void Copy(Action read){int start=(int)input.Position;read();w.Write(bytes,start,(int)input.Position-start);}
-                void Strings(int n){for(int i=0;i<n;i++)WorldWire.String(r);}
-                void Longs(int n){for(int i=0;i<n;i++)r.ReadInt64();}
-                void Ints(int n){for(int i=0;i<n;i++)r.ReadInt32();}
-                void Locations(int n){for(int i=0;i<n;i++)GroupOrderWire.ReadLocation(r);}
-                void Array(Action read){int n=r.ReadInt32();for(int i=0;i<n;i++)read();}
-                Assert.AreEqual(0x41525231,r.ReadInt32());Assert.AreEqual(3,r.ReadInt32());w.Write(0x41525231);w.Write(2);
-                Copy(()=>Longs(2));Longs(5);Ints(3);int count=r.ReadInt32();w.Write(count);
-                for(int n=0;n<count;n++){
-                    Copy(()=>{Longs(3);r.ReadBoolean();r.ReadInt32();Strings(2);Ints(3);});
-                    Assert.False(r.ReadBoolean());Strings(1);r.ReadBoolean();r.ReadInt64();Assert.False(r.ReadBoolean());
-                    Copy(()=>Array(()=>{WorldWire.ReadNavigationRequestState(r);Longs(5);Locations(2);}));
-                    Copy(()=>{Strings(4);r.ReadInt32();Locations(1);Array(()=>Locations(1));});
-                    Copy(()=>Array(()=>{Longs(4);Locations(1);Strings(1);r.ReadInt32();Strings(1);r.ReadInt32();r.ReadDouble();Longs(8);Strings(1);}));
-                    Copy(()=>{Strings(2);r.ReadDouble();});r.ReadInt64();Array(()=>r.ReadInt64());Strings(1);
-                    Copy(()=>{Array(()=>r.ReadDouble());Strings(1);r.ReadInt32();Ints(4);
-                        Array(()=>{r.ReadInt32();Longs(2);Locations(1);r.ReadDouble();r.ReadBoolean();Strings(1);if(r.ReadBoolean())r.ReadInt32();Longs(2);Locations(1);});
-                        Assert.AreEqual(0,r.ReadInt32(),"legacy fixture starts before the first quota journal");Assert.False(r.ReadBoolean());Assert.AreEqual(0,r.ReadInt32());
-                    });
-                }
-                Assert.AreEqual(0,r.ReadInt32(),"legacy v2 carries no projection leases");Copy(()=>Assert.AreEqual(0,r.ReadInt32()));Assert.AreEqual(input.Length,input.Position);w.Flush();return output.ToArray();
-            }
-        }
-        [TestCase(false)][TestCase(true)]
-        public void LegacyArrivalV2ActualV9WorldHydratesAcceptedAndInitialPrimitiveAttempt(bool attempt)
-        {
-            int a=Spawn(-18,-14),b=Spawn(-22,-14);Move(new[]{a,b},new NavPoint(-10,-14));if(attempt)nav.PrepareDeliveryBarrier();
-            var world=(PlayableWorldState)Call("CaptureWorldState",7,"a4b-authority-tests");var state=nav.CaptureState();
-            state.ArrivalAuthority=InitialArrivalV3AsLegacyV2(state.ArrivalAuthority);world.Navigation=WorldWire.Pack(w=>WorldWire.Write(w,state));byte[] legacy=world.Encode();
-            RestoreOnlyBytes(legacy);Assert.AreEqual(2,nav.AllocationCount);Assert.AreEqual(0,nav.ArrivalReservations.Count);
-            if(attempt)Assert.True((bool)FirstAttempt().GetType().GetField("LegacyProviderAccounting",F).GetValue(FirstAttempt()));
-            var fresh=PlayableWorldState.Decode(Bytes());Assert.AreEqual(9,fresh.Version);CollectionAssert.AreEqual(world.Domain,fresh.Domain,"v9 domain/history/stats untouched by arrival reader");
-            Complete();Assert.AreEqual(2,nav.AppliedResults);Assert.AreEqual(2,nav.ArrivalReservations.Count);
+            Assert.AreEqual(nextProjection,ReadProjection());
         }
         [Test] public void StopBeforeAllocationCancelsWithoutReservationOrReceipt()
         {

@@ -315,10 +315,12 @@ namespace Spacewars.Presentation
                     float distance=(float)Math.Sqrt(platform.Bounds.BoundaryDistanceSquared(point));
                     frame=Mathf.Max(frame,1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(Profile.platformFrameWidth*.7f,Profile.platformFrameWidth,distance)));
                 }
-                if(map.SurfaceGeometry.IsFree(point,0))foreach(var access in MineAccesses)
+                foreach(var access in MineAccesses)
                 {
                     // Rectangular work apron follows the supported access; soft mineral edges blend into the quarry floor.
                     float distance=access.YardDepth(point,Profile,out float along,out float across);
+                    if(distance<=0)continue;
+                    if(!map.SurfaceGeometry.IsFree(point,0))break;
                     float edgeWidth=Profile.minePadContactWidth;
                     float fill=Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,edgeWidth,distance));yard=Mathf.Max(yard,fill);
                     edge=Mathf.Max(edge,fill*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(edgeWidth,edgeWidth*2,distance))));
@@ -454,12 +456,20 @@ namespace Spacewars.Presentation
             // Base geological masses only: raised crowns and constructed platform walls
             // must not paint extra soil bands. Distances are presentation data only.
             var rocks=map.Solids.Where(r=>r.Top>=map.WaterDepth&&r.Bottom<=0).ToArray();
+            double rockDistanceLimit=EnvironmentArt.ShoreDistanceRange*EnvironmentArt.ShoreDistanceRange;
             for(int y=0;y<MaskSize;y++)for(int x=0;x<MaskSize;x++)
             {
                 if(x==0&&budget.Expired){yield return null;budget.Restart();}
                 var point=new NavPoint(((x+.5)/MaskSize*2-1)*map.HalfExtent,((y+.5)/MaskSize*2-1)*map.HalfExtent);
-                double distance=double.MaxValue;
-                foreach(var rock in rocks)distance=Math.Min(distance,rock.Contains(point)?0:rock.BoundaryDistanceSquared(point));
+                double distance=rockDistanceLimit;
+                foreach(var rock in rocks)
+                {
+                    double dx=Math.Max(0,Math.Max(rock.MinX-point.X,point.X-rock.MaxX));
+                    double dz=Math.Max(0,Math.Max(rock.MinZ-point.Z,point.Z-rock.MaxZ));
+                    if(dx*dx+dz*dz>=distance)continue;
+                    if(rock.Contains(point)){distance=0;break;}
+                    distance=Math.Min(distance,rock.BoundaryDistanceSquared(point));
+                }
                 rockPixels[y*MaskSize+x]=(byte)Mathf.RoundToInt(Mathf.Clamp01((float)Math.Sqrt(distance)/EnvironmentArt.ShoreDistanceRange)*255);
             }
             RockMask.LoadRawTextureData(rockPixels);RockMask.Apply(false,false);material.SetTexture("_RockMask",RockMask);
@@ -474,6 +484,9 @@ namespace Spacewars.Presentation
             var pixels=new Color[MaskSize*MaskSize];
             var constructions=map.Supports.Where(s=>s.IsBridge||s.Id.StartsWith("platform-")).ToArray();
             var segments=Segments(Profile).Concat(MineAccesses.Select(a=>new Segment(a.Connection,a.Entry))).Concat(HangarAccesses.SelectMany(a=>a.Segments)).ToArray();
+            var roadPixels=RoadMask.GetPixels();
+            var constructionPixels=ConstructionMask.GetPixels();
+            float windX=Mathf.Cos(Art.dustWind*Mathf.Deg2Rad),windZ=Mathf.Sin(Art.dustWind*Mathf.Deg2Rad);
             for(int y=0;y<MaskSize;y++)for(int x=0;x<MaskSize;x++)
             {
                 if(x==0&&budget.Expired){yield return null;budget.Restart();}
@@ -494,7 +507,6 @@ namespace Spacewars.Presentation
                         continue;
                     }
                     float distance=(float)Math.Sqrt(support.Bounds.BoundaryDistanceSquared(point));
-                    float windX=Mathf.Cos(Art.dustWind*Mathf.Deg2Rad),windZ=Mathf.Sin(Art.dustWind*Mathf.Deg2Rad);
                     float along=(wx*windX+wz*windZ)/Art.dustPatchLength;
                     float across=(-wx*windZ+wz*windX)/Art.dustPatchLength;
                     // Warped, stretched noise describes the reusable tongue shape. Unlike an
@@ -522,8 +534,9 @@ namespace Spacewars.Presentation
                         tread=Mathf.Max(tread,.5f+.5f*Mathf.Cos(dx/Profile.truckTreadPitch*Mathf.PI*2));
                     }
                 }
-                float road=RoadMask.GetPixel(x,y).r;
-                var construction=ConstructionMask.GetPixel(x,y);
+                int index=y*MaskSize+x;
+                float road=roadPixels[index].r;
+                var construction=constructionPixels[index];
                 wear=Mathf.Max(wear,construction.a);
                 if(road>.1f)
                 {
@@ -540,7 +553,7 @@ namespace Spacewars.Presentation
                     tread=Mathf.Max(tread,.5f+.5f*Mathf.Cos(phase/Profile.truckTreadPitch*Mathf.PI*2));
                 }
                 // Alpha is tread modulation inside the blue wheel corridor; RGB contracts stay intact.
-                pixels[y*MaskSize+x]=new Color(dust,0,wear,tread);
+                pixels[index]=new Color(dust,0,wear,tread);
             }
             foreach(var item in details)
             {

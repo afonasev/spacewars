@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 namespace Spacewars.Simulation.Ai
 {
-    public enum AiResearchEffect { Mobility, BurstDamage, AttackRange, GlobalDamage, GlobalHealth, BuildingDurability }
+    public enum AiResearchEffect { Mobility, BurstDamage, AttackRange, GlobalDamage, GlobalHealth, BuildingDurability, Hull, Warheads, Piercing }
     public sealed class AiResearchDescriptor
     {
         internal AiResearchDescriptor(PlayableResearchKind kind,PlayableEntityKind unit,AiResearchEffect effect){Kind=kind;Unit=unit;Effect=effect;}
@@ -19,8 +19,11 @@ namespace Spacewars.Simulation.Ai
         public double RelativeGain(PlayableProfile p)
         {
             if(Buildings)return p.ReinforcedConcreteBonusPercent/100;
+            if(Kind==PlayableResearchKind.TankHull)return Math.Max(0,p.TankHullHealth/p.TankHealth-1);
+            if(Kind==PlayableResearchKind.IglaPiercing)return p.IglaPierceRetention;
+            if(Kind==PlayableResearchKind.HawkWarheads)return PlayableUnitRules.BonusPercent(p,DamageBonusTier.Light)/100;
             double ratio=After(p)/Before(p);
-            if(Kind==PlayableResearchKind.TankChassis)ratio*=1+p.TankChassisHealthBonusPercent/100;
+            if(Kind==PlayableResearchKind.TankChassis&&!p.TypedCombat)ratio*=1+p.TankChassisHealthBonusPercent/100;
             if(Kind==PlayableResearchKind.ShkvalGuidance)
             {
                 // Geometric area is a payoff proxy for the existing splash effect,
@@ -37,6 +40,9 @@ namespace Spacewars.Simulation.Ai
     {
         public static IReadOnlyList<AiResearchDescriptor> All{get;}=Array.AsReadOnly(new[]{
             new AiResearchDescriptor(PlayableResearchKind.HawkSalvoSystems,PlayableEntityKind.Hawk,AiResearchEffect.BurstDamage),
+            new AiResearchDescriptor(PlayableResearchKind.IglaPiercing,PlayableEntityKind.Igla,AiResearchEffect.Piercing),
+            new AiResearchDescriptor(PlayableResearchKind.TankHull,PlayableEntityKind.Tank,AiResearchEffect.Hull),
+            new AiResearchDescriptor(PlayableResearchKind.HawkWarheads,PlayableEntityKind.Hawk,AiResearchEffect.Warheads),
             new AiResearchDescriptor(PlayableResearchKind.TankChassis,PlayableEntityKind.Tank,AiResearchEffect.Mobility),
             new AiResearchDescriptor(PlayableResearchKind.ExplorerRocketLauncher,PlayableEntityKind.Explorer,AiResearchEffect.BurstDamage),
             new AiResearchDescriptor(PlayableResearchKind.ExplorerAssaultGuns,PlayableEntityKind.Explorer,AiResearchEffect.BurstDamage),

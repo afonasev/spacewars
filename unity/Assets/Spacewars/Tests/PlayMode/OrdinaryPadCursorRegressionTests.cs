@@ -77,13 +77,32 @@ namespace Spacewars.Input.Tests
         {
             yield return StartOrdinary(humans);var seat=Seats[humans-1];var v=Get<PlayableSnapshot>(seat,"view");var own=v.Entities.First(e=>e.Owner==v.Owner);
             Selection(seat).Add(own.Id);var map=(PlayableMapSurface)typeof(PlayableBootstrap).GetProperty("CompactInputMap",F).GetValue(seat);
-            var screen=PadMapScreen(seat,map,own.Position);Assert.AreEqual(1,(int)Call(seat,"MapAt",screen),"The pad pointer must really hit this seat's compact/shared map");
+            var profile=Get<PlayableProfile>(seat,"profile");
+            double radius=PlayableUnitRules.Radius(profile,own.Kind);
+            var destinations=new[]{new NavPoint(0,8),new NavPoint(8,0),new NavPoint(0,-8),new NavPoint(-8,0)}
+                .Select(offset=>new NavPoint(own.Position.X+offset.X,own.Position.Z+offset.Z))
+                .Where(point=>v.Geometry.IsFree(point,radius))
+                .Where(point=>profile.AuthoredMap==null||profile.AuthoredMap.TryLocate(point,radius,out _))
+                .ToArray();
+            Assert.IsNotEmpty(destinations,"The starting unit must have an open map destination");
+            var screen=PadMapScreen(seat,map,destinations[0]);Assert.AreEqual(1,(int)Call(seat,"MapAt",screen),"The pad pointer must really hit this seat's compact/shared map");
             var expected=(NavPoint)Call(seat,"MapGround",1,screen);var below=(NavPoint)Call(seat,"Ground",screen);Assert.Greater(Math.Abs(expected.X-below.X)+Math.Abs(expected.Z-below.Z),1);
             Put(seat,"battleCursor",screen);Put(seat,"padCursorInitialized",true);Put(seat,"battleController",true);
-            long before=Get<long>(seat,"sequence");Tap(pads[humans-1],pads[humans-1].buttonEast);long submitted=Get<long>(seat,"sequence");Assert.AreEqual(before+1,submitted);
+            long before=Get<long>(seat,"sequence");Tap(pads[humans-1],pads[humans-1].buttonWest);long submitted=Get<long>(seat,"sequence");Assert.AreEqual(before+1,submitted);
             yield return Wait(()=>Runtime.OfflineFrame.Receipts.Any(r=>r.Receipt.OwnerId==v.OwnerId&&r.Receipt.Sequence==submitted&&r.Receipt.Status==PlayableCommandStatus.Applied),"compact map pad order");
-            var entity=Runtime.ParticipantView(v.OwnerId).Entities.Single(e=>e.Id==own.Id);var target=entity.Queue?.Pending?.Anchor??entity.Queue?.Active?.Anchor??entity.Queue?.Completion?.OriginalLocation;
-            Assert.True(target.HasValue,"The applied command must expose its authoritative target");Assert.That(target.Value.Position.X,Is.EqualTo(expected.X).Within(.01));Assert.That(target.Value.Position.Z,Is.EqualTo(expected.Z).Within(.01));
+            var entity=Runtime.ParticipantView(v.OwnerId).Entities.Single(e=>e.Id==own.Id);
+            Assert.AreEqual(submitted,entity.OrderStamp?.Sequence,"The owning unit must report the controller's command");
+            Assert.AreEqual(PlayableCommandKind.Move,entity.OrderStamp?.Kind);
+            var target=entity.Queue?.Pending?.Anchor??entity.Queue?.Active?.Anchor??entity.Queue?.Completion?.OriginalLocation
+                ??entity.CurrentOrder?.DestinationLocation??entity.Completion?.OriginalLocation;
+            var receipts=Runtime.OfflineFrame.Receipts.Select(r=>r.Receipt).Where(r=>r.OwnerId==v.OwnerId&&r.Sequence==submitted);
+            string facts=$"actor={own.Id} start=({own.Position.X},{own.Position.Z}) expected=({expected.X},{expected.Z}) actual=({entity.Position.X},{entity.Position.Z}) "+
+                $"stamp={entity.OrderStamp?.Kind}/{entity.OrderStamp?.Sequence} order={entity.CurrentOrder?.Kind} "+
+                $"pending={entity.Queue?.Pending!=null} active={entity.Queue?.Active!=null} completed={entity.Queue?.Completion!=null} outcome={entity.NavigationOutcome} "+
+                "receipts="+string.Join(",",receipts.Select(r=>r.Status+"/"+r.Message));
+            Assert.True(target.HasValue,"The applied command must expose its authoritative target. "+facts);
+            Assert.That(target.Value.Position.X,Is.EqualTo(expected.X).Within(.01),facts);
+            Assert.That(target.Value.Position.Z,Is.EqualTo(expected.Z).Within(.01),facts);
             Assert.Less(Vector2.Distance(screen,Get<Vector2>(seat,"battleCursor")),.01f,"Destination resolution must not move the pointer");
             if(humans>1){
                 var frame=Get<VisualElement>(app,"sharedMapFrame");var cursor=Get<VisualElement>(seat,"battleCursorVisual");

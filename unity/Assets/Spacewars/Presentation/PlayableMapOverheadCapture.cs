@@ -11,6 +11,7 @@ namespace Spacewars.Presentation
     internal static class PlayableMapOverheadCapture
     {
         static readonly int FogMask = Shader.PropertyToID("_FogMask");
+        static readonly int MatchAnimationTime = Shader.PropertyToID("_MatchAnimationTime");
 
         // Runs on the loading or authoring path with a newly prepared static world.
         public static byte[] Capture(PlayableWorld world, PlayableProfile profile, int size)
@@ -19,9 +20,13 @@ namespace Spacewars.Presentation
                 throw new InvalidOperationException("The map background must be captured before spawning actors.");
 
             var root = world.GraphicsRoot;
+            var details = root.GetComponentsInChildren<ModelDetailLod>();
+            var previousDetail = new int[details.Length];
+            var suspendedDetailHooks = new List<Behaviour>();
             var hidden = new List<Renderer>();
             var lights = new List<Light>();
             var masks = new Dictionary<Material, Texture>();
+            var animationTimes = new Dictionary<Material, float>();
             var ambient = RenderSettings.ambientMode;
             var ambientLight = RenderSettings.ambientLight;
             var previousSun = RenderSettings.sun;
@@ -38,6 +43,15 @@ namespace Spacewars.Presentation
             Texture2D image = null;
             try
             {
+                for (int i = 0; i < details.Length; i++)
+                    previousDetail[i] = details[i].Level;
+                foreach (var hook in root.GetComponentsInChildren<CrossingSceneryDetail>())
+                    SuspendDetailHook(hook);
+                foreach (var hook in root.GetComponentsInChildren<ModelDetailCameraBinding>())
+                    SuspendDetailHook(hook);
+                foreach (var detail in details)
+                    if (detail.Level != 0) detail.SetDetail(0);
+
                 foreach (var renderer in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
                 {
                     if (!renderer.transform.IsChildOf(root))
@@ -51,7 +65,15 @@ namespace Spacewars.Presentation
                     }
                     foreach (var material in renderer.sharedMaterials)
                     {
-                        if (!material || !material.HasProperty(FogMask) || masks.ContainsKey(material)) continue;
+                        if (!material) continue;
+                        // Static map pixels use the first frame of water and other
+                        // terrain animation, independent of the editor clock.
+                        if (!animationTimes.ContainsKey(material) && material.HasProperty(MatchAnimationTime))
+                        {
+                            animationTimes.Add(material, material.GetFloat(MatchAnimationTime));
+                            material.SetFloat(MatchAnimationTime, 0);
+                        }
+                        if (!material.HasProperty(FogMask) || masks.ContainsKey(material)) continue;
                         var original = material.GetTexture(FogMask);
                         if (original != world.Fog.Texture) continue;
                         masks.Add(material, original);
@@ -80,7 +102,8 @@ namespace Spacewars.Presentation
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = new Color(.025f, .04f, .057f);
                 camera.transform.SetPositionAndRotation(Vector3.up * 300, Quaternion.LookRotation(Vector3.down, Vector3.forward));
-                cameraObject.AddComponent<VisibleShadowCoverage>().Configure(root, lighting);
+                // Use the lighting profile's fixed distance for this static image.
+                // The gameplay camera expands coverage through PlayMode callbacks.
                 cameraObject.AddComponent<ContactOcclusionCamera>().Configure(ContactOcclusionProfile.Load());
                 cameraObject.AddComponent<ActorGlowCamera>().Configure(ActorMaterialProfile.Load());
                 cameraObject.AddComponent<CameraAntialiasing>().Configure(CameraAntialiasingProfile.Load());
@@ -97,6 +120,13 @@ namespace Spacewars.Presentation
             {
                 RenderTexture.active = previousTarget;
                 RenderTexture.ReleaseTemporary(target);
+                // Restore the live scene after rendering the same full-detail
+                // geometry used when baking the static map.
+                for (int i = 0; i < details.Length; i++)
+                    if (details[i].Level != previousDetail[i])
+                        details[i].SetDetail(previousDetail[i]);
+                foreach (var hook in suspendedDetailHooks) hook.enabled = true;
+                foreach (var entry in animationTimes) entry.Key.SetFloat(MatchAnimationTime, entry.Value);
                 foreach (var entry in masks) entry.Key.SetTexture(FogMask, entry.Value);
                 foreach (var renderer in hidden) renderer.forceRenderingOff = false;
                 foreach (var light in lights) light.enabled = true;
@@ -111,6 +141,13 @@ namespace Spacewars.Presentation
                 GraphicsSettings.lightsUseColorTemperature = previousColorTemperature;
                 QualitySettings.antiAliasing = previousAntialiasing;
                 GL.sRGBWrite = previousSrgb;
+            }
+
+            void SuspendDetailHook(Behaviour hook)
+            {
+                if (!hook.enabled) return;
+                suspendedDetailHooks.Add(hook);
+                hook.enabled = false;
             }
         }
 

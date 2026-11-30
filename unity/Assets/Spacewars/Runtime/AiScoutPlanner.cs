@@ -264,16 +264,16 @@ namespace Spacewars.Runtime
             double incoming=0;
             foreach(var enemy in o.Entities.Where(e=>VisibleEnemy(o,e)))
             {
-                var threat=PlayableUnitRules.Weapon(p,enemy,DamageTarget.Ground);
+                var threat=PlayableUnitRules.Weapon(p,enemy,DamageTarget.Ground,armour:PlayableUnitRules.Armour(scout.Kind));
                 if(threat.Dps<=0||Distance(enemy.Position,scout.Position)>threat.Range+
-                    PlayableUnitRules.Speed(p,enemy.Kind,enemy.Upgraded)*seconds)continue;
+                    PlayableUnitRules.Speed(p,enemy)*seconds)continue;
                 incoming+=(1+Math.Floor(seconds/threat.Cycle))*threat.Volley;
             }
             foreach(var tower in o.Buildings.Where(b=>o.IsHostile(b.Owner)&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&
                 TerritoryRules.ArmedDefense(b.Kind)&&o.Vision?.IsVisible(b.Position)==true&&
                 AiPositionDevelopmentPlanner.Covers(o,p,b.Position,b.Kind,scout.Position,false,b.Id,scout.Id)))
             {
-                var threat=PlayableUnitRules.DefenseWeapon(p,tower.Kind,DamageTarget.Ground,tower.WeaponSystemsLevel);
+                var threat=PlayableUnitRules.DefenseWeapon(p,tower.Kind,DamageTarget.Ground,tower.WeaponSystemsLevel,PlayableUnitRules.Armour(scout.Kind));
                 if(threat.Dps>0)incoming+=(1+Math.Floor(seconds/threat.Cycle))*threat.Volley;
             }
             return incoming<=Health(scout)-floor;

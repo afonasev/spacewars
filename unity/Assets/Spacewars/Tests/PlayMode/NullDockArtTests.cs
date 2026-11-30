@@ -364,7 +364,14 @@ public sealed class NullDockArtTests
             }
             world.InspectionReveal();yield return null;Shot("overview-mines",Vector3.zero,105,new Vector3(0,180,-130));Shot("corner-mine-model",new Vector3(-84,0,-66),20,new Vector3(0,45,-32));
             // Authored model scale inspection only; these display actors are not simulated match state.
-            int actorId=1000;foreach(var site in map.Sites(p).Where(s=>s.Kind!=PlayableBuildingKind.Mine)){
+            var relays=map.Sites(p).Where(s=>s.Kind==PlayableBuildingKind.RelayTower).ToArray();
+            var relayView=new PlayableSnapshot(p.ProfileId,p.Revision,1,0,0,0,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,
+                0,null,Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),
+                new PlayableRuntimeMetrics(0,0,0,0,0),null,activeProfile:p,publicSites:relays);
+            world.RenderSites(relayView,camera);
+            foreach(var relay in relays)
+                Assert.NotNull(root.transform.Find("Battlefield/Relay site "+relay.Id));
+            int actorId=1000;foreach(var site in map.Sites(p).Where(s=>s.Kind!=PlayableBuildingKind.Mine&&s.Kind!=PlayableBuildingKind.RelayTower)){
                 var actor=world.Building(actorId++,site.Kind.ToString(),site.Position.X<0);actor.Root.position=world.Point(site.Position);world.FaceBuilding(actor);
                 if(site.Kind==PlayableBuildingKind.Headquarters)foreach(var slot in site.Slots){var building=world.Building(actorId++,slot.Id%2==0?"Refinery":"Factory",site.Position.X<0);building.Root.position=world.Point(slot.Position);world.FaceBuilding(building);}
             }

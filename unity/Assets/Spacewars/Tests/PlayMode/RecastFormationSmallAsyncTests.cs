@@ -18,7 +18,7 @@ namespace Spacewars.Tests.PlayMode
         [UnityTest,Timeout(150000)] public IEnumerator FourMemberAsyncCommandIsAttributedThroughArrivalAndCurrentCapture()
         {
             const int horizon=1800;const double wall=90;
-            string output=Environment.GetEnvironmentVariable("RECAST_FORMATION_OUTPUT")??throw new InvalidOperationException("Unique output required");Assert.False(Directory.Exists(output));Directory.CreateDirectory(output);Assert.True(NativeSilentStartup.IsSilent);
+            string output=ScenarioOutput("RECAST_FORMATION_OUTPUT");Assert.False(Directory.Exists(output));Directory.CreateDirectory(output);Assert.True(NativeSilentStartup.IsSilent);
             var p=PlayableProfile.RecastGroupCorridorDefault;var map=(ThreeCrossingsMap)p.AuthoredMap;var config=RecastFormationInputs.Create(p,out var scenario,out var rejected,scenarioCount:3);var goal=new NavPoint(-23.2,29.4);
             PlayableRuntime runtime=null;UnityHostRouteService host=null;PlayableDomain domain=null;PipelineObservation capture=null;CleanupReceipt census=null;
             var repairsObserved=new ConcurrentQueue<object>();int priorRepairs=0,priorFailures=0;

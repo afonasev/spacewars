@@ -16,6 +16,14 @@ namespace Spacewars.Tests.PlayMode
 {
     public sealed partial class RecastFormationOrdinaryTests
     {
+        internal static string ScenarioOutput(string variable)
+        {
+            var configured = Environment.GetEnvironmentVariable(variable);
+            if (!string.IsNullOrWhiteSpace(configured)) return configured;
+            return Path.GetFullPath(Path.Combine(Application.dataPath, "../../.local/qa/recast",
+                TestContext.CurrentContext.Test.MethodName + "-" + Guid.NewGuid().ToString("N")));
+        }
+
         // Optional visual evidence observes LIVE published views; never replays saved poses.
         // Disabled ordinary QA keeps its original World-only path and assertions.
         sealed class LiveVideo : IDisposable

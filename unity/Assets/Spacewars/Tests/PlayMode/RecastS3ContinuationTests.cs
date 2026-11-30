@@ -54,7 +54,7 @@ namespace Spacewars.Tests.PlayMode
             private readonly double deadline;private long sequence;private Frame previous;private int disposed;
             internal Witness(string name,bool passage=false)
             {
-                string root=Environment.GetEnvironmentVariable("RECAST_CONTINUATION_OUTPUT")??throw new InvalidOperationException("Unique output root required");
+                string root=RecastFormationOrdinaryTests.ScenarioOutput("RECAST_CONTINUATION_OUTPUT");
                 Output=Path.Combine(root,name);Assert.False(Directory.Exists(Output));Directory.CreateDirectory(Output);
                 Map=Profile.AuthoredMap;Horizon=passage?2700:1800;deadline=Time.realtimeSinceStartupAsDouble+180;
                 var genesis=((ThreeCrossingsMap)Map).Configuration(Profile,Seed,new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("player-2",2,2,OfflineControl.Human)});

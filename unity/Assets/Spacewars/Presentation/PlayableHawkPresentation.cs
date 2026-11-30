@@ -77,6 +77,7 @@ namespace Spacewars.Presentation
                 actor.Hawk.Observe(e,view);actor.UnitUpgraded=e.Upgraded;
                 actor.Hawk.Render(AnimationSeconds(view),view.Tick/30d,(float)pose.Pitch,(float)pose.Roll,(float)profile.HawkRotorSpeed);
             }
+            else if(e.Kind==PlayableEntityKind.Leviathan)actor.Leviathan.Display(e,view,profile);
             else UpdateDroneBeam(actor, e, view);
             // Projection is anchored at the terrain, independent of the body altitude/tilt. It is never painted onto roofs.
             bool terrain=profile.AuthoredMap==null||profile.AuthoredMap.SupportAt(position)!=null;
@@ -159,24 +160,27 @@ namespace Spacewars.Presentation
                 else if(t.name=="launchPlatform")t.localPosition=Vector3.up*(platformTop-rest);
             }
             var kind = b.LaunchKind ?? PlayableEntityKind.Hawk;
-            var parkedDrone = actor.Hull.Find("stagedSkat");
-            if (kind == PlayableEntityKind.Skat && b.LaunchPhase >= 1 && b.LaunchPhase <= 3)
+            bool staging = b.LaunchPhase >= 1 && b.LaunchPhase <= 3;
+            var drone = actor.Hull.Find("stagedSkat");
+            var cruiser = actor.Hull.Find("stagedLeviathan");
+            if (drone) drone.gameObject.SetActive(staging && kind == PlayableEntityKind.Skat);
+            if (cruiser) cruiser.gameObject.SetActive(staging && kind == PlayableEntityKind.Leviathan);
+            if (staging && kind != PlayableEntityKind.Hawk)
             {
-                var old = actor.Hull.Find("stagedHawk");
-                if (old) old.gameObject.SetActive(false);
-                if (!parkedDrone)
+                var hawk = actor.Hull.Find("stagedHawk");
+                if (hawk) hawk.gameObject.SetActive(false);
+                var parked = kind == PlayableEntityKind.Skat ? drone : cruiser;
+                if (!parked)
                 {
-                    parkedDrone = Model("skat", actor.Hull, true);
-                    parkedDrone.name = "stagedSkat";
-                    parkedDrone.localScale = Vector3.one * (float)PlayableUnitRules.SkatModelScale / scale;
+                    parked = Model(UnitModelKey(kind), actor.Hull, true);
+                    parked.name = "staged" + kind;
+                    parked.localScale = Vector3.one * UnitModelScale(kind) / scale;
                     actor.PresentationPaint = null;
                 }
-                parkedDrone.gameObject.SetActive(true);
-                parkedDrone.rotation = OrientUnitModel(kind,Quaternion.Euler(0,90-(float)b.Heading*Mathf.Rad2Deg,0));
-                parkedDrone.localPosition = Vector3.up * platformTop;
+                parked.rotation = OrientUnitModel(kind,Quaternion.Euler(0,90-(float)b.Heading*Mathf.Rad2Deg,0));
+                parked.localPosition = Vector3.up * platformTop;
                 return;
             }
-            if (parkedDrone) parkedDrone.gameObject.SetActive(false);
             var staged=actor.Hull.Find("stagedHawk");bool visible=b.LaunchPhase>=1&&b.LaunchPhase<=3;
             if(!staged&&visible){var prefab=Resources.Load<GameObject>("StyleA/hawk");staged=UnityEngine.Object.Instantiate(prefab,actor.Hull,false).transform;staged.name="stagedHawk";staged.localScale=Vector3.one*((float)profile.HawkModelScale/scale);Layer(staged.gameObject);actor.PresentationPaint=null;}
             if(staged){var visual=staged.GetComponent<HawkModelPresentation>();if(!visual)visual=staged.gameObject.AddComponent<HawkModelPresentation>();visual.SetUpgrade(b.LaunchUpgraded);staged.gameObject.SetActive(visible);staged.rotation=Quaternion.Euler(0,90-(float)b.Heading*Mathf.Rad2Deg,0);staged.localPosition=Vector3.up*(platformTop-(float)(HawkHangarGeometry.HawkSoleHeight*profile.HawkModelScale)/scale);var spin=staged.GetComponent<HawkStagedRotor>();if(!spin)spin=staged.gameObject.AddComponent<HawkStagedRotor>();spin.Render(b.LaunchPhase,Math.Min(1,b.LaunchTime/profile.HawkSpinSeconds),matchAnimationTick==tick?matchAnimationSeconds:tick/30d,profile.HawkRotorSpeed);}

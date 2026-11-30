@@ -88,7 +88,7 @@ namespace Spacewars.Tests.PlayMode
         public IEnumerator OpposingDenseDisplacedBankAndTerminalHandoffControl()=>RunOpposing(null,1800,true);
         private IEnumerator RunOpposing(PairedPeerDiagnostic paired,int diagnosticMainTicks=0,bool bankControl=false,bool beforeFailure=false)
         {
-            string output=Environment.GetEnvironmentVariable("RECAST_FORMATION_OUTPUT")??throw new InvalidOperationException("Explicit unique output required");
+            string output=ScenarioOutput("RECAST_FORMATION_OUTPUT");
             if(Directory.Exists(output))throw new InvalidOperationException("Preserve prior run; output exists");Directory.CreateDirectory(output);
             Assert.True(NativeSilentStartup.IsSilent);
             var p=PlayableProfile.RecastGroupCorridorDefault;var map=(ThreeCrossingsMap)p.AuthoredMap;

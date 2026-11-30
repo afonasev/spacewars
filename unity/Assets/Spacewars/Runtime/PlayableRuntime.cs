@@ -13,7 +13,7 @@ namespace Spacewars.Runtime
     {
         public const int MaxOutstandingCommands=256;
         private const double TickSeconds=1d/30d;
-        private sealed class Pending { public PlayableCommand Command; public double Submitted; }
+        private sealed class Pending { public PlayableCommand Command; public double Submitted; public bool DuringPause; }
         private readonly object gate=new object();
         private readonly Queue<Pending> inbox=new Queue<Pending>();
         private readonly Queue<PlayableCommandReceipt> receipts=new Queue<PlayableCommandReceipt>();
@@ -136,10 +136,11 @@ namespace Spacewars.Runtime
         private void ApplyRequestedBalance(bool isPaused)
         {
             if(isPaused)return;PlayableProfile next;int expected;lock(gate){next=requestedBalance;expected=requestedBalanceBase;}if(next==null){AiProfile requested;lock(gate)requested=requestedAiProfile;if(requested==null)return;
+                if (requested.Hash != NativeAiProfile.Hash) ExcludeMatchTelemetry();
                 aiScheduler.Rebind(requested);NativeAiProfile=requested;EnemyAiConfig=new AiOwnerConfig(EnemyAiConfig.OwnerId,EnemyAiConfig.Difficulty,seed,requested);
                 completedBalanceStatus="Применена AI ревизия "+requested.Revision;return;}
             var error=expected!=domain.CurrentBalanceRevision?"Ревизия матча изменилась; повторите применение.":domain.ValidateBalance(next);
-            if(error==null){foreach(var owner in aiScheduler.Owners)owner.ReconcileBudget(domain);if(domain.TryApplyBalance(next))aiScheduler.Rebind(next);else error=PlayableDomain.BalancePreparationRefusedMessage;}
+            if(error==null){foreach(var owner in aiScheduler.Owners)owner.ReconcileBudget(domain);if(domain.TryApplyBalance(next)){ExcludeMatchTelemetry();aiScheduler.Rebind(next);}else error=PlayableDomain.BalancePreparationRefusedMessage;}
             completedBalanceStatus=error??("Применена ревизия "+next.DisplayName+" · "+next.Revision);
         }
         private NavGeometry navigationGeometry;
@@ -149,6 +150,19 @@ namespace Spacewars.Runtime
         private int stopping,stopped,paused,menuPaused,campaignTutorialPauseHeld,outstanding,errors;
         private int finishRequested,provingGroundStart;
         private readonly Queue<string> requestedSurrenders=new();
+        private readonly Queue<string[]> requestedLanExclusions=new();
+        internal bool RequestLanExclusion(string[] owners)
+        {
+            lock(gate)
+            {
+                if(stopping!=0||stopped!=0||latest?.Outcome!=PlayableMatchOutcome.Playing||owners.Length==0||
+                    owners.Any(owner=>offlineConfiguration?.Roster.Any(p=>p.Id==owner&&p.Control==OfflineControl.Human)!=true))
+                    return false;
+                requestedLanExclusions.Enqueue((string[])owners.Clone());
+            }
+            Signal();
+            return true;
+        }
         public bool RequestSurrender(string ownerId)
         {
             lock(gate)
@@ -167,6 +181,8 @@ namespace Spacewars.Runtime
             Signal();return true;
         }
         private readonly Dictionary<string,int> humanActions=new Dictionary<string,int>();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MatchResult> surrenderResults = new();
+        internal MatchResult SurrenderResult(string owner) => surrenderResults.TryGetValue(owner, out var result) ? result : null;
         private MatchResult matchResult;
         public MatchResult Result=>Volatile.Read(ref matchResult);
         public IReadOnlyList<AiDefeat> AiDefeats=>domain.AiDefeats;
@@ -183,15 +199,24 @@ namespace Spacewars.Runtime
             foreach(var row in actions)for(int i=0;i<row.Value;i++)domain.RecordHumanAction(row.Key);
             if(!authorityTick.AwaitingRoutes)
             {
-                string[] exits;
-                lock(gate){exits=requestedSurrenders.ToArray();requestedSurrenders.Clear();}
+                string[] exits;string[][] exclusions;
+                lock(gate)
+                {
+                    exits=requestedSurrenders.ToArray();requestedSurrenders.Clear();
+                    exclusions=requestedLanExclusions.ToArray();requestedLanExclusions.Clear();
+                }
+                foreach(var device in exclusions)
+                    if(!domain.RemoveLanDevice(device))
+                        lock(gate){requestedLanExclusions.Enqueue(device);}
                 foreach(var owner in exits)
                     if(!domain.Surrender(owner))
                         lock(gate){if(!requestedSurrenders.Contains(owner))requestedSurrenders.Enqueue(owner);}
-                if(exits.Length!=0)PresentationChanged();
+                    else if (lobbyConfiguration?.NetworkRoom == true && !surrenderResults.ContainsKey(owner))
+                        surrenderResults.TryAdd(owner, domain.Result ?? domain.CaptureResult());
+                if(exits.Length!=0||exclusions.Length!=0)PresentationChanged();
             }
             if(finish)domain.FinishManually();
-            Volatile.Write(ref matchResult,domain.Result);
+            PublishMatchResult();
         }
         private long snapshotSequence,lastAcceptedSequence;
         private long presentationRevision,lastPublishedRevision=-1;
@@ -362,6 +387,7 @@ namespace Spacewars.Runtime
         }
         // Trusted local route service only; never a map/HUD or network view.
         public NavGeometry NavigationGeometry=>Volatile.Read(ref navigationGeometry);
+        internal void BindLanAirRoutes(LanAirRouteInbox inbox) => domain.BindLanAirRoutes(inbox);
         // Explicit presentation capability; no all-team events enter owner snapshots or AI input.
         public AiCommunication[] AiCommunications(string viewerId)
         {
@@ -406,7 +432,13 @@ namespace Spacewars.Runtime
             if(command==null||command.Origin!=PlayableOrderOrigin.Ai)return new PlayableCommandSubmitResult(PlayableCommandStatus.Rejected);
             return Submit(command);
         }
-        private PlayableCommandSubmitResult Submit(PlayableCommand command,bool provingEditor=false)
+        internal PlayableCommandSubmitResult TrySubmitLanSignal(PlayableCommand command)
+        {
+            if(command==null||!LanCommand.IsSignal(command.Kind)||command.EntityIds.Count!=0||lobbyConfiguration?.NetworkRoom!=true)
+                return new PlayableCommandSubmitResult(PlayableCommandStatus.Rejected);
+            return Submit(command.AsHuman(),duringPause:true);
+        }
+        private PlayableCommandSubmitResult Submit(PlayableCommand command,bool provingEditor=false,bool duringPause=false)
         {
             lock(gate)
             {
@@ -417,10 +449,10 @@ namespace Spacewars.Runtime
                 if(command.SchemaVersion!=PlayableCommand.CurrentSchemaVersion||command.Sequence<=0||(offlineConfiguration==null?command.Sequence<=lastAcceptedSequence:acceptedByOwner.TryGetValue(command.PlayerId??"",out var prior)&&command.Sequence<=prior))return new PlayableCommandSubmitResult(PlayableCommandStatus.InvalidSequence);
                 if(command.Generation!=Generation)return new PlayableCommandSubmitResult(PlayableCommandStatus.StaleGeneration);
                 if(offlineConfiguration==null?command.PlayerId!=PlayableDomain.PlayerId:!offlineConfiguration.Roster.Any(p=>p.Id==command.PlayerId&&(command.Origin==PlayableOrderOrigin.Ai?p.Control==OfflineControl.Ai:p.Control==OfflineControl.Human||provingEditor&&p.Control==OfflineControl.Scenario)))return new PlayableCommandSubmitResult(PlayableCommandStatus.InvalidOwner);
-                if(paused!=0)return new PlayableCommandSubmitResult(PlayableCommandStatus.Rejected);
+                if(paused!=0&&!duringPause)return new PlayableCommandSubmitResult(PlayableCommandStatus.Rejected);
                 if(outstanding>=MaxOutstandingCommands)return new PlayableCommandSubmitResult(PlayableCommandStatus.Overflow);
                 lastAcceptedSequence=Math.Max(lastAcceptedSequence,command.Sequence);if(offlineConfiguration!=null)acceptedByOwner[command.PlayerId]=command.Sequence;outstanding++;
-                inbox.Enqueue(new Pending{Command=command,Submitted=Timestamp()});OriginalGroupDiagnostics.Accepted(command,(int)PlayableCommandStatus.Accepted);
+                inbox.Enqueue(new Pending{Command=command,Submitted=Timestamp(),DuringPause=duringPause});OriginalGroupDiagnostics.Accepted(command,(int)PlayableCommandStatus.Accepted);
                 if(command.Origin==PlayableOrderOrigin.Human&&Enum.IsDefined(typeof(PlayableCommandKind),command.Kind)&&command.Kind!=PlayableCommandKind.Restart&&latest?.Outcome==PlayableMatchOutcome.Playing)humanActions[command.PlayerId]=checked((humanActions.TryGetValue(command.PlayerId,out var actions)?actions:0)+1);
             }
             JournalCommand(command);PresentationChanged();Signal();return new PlayableCommandSubmitResult(PlayableCommandStatus.Accepted);
@@ -525,7 +557,7 @@ namespace Spacewars.Runtime
                         wake.WaitOne(1);continue;
                     }
                     JournalCapture(isPaused);snapshotSequence++;
-                    Volatile.Write(ref matchResult,domain.Result);
+                    PublishMatchResult();
                     PublishRallyReceipts();
                     if(ownerAi!=null)Volatile.Write(ref aiCheckpoint,aiScheduler.CheckpointFor(ownerAi.OwnerId));
                     if(enemyAi!=null)Volatile.Write(ref enemyAiCheckpoint,aiScheduler.CheckpointFor(enemyAi.OwnerId));
@@ -568,7 +600,7 @@ namespace Spacewars.Runtime
                     TerminalAttempt(()=>Volatile.Write(ref latest,domain.PlayerSnapshot(++snapshotSequence,failure==null?RuntimeStatus.Stopped:RuntimeStatus.Failed,paused!=0,Metrics(lastCpu,0),failure,seed)));
                     TerminalAttempt(()=>PublishParticipantViews(failure==null?RuntimeStatus.Stopped:RuntimeStatus.Failed,failure));
                     TerminalAttempt(PerformanceProfile.Flush);
-                }finally{JournalComplete();domain.FlushMovementDelayEvidence();Volatile.Write(ref stopped,1);TerminalAttempt(commandResolutionAvailable.Dispose);TerminalAttempt(wake.Dispose);}
+                }finally{CompleteMatchTelemetry(primaryFailure);JournalComplete();domain.FlushMovementDelayEvidence();Volatile.Write(ref stopped,1);TerminalAttempt(commandResolutionAvailable.Dispose);TerminalAttempt(wake.Dispose);}
             }
         }
         private void ApplyCommands(bool isPaused)
@@ -579,11 +611,11 @@ namespace Spacewars.Runtime
                 Pending p;lock(gate)p=inbox.Peek();
                 // An accepted intent stays in the bounded FIFO inbox until
                 // its host boundary is available. No command body is replayed.
-                if(!TryPrepareQueuedCommand(p.Command,isPaused,out var boundary))break;
+                if(!TryPrepareQueuedCommand(p.Command,isPaused&&!p.DuringPause,out var boundary))break;
                 lock(gate)inbox.Dequeue();
                 double latency=(Timestamp()-p.Submitted)*1000;lastCommandLatency=latency;
                 PlayableCommandStatus status;string message;
-                try {using(boundary){if(isPaused){status=PlayableCommandStatus.Rejected;message="Paused.";}else status=ApplySettledCommand(p.Command,out message,boundary!=null);}}
+                try {using(boundary){if(isPaused&&!p.DuringPause){status=PlayableCommandStatus.Rejected;message="Paused.";}else status=ApplySettledCommand(p.Command,out message,boundary!=null);}}
                 catch(PlayableDomain.TacticalCommitFailure error){if(error.Phase==PlayableDomain.TacticalCommitPhase.Committed)RecordReceipt(new PlayableCommandReceipt(p.Command.Sequence,domain.Tick,PlayableCommandStatus.Applied,"Order committed; postcommit failure.",latency,p.Command.PlayerId));System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.Original).Throw();throw;}
                 catch {RecordReceipt(new PlayableCommandReceipt(p.Command.Sequence,domain.Tick,PlayableCommandStatus.Rejected,"Command failed.",latency,p.Command.PlayerId));throw;}
                 try{OnCampaignCommandApplied(p.Command,status);}catch{RecordReceipt(new PlayableCommandReceipt(p.Command.Sequence,domain.Tick,status,message,latency,p.Command.PlayerId));throw;}

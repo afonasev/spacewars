@@ -64,10 +64,10 @@ namespace Spacewars.Runtime
         internal static long PreferredReceiver(PlayableAiObservation o,AiArmyRegistry registry,AiArmyState current,PlayableEntitySnapshot unit,PlayableProfile p,AiProfile ai,AiKnowledgeState knowledge)
         {
             var active = registry.Capture().Armies;
-            if (unit.Kind == PlayableEntityKind.Cerberus)
+            if (PlayableUnitRules.RequiresTierThree(unit.Kind))
             {
-                var ownCerberus = o.Entities.Where(e => e.Owner == o.Owner &&
-                    e.Kind == PlayableEntityKind.Cerberus && e.Health > 0).Select(e => e.Id).ToHashSet();
+                var ownUnitsOfKind = o.Entities.Where(e => e.Owner == o.Owner &&
+                    e.Kind == unit.Kind && e.Health > 0).Select(e => e.Id).ToHashSet();
                 var homes = o.Buildings.Where(b => b.Owner == o.Owner && b.Kind == PlayableBuildingKind.Headquarters)
                     .Select(b => ((int)PlayableRouteTargetKind.FriendlyAnchor) + ":" + b.Id).ToHashSet();
                 bool Strike(AiArmyState army) =>
@@ -82,7 +82,7 @@ namespace Spacewars.Runtime
                         o.RouteProofs.Any(route => route.UnitId == unit.Id && route.Kind == PlayableRouteTargetKind.FriendlyAnchor &&
                             entry.Core.Any(member => member.Id == route.TargetId) && AiTacticalExecutor.SafeRoute(o, route, p, knowledge)))
                     .OrderBy(entry => !Strike(entry.Army))
-                    .ThenBy(entry => entry.Army.Members.Count(ownCerberus.Contains))
+                    .ThenBy(entry => entry.Army.Members.Count(ownUnitsOfKind.Contains))
                     .ThenBy(entry => entry.Army.Id).Select(entry => entry.Army.Id).FirstOrDefault();
             }
             bool sniper=unit.Kind==PlayableEntityKind.Igla;

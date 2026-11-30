@@ -164,6 +164,7 @@ namespace Spacewars.Runtime
         }
         internal bool TryGet(NavigationAdmissionPin observed,NavigationRequest request,ILayeredNavigationProvider provider,INavStorageReservation r,Func<bool> cancelled,out RecastMemberRoute route,out NavSolveStatus status,bool reuseCompatibleRoutes=true)
         {
+            using var measured = PerformanceProfile.Measure(ProfileStage.RecastRequestPreparation);
             if(disposed)throw new ObjectDisposedException(nameof(RecastGroupPreparation));
             if(cancelled?.Invoke()==true)throw new OperationCanceledException();
             AdmitOwner(r);route=null;status=NavSolveStatus.Pending;
@@ -205,7 +206,11 @@ namespace Spacewars.Runtime
                 return Advance(context,index,r,cancelled,out route,out status);
             }
             using(var memory=RecastNative.Memory(r)){
-                long before=context.Query.Iterations;var native=context.Query.Step(QueryStepWork);Iterations+=context.Query.Iterations-before;
+                long before=context.Query.Iterations;
+                RecastQueryStatus native;
+                using (PerformanceProfile.Measure(ProfileStage.RecastRouteSearch))
+                    native=context.Query.Step(QueryStepWork);
+                Iterations+=context.Query.Iterations-before;
                 if(native==RecastQueryStatus.Pending)return false;
                 var result=TerminalStatus(native);
                 if(result==NavSolveStatus.Ready)Project(context,provider,context.Query.CopyTypedRoute(),r,cancelled,true);

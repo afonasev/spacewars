@@ -75,7 +75,10 @@ public sealed class PlayableBuildingLifecycleHudTests
         try{
             Set("runtime",runtime);Set("routePerformanceEvidence",true);Call("OnApplicationFocus",false);
             Assert.False((bool)Get("menuPaused"));Assert.False((bool)Get("localInputFocused"));
-            Set("routePerformanceEvidence",false);Call("OnApplicationFocus",true);Call("OnApplicationFocus",false);
+            Set("routePerformanceEvidence",false);Set("preparing",true);
+            Call("OnApplicationFocus",true);Call("OnApplicationFocus",false);
+            Assert.False((bool)Get("menuPaused"),"Focus loss must not open a pause menu over staged local seats.");
+            Set("preparing",false);Call("OnApplicationFocus",true);Call("OnApplicationFocus",false);
             Assert.True((bool)Get("menuPaused"));Assert.True((bool)Get("paused"));
         }finally{runtime.RequestStop();Assert.True(System.Threading.SpinWait.SpinUntil(()=>runtime.IsStopped,5000));runtime.Dispose();var domain=typeof(Spacewars.Runtime.PlayableRuntime).GetField("domain",Flags).GetValue(runtime);domain.GetType().GetMethod("DestroyOwnedNavigation",Flags).Invoke(domain,null);Set("runtime",null);}
     }

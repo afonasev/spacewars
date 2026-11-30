@@ -18,7 +18,24 @@ public sealed class NativeDesignLabTests
     private PlayableProfile baseline;
     [SetUp] public void Setup(){directory=Path.Combine(Path.GetTempPath(),"spacewars-design-lab-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);path=Path.Combine(directory,"profiles.json");baseline=PlayableProfile.Default;}
     [TearDown] public void Cleanup(){Directory.Delete(directory,true);NativeGameplayAudioProfile.Reload();}
-    private NativeBalanceStore Dev()=>new NativeBalanceStore(baseline,path);
+    private NativeBalanceStore Dev()=>new NativeBalanceStore(baseline,path,package:FirstRevisionPackage());
+    private JObject FirstRevisionPackage()
+    {
+        var data=baseline.CopyData();
+        data.revision=1;
+        data.navigationMaxAccruedCredits=baseline.MaxAccruedCredits;
+        var version=new JObject {
+            ["revision"]=1,["date"]=null,["data"]=JObject.Parse(JsonUtility.ToJson(data)),
+            ["audio"]=JObject.Parse(Resources.Load<TextAsset>("GameplayAudioProfile").text)
+        };
+        return new JObject {
+            ["schema"]=2,["defaultId"]=NativeBalanceStore.DefaultId,
+            ["profiles"]=new JArray(new JObject {
+                ["id"]=NativeBalanceStore.DefaultId,["name"]="Default",
+                ["release"]=new JArray(1),["versions"]=new JArray(version)
+            })
+        };
+    }
     private static PlayableProfileData Changed(NativeBalanceStore store){var d=store.Selected.CopyData();var f=PlayableProfileMetadata.Fields.Single(v=>v.FieldName=="tankHealth");f.Write(d,f.Read(d)+f.Step);return d;}
     [Test] public void VersionsCopiesMarksAndStartupHaveIndependentIdentity()
     {
@@ -35,13 +52,13 @@ public sealed class NativeDesignLabTests
         var player=new NativeBalanceStore(baseline,Path.Combine(directory,"player.json"),false,package);Assert.False(player.CanEdit);
         Assert.Throws<InvalidOperationException>(()=>player.Save(Changed(player),player.SelectedAudio));Assert.Throws<InvalidOperationException>(()=>player.Rename("hacked"));Assert.Throws<InvalidOperationException>(()=>player.Delete());Assert.Throws<InvalidOperationException>(()=>player.Mark(false));
         player.Select(1);player.Copy("Default");var id=player.SelectedId;Assert.AreEqual(1,player.Versions.Count);Assert.True(player.CanEdit);Assert.False(player.IsMarked);player.Save(Changed(player),player.SelectedAudio);Assert.AreEqual(2,player.SelectedVersion);Assert.AreEqual(original,package.ToString());
-        var reopened=new NativeBalanceStore(baseline,Path.Combine(directory,"player.json"),false,package);Assert.AreEqual(NativeBalanceStore.DefaultId,reopened.SelectedId);Assert.AreEqual(2,reopened.SelectedVersion);reopened.SelectProfile(id);Assert.AreEqual(2,reopened.SelectedVersion);
+        var reopened=new NativeBalanceStore(baseline,Path.Combine(directory,"player.json"),false,package,startOnRelease:true);Assert.AreEqual(NativeBalanceStore.DefaultId,reopened.SelectedId);Assert.AreEqual(2,reopened.SelectedVersion);reopened.SelectProfile(id);Assert.AreEqual(2,reopened.SelectedVersion);
         reopened.Delete();Assert.AreEqual(NativeBalanceStore.DefaultId,reopened.SelectedId);Assert.AreEqual(2,reopened.SelectedVersion);
     }
     [Test] public void ReleaseChangesDoNotSwitchActiveAndMissingDefaultRemainsRepairable()
     {
         var s=Dev();s.Save(Changed(s),s.SelectedAudio);s.Mark(true);s.Select(1);Assert.AreEqual(1,s.Active.Revision);s.Mark(false);Assert.AreEqual(1,s.Active.Revision);s.ResetRelease();Assert.AreEqual(2,s.Active.Revision);s.Mark(false);
-        Assert.NotNull(s.ReleaseProblem);Assert.Throws<InvalidOperationException>(()=>s.ExportPackage());var reopened=Dev();Assert.False(reopened.HasActive);Assert.NotNull(reopened.ReleaseProblem);reopened.Mark(true);reopened.ResetRelease();Assert.True(reopened.HasActive);
+        Assert.NotNull(s.ReleaseProblem);Assert.Throws<InvalidOperationException>(()=>s.ExportPackage());var reopened=new NativeBalanceStore(baseline,path,package:FirstRevisionPackage(),startOnRelease:true);Assert.False(reopened.HasActive);Assert.NotNull(reopened.ReleaseProblem);reopened.Mark(true);reopened.ResetRelease();Assert.True(reopened.HasActive);
     }
     [Test] public void UpgradeUsesCurrentReleasedDefaultsWithoutRewritingHistoryAndKeepsZero()
     {
@@ -56,7 +73,9 @@ public sealed class NativeDesignLabTests
     [Test] public void CasCorruptionAndLegacyImportPreserveOriginals()
     {
         var a=Dev();var b=Dev();a.Save(Changed(a),a.SelectedAudio);Assert.Throws<StoreConflictException>(()=>b.Save(Changed(b),b.SelectedAudio));
-        string legacy=Path.Combine(directory,"legacy.json");var old=new AtomicStore(legacy,()=>new JObject{["schema"]=1,["selected"]=7,["revisions"]=new JArray(new JObject{["name"]="Старая версия",["revision"]=7,["data"]=JObject.Parse(JsonUtility.ToJson(baseline.CopyData()))})});old.Commit(old.Read().Token,old.Read().Payload);var bytes=File.ReadAllBytes(legacy);
+        var legacyProfile=JObject.Parse(JsonUtility.ToJson(baseline.CopyData()));
+        legacyProfile.Remove(nameof(PlayableProfileData.navigationMaxAccruedCredits));
+        string legacy=Path.Combine(directory,"legacy.json");var old=new AtomicStore(legacy,()=>new JObject{["schema"]=1,["selected"]=7,["revisions"]=new JArray(new JObject{["name"]="Старая версия",["revision"]=7,["data"]=legacyProfile})});old.Commit(old.Read().Token,old.Read().Payload);var bytes=File.ReadAllBytes(legacy);
         var migrated=new NativeBalanceStore(baseline,Path.Combine(directory,"migrated.json"),false,a.ExportPackage(),legacy);Assert.AreEqual(2,migrated.Profiles.Count);var id=(string)migrated.Profiles.Single(p=>(string)p["name"]=="Старая версия")["id"];migrated.SelectProfile(id);Assert.AreEqual(7,migrated.SelectedVersion);Assert.IsTrue(migrated.SelectedRow["date"]==null||migrated.SelectedRow["date"].Type==JTokenType.Null);CollectionAssert.AreEqual(bytes,File.ReadAllBytes(legacy));
         File.WriteAllText(path,"broken");var damaged=Dev();Assert.NotNull(damaged.Problem);Assert.AreEqual(NativeBalanceStore.DefaultId,damaged.SelectedId);Assert.Throws<InvalidOperationException>(()=>damaged.Save(Changed(damaged),damaged.SelectedAudio));Assert.AreEqual("broken",File.ReadAllText(path));
     }
@@ -193,11 +212,11 @@ public sealed class NativeDesignLabTests
     }
     [Test] public void NewUnitLabRevisionPreservesTheEffectiveBalanceAndLegacyInheritance()
     {
-        var store=Dev();
+        var store=new NativeBalanceStore(baseline,path);
         store.Select(NativeBalanceStore.DefaultId,19);
         var previous=store.Active.CopyData();
         var ai=store.ActiveAiProfile;
-        store.ResetRelease();
+        store.Select(20);
         Assert.AreEqual(20,store.Active.Revision);
         Assert.AreEqual(20,store.ActiveAiProfile.Revision);
         var current=store.Active.CopyData();

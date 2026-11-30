@@ -202,27 +202,46 @@ namespace Spacewars.Tests.EditMode
             var e=new AiBudgetEntry("factory-startup:1:1","factory-startup",a,p.TankCreditCost,1,0,90,"cycle",Array.Empty<string>(),"terms");var state=new AiBudgetState("player-1",71,p.TankCreditCost,0,0,new[]{e},Array.Empty<AiBudgetEntry>(),Array.Empty<AiBudgetEntry>());
             var chosen=c.Assess(o,p,AiProfile.Initial,state,reconCap:0,startupProducers:new[]{4});Assert.AreEqual(PlayableEntityKind.Tank,chosen.Candidates.Single().Action.UnitKind);Assert.AreEqual(1,chosen.Candidates.Single().Priority);
         }
-        [Test] public void RealOwnerPhaseChangesPaidProductionAndPreservesPendingReplayAndProfileApply()
+        [Test] public void RealOwnerKeepsPaidDoctrineProductionAcrossPhaseReplayAndProfileApply()
         {
-            var original=(OfflineMatchConfiguration)typeof(NativeAiOpeningTests).GetMethod("Config",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{19092026});
-            var ai=Profile(("composition.early.reconBudgetShare",0),("composition.early.lineBudgetShare",1),("composition.early.supportBudgetShare",0),("composition.mid.reconBudgetShare",0),("composition.mid.lineBudgetShare",0),("composition.mid.supportBudgetShare",1));
+            var original=(OfflineMatchConfiguration)typeof(NativeAiOpeningTests).GetMethod("Config",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{19092026,false});
+            var ai=Profile(("composition.early.reconBudgetShare",0),("composition.early.lineBudgetShare",1),("composition.early.supportBudgetShare",0),("composition.early.minimumSupport",0),("composition.counterMaximumBudgetTransfer",0),("composition.mid.reconBudgetShare",0),("composition.mid.lineBudgetShare",0),("composition.mid.supportBudgetShare",1));
             var a=new PlayableAuthorityTick(original,71,aiProfile:ai);var domain=typeof(PlayableAuthorityTick).GetField("domain",F).GetValue(a);
             object Call(string method,params object[] args)=>domain.GetType().GetMethod(method,F).Invoke(domain,args);
             object Owner(PlayableAuthorityTick t)=>((IEnumerable)t.GetType().GetField("scheduler",F).GetValue(t).GetType().GetField("owners",F).GetValue(t.GetType().GetField("scheduler",F).GetValue(t))).Cast<object>().Single();
             var composition=(AiPhaseCompositionPlanner)Owner(a).GetType().GetField("composition",F).GetValue(Owner(a));var id=original.Roster[0].Id;var own=(PlayableOwner)Call("OwnerFor",id);
             composition.Observe(PlayableAiObservation.From(a.ParticipantView(id)),original.Profile,ai);var home=a.ParticipantView(id).Sites.Single(s=>s.Owner==own&&s.Site.Kind==PlayableBuildingKind.Headquarters);
-            for(int i=0;i<3;i++){Assert.AreEqual(PlayableCommandStatus.Applied,a.Apply(new PlayableCommand(71,i+1,id,PlayableCommandKind.BuildAt,Array.Empty<int>(),siteId:home.Site.Id,slotId:home.Site.Slots[i].Id,parentId:home.CenterId,buildingKind:i==0?PlayableBuildingKind.Factory:PlayableBuildingKind.Refinery)).Status);}
-            Call("AdvanceFoundations");Call("AdvanceBuildings",original.Profile.FactoryBuildSeconds+original.Profile.RefineryBuildSeconds);for(int i=0;i<3;i++)Call("SpawnUnit",new NavPoint(home.Site.Position.X+i*2,home.Site.Position.Z+4),own,PlayableEntityKind.Tank);
+            var structures=new[]{PlayableBuildingKind.Factory,PlayableBuildingKind.Refinery,PlayableBuildingKind.Refinery,PlayableBuildingKind.ScientificCenter};
+            for(int i=0;i<structures.Length;i++)
+            {
+                var built=a.Apply(new PlayableCommand(71,i+1,id,PlayableCommandKind.BuildAt,Array.Empty<int>(),
+                    siteId:home.Site.Id,slotId:home.Site.Slots[i].Id,parentId:home.CenterId,buildingKind:structures[i]));
+                Assert.AreEqual(PlayableCommandStatus.Applied,built.Status,structures[i]+": "+built.Message);
+                Call("AdvanceFoundations");
+                Call("AdvanceBuildings",structures[i]==PlayableBuildingKind.Factory?original.Profile.FactoryBuildSeconds:
+                    structures[i]==PlayableBuildingKind.Refinery?original.Profile.RefineryBuildSeconds:original.Profile.ScienceBuildSeconds);
+            }
+            Assert.True(a.ParticipantView(id).Buildings.Any(building=>building.Owner==own&&building.Kind==PlayableBuildingKind.ScientificCenter&&building.Phase==ConstructionPhase.Ready),
+                "Paid support production needs a ready Scientific Center.");
+            for(int i=0;i<3;i++)Call("SpawnUnit",new NavPoint(home.Site.Position.X+i*2,home.Site.Position.Z+4),own,PlayableEntityKind.Tank);
             void Step(PlayableAuthorityTick t){while(t.Requests.TryDequeue(out var request))Assert.True(t.Answers.TryEnqueue(new NavigationAnswer(request,Array.Empty<NavPoint>())));if(!t.TryAdvance()){while(t.Requests.TryDequeue(out var request))Assert.True(t.Answers.TryEnqueue(new NavigationAnswer(request,Array.Empty<NavPoint>())));Assert.True(t.TryAdvance());}}
             for(int i=0;i<899;i++)Step(a);Assert.AreEqual(AiGamePhase.Early,composition.Capture().Phase);
-            var ledger=(AiBudgetLedger)Owner(a).GetType().GetField("budget",F).GetValue(Owner(a));Assert.False(ledger.Capture().Paid.Any(e=>e.Action.Kind==PlayableCommandKind.QueueShkval));
+            var ledger=(AiBudgetLedger)Owner(a).GetType().GetField("budget",F).GetValue(Owner(a));
+            var earlyDoctrine=((PlayableAiOwnerLoop)Owner(a)).Checkpoint.Doctrine;
+            Assert.True(earlyDoctrine.Chosen,"Ordinary production uses the chosen doctrine.");
+            var earlyPaid=ledger.Capture().Paid.FirstOrDefault(entry=>entry.Action.Kind==PlayableCommandKind.QueueShkval);
+            Assert.NotNull(earlyPaid,"The chosen doctrine can buy support before the phase clock reaches Mid.");
+            Assert.AreEqual(original.Profile.ShkvalCreditCost,earlyPaid.Amount);
             for(int i=0;i<6;i++)Step(a);Assert.AreEqual(AiGamePhase.Mid,composition.Capture().Phase);var bytes=a.CaptureBytes();var b=PlayableAuthorityTick.RestoreBytes(bytes,original,ai);CollectionAssert.AreEqual(bytes,b.CaptureBytes());
             for(int i=0;i<90;i++){Step(a);Step(b);CollectionAssert.AreEqual(a.CaptureBytes(),b.CaptureBytes(),"phase composition suffix "+i);}
             // Phase changes never cancel/reprice a paid head. Let its actual retained cycle
             // finish plus the existing decision/reaction cadence before demanding new spend.
             long cycle=AiProfile.SecondsToTicks(original.Profile.TankProductionSeconds+ai.DifficultyValue(AiDifficulty.Fighter,"decisionSeconds")+ai.DifficultyValue(AiDifficulty.Fighter,"reactionSeconds"),30);
             for(int i=0;i<cycle;i++){Step(a);Step(b);CollectionAssert.AreEqual(a.CaptureBytes(),b.CaptureBytes(),"paid-head composition suffix "+i);}
-            Assert.True(ledger.Capture().Paid.Any(e=>e.Action.Kind==PlayableCommandKind.QueueShkval&&e.Amount==original.Profile.ShkvalCreditCost));
+            Assert.True(ledger.Capture().Paid.Any(entry=>entry.Id==earlyPaid.Id&&entry.Action.Kind==PlayableCommandKind.QueueShkval&&entry.Amount==earlyPaid.Amount));
+            var midDoctrine=((PlayableAiOwnerLoop)Owner(a)).Checkpoint.Doctrine;
+            Assert.AreEqual(earlyDoctrine.Doctrine,midDoctrine.Doctrine);
+            Assert.AreEqual(earlyDoctrine.ChosenTick,midDoctrine.ChosenTick);
             Assert.True(a.ParticipantView(id).Buildings.Any(q=>q.PrivateState!=null&&q.PrivateState.Orders.Any(order=>order.Kind==PlayableEntityKind.Shkval&&order.PaidCost==original.Profile.ShkvalCreditCost))||a.ParticipantView(id).Entities.Any(u=>u.Owner==own&&u.Kind==PlayableEntityKind.Shkval));
             var before=composition.Capture();var updated=ai.CopyData();updated.revision++;updated.fields.Single(f=>f.path=="composition.mid.minimumSupport").value=2;Assert.IsNull(a.ApplyProfile(original.Profile,new AiProfile(updated)));Assert.AreEqual(before.StartingIncome,composition.Capture().StartingIncome);Assert.AreEqual(before.EnteredTick,composition.Capture().EnteredTick);Assert.AreEqual(before.Phase,composition.Capture().Phase);
         }

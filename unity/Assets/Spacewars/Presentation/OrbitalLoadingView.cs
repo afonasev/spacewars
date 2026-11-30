@@ -62,6 +62,10 @@ namespace Spacewars.Presentation
             stack.Add(OrbitalTheme.Text("КОНТРОЛЬ ОРБИТЫ","orbital-loading-caption"));
             var activity=new VisualElement();activity.AddToClassList("orbital-loading-activity");screen.Add(activity);
             var label=OrbitalTheme.Text(status,"orbital-loading-status");label.name="loading-status";activity.Add(label);
+            var profile=OrbitalTheme.Text("","orbital-loading-status");profile.name="loading-profile";
+            profile.style.whiteSpace=WhiteSpace.Normal;
+            profile.style.display=DisplayStyle.None;
+            activity.Add(profile);
             var line=new VisualElement{pickingMode=PickingMode.Ignore};line.AddToClassList("orbital-loading-line");activity.Add(line);
             line.generateVisualContent+=ctx=>{
                 float w=line.contentRect.width,h=line.contentRect.height;if(w<=0||h<=0)return;var p=ctx.painter2D;p.lineWidth=h;p.strokeColor=new Color(.62f,.84f,.9f,.17f);

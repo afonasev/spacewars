@@ -91,8 +91,9 @@ namespace Spacewars.Runtime
                 PlayableEntityKind.Hawk=>Researched(PlayableResearchKind.HawkSalvoSystems),
                 _=>false
             };
-            double Dps(PlayableEntityKind kind,DamageTarget target)=>PlayableUnitRules.Weapon(p,kind,target,
-                Upgraded(kind),kind==PlayableEntityKind.Explorer&&Researched(PlayableResearchKind.ExplorerRocketLauncher),weaponLevel).Dps;
+            double Dps(PlayableEntityKind kind,DamageTarget target,TargetArmour armour=TargetArmour.None)=>PlayableUnitRules.Weapon(p,kind,target,
+                Upgraded(kind),kind==PlayableEntityKind.Explorer&&Researched(PlayableResearchKind.ExplorerRocketLauncher),weaponLevel,
+                armour:armour,warheads:kind==PlayableEntityKind.Hawk&&Researched(PlayableResearchKind.HawkWarheads)).Dps;
             bool Combat(AiRosterDescriptorData d)=>d.lineWeight+d.supportWeight>0&&
                 (d.targetTags.Contains("ground")&&Dps(d.kind,DamageTarget.Ground)>0||
                  d.targetTags.Contains("building")&&Dps(d.kind,DamageTarget.Building)>0);
@@ -129,9 +130,9 @@ namespace Spacewars.Runtime
             }
             var response=new double[3];bool targets=false;
             var contacts=o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0)
-                .Select(u=>(Target:PlayableUnitRules.TargetFor(u.Kind),Health:u.ExactHealth??u.Health))
+                .Select(u=>(Target:PlayableUnitRules.TargetFor(u.Kind),Armour:PlayableUnitRules.Armour(u.Kind),Health:u.ExactHealth??u.Health))
                 .Concat(o.Buildings.Where(b=>o.IsHostile(b.Owner)&&b.Health>0&&b.Phase!=ConstructionPhase.Pending)
-                    .Select(b=>(Target:DamageTarget.Building,Health:b.ExactHealth??b.Health)));
+                    .Select(b=>(Target:DamageTarget.Building,Armour:TargetArmour.Structure,Health:b.ExactHealth??b.Health)));
             var candidates=normal.Select(x=>x.Item1).GroupBy(d=>d.kind).Select(g=>g.First()).Where(Combat).ToArray();
             foreach(var contact in contacts)
             {
@@ -140,7 +141,7 @@ namespace Spacewars.Runtime
                 {
                     string tag=contact.Target switch {DamageTarget.Air=>"air",DamageTarget.Building=>"building",_=>"ground"};
                     if(!d.targetTags.Contains(tag))continue;
-                    double effectiveness=Math.Min(contact.Health,Dps(d.kind,contact.Target)*ai.Value("utility.forceHorizonSeconds"))/
+                    double effectiveness=Math.Min(contact.Health,Dps(d.kind,contact.Target,contact.Armour)*ai.Value("utility.forceHorizonSeconds"))/
                         Math.Max(1,roster.CreditCost(d.kind,p));
                     var weights=Weights(d);for(int i=0;i<3;i++)response[i]+=effectiveness*weights[i];
                 }

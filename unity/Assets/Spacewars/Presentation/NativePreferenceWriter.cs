@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Spacewars.Input;
 using UnityEngine;
 namespace Spacewars.Presentation
 {
@@ -9,7 +10,7 @@ namespace Spacewars.Presentation
     {
         public static Action Flush=PlayerPrefs.Save;
         public static event Action<string> Failed;
-        private static readonly string[] Ints={NativeAudioSettings.Prefix+"voiceEnabled",NativeAudioSettings.Prefix+"botVoiceEnabled",CrossingsAtmosphere.WeatherKey,CrossingsAtmosphere.DaylightKey,"spacewars.display.width","spacewars.display.height","spacewars.display.fullscreen","spacewars.display.shadows","spacewars.display.vsync","spacewars.ui.alwaysHealth",NativeUserSettings.HideDistantHealthKey,NativeDevicePreferences.Prefix+"frameLimit",NativeDevicePreferences.Prefix+"highContrast",NativeDevicePreferences.Prefix+"showFps",NativeDevicePreferences.Prefix+"showTps",NativeDevicePreferences.Prefix+"invertX",NativeDevicePreferences.Prefix+"invertY",NativeGraphicsSettings.BloomKey,NativeGraphicsSettings.OcclusionKey};
+        private static readonly string[] Ints={PlayableKeyboardLayout.PreferenceKey,NativeTelemetry.Preference,NativeAudioSettings.Prefix+"voiceEnabled",NativeAudioSettings.Prefix+"botVoiceEnabled",CrossingsAtmosphere.WeatherKey,CrossingsAtmosphere.DaylightKey,"spacewars.display.width","spacewars.display.height","spacewars.display.fullscreen","spacewars.display.shadows","spacewars.display.vsync","spacewars.ui.alwaysHealth",NativeUserSettings.HideDistantHealthKey,NativeDevicePreferences.Prefix+"frameLimit",NativeDevicePreferences.Prefix+"highContrast",NativeDevicePreferences.Prefix+"showFps",NativeDevicePreferences.Prefix+"showTps",NativeDevicePreferences.Prefix+"showPing",NativeDevicePreferences.Prefix+"invertX",NativeDevicePreferences.Prefix+"invertY",NativeGraphicsSettings.BloomKey,NativeGraphicsSettings.OcclusionKey};
         private static readonly string[] Floats={NativeAudioSettings.Prefix+"voice","spacewars.ui.volume","spacewars.audio.weather","spacewars.audio.music","spacewars.audio.effects","spacewars.audio.notifications","spacewars.controls.cursorSpeed","spacewars.controls.mapCursorSpeed","spacewars.controls.cameraSpeed","spacewars.controls.cursorRecenterIdleMs",NativeCameraScrollSettings.EdgeKey,NativeCameraScrollSettings.ArrowKey,NativeDevicePreferences.Prefix+"uiScale",NativeDevicePreferences.Prefix+"deadzone"};
         public static void SetFloat(string key,float value)=>Apply(()=>PlayerPrefs.SetFloat(key,value));
         public static void SetInt(string key,int value)=>Apply(()=>PlayerPrefs.SetInt(key,value));

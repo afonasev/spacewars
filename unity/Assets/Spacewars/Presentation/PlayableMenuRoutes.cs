@@ -54,9 +54,10 @@ namespace Spacewars.Presentation
         }
         private void TickMenuInput()
         {
+            bool frozenField = LanFieldFrozen && !chatOpen && LanGuest?.LostAt.HasValue != true;
             bool owned=MenuOwnsInput;var owner=localPauseOwner??this;owner.menuNavigation?.Tick();
             if(!owned&&!MenuOwnsInput&&!SeatUsesKeyboard&&localInputFocused&&Keyboard.current?.escapeKey.wasPressedThisFrame==true){if(orbitalOpen){CloseOrbital();return;}PauseFrom(this,true);menuNavigation?.UseKeyboardMouse();return;}
-            if(!owned&&!MenuOwnsInput){var pressed=localPresentations.FirstOrDefault(seat=>seat==this&&seat.SeatPad?.startButton.wasPressedThisFrame==true);if(pressed!=null){PauseFrom(pressed,true);pressed.menuNavigation?.UseGamepad();}else if(localPresentations.Count==0&&MenuPad?.startButton.wasPressedThisFrame==true){Pause(true);menuNavigation?.UseGamepad();}}
+            if(!owned&&!MenuOwnsInput||frozenField&&LanFieldFrozen){var pressed=localPresentations.FirstOrDefault(seat=>(seat==this||frozenField)&&seat.SeatPad?.startButton.wasPressedThisFrame==true);if(pressed!=null){PauseFrom(pressed,true);pressed.menuNavigation?.UseGamepad();}else if(localPresentations.Count==0&&MenuPad?.startButton.wasPressedThisFrame==true){Pause(true);menuNavigation?.UseGamepad();}}
         }
         private NativeBalanceStore balanceStore;
         private void EnsureBalanceStore(){if(balanceStore!=null)return;string path=null;

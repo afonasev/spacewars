@@ -23,7 +23,7 @@ namespace Spacewars.Runtime
         }
         private bool CenterUpgraded(int id)=>buildings.TryGetValue(id,out var b)&&b.Kind==PlayableBuildingKind.ScientificCenter&&research.TryGetValue(b.Owner,out var orders)&&orders.Any(o=>PlayableResearchRules.Local(o.Kind)&&o.CenterId==id&&o.Complete);
         private bool OrderedAt(PlayableOwner owner,PlayableResearchKind kind,int centerId)=>Research(owner).Any(o=>o.Kind==kind&&(!PlayableResearchRules.Local(kind)||o.CenterId==centerId));
-        private bool LegalResearchCenter(int id,PlayableOwner owner,PlayableResearchKind kind)=>ReadyResearchCenter(id,owner)&&(!PlayableResearchRules.NeedsUpgradedCenter(kind)||CenterUpgraded(id));
+        private bool LegalResearchCenter(int id,PlayableOwner owner,PlayableResearchKind kind)=>ReadyResearchCenter(id,owner)&&(!PlayableResearchRules.NeedsUpgradedCenter(kind,profile)||CenterUpgraded(id));
         private bool HasActiveResearch(PlayableOwner owner,PlayableResearchKind kind)=>research.TryGetValue(owner,out var orders)&&orders.Any(o=>o.Kind==kind&&!o.Complete);
         private bool ResearchProducerReady(PlayableOwner owner,PlayableResearchKind kind)
         {
@@ -37,11 +37,12 @@ namespace Spacewars.Runtime
             message="Нужен готовый собственный Научный центр";
             if(!buildings.TryGetValue(centerId,out var center)||center.Owner!=owner||center.Kind!=PlayableBuildingKind.ScientificCenter||!center.Ready||center.Sale!=null)return PlayableCommandStatus.InvalidEntity;
             if(SystemsDisabled(centerId)){message="Сбой систем";return PlayableCommandStatus.Rejected;}
-            if(!Enum.IsDefined(typeof(PlayableResearchKind),kind)){message="Неизвестное исследование";return PlayableCommandStatus.Rejected;}
+            if(!Enum.IsDefined(typeof(PlayableResearchKind),kind)||!PlayableResearchRules.AvailableIn(profile,kind)){message="Неизвестное исследование";return PlayableCommandStatus.Rejected;}
             if(PlayableResearchRules.Local(kind)&&BoostRemaining(centerId)>0){message=BoostBlockedMessage;return PlayableCommandStatus.Rejected;}
+            if(kind==PlayableResearchKind.TankHull&&!Chassis(owner)){message=PlayableResearchRules.PreviousRequirement(kind);return PlayableCommandStatus.Rejected;}
             if(!ResearchProducerReady(owner,kind)){message=PlayableResearchRules.ProducerRequirement(kind);return PlayableCommandStatus.Rejected;}
-            if(PlayableResearchRules.CenterRequirement(kind,CenterUpgraded(centerId)) is string requirement){message=requirement;return PlayableCommandStatus.Rejected;}
-            var previous=PlayableResearchRules.Previous(kind);if(!FreeProvingGround&&previous.HasValue&&!HasResearch(owner,previous.Value)){message="Сначала завершите предыдущий уровень";return PlayableCommandStatus.Rejected;}
+            if(PlayableResearchRules.CenterRequirement(kind,CenterUpgraded(centerId),profile) is string requirement){message=requirement;return PlayableCommandStatus.Rejected;}
+            var previous=PlayableResearchRules.Previous(kind);if(!FreeProvingGround&&previous.HasValue&&!HasResearch(owner,previous.Value)){message=PlayableResearchRules.PreviousRequirement(kind);return PlayableCommandStatus.Rejected;}
             var orders=Research(owner);if(OrderedAt(owner,kind,centerId)){message="Исследование уже заказано";return PlayableCommandStatus.Rejected;}
             bool includePrevious=FreeProvingGround&&previous.HasValue&&!HasResearch(owner,previous.Value)&&!HasActiveResearch(owner,previous.Value);
             int chainCount=1;
@@ -112,7 +113,7 @@ namespace Spacewars.Runtime
                     if(active.Kind==PlayableResearchKind.ShkvalGuidance)RescaleShkvalGuidanceTimers(owner,true);
                     Fact(owner,MatchFactKind.ResearchCompleted,ResearchCost(active.Kind),(int)active.Kind,PlayableResearchRules.Description(profile,active.Kind));
                     if(PlayableResearchRules.Concrete(active.Kind))ScaleBuildingHealth(owner,previousBuildingMaximum);
-                    if(PlayableResearchRules.Defense(active.Kind)||active.Kind==PlayableResearchKind.TankChassis)
+                    if(PlayableResearchRules.Defense(active.Kind)||active.Kind==PlayableResearchKind.TankHull||active.Kind==PlayableResearchKind.TankChassis&&!profile.TypedCombat)
                         foreach(var unit in units.Values)if(unit.Owner==owner)unit.Health=RescaleCurrentHealth(unit.Health,previousMaximum[unit.Id],UnitMaximumHealth(owner,unit.Kind));
                     var center=buildings[active.CenterId];Sound(PlayableSoundKind.ResearchComplete,center.Position,PlayableEntityKind.Tank,owner,true);
                     if(active.Kind==PlayableResearchKind.TankChassis)
@@ -178,7 +179,8 @@ namespace Spacewars.Runtime
         private string ResearchBlockedReason(PlayableOwner owner,PlayableResearchKind kind)
         {
             if(PlayableResearchRules.Local(kind))return buildings.Values.Any(b=>ReadyResearchCenter(b.Id,owner)&&!OrderedAt(owner,kind,b.Id))?null:"Все готовые центры уже улучшены или улучшаются";
-            if(PlayableResearchRules.NeedsUpgradedCenter(kind)&&!buildings.Values.Any(b=>LegalResearchCenter(b.Id,owner,kind)))return "Нужен улучшенный научный центр";
+            if(kind==PlayableResearchKind.TankHull&&!Chassis(owner))return PlayableResearchRules.PreviousRequirement(kind);
+            if(PlayableResearchRules.NeedsUpgradedCenter(kind,profile)&&!buildings.Values.Any(b=>LegalResearchCenter(b.Id,owner,kind)))return "Нужен улучшенный научный центр";
             if(research.TryGetValue(owner,out var orders)&&orders.Any(o=>o.Kind==kind&&(o.Complete||o.Active)))return null;
             if(!ResearchProducerReady(owner,kind))return PlayableResearchRules.ProducerRequirement(kind);
             var previous=PlayableResearchRules.Previous(kind);
@@ -226,12 +228,24 @@ namespace Spacewars.Runtime
             };
             return value;
         }
-        private PlayableResearchAvailabilitySnapshot[] BuildResearchAvailability(PlayableOwner owner)=>Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>().Select(kind=>
+        private PlayableResearchAvailabilitySnapshot[] BuildResearchAvailability(PlayableOwner owner)=>Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>().Where(kind=>PlayableResearchRules.AvailableIn(profile,kind)).Select(kind=>
         {
             var blocked=ResearchBlockedReason(owner,kind);
             return new PlayableResearchAvailabilitySnapshot(kind,ResearchCost(kind),(PlayableResearchRules.Local(kind)||!HasResearch(owner,kind)&&!HasActiveResearch(owner,kind))&&blocked==null,blocked);
         }).ToArray();
         private double WeaponMultiplier(PlayableOwner owner)=>PlayableUnitRules.WeaponMultiplier(profile,ArmySystemsLevel(owner,true));
+        private TargetArmour ArmourOf(int id)=>units.TryGetValue(id,out var unit)?PlayableUnitRules.Armour(unit.Kind):
+            buildings.ContainsKey(id)?TargetArmour.Structure:TargetArmour.None;
+        private double CapturedWeaponDamage(PlayableOwner owner,double baseDamage)=>
+            profile.TypedCombat?baseDamage*WeaponMultiplier(owner):WeaponDamage(owner,baseDamage);
+        private double ProjectileDamage(Projectile shot,int target,double damage,bool splash=false)
+        {
+            var terms=Terms(shot.TermsRevision);
+            if(!terms.TypedCombat)return damage;
+            var bonus=PlayableUnitRules.DamageBonus(shot.Kind,splash,
+                shot.Kind==PlayableEntityKind.Explorer&&shot.Hawk!=null,shot.Warheads);
+            return PlayableStatRounding.Damage(terms,PlayableUnitRules.TypedDamage(terms,damage,ArmourOf(target),bonus));
+        }
         private double WeaponDamage(PlayableOwner owner,double baseDamage)=>PlayableUnitRules.WeaponHit(profile,baseDamage,ArmySystemsLevel(owner,true));
         private double HealthMultiplier(PlayableOwner owner)=>1+(HasResearch(owner,PlayableResearchKind.UltimateDefensiveSystems)?
             profile.DefensiveSystemsLevel3BonusPercent:HasResearch(owner,PlayableResearchKind.AdvancedDefensiveSystems)?
@@ -286,11 +300,12 @@ namespace Spacewars.Runtime
             foreach(var b in buildings.Values)if(b.Owner==owner)b.Health=RescaleCurrentHealth(b.Health,previous[b.Id],BuildingMaximumHealth(owner,b.Kind));
         }
         private double UnitMaximumHealth(PlayableOwner owner,PlayableEntityKind kind) =>
-            RoundedUnitHealth(kind, HealthMultiplier(owner)*HandicapMultiplier(owner), kind == PlayableEntityKind.Tank && Chassis(owner));
+            RoundedUnitHealth(kind, HealthMultiplier(owner)*HandicapMultiplier(owner), kind == PlayableEntityKind.Tank && (profile.TypedCombat?Hull(owner):Chassis(owner)));
 
         private double RoundedUnitHealth(PlayableEntityKind kind, double defenseMultiplier, bool chassis) =>
-            PlayableStatRounding.MaximumHealth(profile, PlayableUnitRules.Health(profile, kind) * defenseMultiplier *
-                (chassis ? 1 + profile.TankChassisHealthBonusPercent / 100 : 1));
+            PlayableStatRounding.MaximumHealth(profile,
+                (chassis&&profile.TypedCombat?profile.TankHullHealth:PlayableUnitRules.Health(profile,kind))*
+                defenseMultiplier*(chassis&&!profile.TypedCombat?1+profile.TankChassisHealthBonusPercent/100:1));
 
         private double RestorableUnitHealthLimit(PlayableOwner owner, PlayableEntityKind kind)
         {
@@ -300,12 +315,15 @@ namespace Spacewars.Runtime
             double defenseBonus = Math.Max(0, Math.Max(profile.DefensiveSystemsLevel1BonusPercent,
                 Math.Max(profile.DefensiveSystemsLevel2BonusPercent, profile.DefensiveSystemsLevel3BonusPercent)));
             return RoundedUnitHealth(kind, (1 + defenseBonus / 100)*HandicapMultiplier(owner),
-                kind == PlayableEntityKind.Tank && profile.TankChassisHealthBonusPercent > 0);
+                kind == PlayableEntityKind.Tank && (profile.TypedCombat||profile.TankChassisHealthBonusPercent > 0));
         }
-        private bool UnitUpgraded(Unit u)=>u.Kind==PlayableEntityKind.Igla?false:u.Kind==PlayableEntityKind.Cerberus?false:PlayableUnitRules.Aircraft(u.Kind)?false:u.AuthoredUpgrade??(u.Kind==PlayableEntityKind.Tank?Chassis(u.Owner):u.Kind==PlayableEntityKind.Explorer?Assault(u.Owner):Guidance(u.Owner));
+        private bool UnitUpgraded(Unit u)=>u.Kind==PlayableEntityKind.Igla?false:u.Kind==PlayableEntityKind.Cerberus?false:PlayableUnitRules.Aircraft(u.Kind)?false:u.AuthoredUpgrade??(u.Kind==PlayableEntityKind.Tank?(profile.TypedCombat?Hull(u.Owner):Chassis(u.Owner)):u.Kind==PlayableEntityKind.Explorer?Assault(u.Owner):Guidance(u.Owner));
         private bool HawkSalvo(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.HawkSalvoSystems);
         private double HawkPreparation(Unit u)=>HawkSalvo(u.Owner)?profile.HawkUpgradedPreparationSeconds:profile.HawkPreparationSeconds;
         private double HawkSalvoDelay(Unit u)=>HawkSalvo(u.Owner)?profile.HawkUpgradedSalvoDelay:profile.HawkSalvoDelay;
+        private bool UnitChassis(Unit unit)=>unit.Kind==PlayableEntityKind.Tank&&(unit.AuthoredUpgrade??Chassis(unit.Owner));
+        private bool Hull(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.TankHull);
+        private bool Warheads(Unit unit)=>unit.Kind==PlayableEntityKind.Hawk&&profile.TypedCombat&&HasResearch(unit.Owner,PlayableResearchKind.HawkWarheads);
         private bool Chassis(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.TankChassis);
         private bool Assault(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.ExplorerAssaultGuns);
         private bool Guidance(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.ShkvalGuidance);

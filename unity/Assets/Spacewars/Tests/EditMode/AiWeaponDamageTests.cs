@@ -27,8 +27,33 @@ namespace Spacewars.Tests.EditMode
             var target=new PlayableBuildingSnapshot(61,PlayableOwner.Enemy,PlayableBuildingKind.Headquarters,
                 default,601,1,0,0,default,exactHealth:600.4);
             double seconds=AiHeadquartersRace.TimeToDestroy(p,target,new[]{shkval},_=>0);
-            double damage=PlayableStatRounding.Damage(p,p.ShkvalDirectHitDamage);
+            Assert.That(p.Revision,Is.GreaterThanOrEqualTo(27));
+            double damage=50;
+            Assert.That(PlayableUnitRules.Weapon(p,shkval,DamageTarget.Building).Hit,Is.EqualTo(damage));
             Assert.That(seconds,Is.EqualTo(600.4*p.ShkvalFireIntervalMs/1000/damage).Within(1e-9));
+        }
+
+        [Test]
+        public void StartingProfileDistinguishesArmourFromTargetMobilityAndWeaponMode()
+        {
+            var store=new NativeBalanceStore(PlayableProfile.Default,
+                Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json"),authoring:false,startOnRelease:true);
+            Assert.That(store.ReleaseProblem,Is.Null);
+            var p=store.Active;
+            Assert.That(PlayableUnitRules.Weapon(p,Unit(PlayableEntityKind.Explorer),DamageTarget.Air,armour:TargetArmour.Light).Hit,Is.EqualTo(2.5));
+            Assert.That(PlayableUnitRules.Weapon(p,Unit(PlayableEntityKind.Explorer,rockets:true),DamageTarget.Air,armour:TargetArmour.Light).Hit,Is.EqualTo(6));
+            Assert.That(PlayableUnitRules.Weapon(p,Unit(PlayableEntityKind.Igla),DamageTarget.Ground,armour:TargetArmour.Heavy).Hit,Is.EqualTo(28.5));
+            Assert.That(PlayableUnitRules.Weapon(p,Unit(PlayableEntityKind.Igla),DamageTarget.Building).Hit,Is.EqualTo(19));
+            var shkval=Unit(PlayableEntityKind.Shkval);
+            Assert.That(PlayableUnitRules.Weapon(p,shkval,DamageTarget.Ground,armour:TargetArmour.Light,splash:true).Hit,Is.EqualTo(24));
+            Assert.That(PlayableUnitRules.Weapon(p,shkval,DamageTarget.Building,splash:true).Hit,Is.EqualTo(16));
+            Assert.That(PlayableUnitRules.Weapon(p,shkval,DamageTarget.Air,armour:TargetArmour.Light,splash:true).Hit,Is.Zero);
+            var hawk=new PlayableEntitySnapshot(2,PlayableOwner.Player,PlayableEntityKind.Hawk,default,100,false,0,0,0,warheads:true);
+            Assert.That(PlayableUnitRules.Weapon(p,hawk,DamageTarget.Air,armour:TargetArmour.Heavy).Hit,Is.EqualTo(12.5));
+            Assert.That(PlayableUnitRules.Weapon(p,hawk,DamageTarget.Building).Hit,Is.EqualTo(10));
+            store.Select(NativeBalanceStore.DefaultId,26);
+            Assert.That(store.Active.TypedCombat,Is.False);
+            Assert.That(store.Active.TankChassisHealthBonusPercent,Is.EqualTo(20));
         }
 
         [TestCase(13,91)]

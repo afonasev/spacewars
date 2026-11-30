@@ -1255,7 +1255,7 @@ namespace Spacewars.Runtime
             var route=routes[0];
             double arrival=routes.Max(r=>{
                 var unit=members.Single(u=>u.Id==r.UnitId);
-                return AiExpansionPlanner.RouteLength(r)/PlayableUnitRules.Speed(p,unit.Kind,unit.Upgraded);
+                return AiExpansionPlanner.RouteLength(r)/PlayableUnitRules.Speed(p,unit);
             });
             double reach=1d/(1d+arrival/(p.TankVisionRange/p.TankSpeed));
             double routeValue=ai.Value("utility.target.reachability")*reach;
@@ -1380,7 +1380,7 @@ namespace Spacewars.Runtime
                 }
                 // Friendly asset proofs certify each unit's approach to the asset.
                 // The command preflight certifies the actual formation slots around the anchor.
-                var eligible=units.Where(u=>(u.Kind!=PlayableEntityKind.Cerberus||!choice.Asset.Headquarters||homeThreat)&&
+                var eligible=units.Where(u=>(!PlayableUnitRules.RequiresTierThree(u.Kind)||!choice.Asset.Headquarters||homeThreat)&&
                     choice.Routes.Any(r=>r.UnitId==u.Id&&
                     (choice.Asset.Kind==PlayableRouteTargetKind.FriendlyAnchor||r.Goal.Equals(point)))&&
                     (army==null||reposition&&u.TargetId==0||!GuardInPosition(u,o,army,ai,records))&&

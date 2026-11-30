@@ -48,6 +48,7 @@ namespace Spacewars.Runtime
                 }
                 route = NavTypedRoute.CopySubscriptionAndCreateOwned(row.Scheduled.Subscription, legs,
                     legs.Sum(leg => leg.Cost), reservation, plan);
+                if (expected.IsVerifiedPrefix) route.MarkVerifiedPrefix();
                 corridor = NavigationHostCorridor.CreateOwned(input, provider, row.Scheduled, route, reservation);
                 if (corridor.Corridor.StableKey != expected.StableKey)
                     throw new InvalidOperationException("Ground replay route diverged from its admitted request.");
@@ -117,6 +118,94 @@ namespace Spacewars.Runtime
             reached=default;trace=null;if(provider is PartitionNavigationProvider partition)return partition.TryTraceOwned(from,target.Position,clearance,out reached,out trace,r)&&reached.Equals(target);
             if(!RecastLayerTrace.Try(provider,from,target,clearance,out trace,r))return false;reached=target;return true;
         }
+        // Reconstruct each guest section with the current authority provider.
+        // The subscription keeps the original assigned endpoint.
+        internal bool TryRegisterLanGroundRoute(NavigationRequest request, NavScheduledRequest prepared,
+            IReadOnlyList<NavLocation> points, bool last, string surfaceProviderId, IPlayableTerrain terrain,
+            INavStorageReservation reservation, out NavNameKey key)
+        {
+            using var measured = PerformanceProfile.Measure(ProfileStage.LanRouteCertification);
+            key = default;
+            if (sealedRoot || faulted || points.Count == 0 ||
+                last != points[points.Count - 1].Equals(prepared.Subscription.AssignedEndpoint) ||
+                !last && points[points.Count - 1].Position.Equals(request.Goal)) return false;
+
+            NavigationHostRequest input = null;
+            NavigationHostProvider provider = null;
+            NavigationHostRow row = null, solvedRow = null, completed = null;
+            NavPagedList<NavTypedLeg> legs = null;
+            NavTypedRoute route = null;
+            NavScheduledCompletion solved = null;
+            NavigationHostCorridor corridor = null;
+            NavigationHostAnswer answer = null;
+            try
+            {
+                input = NavigationHostRequest.CopyOwned(request, prepared.Provider.Binding, reservation);
+                provider = NavigationHostProvider.CopyOwned(prepared.Provider, input.Request.Geometry, surfaceProviderId,
+                    1, reservation, SharedPartition(prepared.Provider));
+                row = NavigationHostRow.CreateRegistered(input, provider, NextProviderIdentity, prepared,
+                    reservation, ReplayOnlyProjection);
+                key = NavNameKey.Subscription(row.Scheduled.Subscription);
+                if (Requests.ContainsKey(key) || Rows.ContainsKey(key)) return false;
+
+                legs = NavPagedList<NavTypedLeg>.Create(reservation.TryReserve);
+                var at = row.Scheduled.Subscription.Origin;
+                double cost = 0;
+                foreach (var point in points)
+                {
+                    if (at.Equals(point)) continue;
+                    bool valid = TraceRecastOwned(provider.Provider, at, point, row.Scheduled.Clearance, reservation,
+                        out var reached, out var trace);
+                    try
+                    {
+                        if (!valid) return false;
+                        foreach (var leg in trace)
+                        {
+                            legs.Add(leg);
+                            cost += leg.Cost;
+                        }
+                    }
+                    finally { (trace as NavOwnedStorage)?.ReleaseOwner(); }
+                    at = reached;
+                }
+                if (legs.Count == 0 || cost <= 0) return false;
+                legs.Seal();
+                route = NavTypedRoute.CopySubscriptionAndCreateOwned(row.Scheduled.Subscription, legs, cost, reservation);
+                if (!last) route.MarkVerifiedPrefix();
+                corridor = NavigationHostCorridor.CreateOwned(input, provider, row.Scheduled, route, reservation);
+                using (NavStorageScratch.Reserve(reservation, checked(256L + 16L * legs.Count)))
+                {
+                    var path = corridor.Corridor.ProjectedRoute();
+                    if (path.Length == 0 || !path[path.Length - 1].Equals(at.Position)) return false;
+                    answer = NavigationHostAnswer.CreateReady(input, corridor, path, reservation);
+                    answer.QualifyBeforePublication(reservation, terrain);
+                }
+                if (answer.QualificationFailure != null) return false;
+                solved = new NavScheduledCompletion(row.Scheduled, NavSolveStatus.Ready, route, 0, 0, reservation.TryReserve);
+                solvedRow = row.WithSolved(solved, reservation);
+                completed = solvedRow.WithAnswer(answer, reservation);
+                AddProvider(provider, reservation);
+                Requests.Add(key, input);
+                Rows.Add(key, completed);
+                Scan.AddLast(key);
+                Completion.AddLast(key);
+                return true;
+            }
+            finally
+            {
+                completed?.ReleaseStorage();
+                solvedRow?.ReleaseStorage();
+                solved?.Release();
+                answer?.ReleaseStorage();
+                corridor?.ReleaseStorage();
+                route?.ReleaseStorage();
+                legs?.Release();
+                row?.ReleaseStorage();
+                provider?.ReleaseStorage();
+                input?.ReleaseStorage();
+            }
+        }
+
         // Stage an already-computed route under the SAME physical provider, request,
         // projection and publication ownership as ordinary host results. No scheduler
         // search or optimality certificate is invoked here.

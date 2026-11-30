@@ -8,9 +8,14 @@ namespace Spacewars.Runtime
     internal sealed partial class PlayableDomain
     {
         // Aircraft never enter the ground crowd or its route/footprint authority.
+        private LanAirRouteInbox lanAirRoutes;
+        internal void BindLanAirRoutes(LanAirRouteInbox inbox) =>
+            System.Threading.Volatile.Write(ref lanAirRoutes, inbox);
+
         private sealed class AirState
         {
             public NavUnit Actor;
+            public LanAirSection? LanSection;
             public double Height, PreviousHeight, Pitch, Roll, YawVelocity, ShortRemaining;
             public bool Short, Escape, Departing;
             public int FacingTarget;
@@ -283,6 +288,7 @@ namespace Spacewars.Runtime
                 InterruptBurst(u);u.StoppedSeconds=0;
                 a.Short=false;a.Escape=false;a.FacingTarget=0;n.Held=false;
             }
+            a.LanSection = null;
             u.LastOrder=new PlayableOrderStamp(u.Id,u.Owner,navigation.Generation,revision++,command.Sequence,Tick,command.Origin,command.Kind,command.Source,command.JobId,command.ActionId);
             if(command.Kind==PlayableCommandKind.Stop||command.Kind==PlayableCommandKind.Hold)
             {n.Goal=n.Position;n.Moving=false;n.Held=command.Kind==PlayableCommandKind.Hold;n.Outcome=n.Held?NavigationOutcome.Held:NavigationOutcome.Stopped;u.CurrentOrder=null;u.Target=0;u.ExplicitTarget=false;u.HasAttackMove=false;return;}
@@ -337,6 +343,61 @@ namespace Spacewars.Runtime
                 stamp.Sequence == order.Sequence && stamp.Origin == order.Origin && stamp.Kind == order.Kind &&
                 stamp.Source == order.Source && stamp.JobId == order.JobId && stamp.ActionId == order.ActionId;
 
+        private static bool CanUseLanAir(Unit u) =>
+            u.Health > 0 && u.LastOrder?.Origin == PlayableOrderOrigin.Human && AirFormationOrder(u) &&
+            !u.Air.Actor.Held && !u.Air.Yielding && !u.Air.Departing &&
+            u.Target == 0 && u.CurrentOrder.Destination.Equals(u.Air.Actor.Goal);
+
+        private void PrepareLanAir(AirCalculation frame)
+        {
+            var routes = System.Threading.Volatile.Read(ref lanAirRoutes);
+            int geometry = Geometry.Revision;
+            routes?.Prune((id, revision) => units.TryGetValue(id, out var u) &&
+                u.LastOrder?.Revision == revision && u.Health > 0 && AirFormationOrder(u), geometry);
+            for (int i = 0; i < frame.Units.Length; i++)
+            {
+                var unit = frame.Units[i];
+                var air = unit.Air;
+                var actor = air.Actor;
+                var section = air.LanSection;
+                bool eligible = CanUseLanAir(unit) && (actor.Moving || section?.Last == true);
+                if (section.HasValue && (!eligible || section.Value.Revision != unit.LastOrder.Revision ||
+                    section.Value.Geometry != geometry))
+                    section = null;
+                bool reached = section.HasValue &&
+                    Distance(actor.Position, section.Value.End) <= profile.Navigation.ArrivalTolerance;
+                var choice = routes == null
+                    ? (Section: reached && !section.Value.Last ? null : section, Wait: false)
+                    : routes.Plan(unit.LastOrder, actor.Position, actor.Goal, actor.Speed, geometry, section, reached, eligible);
+                if (choice.Section is LanAirSection next && next.Part != section?.Part &&
+                    !VerifyAirSection(actor.Position, next.End))
+                {
+                    routes?.RejectGeometry(unit.Id, next.Revision);
+                    choice = default;
+                }
+                var trace = frame.Traces[i];
+                trace.LanSection = choice.Section;
+                trace.LanWait = choice.Wait;
+            }
+        }
+
+        private bool VerifyAirSection(NavPoint start, NavPoint end)
+        {
+            if (!AirInside(start) || !AirInside(end)) return false;
+            double distance = Distance(start, end);
+            int steps = Math.Max(1, (int)Math.Ceiling(distance / profile.HawkRadius));
+            double clearance = ClearHeight(start);
+            for (int i = 1; i <= steps; i++)
+            {
+                double t = (double)i / steps;
+                clearance = Math.Max(clearance, ClearHeight(new NavPoint(
+                    start.X + (end.X - start.X) * t, start.Z + (end.Z - start.Z) * t)));
+            }
+            // Certify a traversable overhead chord. The motor still climbs,
+            // steers and checks every step at the actual integrated height.
+            return AirSweepClear(start, end, clearance + profile.HawkRadius);
+        }
+
         private void CalculateHawks(AirCalculation frame,double dt)
         {
             var all=frame.Units;
@@ -353,6 +414,7 @@ namespace Spacewars.Runtime
                 double forwardAcceleration=skat?profile.SkatAcceleration:profile.HawkAcceleration;
                 double braking=skat?profile.SkatBraking:profile.HawkBraking;
                 if(Frozen(u))continue;
+                a.LanSection = trace.LanSection;
                 if (n.Outcome == NavigationOutcome.Waiting && AirFormationOrder(u))
                     n.Outcome = NavigationOutcome.Moving;
                 if(a.Departing)
@@ -365,18 +427,20 @@ namespace Spacewars.Runtime
                 {n.Goal=PlayableUnitRules.FollowGoal(profile,leader.Position,leader.Heading);n.Moving=Distance(n.Position,n.Goal)>profile.FollowArrivalTolerance;}
                 bool yielding=a.Yielding;var savedGoal=n.Goal;bool savedMoving=n.Moving;
                 if(yielding){n.Goal=a.YieldGoal;n.Moving=true;}
-                var flightGoal=n.Goal;
+                bool prefix = !yielding && a.LanSection.HasValue && !a.LanSection.Value.Last;
+                bool waitForRoute = !yielding && trace.LanWait;
+                var flightGoal = waitForRoute ? n.Position : prefix ? a.LanSection.Value.End : n.Goal;
                 NavPoint waypoint=default;
                 bool improveHawkApproach=u.Kind==PlayableEntityKind.Hawk;
                 bool formationTraffic = AirFormationOrder(u) && all.Any(peer => peer.Id != u.Id && SameFormationCommand(peer.LastOrder, u.LastOrder));
-                bool detouring=(improveHawkApproach||formationTraffic)&&n.Moving&&!a.Short&&TryAirTrafficWaypoint(u,all,out waypoint);
+                bool detouring=(improveHawkApproach||formationTraffic)&&n.Moving&&!a.Short&&!waitForRoute&&TryAirTrafficWaypoint(u,flightGoal,all,out waypoint);
                 if(detouring)flightGoal=waypoint;
                 double distance=Distance(n.Position,flightGoal);
                 double desired=Math.Atan2(flightGoal.Z-n.Position.Z,flightGoal.X-n.Position.X);
                 if(a.Short&&a.Escape&&(a.ShortRemaining<=0||!frame.VisibleTarget(u.Owner,a.FacingTarget))){a.Short=false;a.Escape=false;}
                 double facing=desired;if(a.Short&&a.Escape&&frame.Target(a.FacingTarget,out var enemy,out _))facing=Math.Atan2(enemy.Z-n.Position.Z,enemy.X-n.Position.X);
-                bool aimExists=frame.Target(u.Target,out var aimPoint,out _);bool idleAim=!n.Moving&&aimExists&&frame.VisibleTarget(u.Owner,u.Target);if(idleAim&&Distance(n.Position,aimPoint)>1e-9)facing=Math.Atan2(aimPoint.Z-n.Position.Z,aimPoint.X-n.Position.X);else if(idleAim)facing=n.Heading;
-                AdvanceAirYaw(a,(n.Moving&&(!a.Short||a.Escape)||idleAim)?facing:n.Heading,dt,yawSpeed,yawAcceleration);
+                bool aimExists=frame.Target(u.Target,out var aimPoint,out _);bool idleAim=!(u.Kind==PlayableEntityKind.Leviathan&&u.BurstRemaining>0)&&!n.Moving&&aimExists&&frame.VisibleTarget(u.Owner,u.Target);if(idleAim&&Distance(n.Position,aimPoint)>1e-9)facing=Math.Atan2(aimPoint.Z-n.Position.Z,aimPoint.X-n.Position.X);else if(idleAim)facing=n.Heading;
+                AdvanceAirYaw(a,(n.Moving&&!waitForRoute&&(!a.Short||a.Escape)||idleAim)?facing:n.Heading,dt,yawSpeed,yawAcceleration);
                 double forward=0,right=0;
                 double arrival=detouring?0:profile.Navigation.ArrivalTolerance;
                 if(n.Moving&&distance>arrival)
@@ -391,13 +455,13 @@ namespace Spacewars.Runtime
                     }
                     else forward=Math.Max(0,Math.Cos(relative));
                 }
-                else if(!detouring)n.Moving=false;
+                else if(!detouring&&!prefix&&!waitForRoute)n.Moving=false;
                 double cruise = !yielding && n.Moving ? trace.CruiseSpeed : n.Speed;
                 double desiredSpeed=Math.Min(cruise,Math.Sqrt(2*braking*Math.Max(0,distance-arrival)));
                 // Keep the commanded turning radius within the remaining distance.
                 // At cruise speed a close, off-axis goal can otherwise keep rotating away from the nose.
                 if(!a.Short)desiredSpeed=Math.Min(desiredSpeed,distance*yawSpeed);
-                if(improveHawkApproach&&!detouring&&!a.Short&&n.Moving&&distance<=profile.HawkShortDistance)
+                if(improveHawkApproach&&!detouring&&!a.Short&&n.Moving&&!waitForRoute&&distance<=profile.HawkShortDistance)
                 {
                     // Brake before turning into a narrow final approach. The
                     // motor may carry sideways momentum even with its nose on
@@ -433,7 +497,7 @@ namespace Spacewars.Runtime
                 if(!geometryClear||!AirSeparation(u,next,all))
                 {
                     next=n.Position;
-                    if(geometryClear&&n.Moving&&!detouring&&desiredSpeed>0)
+                    if(geometryClear&&n.Moving&&!detouring&&!waitForRoute&&desiredSpeed>0)
                     {
                         // Preserve deterministic priority when both directions
                         // are clear. A parked peer can seal one side forever.
@@ -490,10 +554,10 @@ namespace Spacewars.Runtime
                     // Braking inertia can carry an aircraft out of tolerance after the first crossing.
                     // A move is complete only after settling inside the configured arrival radius.
                     if(!n.Held&&u.Target==0&&(u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Move||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove)&&Distance(n.Position,n.Goal)>profile.Navigation.ArrivalTolerance){n.Moving=true;n.Outcome=NavigationOutcome.Moving;continue;}
-                    if(u.Kind==PlayableEntityKind.Hawk&&u.HasAttackMove&&u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove&&
+                    if((u.Kind==PlayableEntityKind.Hawk||u.Kind==PlayableEntityKind.Leviathan)&&u.HasAttackMove&&u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove&&
                         (u.Target!=0||Distance(n.Position,u.AttackMove)>profile.Navigation.ArrivalTolerance))continue;
-                    if(u.Kind==PlayableEntityKind.Hawk)u.HasAttackMove=false;
-                    a.Short=false;n.Outcome=n.Held?NavigationOutcome.Held:NavigationOutcome.Arrived;if(u.DroneRepair.Detour||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Repair)continue;if(u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Move||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove)u.CurrentOrder=null;if(a.Deferred.Count>0){var command=a.Deferred.Dequeue();SetPreparedAirOrder(u,command,command.Target,ref frame.NextRevision,frame.VisibleTarget);}}
+                    if(u.Kind==PlayableEntityKind.Hawk||u.Kind==PlayableEntityKind.Leviathan)u.HasAttackMove=false;
+                    a.LanSection=null;a.Short=false;n.Outcome=n.Held?NavigationOutcome.Held:NavigationOutcome.Arrived;if(u.DroneRepair.Detour||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Repair)continue;if(u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Move||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove)u.CurrentOrder=null;if(a.Deferred.Count>0){var command=a.Deferred.Dequeue();SetPreparedAirOrder(u,command,command.Target,ref frame.NextRevision,frame.VisibleTarget);}}
             }
         }
         private static void AdvanceAirYaw(AirState a,double desired,double dt,double yawSpeed,double acceleration)
@@ -506,12 +570,11 @@ namespace Spacewars.Runtime
             double rate=Math.Sign(error)*Math.Min(yawSpeed,brakingRate);
             a.YawVelocity=ApproachAir(a.YawVelocity,rate,step);a.Actor.Heading=Angle(a.Actor.Heading+a.YawVelocity*dt);
         }
-        private bool TryAirTrafficWaypoint(Unit self,Unit[] all,out NavPoint waypoint)
+        private bool TryAirTrafficWaypoint(Unit self,NavPoint goal,Unit[] all,out NavPoint waypoint)
         {
             waypoint=default;
             var actor=self.Air.Actor;
             var from=actor.Position;
-            var goal=actor.Goal;
             double spacing=2*profile.HawkRadius+profile.HawkSeparation;
             double lookahead=profile.HawkLookahead;
             double distance=Distance(from,goal);

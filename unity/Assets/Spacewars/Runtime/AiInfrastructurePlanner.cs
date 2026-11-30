@@ -37,15 +37,18 @@ namespace Spacewars.Runtime
         private string HoldId=>ConversionPurpose+":"+site+":"+slot;
         private static string Terms(PlayableProfile p)=>p.ProfileId+"@"+p.Revision;
         public bool ClaimsSlot(int siteId,int slotId)=>site!=0&&site==siteId&&slot==slotId;
+        internal bool IsRefineryToFactoryBuild(PlayableAiAction a)=>settled&&source==PlayableBuildingKind.Refinery&&
+            replacement==PlayableBuildingKind.Factory&&a.Kind==PlayableCommandKind.BuildAt&&a.BuildingKind==replacement&&
+            ClaimsSlot(a.SiteId,a.SlotId)&&a.ParentId==parent;
         internal string ReservationFor(PlayableAiAction a,AiBudgetLedger b)=>a.Kind==PlayableCommandKind.BuildAt&&ClaimsSlot(a.SiteId,a.SlotId)&&a.BuildingKind==replacement&&b.ReservationEntry(HoldId)!=null?HoldId:null;
         private static bool Useful(PlayableAiObservation o,PlayableProfile p,PlayableBuildingSnapshot b)=>TerritoryRules.Center(b.Kind)||b.Kind==PlayableBuildingKind.Factory||TerritoryRules.Income(p,b.Kind)>0||
             b.Kind==PlayableBuildingKind.ScientificCenter&&(b.PrivateState.Research.Any(r=>!r.Complete)||o.ResearchAvailability.Any(r=>r.Available));
         private static bool Danger(PlayableAiObservation o,PlayableProfile p,PlayableBuildingSnapshot b)=>o.Entities.Any(e=>o.IsHostile(e.Owner)&&e.Health>0&&
             Math.Sqrt(Math.Pow(e.Position.X-b.Position.X,2)+Math.Pow(e.Position.Z-b.Position.Z,2))<=p.TankVisionRange+TerritoryRules.Radius(p,b.Kind));
-        private PlayableAiAction Action(PlayableAiObservation o,PlayableCommandKind kind,int id=0,PlayableBuildingKind target=PlayableBuildingKind.Factory,int siteId=0,int slotId=0,int parentId=0)=>
-            new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,kind,id==0?System.Array.Empty<int>():new[]{id},siteId:siteId,slotId:slotId,parentId:parentId,buildingKind:target,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+        private PlayableAiAction Action(PlayableAiObservation o,PlayableCommandKind kind,int id=0,PlayableBuildingKind target=PlayableBuildingKind.Factory,int siteId=0,int slotId=0,int parentId=0,PlayableEntityKind unitKind=PlayableEntityKind.Tank)=>
+            new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,kind,id==0?System.Array.Empty<int>():new[]{id},siteId:siteId,slotId:slotId,parentId:parentId,buildingKind:target,unitKind:unitKind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
         public IReadOnlyList<AiEconomyCandidate> Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiProductionCapacity capacity=null,
-            long discretionaryCash=0,PlayableEntityKind startupKind=PlayableEntityKind.Tank,InfrastructureRequest scienceGoal=null)
+            long discretionaryCash=0,PlayableEntityKind startupKind=PlayableEntityKind.Tank,InfrastructureRequest scienceGoal=null,bool outpostProspect=true,long? factoryConversionCash=null)
         {
             if(o.OwnerId!=ownerId)throw new ArgumentException("Foreign infrastructure observation.");
             var result=new List<AiEconomyCandidate>();
@@ -65,7 +68,8 @@ namespace Spacewars.Runtime
             if(site!=0)
             {
                 if(settled&&!o.Buildings.Any(b=>b.SiteId==site&&b.SlotId==slot))
-                {var a=Action(o,PlayableCommandKind.BuildAt,target:replacement,siteId:site,slotId:slot,parentId:parent);result.Add(new AiEconomyCandidate("infrastructure",a,AiEconomyAdmission.Reject(o,p,a),1));}
+                {var a=Action(o,PlayableCommandKind.BuildAt,target:replacement,siteId:site,slotId:slot,parentId:parent,
+                    unitKind:source==PlayableBuildingKind.Refinery&&replacement==PlayableBuildingKind.Factory?startupKind:PlayableEntityKind.Tank);result.Add(new AiEconomyCandidate("infrastructure",a,AiEconomyAdmission.Reject(o,p,a),1));}
                 return result.AsReadOnly();
             }
             foreach(var home in o.Sites.Where(s=>s.Owner==o.Owner&&s.Ready&&!s.Contested&&s.Site.Slots.Count>0).OrderBy(s=>s.Site.Id))
@@ -89,35 +93,47 @@ namespace Spacewars.Runtime
             }
             bool science=scienceGoal!=null&&!o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&
                 b.PrivateState?.Lifecycle?.Selling!=true&&(b.Health>0||b.Phase!=ConstructionPhase.Ready));
-            bool secondLine=capacity?.CanScale==true&&o.Buildings.Count(b=>b.Owner==o.Owner&&
-                (b.Kind==PlayableBuildingKind.Factory||b.Kind==PlayableBuildingKind.Hangar)&&b.Health>0&&b.PrivateState?.Lifecycle?.Selling!=true)==1;
-            if(!science&&!secondLine)return result.AsReadOnly();
-            var targetKind=science?PlayableBuildingKind.ScientificCenter:PlayableBuildingKind.Factory;
-            if(discretionaryCash<TerritoryRules.Cost(p,targetKind))return result.AsReadOnly();
-            foreach(var b in o.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Refinery).OrderBy(b=>b.RefineryUpgraded).ThenBy(b=>b.Id))
+            bool secondLine=!outpostProspect&&capacity?.GrowingBusyLine==true&&AiEconomicInvestmentPlanner.ProducerCount(o)==1;
+            var targets=new List<PlayableBuildingKind>();
+            if(secondLine)targets.Add(PlayableBuildingKind.Factory);
+            if(science)targets.Add(PlayableBuildingKind.ScientificCenter);
+            var refineries=o.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Refinery).OrderBy(b=>RefineryIncome(p,b)).ThenBy(b=>b.Id);
+            foreach(var targetKind in targets)
             {
-                var parentSite=o.Sites.FirstOrDefault(s=>s.Site.Id==b.SiteId);
-                if(parentSite==null)continue;
-                var a=Action(o,PlayableCommandKind.SellBuilding,b.Id,targetKind,b.SiteId,b.SlotId,parentSite.CenterId);
-                // Keep the projected science demand in the existing action identity.
-                a=new PlayableAiAction(a.ActionId,a.PlayerId,a.ProfileId,a.ProfileRevision,a.Generation,a.SnapshotSequence,a.Kind,a.CopyEntityIds(),
-                    siteId:a.SiteId,slotId:a.SlotId,buildingKind:a.BuildingKind,parentId:a.ParentId,unitKind:startupKind,
-                    researchKind:scienceGoal?.Research??a.ResearchKind,seed:a.Seed,sourceIdentity:a.SourceIdentity);
-                if(CanSellRefinery(o,p,ai,a,discretionaryCash))
+                long available=targetKind==PlayableBuildingKind.Factory?factoryConversionCash??discretionaryCash:discretionaryCash;
+                if(available<TerritoryRules.Cost(p,targetKind))continue;
+                foreach(var b in refineries)
                 {
+                    var parentSite=o.Sites.FirstOrDefault(s=>s.Site.Id==b.SiteId);
+                    if(parentSite==null)continue;
+                    var a=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,
+                        PlayableCommandKind.SellBuilding,new[]{b.Id},siteId:b.SiteId,slotId:b.SlotId,buildingKind:targetKind,
+                        parentId:parentSite.CenterId,unitKind:startupKind,researchKind:scienceGoal?.Research??default,
+                        seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+                    if(!CanSellRefinery(o,p,ai,a,available,capacity,outpostProspect))continue;
                     result.Add(new AiEconomyCandidate("infrastructure",a,null,1));
-                    break;
+                    return result.AsReadOnly();
                 }
             }
             return result.AsReadOnly();
         }
-        internal static bool CanSellRefinery(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableAiAction action,long freeCredits)
+
+        private static double RefineryIncome(PlayableProfile p,PlayableBuildingSnapshot b)=>
+            b.RefineryUpgraded?p.RefineryUpgradedIncome:p.RefineryIncomePerPeriod;
+
+        internal static bool CanSellRefinery(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableAiAction action,long freeCredits,
+            AiProductionCapacity capacity=null,bool outpostProspect=true)
         {
             var b=o.Buildings.FirstOrDefault(x=>x.Id==action.EntityIds.SingleOrDefault()&&x.Owner==o.Owner);
             if(b?.Kind!=PlayableBuildingKind.Refinery||b.PrivateState?.Lifecycle==null||b.PrivateState.Lifecycle.Repairing||
                 b.PrivateState.Upgrade?.Active==true||b.SystemsDisabled||Danger(o,p,b)||AiEconomyAdmission.Reject(o,p,action)!=null||
                 !AiIncomeSiteSelection.NeedsBuildingTerritory(o))return false;
-            if(!o.Buildings.Any(x=>x.Owner==o.Owner&&x.Kind==PlayableBuildingKind.Mine&&x.Health>0&&
+            bool fundedSecondFactory=action.BuildingKind==PlayableBuildingKind.Factory&&capacity!=null;
+            if(fundedSecondFactory)
+            {
+                if(outpostProspect||!capacity.GrowingBusyLine||AiEconomicInvestmentPlanner.ProducerCount(o)!=1)return false;
+            }
+            else if(!o.Buildings.Any(x=>x.Owner==o.Owner&&x.Kind==PlayableBuildingKind.Mine&&x.Health>0&&
                 x.Phase==ConstructionPhase.Ready&&!x.SystemsDisabled&&x.PrivateState?.Lifecycle?.Selling!=true))return false;
             var target=o.Sites.FirstOrDefault(s=>s.Site.Id==b.SiteId&&s.Owner==o.Owner&&s.Ready&&!s.Contested&&s.CenterId==action.ParentId);
             if(target==null||b.SlotId!=action.SlotId||b.SiteId!=action.SiteId||!target.Site.Slots.Any(s=>s.Id==b.SlotId)||
@@ -128,17 +144,22 @@ namespace Spacewars.Runtime
             if(freeCredits<price)return false;
             if(science&&(!TerritoryRules.HasScienceProducer(o.Buildings,o.Owner)||
                 o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0)<ai.Value("technology.minimumUnitsForScienceCenter")))return false;
-            if(AiEconomicInvestmentPlanner.MixRejection(o,p,ai,action.BuildingKind,b.SiteId,b.Id,action.UnitKind)!=null)return false;
+            if(AiEconomicInvestmentPlanner.MixRejection(o,p,ai,action.BuildingKind,b.SiteId,b.Id,action.UnitKind,fundedSecondFactory)!=null)return false;
             var existingScience=o.Buildings.Where(x=>x.Owner==o.Owner&&x.Kind==PlayableBuildingKind.ScientificCenter&&
                 x.PrivateState?.Lifecycle?.Selling!=true&&(x.Health>0||x.Phase!=ConstructionPhase.Ready));
-            if(existingScience.Any(x=>AiEconomicInvestmentPlanner.MixRejection(o,p,ai,x.Kind,x.SiteId,b.Id)!=null))return false;
+            if(!fundedSecondFactory&&existingScience.Any(x=>AiEconomicInvestmentPlanner.MixRejection(o,p,ai,x.Kind,x.SiteId,b.Id)!=null))return false;
             double addedSpend=science?PlayableResearchRules.Cost(p,action.ResearchKind)/PlayableResearchRules.Duration(p,action.ResearchKind):
                 AiEconomicInvestmentPlanner.UnitSpend(p,action.UnitKind);
-            double lost=b.RefineryUpgraded?p.RefineryUpgradedIncome:p.RefineryIncomePerPeriod;
-            double after=AiProfile.UsesExpertPolicy(o.Difficulty)?
-                o.IncomePerSecond-lost/p.IncomePeriodSeconds*ai.IncomeMultiplier(o.Difficulty):
-                AiEconomicInvestmentPlanner.SustainableIncome(o,p,ai)-lost/p.IncomePeriodSeconds;
-            return AiEconomicInvestmentPlanner.CoversSpend(after,AiEconomicInvestmentPlanner.QueueSpend(o,p,action.UnitKind)+addedSpend,ai);
+            bool expert=AiProfile.UsesExpertPolicy(o.Difficulty);
+            double lost=RefineryIncome(p,b)/p.IncomePeriodSeconds*(expert?ai.IncomeMultiplier(o.Difficulty):1);
+            double income=expert?o.IncomePerSecond:AiEconomicInvestmentPlanner.SustainableIncome(o,p,ai);
+            double after=Math.Max(0,income-lost);
+            double spend=AiEconomicInvestmentPlanner.QueueSpend(o,p,action.UnitKind)+addedSpend;
+            if(!fundedSecondFactory)return AiEconomicInvestmentPlanner.CoversSpend(after,spend,ai);
+            // Startup pays for the building and first orders. Uncommitted cash must also
+            // cover any running deficit for the existing income assessment window.
+            double deficit=Math.Max(0,spend-after)*ai.Value("economy.incomeWindowSeconds");
+            return freeCredits-price>=Math.Ceiling(deficit);
         }
         internal PlayableAiAction Admit(PlayableAiObservation o,PlayableAiAction a,AiBudgetLedger b)
         {

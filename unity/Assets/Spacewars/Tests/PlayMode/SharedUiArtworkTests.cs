@@ -49,7 +49,10 @@ public sealed class SharedUiArtworkTests
         Assert.NotNull(texture);Assert.AreSame(texture,glyph.Q<Image>("research-image").image);
         Assert.AreEqual(key.EndsWith("3")?"III":key.EndsWith("2")?"II":"I",glyph.Q<Label>("research-level").text);
         Assert.AreEqual(RadialCardProfile.Load().researchIconBrightness,glyph.Q<Image>("research-image").tintColor.r);
-        var wheel=new RadialArtwork();wheel.Set(key);Assert.AreSame(texture,wheel.Q<ResearchIcon>().Q<Image>("research-image").image);
+        var wheel=new RadialArtwork();wheel.Set(key);
+        var wheelEmblem=wheel.Children().OfType<ResearchIcon>().Single();
+        Assert.AreEqual(DisplayStyle.Flex,wheelEmblem.style.display.value);
+        Assert.AreSame(texture,wheelEmblem.Q<Image>("research-image").image);
         glyph.Set("tank",OrbitalTheme.Ink);Assert.AreEqual(DisplayStyle.None,glyph.Q("glyph-emblem").style.display.value);Assert.NotNull(glyph.Q<Image>("glyph-portrait").image);
     }
     static MatchResult Result()
@@ -68,6 +71,11 @@ public sealed class SharedUiArtworkTests
     }
     [UnityTest] public IEnumerator ResultsTablesGraphsAndLogUseCurrentArtwork()
     {
+        var output=Environment.GetEnvironmentVariable("UI_ICON_EVIDENCE");
+        if(string.IsNullOrWhiteSpace(output))
+            output=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/qa/ui-artwork",Guid.NewGuid().ToString("N")));
+        var outline=OrbitalTheme.Ink;
+        outline.a=.75f;
         var host=new GameObject("Shared result artwork UI");var panel=ScriptableObject.CreateInstance<PanelSettings>();var target=new RenderTexture(1280,720,24);target.Create();
         try
         {
@@ -81,25 +89,41 @@ public sealed class SharedUiArtworkTests
                 var icons=ui.Root.Q("result-popup-scroll").Query<OrbitalGlyph>().ToList();Assert.AreEqual(column==6?3:4,icons.Count);
                 foreach(var icon in icons)
                 {
-                    Assert.True(icon.Q<Image>("glyph-portrait").image!=null||icon.Q("glyph-emblem").style.display.value==DisplayStyle.Flex);
-                    if(column==1){Assert.AreEqual(OrbitalTheme.Ink,icon.Q<Image>("portrait-outline").tintColor);Assert.AreEqual(Color.white,icon.Q<Image>("glyph-portrait").tintColor);}
+                    var portrait=icon.Q<Image>("glyph-portrait");
+                    var emblem=icon.Q<ResearchIcon>("glyph-emblem");
+                    var fallback=icon.Q<Image>("glyph-artwork");
+                    var displayed=portrait.image??(emblem.style.display.value==DisplayStyle.Flex
+                        ?emblem.Q<Image>("research-image").image
+                        :fallback.style.display.value==DisplayStyle.Flex?fallback.image:null);
+                    Assert.NotNull(displayed,icon.Kind);
+                    Assert.AreSame(OrbitalGlyph.TextureFor(icon.Kind),displayed,icon.Kind);
+                    if(column==1){Assert.AreEqual(outline,icon.Q<Image>("portrait-outline").tintColor);Assert.AreEqual(Color.white,icon.Q<Image>("glyph-portrait").tintColor);}
                     var viewport=ui.Root.Q<ScrollView>("result-popup-scroll").contentViewport.worldBound;
                     Assert.True(viewport.Contains(icon.worldBound.min)&&viewport.Contains(icon.worldBound.max),"all totals icons fit the popup");
                 }
-                Save(target,"results-"+(column==1?"units":column==2?"buildings":"research"));
+                Save(target,output,"results-"+(column==1?"units":column==2?"buildings":"research"));
             }
-            ui.ShowTab(1);yield return null;yield return null;ui.InspectTime(10);yield return null;yield return null;Save(target,"results-graphs");
+            ui.ShowTab(1);yield return null;yield return null;ui.InspectTime(10);yield return null;yield return null;Save(target,output,"results-graphs");
             ui.ShowTab(2);yield return null;yield return null;
             Assert.AreEqual(DisplayStyle.None,ui.Root.Q("result-graph-tooltip").style.display.value);
-            var unitIcons=ui.Root.Query<OrbitalGlyph>().ToList().Where(g=>new[]{"explorer","tank","shkval","hawk"}.Contains(g.Kind)).ToArray();Assert.AreEqual(8,unitIcons.Length);
-            foreach(var icon in unitIcons){Assert.AreEqual(OrbitalTheme.Ink,icon.Q<Image>("portrait-outline").tintColor);Assert.AreEqual(Color.white,icon.Q<Image>("glyph-portrait").tintColor);}
-            Assert.GreaterOrEqual(ui.Root.Query<OrbitalGlyph>().ToList().Count,22,"action log uses images too");Save(target,"results-action-log");
+            var logIcons=ui.Root.Query<OrbitalGlyph>().ToList();
+            foreach(var kind in new[]{"explorer","tankHybrid","shkval","hawk"})
+            {
+                var unitIcons=logIcons.Where(g=>g.Kind==kind).ToArray();
+                Assert.AreEqual(2,unitIcons.Length,kind);
+                foreach(var icon in unitIcons)
+                {
+                    Assert.AreEqual(outline,icon.Q<Image>("portrait-outline").tintColor,kind);
+                    Assert.AreEqual(Color.white,icon.Q<Image>("glyph-portrait").tintColor,kind);
+                }
+            }
+            Assert.GreaterOrEqual(ui.Root.Query<OrbitalGlyph>().ToList().Count,22,"action log uses images too");Save(target,output,"results-action-log");
         }
         finally{panel.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(panel);}
     }
-    static void Save(RenderTexture target,string name)
+    static void Save(RenderTexture target,string output,string name)
     {
-        string output=Environment.GetEnvironmentVariable("UI_ICON_EVIDENCE");Assert.IsNotEmpty(output);Directory.CreateDirectory(output);
+        Directory.CreateDirectory(output);
         var old=RenderTexture.active;RenderTexture.active=target;var image=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
         try{image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();Assert.Greater(image.GetPixels32().Where((_,i)=>i%173==0).Distinct().Count(),8);File.WriteAllBytes(Path.Combine(output,name+".png"),image.EncodeToPNG());}
         finally{RenderTexture.active=old;UnityEngine.Object.DestroyImmediate(image);}

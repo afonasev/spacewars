@@ -91,7 +91,7 @@ namespace Spacewars.Simulation
                 name.StartsWith("aiArmySystems",StringComparison.Ordinal)&&name.EndsWith("UtilityScale",StringComparison.Ordinal))
                 return false;
             return name is not (
-                "gaussCostMultiplier" or "gaussHealthMultiplier" or "shkvalBaseBlastRadiusMultiplier" or "shkvalRange" or
+                "tankChassisHealthBonusPercent" or "gaussCostMultiplier" or "gaussHealthMultiplier" or "shkvalBaseBlastRadiusMultiplier" or "shkvalRange" or
                 "gaussChargeSeconds" or "gaussChargeIntensity" or "gaussRecoilMeters" or "gaussRecoilSeconds" or
                 "gaussRecoilPeakFraction" or "gaussBeamGlowWidth" or "gaussBeamRiseFraction" or "gaussBeamSeconds" or "gaussBeamIntensity" or
                 "turretLaserWidth" or "turretLaserIntensity" or "turretTurningSpread" or
@@ -106,7 +106,7 @@ namespace Spacewars.Simulation
         }
 
         public static IReadOnlyList<AiProfileField> AiLabFields {get;}=AiOpeningFields.Where(field=>
-            field.Path!="plans.version"&&field.Unit!="weight"&&!field.Path.EndsWith("Multiplier",StringComparison.Ordinal)&&
+            field.Path is not ("plans.version" or "plans.hawkAllInFirstWave")&&field.Unit!="weight"&&!field.Path.EndsWith("Multiplier",StringComparison.Ordinal)&&
             !field.Path.EndsWith("Scale",StringComparison.Ordinal)&&
             field.Path is not ("positionDevelopment.towerValue" or "positionDevelopment.concreteValue")&&
             field.Path is not ("difficulty.expert.incomeBonusPercent" or

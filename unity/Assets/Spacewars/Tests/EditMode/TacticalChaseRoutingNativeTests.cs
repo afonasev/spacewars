@@ -44,13 +44,21 @@ namespace Spacewars.Tests.EditMode
                 scenario:new[]{new OfflineScenarioUnit(1,PlayableEntityKind.Tank,origin),new OfflineScenarioUnit(2,PlayableEntityKind.Tank,target)});
         }
 
-        private static string GenesisPath()
+        private const string GenesisFixture="unity/Tests/Fixtures/native-offline-participant-authority/source-fixture.tsv";
+
+        private static string CheckoutRoot()
         {
             var dir=new DirectoryInfo(Directory.GetCurrentDirectory());
-            while(dir!=null&&!File.Exists(Path.Combine(dir.FullName,"unity/Tests/Fixtures/native-offline-participant-authority/source-fixture.tsv")))dir=dir.Parent;
+            while(dir!=null&&!File.Exists(Path.Combine(dir.FullName,GenesisFixture)))dir=dir.Parent;
             Assert.NotNull(dir,"Native flat genesis fixture must be present in this checkout.");
-            return Path.Combine(dir.FullName,"unity/Tests/Fixtures/native-offline-participant-authority/source-fixture.tsv");
+            return dir.FullName;
         }
+
+        private static string GenesisPath()=>Path.Combine(CheckoutRoot(),GenesisFixture);
+
+        private static string EvidencePath(string configuredVariable,string scenario)
+            =>Path.GetFullPath(Environment.GetEnvironmentVariable(configuredVariable)
+                ??Path.Combine(CheckoutRoot(),".local/qa",scenario,Guid.NewGuid().ToString("N")));
 
         private static double Distance(NavPoint a,NavPoint b)
         {double x=a.X-b.X,z=a.Z-b.Z;return Math.Sqrt(x*x+z*z);}
@@ -230,8 +238,7 @@ namespace Spacewars.Tests.EditMode
             var origin=new NavPoint(-18,8);var targetStart=new NavPoint(3,8);var goal=new NavPoint(18,8);var departure=new NavPoint(3,27);
             var config=Configuration(origin,targetStart);var profile=config.Profile;
             string player=config.Roster[0].Id,enemyOwner=config.Roster[1].Id;
-            string output=Path.GetFullPath(Environment.GetEnvironmentVariable("SPACEWARS_C23_ATTACKMOVE_OUTPUT")??
-                Path.Combine(TestContext.CurrentContext.WorkDirectory,".local/qa/c23-attackmove-combat-restore"));
+            string output=EvidencePath("SPACEWARS_C23_ATTACKMOVE_OUTPUT","c23-attackmove-combat-restore");
             if(Directory.Exists(output)&&Directory.EnumerateFileSystemEntries(output).Any())throw new InvalidOperationException("AttackMove evidence output must be empty.");
             Directory.CreateDirectory(output);
             void Save(string name,object value)=>File.WriteAllText(Path.Combine(output,name),Newtonsoft.Json.JsonConvert.SerializeObject(value,Newtonsoft.Json.Formatting.Indented));
@@ -305,7 +312,7 @@ namespace Spacewars.Tests.EditMode
             void ValidateCapture(byte[] bytes)
             {
                 using(var state=PlayableWorldState.Decode(bytes)){
-                    Assert.AreEqual(PlayableWorldState.CurrentVersion,state.Version);Assert.AreEqual(11,state.Version);Assert.AreEqual(Seed,state.Seed);
+                    Assert.AreEqual(PlayableWorldState.CurrentVersion,state.Version);Assert.AreEqual(Seed,state.Seed);
                     Assert.AreEqual(Generation,state.Generation);Assert.AreEqual(Source,state.SourceIdentity);Assert.AreEqual(captureTick,state.Tick);
                     CollectionAssert.AreEqual(WorldWire.Binding(profile),state.Binding,"Current profile/producer revision binding.");
                     CollectionAssert.AreEqual(OfflineConfigurationWire.Binding(config,profile),state.Participants,"Current authored map/roster binding.");
@@ -347,7 +354,7 @@ namespace Spacewars.Tests.EditMode
                     StopHostWorker(host,runtime);ingress=ActualIngress(runtime);
                     CollectionAssert.AreEqual(new[]{player+":1",enemyOwner+":1"}.OrderBy(x=>x).ToArray(),Watermarks(ingress));
                     captureTick=runtime.Latest.Tick;checkpoint=CaptureWithoutHost(runtime);
-                    File.WriteAllBytes(Path.Combine(output,"combat-current-v10.bin"),checkpoint);ValidateCapture(checkpoint);
+                    File.WriteAllBytes(Path.Combine(output,$"combat-current-v{PlayableWorldState.CurrentVersion}.bin"),checkpoint);ValidateCapture(checkpoint);
                     Save("combat-facts.json",new {captureTick,shotTick,position=Point(interruptedPosition),intent=IntentFacts(Intent(runtime)),ingress,actor,enemy});
                     var probe=PlayableAuthorityTick.RestoreBytes(checkpoint,config);
                     try{
@@ -365,7 +372,7 @@ namespace Spacewars.Tests.EditMode
                     Assert.AreEqual(enemy,tank.TargetId);Assert.False(tank.Moving);Assert.AreEqual(interruptedPosition,tank.Position);
                     CollectionAssert.AreEqual(Watermarks(ingress),Watermarks(ActualIngress(runtime)));
                     CollectionAssert.AreEqual(Watermarks(ingress),Watermarks(Authority(runtime).HumanWatermarks));
-                    var roundTrip=CaptureWithoutHost(runtime);File.WriteAllBytes(Path.Combine(output,"restored-current-v10.bin"),roundTrip);ValidateCapture(roundTrip);
+                    var roundTrip=CaptureWithoutHost(runtime);File.WriteAllBytes(Path.Combine(output,$"restored-current-v{PlayableWorldState.CurrentVersion}.bin"),roundTrip);ValidateCapture(roundTrip);
                     using(var source=PlayableWorldState.Decode(checkpoint))using(var restored=PlayableWorldState.Decode(roundTrip))
                         CollectionAssert.AreEqual(source.RuntimeTransport,restored.RuntimeTransport,"Literal runtime transport must survive without normalization.");
                     CollectionAssert.AreEqual(canonical,CanonicalAuthority(Authority(runtime),publication,ingress),"Full typed current authority must survive cold restore without exclusions.");
@@ -385,7 +392,7 @@ namespace Spacewars.Tests.EditMode
                     Assert.False((bool)Field(Execution(runtime),"Suspended"));Assert.Greater(resumeTick,captureTick);
                     CollectionAssert.AreEqual(new[]{player+":1",enemyOwner+":2"}.OrderBy(x=>x).ToArray(),Watermarks(ActualIngress(runtime)));
                     Assert.Zero(runtime.BarrierPolls,"The ordinary asynchronous path must not enter a global route barrier.");
-                    File.WriteAllBytes(Path.Combine(output,"resumed-current-v10.bin"),CaptureWithoutHost(runtime));
+                    File.WriteAllBytes(Path.Combine(output,$"resumed-current-v{PlayableWorldState.CurrentVersion}.bin"),CaptureWithoutHost(runtime));
                     Save("result.json",new {result="PASS",motionTick,shotTick,captureTick,resumeTick,actor,enemy,originalIntent=IntentFacts(originalIntent),resumedPosition=Point(resumedPosition),ingress=ActualIngress(runtime),phase});
                     TestContext.WriteLine($"C2.3 AttackMove motion={motionTick} shot={shotTick} capture={captureTick} resume={resumeTick}; original issuance/member/assigned goal preserved; literal transport and full typed current authority exact.");
                 }
@@ -579,8 +586,7 @@ namespace Spacewars.Tests.EditMode
             var commandTarget=new NavPoint(targetMoved.X+radius*outwardDirection.X,targetMoved.Z+radius*outwardDirection.Z);
             Assert.True(geometry.IsFree(commandTarget,radius),"The footprint-derived command endpoint must fit unchanged fixture geometry.");
             double OutwardDisplacement(NavPoint position)=>(position.X-targetStart.X)*outwardDirection.X+(position.Z-targetStart.Z)*outwardDirection.Z;
-            string evidenceOutput=Path.GetFullPath(Environment.GetEnvironmentVariable("SPACEWARS_C23_OUTWARD_OUTPUT")??
-                Path.Combine(TestContext.CurrentContext.WorkDirectory,".local/qa/c23-outward-watermark-oracle"));
+            string evidenceOutput=EvidencePath("SPACEWARS_C23_OUTWARD_OUTPUT","c23-outward-watermark-oracle");
             if(Directory.Exists(evidenceOutput)&&Directory.EnumerateFileSystemEntries(evidenceOutput).Any())throw new InvalidOperationException("Outward evidence output must be empty: "+evidenceOutput);
             Directory.CreateDirectory(evidenceOutput);
             void SaveEvidence(string name,object value)=>File.WriteAllText(Path.Combine(evidenceOutput,name),Newtonsoft.Json.JsonConvert.SerializeObject(value,Newtonsoft.Json.Formatting.Indented));
@@ -670,23 +676,25 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(PlayableCommandStatus.Applied,enemyReceipt.Status,"Enemy Move terminal message="+enemyReceipt.Message+OutwardDiagnostics("enemy-applied"));
                 runtime.RequestPause(true);
                 Assert.True(UntilWithoutHost(runtime,()=>runtime.Latest.Paused,5),"Pause after enemy Move admission before host service."+OutwardDiagnostics("enemy-admission-pause"));
-                // Ordinary Move first admits an allocating arrival intent. It does not yet publish a route mailbox entry.
+                // The singleton human Move commits its fixed endpoint and queues
+                // its request before the route worker is attached.
                 enemyMoveRequest=PendingRequest(runtime,enemy);
                 Assert.NotNull(enemyMoveRequest,OutwardDiagnostics("enemy-allocating-intent"));Assert.AreEqual(enemy,enemyMoveRequest.Entity);
                 Assert.AreEqual(Generation,enemyMoveRequest.Session);Assert.NotNull(enemyMoveRequest.MemberIdentity);
-                Assert.AreEqual(commandTarget,enemyMoveRequest.Goal,"The allocating intent targets the footprint-derived command point.");
+                Assert.AreEqual(commandTarget,enemyMoveRequest.Goal,"The pending request keeps the footprint-derived command point.");
                 Assert.True(enemyMoveRequest.GoalLocation.HasValue);Assert.AreEqual(commandTarget,enemyMoveRequest.GoalLocation.Value.Position);
                 Assert.AreEqual(sequenceBeforeEnemyMove+1,enemyMoveRequest.Request);
                 Assert.AreEqual(sequenceBeforeEnemyMove+1,runtime.NavigationBinding.Admission.PublishedThroughRequestSequence,"Exactly the enemy Move intent may be admitted before host service."+OutwardDiagnostics("enemy-only-admission"));
                 Assert.IsNull(PendingRequest(runtime,actor),"The actor must not have a fresh request before the host solves the enemy Move.");
-                Assert.AreSame(enemyMoveRequest,PendingRequest(runtime,enemy),"The quiescent allocating intent is stable before arrival service.");
-                var allocating=(IDictionary<int,NavigationRequest>)Field(Authority(runtime).Domain.Navigation,"allocating");
-                Assert.True(allocating.TryGetValue(enemy,out var enemyAllocating),"Enemy Move must be in the allocating arrival phase before host service.");
-                Assert.AreSame(enemyMoveRequest,enemyAllocating);
+                Assert.AreSame(enemyMoveRequest,PendingRequest(runtime,enemy),"The quiescent fixed request is stable before host service.");
+                var beforeHost=Authority(runtime).Domain.Navigation;
+                Assert.Zero(beforeHost.AllocationCount,"The exact singleton uses its committed endpoint.");
+                Assert.AreSame(enemyMoveRequest,beforeHost.Requests.CopyItems().Single(request=>request.Entity==enemy),
+                    "Only host service may take the actual enemy Move request.");
 
                 using(var enemyHost=new UnityHostRouteService())
                 {
-                    // Arrival work needs host service, and Ready arrival publication needs resumed authority maintenance.
+                    // The route needs host service, and installing its Ready answer needs resumed authority maintenance.
                     runtime.RequestPause(false);
                     Assert.True(UntilWithoutHost(runtime,()=>!runtime.Latest.Paused,5),"Resume authority for ordinary enemy arrival publication."+OutwardDiagnostics("enemy-arrival-resume"));
                     Assert.True(Until(enemyHost,runtime,()=>
@@ -712,7 +720,7 @@ namespace Spacewars.Tests.EditMode
                     Assert.AreEqual(initialRequest,stillOriginal.InstalledRequest,"The actor must retain its original installed route after enemy host service.");
                     Assert.True(navigation.Crowd.TryGet(enemy,out var enemyBody));
                     Assert.IsNull(PendingRequest(runtime,enemy),"The enemy Move must be installed after its observed actual motion.");
-                    // Arrival stages clone requests and assign endpoints. Compare stable intent identity with the actual installed execution.
+                    // Compare the exact receipt and fixed endpoint with the actual installed execution.
                     Assert.AreEqual(enemyMoveRequest.Request,enemyBody.InstalledRequest);
                     Assert.AreEqual(enemyMoveRequest.Order,enemyBody.InstalledOrder);
                     Assert.AreEqual(enemyMoveRequest.MemberIdentity.Incarnation,enemyBody.Incarnation);
@@ -817,7 +825,7 @@ namespace Spacewars.Tests.EditMode
                 pausedActorPosition=RequireActor(runtime,runtime.OfflineFrame,player,actor,lastActor,host,enemyWorker).Position;
                 pendingCapture=CaptureWithoutHost(runtime);
                 // Persist the original buffer already created by this witness before any probe/cold assertions. No additional capture is requested here.
-                File.WriteAllBytes(Path.Combine(evidenceOutput,"pending-current-v11.bin"),pendingCapture);
+                File.WriteAllBytes(Path.Combine(evidenceOutput,$"pending-current-v{PlayableWorldState.CurrentVersion}.bin"),pendingCapture);
                 var sourceFrame=runtime.OfflineFrame;var sourceNavigation=Authority(runtime).Domain.Navigation;
                 Assert.True(sourceFrame.Views[player].Paused);Assert.True(initialWorker.IsStopped&&enemyWorker.IsStopped);
                 using(var sourceState=PlayableWorldState.Decode(pendingCapture))using(var sha=SHA256.Create()){
@@ -858,7 +866,7 @@ namespace Spacewars.Tests.EditMode
                 CollectionAssert.AreEqual(pendingWatermarks.OrderBy(x=>x.Key).Select(x=>x.Key+":"+x.Value).ToArray(),restoredWatermarks.OrderBy(x=>x.Key).Select(x=>x.Key+":"+x.Value).ToArray(),"All human owner watermarks survive the current pending capture.");
                 var restoredFrame=restored.OfflineFrame;var restoredLastActor=RequireActor(restored,restoredFrame,player,actor,null,restoredHost);
                 var roundTrip=CaptureWithoutHost(restored);
-                File.WriteAllBytes(Path.Combine(evidenceOutput,"restored-roundtrip-current-v11.bin"),roundTrip);
+                File.WriteAllBytes(Path.Combine(evidenceOutput,$"restored-roundtrip-current-v{PlayableWorldState.CurrentVersion}.bin"),roundTrip);
                 using(var sourceState=PlayableWorldState.Decode(pendingCapture))
                 using(var restoredState=PlayableWorldState.Decode(roundTrip))
                 {
@@ -900,7 +908,7 @@ namespace Spacewars.Tests.EditMode
         {
             // Test genesis only. No route answer, pose, timer, profile or authority writes.
             const double gap=1.6;
-            var origin=new NavPoint(-2,0);var heldAt=new NavPoint(0,0);var enemyAt=new NavPoint(10.5,0);var pocket=new NavPoint(4,4);
+            var origin=new NavPoint(-2,0);var heldAt=new NavPoint(0,0);var enemyAt=new NavPoint(10.5,0);var clearance=new NavPoint(4,0);
             var profile=PlayableProfile.Default;double radius=PlayableUnitRules.Radius(profile,PlayableEntityKind.Tank);
             var walls=new[]{new NavObstacle(-1,gap,1,32),new NavObstacle(-1,-32,1,-gap)};
             var sites=new[]{new TerritorySite(1,PlayableBuildingKind.Headquarters,new NavPoint(-20,-20),Array.Empty<TerritorySlot>()),
@@ -912,7 +920,7 @@ namespace Spacewars.Tests.EditMode
                 roster,starts,sites,walls,new double[,]{{0,40},{40,0}},scenario:new[]{new OfflineScenarioUnit(1,PlayableEntityKind.Tank,origin),
                     new OfflineScenarioUnit(1,PlayableEntityKind.Tank,heldAt),new OfflineScenarioUnit(2,PlayableEntityKind.Tank,enemyAt)});
             string player=roster[0].Id,foe=roster[1].Id;
-            string output=Path.GetFullPath(Environment.GetEnvironmentVariable("SPACEWARS_C23_NATURAL_OUTPUT")??Path.Combine(TestContext.CurrentContext.WorkDirectory,".local/qa/c23-natural-explicit"));
+            string output=EvidencePath("SPACEWARS_C23_NATURAL_OUTPUT","c23-natural-explicit");
             if(Directory.Exists(output)&&Directory.EnumerateFileSystemEntries(output).Any())throw new InvalidOperationException("Natural failure output must be empty.");
             Directory.CreateDirectory(output);
             void Save(string name,object value)=>File.WriteAllText(Path.Combine(output,name),Newtonsoft.Json.JsonConvert.SerializeObject(value,Newtonsoft.Json.Formatting.Indented));
@@ -1018,9 +1026,9 @@ namespace Spacewars.Tests.EditMode
             {
                 Assert.True(current.Latest.Paused);CollectionAssert.AreEqual(root,Root(current));schedule=Scheduling(current);marks=Watermarks(current);
                 CollectionAssert.AreEqual(new[]{player+":2",foe+":1"}.OrderBy(x=>x).ToArray(),WatermarkFacts(marks));
-                var bytes=CaptureWithoutHost(current);File.WriteAllBytes(Path.Combine(output,label+"-current-v11.bin"),bytes);
+                var bytes=CaptureWithoutHost(current);File.WriteAllBytes(Path.Combine(output,$"{label}-current-v{PlayableWorldState.CurrentVersion}.bin"),bytes);
                 using(var state=PlayableWorldState.Decode(bytes)){
-                    Assert.AreEqual(11,state.Version);Assert.AreEqual(PlayableWorldState.CurrentVersion,state.Version);Assert.AreEqual(Seed,state.Seed);Assert.AreEqual(Generation,state.Generation);
+                    Assert.AreEqual(PlayableWorldState.CurrentVersion,state.Version);Assert.AreEqual(Seed,state.Seed);Assert.AreEqual(Generation,state.Generation);
                     Assert.AreEqual(config.SourceIdentity,state.SourceIdentity);CollectionAssert.AreEqual(WorldWire.Binding(profile),state.Binding);
                     CollectionAssert.AreEqual(OfflineConfigurationWire.Binding(config,profile),state.Participants);Assert.Greater(state.RuntimeTransport.Length,0);
                 }
@@ -1036,7 +1044,7 @@ namespace Spacewars.Tests.EditMode
                 CollectionAssert.AreEqual(root,Root(current));CollectionAssert.AreEqual(schedule,Scheduling(current));
                 CollectionAssert.AreEqual(WatermarkFacts(marks),WatermarkFacts(Watermarks(current)));
                 CollectionAssert.AreEqual(WatermarkFacts(marks),WatermarkFacts(Authority(current).HumanWatermarks));
-                var roundtrip=CaptureWithoutHost(current);File.WriteAllBytes(Path.Combine(output,label+"-restored-current-v11.bin"),roundtrip);
+                var roundtrip=CaptureWithoutHost(current);File.WriteAllBytes(Path.Combine(output,$"{label}-restored-current-v{PlayableWorldState.CurrentVersion}.bin"),roundtrip);
                 using(var a=PlayableWorldState.Decode(bytes))using(var b=PlayableWorldState.Decode(roundtrip))CollectionAssert.AreEqual(a.RuntimeTransport,b.RuntimeTransport);
                 CollectionAssert.AreEqual(typed,CanonicalAuthority(Authority(current),publication,marks),"Complete current typed authority without exclusions.");
                 Save(label+"-restore.json",new {tick=current.Latest.Tick,exactTypedAuthority=true,exactRuntimeTransport=true,timerBits=BitConverter.DoubleToInt64Bits(Timer(current)),schedule=Facts(Scheduling(current))});
@@ -1047,11 +1055,11 @@ namespace Spacewars.Tests.EditMode
                 Assert.Greater(Distance(origin,enemyAt),profile.TankRange);Assert.LessOrEqual(Distance(origin,enemyAt),profile.TankVisionRange);
                 Assert.Greater(Distance(heldAt,enemyAt),profile.TankRange);Assert.Less(gap-radius,2*radius,"At x=0 every legal passage center lies within the expanded HOLD disk; no bypass inside arena.");
                 var geometry=new NavGeometry(profile.ArenaHalfExtent,walls,1);
-                foreach(var position in new[]{origin,heldAt,enemyAt,pocket,new NavPoint(2,0)})Assert.True(geometry.IsFree(position,radius));
-                Assert.True(geometry.SegmentFree(heldAt,new NavPoint(2,0),radius));Assert.True(geometry.SegmentFree(new NavPoint(2,0),pocket,radius));
+                foreach(var position in new[]{origin,heldAt,enemyAt,clearance,new NavPoint(2,0)})Assert.True(geometry.IsFree(position,radius));
+                Assert.True(geometry.SegmentFree(heldAt,new NavPoint(2,0),radius));Assert.True(geometry.SegmentFree(new NavPoint(2,0),clearance,radius));
                 Assert.True(geometry.SegmentFree(origin,enemyAt,profile.TankProjectileCollisionRadius),"Passage does not occlude initial visible target.");
                 Save("preflight.json",new {Seed,Generation,config.SourceIdentity,config.MapIdentity,profile.ProfileId,profile.Revision,profile.SourceCommit,profile.SourceManifestSha256,
-                    format=11,horizon=2700,timeoutMs=180000,gap,radius,origin=Point(origin),blocker=Point(heldAt),enemy=Point(enemyAt),pocket=Point(pocket),noPathProof="At x=0 |z|<=gap-radius=.88, expanded friendly HOLD disk radius=1.44; slabs reach arena boundary",clearPath="(0,0)->(2,0)->(4,4) segments fit full footprint"});
+                    format=PlayableWorldState.CurrentVersion,horizon=2700,timeoutMs=180000,gap,radius,origin=Point(origin),blocker=Point(heldAt),enemy=Point(enemyAt),clearance=Point(clearance),noPathProof="At x=0 |z|<=gap-radius=.88, expanded friendly HOLD disk radius=1.44; slabs reach arena boundary",clearPath="(0,0)->(4,0) fits full footprint"});
                 current=new PlayableRuntime(config,Generation,startPaused:true);Assert.True(Wait(()=>current.IsPrepared&&current.Latest.Paused,30,false));
                 var initial=current.ParticipantView(player);actor=initial.Entities.Single(e=>e.Kind==PlayableEntityKind.Tank&&e.Position.Equals(origin)).Id;
                 blocker=initial.Entities.Single(e=>e.Kind==PlayableEntityKind.Tank&&e.Position.Equals(heldAt)).Id;
@@ -1068,7 +1076,10 @@ namespace Spacewars.Tests.EditMode
                 current.RequestPause(false);Assert.True(Wait(()=>!current.Latest.Paused,5,false));Submit(2,player,PlayableCommandKind.Attack,actor,target:enemy);
                 Assert.True(Wait(()=>Applied(player,2)&&current.Latest.Paused&&Volatile.Read(ref actorEmissions)==1,10,false));
                 root=Root(current);var pending=PendingRequest(current,actor);Assert.NotNull(pending);Assert.AreEqual(firstEmission,pending.Request);
-                Assert.Greater(pending.Goal.X,1+radius,"The natural approach lies in the far room.");Assert.True(pending.Geometry.Obstacles.Count>pending.BaseGeometry.Obstacles.Count,"Actual request includes full friendly HOLD footprint.");
+                Assert.Greater(pending.Goal.X,1+radius,"The natural approach lies in the far room.");
+                Assert.True(pending.Geometry.Obstacles.Any(obstacle =>
+                    obstacle.CircleRadius == radius && obstacle.CircleCenter.Equals(heldAt)),
+                    "Actual request includes full friendly HOLD footprint.");
                 Assert.Greater(Timer(current),0);Assert.LessOrEqual(Timer(current),profile.AttackRepathSeconds);
                 var checkpoint=Snapshot("pending-positive",out var pendingSchedule,out var pendingTyped,out var pendingPublication,out var pendingMarks);
                 CloseBranch("source-pending");Assert.Zero(cleanupErrors.Count,"Independent cleanup must pass before next branch.");
@@ -1091,17 +1102,15 @@ namespace Spacewars.Tests.EditMode
                 phase="restored-failure-scheduling";Restore(failedCheckpoint,failedSchedule,failedTyped,failedPublication,failedMarks,"post-real-failure");
                 Observe(current,false,false);host=new UnityHostRouteService();
                 phase="public-blocker-clear-and-resume";current.RequestPause(false);Assert.True(Wait(()=>!current.Latest.Paused,5,false));
-                Submit(3,player,PlayableCommandKind.Move,blocker,pocket);NavPoint resumed=origin;
+                Submit(3,player,PlayableCommandKind.Move,blocker,clearance);NavPoint resumed=origin;
                 Assert.True(Wait(()=>{
                     var frame=current.OfflineFrame;var pursuer=frame.Views[player].Entities.Single(e=>e.Id==actor);var block=frame.Views[player].Entities.Single(e=>e.Id==blocker);
                     Assert.NotNull(pursuer.CurrentOrder);Assert.AreEqual(PlayableTacticalOrderKind.Attack,pursuer.CurrentOrder.Kind);Assert.AreEqual(2,pursuer.CurrentOrder.CommandSequence);Assert.AreEqual(enemy,pursuer.CurrentOrder.TargetId);
                     if(Applied(player,3)&&Distance(block.Position,heldAt)>.2&&pursuer.Moving&&Distance(pursuer.Position,origin)>.2&&pursuer.Position.X>origin.X+.2){motionTick=frame.Tick;resumed=pursuer.Position;return true;}return false;
                 },60),"Same original Attack must receive real service and move after public blocker clearance, with no pursuer reissue.");
                 Pause();
-                var expectedResumedRoot=(object[])root.Clone();
-                expectedResumedRoot[15]=checked((long)root[15]+1);
-                expectedResumedRoot[18]=checked((long)root[18]+1);
-                CollectionAssert.AreEqual(expectedResumedRoot,Root(current));
+                CollectionAssert.AreEqual(root,Root(current),
+                    "The replacement route keeps the original Attack activation, both mobility revisions and group identity.");
                 var finalNav=Authority(current).Domain.Navigation;
                 Assert.True(finalNav.Crowd.TryGet(actor,out var moving));Assert.Greater(moving.InstalledRequest,failedRequest);
                 Assert.AreEqual((long)root[3],moving.InstalledGroupId);Assert.AreEqual((long)root[7],moving.InstalledRevision);Assert.Zero(current.BarrierPolls);

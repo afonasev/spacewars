@@ -62,7 +62,8 @@ namespace Spacewars.Presentation
                     if(state.HasGround){
                         bool derived=state.Kind==PlayableEntityKind.Skat||state.Kind==PlayableEntityKind.Igla;
                         string kind=state.Kind==PlayableEntityKind.Hawk?"hawk":state.Kind==PlayableEntityKind.Explorer?"explorer":state.Kind==PlayableEntityKind.Shkval?"shkval":"tank";
-                        if(derived)w.Model=NewVehicleWrecks.Create(root,state.Kind,state.Variant);
+                        if(state.Kind==PlayableEntityKind.Leviathan)w.Model=LeviathanPresentation.Create(root);
+                        else if(derived)w.Model=NewVehicleWrecks.Create(root,state.Kind,state.Variant);
                         else if(state.Kind==PlayableEntityKind.Cerberus)w.Model=CerberusPresentation.Create(root,true);
                         else{
                             var prefab=Resources.Load<GameObject>("Wrecks/"+kind+(state.Upgraded?"-upgraded-":"-")+state.Variant);
@@ -70,8 +71,8 @@ namespace Spacewars.Presentation
                             w.Model=UnityEngine.Object.Instantiate(prefab,root,false);
                         }
                         w.Model.name="Unit wreck "+state.Id;Layer(w.Model);
-                        w.Detail=derived||state.Kind==PlayableEntityKind.Cerberus?w.Model.GetComponent<ModelDetailLod>():BindWreckDetail(w.Model,kind+(state.Upgraded?"-upgraded-":"-")+state.Variant);
-                        double scale=state.Kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:state.Kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:state.Kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):state.Kind==PlayableEntityKind.Hawk?profile.HawkModelScale:state.Kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:state.Kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585;
+                        w.Detail=state.Kind==PlayableEntityKind.Leviathan||derived||state.Kind==PlayableEntityKind.Cerberus?w.Model.GetComponent<ModelDetailLod>():BindWreckDetail(w.Model,kind+(state.Upgraded?"-upgraded-":"-")+state.Variant);
+                        double scale=state.Kind==PlayableEntityKind.Leviathan?1:state.Kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:state.Kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:state.Kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):state.Kind==PlayableEntityKind.Hawk?profile.HawkModelScale:state.Kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:state.Kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585;
                         w.Model.transform.localScale=Vector3.one*(float)scale;
                         foreach(var renderer in w.Model.GetComponentsInChildren<MeshRenderer>())MaterialFinish?.ApplyWreck(renderer,WreckKeyColor);
                     }

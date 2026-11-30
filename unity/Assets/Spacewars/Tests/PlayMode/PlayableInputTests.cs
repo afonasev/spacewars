@@ -55,6 +55,56 @@ namespace Spacewars.Input.Tests
             KeyboardState();input.WorldInputEnabled=true;input.SetFocus(false);KeyboardState(Key.UpArrow);Assert.AreEqual(1,calls);
             input.SetFocus(true);KeyboardState();KeyboardState(Key.LeftArrow);Assert.AreEqual(2,calls);Assert.AreEqual(Vector2.left,axis);
         }
+        [Test] public void AlternativeKeysPanAndIssueOrdersWithoutUsingClassicBindings()
+        {
+            string preference = PlayableKeyboardLayout.PreferenceKey;
+            bool hadPreference = PlayerPrefs.HasKey(preference);
+            int previous = PlayerPrefs.GetInt(preference);
+            try
+            {
+                PlayerPrefs.SetInt(preference, 1);
+                int stops = 0, holds = 0, attacks = 0;
+                Vector2 pan = Vector2.zero;
+                input.Pan = axis => pan = axis;
+                input.Stop = () => stops++;
+                input.Hold = () => holds++;
+                input.Order = (_, attack, __) => { if (attack) attacks++; };
+
+                KeyboardState(Key.UpArrow, Key.RightArrow, Key.H);
+                Assert.AreEqual(Vector2.zero, pan);
+                Assert.Zero(holds);
+                KeyboardState(Key.A, Key.S);
+                Assert.AreEqual(new Vector2(-1, -1).normalized, pan);
+                Assert.Zero(stops);
+                Assert.IsFalse(input.AttackMode);
+                KeyboardState(Key.W, Key.D);
+                Assert.AreEqual(Vector2.one.normalized, pan);
+
+                KeyboardState(Key.Q);
+                Assert.IsTrue(input.AttackMode);
+                MouseState(new Vector2(150, 80), 1);
+                MouseState(new Vector2(150, 80), 0);
+                Assert.AreEqual(1, attacks);
+                KeyboardState(Key.E, Key.F);
+                Assert.AreEqual(1, stops);
+                Assert.AreEqual(1, holds);
+
+                KeyboardState();
+                input.IsKeyboardInUi = () => true;
+                pan = Vector2.zero;
+                KeyboardState(Key.Q, Key.E, Key.F, Key.W);
+                Assert.IsFalse(input.AttackMode);
+                Assert.AreEqual(Vector2.zero, pan);
+                Assert.AreEqual(1, stops);
+                Assert.AreEqual(1, holds);
+            }
+            finally
+            {
+                if (hadPreference) PlayerPrefs.SetInt(preference, previous);
+                else PlayerPrefs.DeleteKey(preference);
+            }
+        }
+
         [Test] public void MouseEdgeScrollUsesViewportAndBlocksHudMapMenusAndFocusLoss()
         {
             int calls=0;Vector2 axis=Vector2.zero;input.EdgePan=value=>{calls++;axis=value;};

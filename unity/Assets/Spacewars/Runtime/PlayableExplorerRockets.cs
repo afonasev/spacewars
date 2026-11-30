@@ -56,7 +56,7 @@ namespace Spacewars.Runtime
                 Target = unit.Target,
                 Faction = unit.Owner,
                 Kind = unit.Kind,
-                Damage = WeaponDamage(unit.Owner, profile.ExplorerRocketDamage),
+                Damage = CapturedWeaponDamage(unit.Owner,profile.ExplorerRocketDamage),
                 Radius = profile.HawkMissileRadius,
                 Speed = speed,
                 Position = muzzle.Ground,

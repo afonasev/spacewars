@@ -379,7 +379,7 @@ namespace Spacewars.Runtime
                 if(descriptor==null||!seen.Add(row.Entity)||!Crowd.TryGet(row.Entity,out var actor)||
                     row.InstalledRoute==null||row.ExecutionGeometryIndex< -1||row.GeometryIndex<0||row.GeometryIndex>=geometryTable.Length||
                     (row.ExecutionGeometryIndex<0?row.BaseGeometryIndex!=state.NavigationGeometryIndex:row.ExecutionGeometryIndex!=state.NavigationGeometryIndex)||
-                    !descriptor.ProjectedRoute().Concat(new[]{descriptor.Endpoint.Position}).SequenceEqual(row.InstalledRoute)||
+                    !descriptor.ProjectedRoute().Concat(new[]{descriptor.ExecutionEndpoint.Position}).SequenceEqual(row.InstalledRoute)||
                     descriptor.Entity!=row.Entity||descriptor.World!=Generation||
                     descriptor.Request!=actor.InstalledRequest||descriptor.Order!=actor.InstalledOrder||
                     descriptor.Group!=actor.InstalledGroupId||descriptor.ActivationRevision!=actor.InstalledRevision||
@@ -1463,7 +1463,7 @@ namespace Spacewars.Runtime
         }
         // Suspend stops the body for combat but leaves Outcome.Moving and its
         // live route intent intact. Only a terminal movement may release its goal.
-        private static bool MovementGoalCanBeReleased(NavUnit unit)=>!unit.Moving&&unit.Outcome!=NavigationOutcome.Moving;
+        private static bool MovementGoalCanBeReleased(NavUnit unit)=>!unit.Moving&&unit.Outcome!=NavigationOutcome.Moving&&unit.Outcome!=NavigationOutcome.Waiting;
         // The old motor remains authoritative while a compatible replacement is in flight.
         // A raw or cancelled path has no accepted request identity to carry forward.
         private static void ApplyPendingDirection(NavUnit actor, NavigationRequest request)
@@ -1551,6 +1551,20 @@ namespace Spacewars.Runtime
                         additionalStationaryGroundCount=0;
                     }
                 }
+            }
+        }
+
+        internal void ContinueVerifiedRoutes()
+        {
+            foreach (var unit in Crowd.Units)
+            {
+                if (unit.Outcome != NavigationOutcome.Waiting || IsPending(unit.Id) ||
+                    installedExecutions.IsDetached(unit.Id)) continue;
+                var corridor = installedExecutions.OwnerFor(unit.Id)?.Corridor.Corridor;
+                if (corridor?.IsVerifiedPrefix != true || !retainedGoals.ContainsKey(unit.Id)) continue;
+                // Re-admit the same member and assigned support from the current pose.
+                TryPreparedOrdinaryMoveGroup(new[] { unit.Id }, new[] { corridor.Endpoint.Position },
+                    legacySingle: true, fixedEndpoint: true, continuationGoal: corridor.Endpoint);
             }
         }
 

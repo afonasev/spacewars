@@ -74,7 +74,10 @@ namespace Spacewars.Runtime
             bool constructing=o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Factory&&b.Health>0&&b.Phase!=ConstructionPhase.Ready);
             double projectedSpend=AiEconomicInvestmentPlanner.QueueSpend(o,p,productionKind)+AiEconomicInvestmentPlanner.UnitSpend(p,productionKind);
             string reason=lines.Length==0?"no existing live line":blocked>0?"producer exit blocked":waiting>0||free<pop?"population capacity":constructing?"factory construction pending":lines.Any(b=>b.PrivateState.QueueCount==0)?"fill existing idle line":span<window?"income window warming":utilization<ai.Value("economy.factoryUtilization")?"line utilization below scaling threshold":!AiEconomicInvestmentPlanner.CoversSpend(AiEconomicInvestmentPlanner.SustainableIncome(o,p,ai),projectedSpend,ai)?"recurring income below projected production spend":o.Credits<=samples[0].Bank?"bank not growing":available<fund?"factory startup fund unavailable":null;
-            return new AiProductionCapacity(income,capacity,utilization,span,blocked,waiting,fund,reason);
+            bool growingBusyLine=lines.Length==1&&lines[0].Kind==PlayableBuildingKind.Factory&&!lines[0].SystemsDisabled&&!constructing&&blocked==0&&waiting==0&&
+                free>=pop&&Productive(lines[0])&&!lines[0].PrivateState.Orders[0].IsUpgrade&&span>=window&&
+                utilization>=ai.Value("economy.factoryUtilization")&&o.Credits>samples[0].Bank;
+            return new AiProductionCapacity(income,capacity,utilization,span,blocked,waiting,fund,reason,growingBusyLine);
         }
         internal void Validate(long tick,double settled,IReadOnlyList<int> idleProducers)
         {
@@ -116,10 +119,11 @@ namespace Spacewars.Runtime
     }
     public sealed class AiProductionCapacity
     {
-        internal AiProductionCapacity(double income,double capacity,double utilization,long measured,int exits,int population,long startup,string reason)
-        {SettledIncomePerSecond=income;SustainedSpendPerSecond=capacity;Utilization=utilization;MeasuredTicks=measured;BlockedExits=exits;PopulationWaitingLines=population;StartupFund=startup;ScalingReason=reason;}
+        internal AiProductionCapacity(double income,double capacity,double utilization,long measured,int exits,int population,long startup,string reason,bool growingBusyLine=false)
+        {SettledIncomePerSecond=income;SustainedSpendPerSecond=capacity;Utilization=utilization;MeasuredTicks=measured;BlockedExits=exits;PopulationWaitingLines=population;StartupFund=startup;ScalingReason=reason;GrowingBusyLine=growingBusyLine;}
         public double SettledIncomePerSecond{get;} public double SustainedSpendPerSecond{get;} public double Utilization{get;}
         public long MeasuredTicks{get;} public int BlockedExits{get;} public int PopulationWaitingLines{get;} public long StartupFund{get;}
+        internal bool GrowingBusyLine{get;}
         public string ScalingReason{get;} public bool CanScale=>ScalingReason==null;
     }
 }

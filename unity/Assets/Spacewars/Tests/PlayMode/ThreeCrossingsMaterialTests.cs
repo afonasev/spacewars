@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using Spacewars.Presentation;
@@ -170,28 +171,53 @@ namespace Spacewars.Tests.PlayMode
             var profile=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),Map());
             try{using(var world=new PlayableWorld(root.transform,profile))
             {
-                Material shared=null;var block=new MaterialPropertyBlock();int ground=0,concrete=0,metal=0;
-                foreach(var r in root.GetComponentsInChildren<MeshRenderer>())
+                var map=(ThreeCrossingsMap)profile.AuthoredMap;
+                var supports=map.Supports.ToDictionary(support=>support.Id);
+                var seen=new HashSet<string>();
+                Material shared=null;
+                var block=new MaterialPropertyBlock();
+                int curbs=0;
+                foreach(var renderer in root.GetComponentsInChildren<MeshRenderer>())
                 {
-                    r.GetPropertyBlock(block);int role=(int)block.GetFloat("_SurfaceRole");if(role==0)continue;
-                    if(shared==null)shared=r.sharedMaterial;Assert.AreSame(shared,r.sharedMaterial);
-                    Assert.AreSame(world.Fog.Texture,r.sharedMaterial.GetTexture("_FogMask"));
-                    if(r.name.StartsWith("platform-")){Assert.AreEqual(3,role);Assert.AreEqual(1,block.GetVector("_PlatformSteel").x);var bounds=block.GetVector("_PlatformBounds");Assert.Greater(bounds.z,bounds.x);Assert.Greater(bounds.w,bounds.y);}
-                    else Assert.AreEqual(0,block.GetVector("_PlatformSteel").x,"Steel finish variation is platform-only");
-                    if(role==1)ground++;if(role==2)concrete++;if(role==3&&!r.name.StartsWith("Detail —"))metal++;
-                    Assert.IsNull(r.GetComponent<Collider>());
+                    renderer.GetPropertyBlock(block);
+                    int role=(int)block.GetFloat("_SurfaceRole");
+                    if(role==0)continue;
+                    if(shared==null)shared=renderer.sharedMaterial;
+                    Assert.AreSame(shared,renderer.sharedMaterial);
+                    Assert.AreSame(world.Fog.Texture,renderer.sharedMaterial.GetTexture("_FogMask"));
+                    if(supports.TryGetValue(renderer.name,out var support))
+                    {
+                        Assert.True(seen.Add(support.Id),support.Id);
+                        bool yard=support.Id.StartsWith("platform-");
+                        Assert.AreEqual(support.IsBridge?3:yard?2:1,role,support.Id);
+                        Assert.AreEqual(yard?1:0,block.GetVector("_CrossingsYard").x,support.Id);
+                        if(yard)
+                        {
+                            var bounds=support.Bounds;
+                            Assert.AreEqual(new Vector4((float)bounds.MinX,(float)bounds.MinZ,(float)bounds.MaxX,(float)bounds.MaxZ),
+                                block.GetVector("_PlatformBounds"),support.Id);
+                        }
+                    }
+                    else Assert.AreEqual(0,block.GetVector("_CrossingsYard").x,"Yard finish is bound to authored support meshes");
+                    if(renderer.name=="Yard retaining curb")
+                    {
+                        Assert.AreEqual(3,role);
+                        curbs++;
+                    }
+                    Assert.IsNull(renderer.GetComponent<Collider>());
                 }
-                Assert.AreEqual(2,ground);Assert.AreEqual(0,concrete);Assert.AreEqual(9+Map().Supports.Count(s=>s.Id.StartsWith("platform-"))+2*Map().Solids.Count(PlayableWorld.IsPlatformFence),metal); // Decks, ramps, foundation strips and fences.
+                CollectionAssert.AreEquivalent(supports.Keys.ToArray(),seen.ToArray());
+                Assert.AreEqual(map.Solids.Count(PlayableWorld.IsPlatformFence),curbs);
                 var mask=(Texture2D)shared.GetTexture("_RoadMask");
                 Assert.Greater(mask.GetPixelBilinear((float)(-19.0/128+.5),.5f).r,.9f);
                 Assert.Less(mask.GetPixelBilinear(.5f,.65f).r,.01f);
-                Assert.AreEqual("three-crossings-materials-v1@22",world.SurfaceRevision);
+                Assert.AreEqual("three-crossings-materials-v1@27",world.SurfaceRevision);
                 var surfaceProfile=ThreeCrossingsSurfaceProfile.Load();
                 Assert.AreEqual(new Vector4(surfaceProfile.roadCoreShade,surfaceProfile.roadShoulderTone,surfaceProfile.roadRutStrength,surfaceProfile.roadEdgeVariation),shared.GetVector("_CrossingsRoadFinish"));
                 Assert.AreEqual(surfaceProfile.minePadContactStrength,shared.GetVector("_CrossingsMinePad").y);
                 Assert.AreEqual(surfaceProfile.minePadContactWidth,shared.GetVector("_CrossingsMinePad").z);
                 Assert.Less(surfaceProfile.roadFeather,1,"Road shoulders must preserve a compacted center.");
-                Assert.AreEqual("natural-frontier-v1@12",world.EnvironmentRevision);
+                Assert.AreEqual("natural-frontier-v1@13",world.EnvironmentRevision);
             }}finally{UnityEngine.Object.DestroyImmediate(root);}
         }
         [Test] public void ExpandedRoadPaintStopsAtSolidsAndFillsBridgeContacts()
@@ -205,7 +231,7 @@ namespace Spacewars.Tests.PlayMode
                 {
                     var p=new NavPoint(((x+.5)/size*2-1)*map.HalfExtent,((y+.5)/size*2-1)*map.HalfExtent);
                     bool reserve=mines.Any(m=>Math.Pow(p.X-m.Position.X,2)+Math.Pow(p.Z-m.Position.Z,2)<=gameplay.MineFootprintRadius*gameplay.MineFootprintRadius);
-                    if(reserve||!map.SupportsFootprint(p,0))Assert.Less(pixels[y*size+x].r,.01f,"Paint on blocked/unsupported terrain");
+                    if(reserve||!map.SurfaceGeometry.IsFree(p,0))Assert.Less(pixels[y*size+x].r,.01f,"Paint on solid or unsupported physical terrain");
                 }
                 var bank=surfaces.Profile.roads.Single(road=>road.id=="west-pocket").points;
                 Assert.AreEqual(-map.BaseCoordinate,bank[0].z);
@@ -294,7 +320,8 @@ namespace Spacewars.Tests.PlayMode
             try{using(var surfaces=new ThreeCrossingsMaterials(ThreeCrossingsSurfaceProfile.Load(),map,material,gameplay))
             {
                 var sites=TerritoryRules.Sites(gameplay).Where(s=>s.Kind==PlayableBuildingKind.Mine).ToArray();
-                Assert.AreEqual(sites.Length,surfaces.MineAccesses.Length);Assert.AreEqual(6,sites.Length);
+                Assert.AreEqual(4,sites.Length,"The current authored layout contains four mines");
+                Assert.AreEqual(sites.Length,surfaces.MineAccesses.Length);
                 foreach(var access in surfaces.MineAccesses)
                 {
                     Assert.IsTrue(sites.Any(s=>s.Id==access.Site.Id&&s.Position.X==access.Site.Position.X&&s.Position.Z==access.Site.Position.Z));
@@ -362,12 +389,15 @@ namespace Spacewars.Tests.PlayMode
                 var block=new MaterialPropertyBlock();int rocks=0;
                 foreach(var r in root.GetComponentsInChildren<MeshRenderer>())
                 {
-                    r.GetPropertyBlock(block);if(block.GetFloat("_SurfaceRole")!=4||r.name.StartsWith("Detail —"))continue;rocks++;
+                    if(r.name!="Solid rock / platform edge")continue;
+                    r.GetPropertyBlock(block);
+                    if(block.GetFloat("_SurfaceRole")!=4)continue;
+                    rocks++;
                     var mesh=r.GetComponent<MeshFilter>().sharedMesh;Assert.Greater(mesh.vertexCount,100);
                     foreach(var v in mesh.vertices)
-                        Assert.IsTrue(map.Solids.Any(s=>v.y>=s.Bottom-.001&&v.y<=s.Top+.001&&(s.Contains(new NavPoint(v.x,v.z))||s.BoundaryDistanceSquared(new NavPoint(v.x,v.z))<.000001)),"Dressing extends into a route or above cover");
+                        Assert.IsTrue(map.Solids.Any(s=>v.y>=s.Bottom-.001&&v.y<=s.Top+.001&&(s.Contains(new NavPoint(v.x,v.z))||s.BoundaryDistanceSquared(new NavPoint(v.x,v.z))<.000001)),$"Dressing extends into a route or above cover. {r.name}, vertex=({v.x:R},{v.y:R},{v.z:R})");
                 }
-                Assert.Greater(rocks,0);
+                Assert.AreEqual(map.Solids.Count(solid=>!PlayableWorld.IsPlatformFence(solid)&&!(solid.Top<map.WaterDepth)),rocks);
             }}finally{UnityEngine.Object.DestroyImmediate(root);}
         }
         [Test] public void EdgeCompoundsHaveVariedScaleGroundSupportAndClearRoutes()
@@ -401,14 +431,14 @@ namespace Spacewars.Tests.PlayMode
                 foreach(var access in surfaces.HangarAccesses)
                 {
                     var hangar=placements.Single(p=>p.SiteId==access.Group&&p.Kind=="PerimeterHangar");
-                    var local=CorporateOutpostModules.Compound(hangar.Kind);
+                    var local=CrossingStartYardKit.Build(hangar.Kind);
                     try{var gate=hangar.Position+Quaternion.Euler(0,hangar.Rotation,0)*new Vector3(0,0,local.bounds.min.z*hangar.Scale);Assert.AreEqual(gate.x,access.Gate.x,.001f);Assert.AreEqual(gate.z,access.Gate.y,.001f);}finally{UnityEngine.Object.DestroyImmediate(local);}
                     var end=access.Points.Last();
                     Assert.IsTrue(ThreeCrossingsMaterials.Segments(surfaces.Profile).Any(s=>
                         Math.Abs((end.x-s.A.X)*(s.B.Z-s.A.Z)-(end.y-s.A.Z)*(s.B.X-s.A.X))<.001 && end.x>=Math.Min(s.A.X,s.B.X)-.001 && end.x<=Math.Max(s.A.X,s.B.X)+.001 && end.y>=Math.Min(s.A.Z,s.B.Z)-.001 && end.y<=Math.Max(s.A.Z,s.B.Z)+.001),"Spur joins existing network");
                     foreach(var segment in access.Segments)
                     {
-                        Assert.IsTrue(map.SupportsSweep(segment.A,segment.B,surfaces.Profile.hangarAccessWidth/2+surfaces.Art.detailClearance),"Full width and unchanged clearance");
+                        Assert.IsTrue(map.SurfaceGeometry.SegmentFree(segment.A,segment.B,surfaces.Profile.hangarAccessWidth/2+surfaces.Art.detailClearance),"Full width and unchanged clearance");
                         int n=Mathf.CeilToInt((float)Math.Sqrt(Math.Pow(segment.A.X-segment.B.X,2)+Math.Pow(segment.A.Z-segment.B.Z,2))/.25f);
                         for(int i=0;i<=n;i++)
                         {
@@ -434,7 +464,9 @@ namespace Spacewars.Tests.PlayMode
             try{using(var surfaces=new ThreeCrossingsMaterials(ThreeCrossingsSurfaceProfile.Load(),map,material,gameplay))
             {
                 var plan=ThreeCrossingsDetails.Plan(map,gameplay,surfaces);var modules=plan.Where(p=>CorporateOutpostModules.IsModule(p.Kind)).ToArray();
-                Assert.AreEqual(12,modules.Length);Assert.AreEqual(6,modules.Select(p=>p.SiteId).Distinct().Count());
+                var mineIds=TerritoryRules.Sites(gameplay).Where(s=>s.Kind==PlayableBuildingKind.Mine).Select(s=>s.Id).ToArray();
+                Assert.AreEqual(2*mineIds.Length,modules.Length);
+                CollectionAssert.AreEquivalent(mineIds,modules.Select(p=>p.SiteId).Distinct().ToArray());
                 foreach(var module in modules)
                 {
                     var original=CorporateOutpostModules.Build(module.Kind);var detailed=CorporateOutpostModules.Build(module.Kind,surfaces.Profile.mineUtilityScale);
@@ -493,8 +525,9 @@ namespace Spacewars.Tests.PlayMode
             try{using(var surfaces=new ThreeCrossingsMaterials(ThreeCrossingsSurfaceProfile.Load(),map,material,gameplay))
             {
                 var modules=ThreeCrossingsDetails.Plan(map,gameplay,surfaces).Where(p=>CorporateOutpostModules.IsModule(p.Kind)).ToArray();
-                Assert.AreEqual(12,modules.Length);
-                foreach(var site in TerritoryRules.Sites(gameplay).Where(s=>s.Kind==PlayableBuildingKind.Mine))
+                var sites=TerritoryRules.Sites(gameplay).Where(s=>s.Kind==PlayableBuildingKind.Mine).ToArray();
+                Assert.AreEqual(2*sites.Length,modules.Length);
+                foreach(var site in sites)
                 {
                     var pair=modules.Where(p=>p.SiteId==site.Id).ToArray();Assert.AreEqual(2,pair.Length);
                     CollectionAssert.AreEquivalent(new[]{"CargoModule","ExtractionSkid"},pair.Select(p=>p.Kind));
@@ -532,7 +565,7 @@ namespace Spacewars.Tests.PlayMode
                 {
                     if(p.Kind.StartsWith("Perimeter"))continue; // Full ground building footprints are checked separately.
                     var point=new NavPoint(p.Position.x,p.Position.z);
-                    if(!CrossingIndustrialFleet.IsVehicle(p.Kind))Assert.IsTrue(map.SupportsFootprint(point,p.Radius+surfaces.Art.detailClearance));
+                    if(!CrossingIndustrialFleet.IsVehicle(p.Kind))Assert.IsTrue(map.SurfaceGeometry.IsFree(point,p.Radius+surfaces.Art.detailClearance));
                     foreach(var site in TerritoryRules.Sites(gameplay))
                         Assert.Greater(Math.Sqrt(Math.Pow(point.X-site.Position.X,2)+Math.Pow(point.Z-site.Position.Z,2)),TerritoryRules.Radius(gameplay,site.Kind)+p.Radius);
                     foreach(bool stones in new[]{true,false})
@@ -541,7 +574,7 @@ namespace Spacewars.Tests.PlayMode
                         var mesh=ThreeCrossingsDetails.Build(new[]{p},surfaces.Art,stones,CrossingIndustrialFleet.IsVehicle(p.Kind),surfaces.Profile.tractorScale,CorporateOutpostModules.IsModule(p.Kind),surfaces.Profile.industrialScale);
                         foreach(var v in mesh.vertices)
                         {
-                            Assert.IsTrue(map.SupportsFootprint(new NavPoint(v.x,v.z),0),"Module overhangs solid or water");
+                            Assert.IsTrue(map.SurfaceGeometry.IsFree(new NavPoint(v.x,v.z),0),"Module overhangs solid or water");
                             Assert.Less(surfaces.RoadMask.GetPixelBilinear(v.x/128+.5f,v.z/128+.5f).r,.02f,"Detail obscures route");
                         }
                         UnityEngine.Object.DestroyImmediate(mesh);

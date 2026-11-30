@@ -16,6 +16,106 @@ public sealed class AiAirOpeningThreadedTests
     [UnityTest,Timeout(320000)] public IEnumerator OrdinarySoloAirBuildsLaunchesAndMovesArmy()=>RunOrdinary(771205);
     [UnityTest,Timeout(320000)] public IEnumerator CurrentProfileSoloAirBuildsLaunchesAndMovesArmy()=>RunCurrentProfile(300);
     [UnityTest,Timeout(470000)] public IEnumerator CurrentProfileSoloAirBuildsLaunchesAndMovesArmyApproved450Seconds()=>RunCurrentProfile(450);
+    [UnityTest,Timeout(100000)]
+    public IEnumerator HawkAllInAttacksWithThreeHawksFromOneRefinery()
+    {
+        const string owner="hawk-all-in-owner";
+        string output=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/air-all-in-three-hawks/match"));
+        Directory.CreateDirectory(output);
+        var release=new NativeBalanceStore(PlayableProfile.Default,Path.Combine(output,"balance.json"),authoring:false,startOnRelease:true);
+        Assert.IsNull(release.ReleaseProblem);
+        var p=release.Active;
+        var ai=release.ActiveAiProfile;
+        Assert.GreaterOrEqual(ai.Value("plans.version"),1);
+        const AiDifficulty difficulty=AiDifficulty.Veteran;
+        int seed=Enumerable.Range(0,10000).First(n=>
+        {
+            var opening=PlayableAiOpeningComposition.Initialize(n,owner,aiProfile:ai,difficulty:difficulty);
+            return opening.Opening==PlayableAiOpening.ExplorerAllIn&&
+                AiRandom.Key(n,owner,opening.ProfileIdentity,"first-hangar",0)/4294967296d<ai.Value("plans.hangarShare");
+        });
+        var starts=new[]{
+            new OfflineStart("west",1,new NavPoint(-20,-15),new NavPoint(-20,-27),pin:1),
+            new OfflineStart("east",2,new NavPoint(20,15),new NavPoint(20,27),pin:2)
+        };
+        var sites=starts.Select(start=>new TerritorySite(start.SiteId,PlayableBuildingKind.Headquarters,start.Position,p)).ToArray();
+        var config=new OfflineMatchConfiguration(p,"hawk-all-in-three-v1","flat-one-income-v1","UnityHostRouteService",seed,
+            new[]{new OfflineParticipant(owner,1,1,OfflineControl.Ai),new OfflineParticipant("human-owner",2,2,OfflineControl.Human)},
+            starts,sites,Array.Empty<NavObstacle>(),new double[,]{{0,100},{100,0}},spectators:new[]{PlayableRuntime.LocalSpectatorId});
+        Assert.IsEmpty(config.ScenarioUnits);
+        Assert.IsEmpty(config.ScenarioBuildings);
+        Assert.IsNull(TestMatchLogSession.CurrentDirectory);
+        TestMatchLogSession.StartDefault(Path.Combine(output,"TestLogs"));
+        var runtime=new PlayableRuntime(config,133,aiDifficulty:difficulty,aiProfile:ai);
+        var routes=new UnityHostRouteService();
+        var produced=new HashSet<int>();
+        var positions=new Dictionary<int,NavPoint>();
+        var moved=new HashSet<int>();
+        long thirdReadyTick=0,attackTick=0;
+        int refineriesAtAttack=-1,hawksAtAttack=-1,recipients=0,highestHawkCount=0;
+        bool hangar=false;
+        try
+        {
+            runtime.SetSpectatorSpeed(PlayableRuntime.LocalSpectatorId,4);
+            float end=Time.realtimeSinceStartup+90;
+            while(runtime.Latest.Tick<8400&&!runtime.IsStopped&&runtime.Latest.Outcome==PlayableMatchOutcome.Playing&&Time.realtimeSinceStartup<end)
+            {
+                routes.Service(runtime,p.NavigationRequestsPerFrame);
+                Assert.IsNull(runtime.Latest.Failure);
+                Assert.IsNull(routes.LastProjectionFailure);
+                var frame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+                var own=frame.Players.Single(view=>view.Owner==PlayableOwner.Player);
+                var buildings=own.Buildings.Where(b=>b.Owner==PlayableOwner.Player&&b.Health>0&&b.Phase==ConstructionPhase.Ready).ToArray();
+                hangar|=buildings.Any(b=>b.Kind==PlayableBuildingKind.Hangar);
+                var hawks=own.Entities.Where(u=>u.Owner==PlayableOwner.Player&&u.Kind==PlayableEntityKind.Hawk&&u.Health>0).ToArray();
+                foreach(var hawk in hawks)produced.Add(hawk.Id);
+                highestHawkCount=Math.Max(highestHawkCount,produced.Count);
+                if(thirdReadyTick==0&&hawks.Count(u=>!u.Departing)==3)thirdReadyTick=own.Tick;
+                if(attackTick==0)
+                {
+                    var attacks=hawks.Where(u=>u.OrderStamp?.Origin==PlayableOrderOrigin.Ai&&
+                        u.OrderStamp.Kind is PlayableCommandKind.Attack or PlayableCommandKind.AttackMove)
+                        .GroupBy(u=>u.OrderStamp.Sequence).OrderBy(group=>group.Key).FirstOrDefault();
+                    if(attacks!=null)
+                    {
+                        attackTick=attacks.First().OrderStamp.Tick;
+                        refineriesAtAttack=buildings.Count(b=>b.Kind==PlayableBuildingKind.Refinery);
+                        hawksAtAttack=produced.Count;
+                        recipients=attacks.Count();
+                        foreach(var hawk in attacks)positions.Add(hawk.Id,hawk.Position);
+                    }
+                }
+                foreach(var hawk in hawks)
+                    if(positions.TryGetValue(hawk.Id,out var start)&&AiOpponentSelector.Distance(start,hawk.Position)>p.HawkRadius)
+                        moved.Add(hawk.Id);
+                if(moved.Count==3)break;
+                yield return null;
+            }
+            string result=$"profile={ai.Id}@{ai.Revision} gameplay={p.ProfileId}@{p.Revision} seed={seed} "+
+                $"thirdReadyTick={thirdReadyTick} attackTick={attackTick} refineries={refineriesAtAttack} "+
+                $"hawksAtAttack={hawksAtAttack} recipients={recipients} moved={moved.Count} highestHawkCount={highestHawkCount} hangar={hangar}";
+            File.WriteAllText(Path.Combine(output,"result.txt"),result);
+            TestContext.WriteLine(result);
+            Assert.True(hangar,result);
+            Assert.Greater(thirdReadyTick,0,result);
+            Assert.GreaterOrEqual(attackTick,thirdReadyTick,result);
+            Assert.Less(attackTick-thirdReadyTick,AiProfile.SecondsToTicks(p.HawkProductionSeconds,30),result);
+            Assert.AreEqual(1,refineriesAtAttack,result);
+            Assert.AreEqual(3,hawksAtAttack,result);
+            Assert.AreEqual(3,recipients,result);
+            Assert.AreEqual(3,moved.Count,result);
+        }
+        finally
+        {
+            runtime.RequestStop();
+            Assert.True(System.Threading.SpinWait.SpinUntil(()=>runtime.IsStopped,5000));
+            routes.Dispose();runtime.Dispose();
+            var authority=(PlayableAuthorityTick)typeof(PlayableRuntime).GetField("authorityTick",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(runtime);
+            authority.Domain.Navigation.ReleaseCommittedHostRoot();authority.Domain.DestroyOwnedNavigation();
+            TestMatchLogSession.Shutdown();
+        }
+    }
+
     IEnumerator RunCurrentProfile(float wallSeconds)
     {
         // Select only the opening precondition, before constructing any world.

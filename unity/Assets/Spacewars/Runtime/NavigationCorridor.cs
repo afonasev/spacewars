@@ -7,7 +7,7 @@ namespace Spacewars.Runtime
 {
     // A3-0 carries the certified typed route without claiming that its shared
     // field is already a largest-footprint formation corridor.
-    public enum NavCorridorSection { IndividualConnector, SharedTrunk, TerminalConnector }
+    public enum NavCorridorSection { IndividualConnector, SharedTrunk, TerminalConnector, VerifiedPrefix }
 
     public sealed class NavCorridorLeg
     {
@@ -52,7 +52,11 @@ namespace Spacewars.Runtime
                 (provenance==NavRouteProvenance.ProducerProbe?entity>=0||group!=0:entity<0)||
                 (provenance==NavRouteProvenance.CommandMember&&group==0)||
                 legs.Length==0||legs.Length>WorldWire.MaxItems||legs.Any(x=>x==null)||
-                !legs[0].From.Equals(origin)||!legs[legs.Length-1].To.Equals(endpoint))
+                !legs[0].From.Equals(origin)||
+                (legs[0].Section==NavCorridorSection.VerifiedPrefix
+                    ?provenance!=NavRouteProvenance.CommandMember||legs.Any(leg=>leg.Section!=NavCorridorSection.VerifiedPrefix)||
+                     legs[legs.Length-1].To.Position.Equals(endpoint.Position)
+                    :legs.Any(leg=>leg.Section==NavCorridorSection.VerifiedPrefix)||!legs[legs.Length-1].To.Equals(endpoint)))
                 throw new ArgumentException("Invalid corridor binding.");
             NavContract.Sha256(graphKey);NavContract.Sha256(providerBinding);NavContract.Sha256(profileBinding);
             for(int i=0;i<legs.Length;i++){
@@ -93,6 +97,8 @@ namespace Spacewars.Runtime
         public long ActivationRevision{get;} public long Entity{get;} public long Incarnation{get;}
         public long Mobility{get;} public long Request{get;} public long Order{get;}
         public NavLocation Origin{get;} public NavLocation Endpoint{get;}
+        internal bool IsVerifiedPrefix => legs[0].Section == NavCorridorSection.VerifiedPrefix;
+        internal NavLocation ExecutionEndpoint => legs[legs.Length - 1].To;
         public string StableKey{get;} public long EstimatedRetainedBytes{get;}
         public IReadOnlyList<NavCorridorLeg> Legs=>Array.AsReadOnly(legs);
         public NavPoint[] ProjectedRoute()=>legs.Where(x=>x.Kind==NavTypedLegKind.Surface).Select(x=>x.To.Position).ToArray();

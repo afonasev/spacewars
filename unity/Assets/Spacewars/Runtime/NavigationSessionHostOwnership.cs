@@ -104,7 +104,8 @@ namespace Spacewars.Runtime
         // and mailbox owner while other requests take their turn at ingress.
         private void DeferPhysicalRecastIngress(NavigationRequest request)
         {
-            if(accruedCreditsEnabled&&commandGroup==null&&admissionBatchDepth==0&&UsesRecastGroundRoutes&&
+            if((accruedCreditsEnabled||RoutePort.LanRoutes?.IsWaiting(request.Request)==true)&&
+                commandGroup==null&&admissionBatchDepth==0&&UsesRecastGroundRoutes&&
                 QuantumIngressAllowed(request)&&Admission.Contains(request))
                 Requests.TryRotateOwnedHead(request);
         }

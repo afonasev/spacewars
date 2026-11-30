@@ -11,6 +11,7 @@ namespace Spacewars.Presentation
     {
         public sealed class Actor
         {
+            public LeviathanPresentation Leviathan;
             public CerberusPresentation Cerberus;
             public IglaPresentation Igla;
             public Transform Root, Hull, Turret, Turbine, Launcher; public ShkvalMechanismPresentation ShkvalMechanism;
@@ -230,8 +231,11 @@ namespace Spacewars.Presentation
                 Part("Paving joint",root,new Vector3(i,-.025f,0),new Vector3(.025f,.015f,(float)extent*2),new Color(.27f,.32f,.31f));
                 Part("Paving joint",root,new Vector3(0,-.025f,i),new Vector3((float)extent*2,.015f,.025f),new Color(.27f,.32f,.31f));
             }
-            if(profile.AuthoredMap is ProvingGroundMap)
+            if (profile.AuthoredMap is ProvingGroundMap proving)
+            {
                 Part("Proving ground midline",root,new Vector3(0,-.01f,0),new Vector3((float)profile.ProvingGroundDividerWidth,.015f,(float)extent*2),new Color(.97f,.94f,.82f));
+                foreach (var wall in proving.Solids) Obstacle(wall);
+            }
             for(int edge=-1;edge<=1;edge+=2)
             {
                 Part("Boundary",root,new Vector3((float)extent*edge,.15f,0),new Vector3(.3f,.3f,(float)extent*2),new Color(.57f,.40f,.22f));
@@ -255,10 +259,10 @@ namespace Spacewars.Presentation
                 Part("Pad paint",t,new Vector3(0,.07f,side*2),new Vector3(4,.03f,.12f),Ally);
             }
         }
-        private string UnitModelKey(PlayableEntityKind kind,bool upgraded=false)=>kind==PlayableEntityKind.Igla?"Igla/close":kind==PlayableEntityKind.Cerberus?"Cerberus/cerberus0":kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Hawk?"hawk":
+        private string UnitModelKey(PlayableEntityKind kind,bool upgraded=false)=>kind==PlayableEntityKind.Leviathan?"Leviathan/close":kind==PlayableEntityKind.Igla?"Igla/close":kind==PlayableEntityKind.Cerberus?"Cerberus/cerberus0":kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Hawk?"hawk":
             kind==PlayableEntityKind.Tank?(HybridTanks?(upgraded?"tankHybridUpgraded":"tankHybrid"):(upgraded?"tankUpgraded":"tank")):
             kind==PlayableEntityKind.Explorer?(upgraded?"explorerUpgraded":"explorer"):(upgraded?"shkval-guidance-3":"shkval");
-        private float UnitModelScale(PlayableEntityKind kind)=>(float)(kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:kind==PlayableEntityKind.Hawk?profile.HawkModelScale:kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585);
+        private float UnitModelScale(PlayableEntityKind kind)=>(float)(kind==PlayableEntityKind.Leviathan?1:kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:kind==PlayableEntityKind.Hawk?profile.HawkModelScale:kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585);
         public Actor Tank(int id,bool friendly,PlayableEntityKind kind=PlayableEntityKind.Tank)
         {
             var a=Base(id,friendly,true,kind);
@@ -269,6 +273,7 @@ namespace Spacewars.Presentation
                 a.RepairEmitter = a.Hull.GetComponentsInChildren<Transform>(true).Single(t => t.name == "repairEmitter");
             a.Turret=kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Cerberus||PlayableUnitRules.Aircraft(kind)?new GameObject("airAim").transform:a.Hull.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="turretYaw");if(kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Cerberus||PlayableUnitRules.Aircraft(kind))a.Turret.SetParent(a.Hull,false);
             a.Launcher=a.Hull.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="launcherPitch");if(kind==PlayableEntityKind.Explorer)BindExplorerPitch(a);
+            if(kind==PlayableEntityKind.Leviathan)a.Leviathan=a.Hull.GetComponent<LeviathanPresentation>();
             if(kind==PlayableEntityKind.Igla)a.Igla=a.Hull.GetComponent<IglaPresentation>();
             if(kind==PlayableEntityKind.Cerberus)a.Cerberus=a.Hull.GetComponent<CerberusPresentation>();
             BindTankMechanism(a,kind);
@@ -282,6 +287,7 @@ namespace Spacewars.Presentation
         }
         public Vector3 DirectMuzzle(Actor actor,PlayableEntityKind kind,int barrel)
         {
+            if(kind==PlayableEntityKind.Leviathan)return actor.Leviathan.MuzzlePosition(barrel);
             if(kind==PlayableEntityKind.Explorer)
             {
                 string socket=actor.UnitUpgraded?(barrel==0?"muzzleLeft":"muzzleRight"):"muzzle";
@@ -395,7 +401,7 @@ namespace Spacewars.Presentation
             ?BuildingFacing*Quaternion.Euler(0,(mineArt??(mineArt=ArmoredMineProfile.Load())).facingYawDegrees,0):BuildingFacing;
         // Authored fronts are +Z; mines add their approved visual offset to world south, independent of camera orbit.
         private Quaternion BuildingFacing=>Quaternion.LookRotation(Vector3.back,Vector3.up);
-        private static string BuildingKey(string kind,bool upgraded)=>kind=="GaussTower"?"gauss-tower":kind=="RepairTower"?"repair-tower":kind=="SentryTurret"?"sentry-turret":kind=="ScientificCenter"?(upgraded?"research-scanner-upgraded":"research-scanner"):kind=="Refinery"&&upgraded?"refineryUpgraded":kind=="Factory"&&upgraded?"factoryUpgraded":kind=="Hangar"&&upgraded?"hangarUpgraded":kind.ToLowerInvariant();
+        private static string BuildingKey(string kind,bool upgraded)=>kind=="RelayTower"?"relay-tower":kind=="GaussTower"?"gauss-tower":kind=="RepairTower"?"repair-tower":kind=="SentryTurret"?"sentry-turret":kind=="ScientificCenter"?(upgraded?"research-scanner-upgraded":"research-scanner"):kind=="Refinery"&&upgraded?"refineryUpgraded":kind=="Factory"&&upgraded?"factoryUpgraded":kind=="Hangar"&&upgraded?"hangarUpgraded":kind.ToLowerInvariant();
         public void UpdateRefineryModel(Actor actor,PlayableBuildingSnapshot building,long tick)
         {
             if(building.Kind!=PlayableBuildingKind.Refinery&&building.Kind!=PlayableBuildingKind.ScientificCenter&&building.Kind!=PlayableBuildingKind.Factory&&building.Kind!=PlayableBuildingKind.Hangar)return;
@@ -413,7 +419,7 @@ namespace Spacewars.Presentation
             // Animation follows simulation time, so pause also freezes the turbine.
             if(actor.Turbine)actor.Turbine.localRotation=Quaternion.Euler(0,0,-(float)(tick/30d*profile.RefineryTurbineSpeed%360));
         }
-        private double BuildingScale(string key)=>BuildingCombatGeometry.ModelScale(profile,key=="gauss-tower"?PlayableBuildingKind.GaussTower:(key=="research-scanner"||key=="research-scanner-upgraded")?PlayableBuildingKind.ScientificCenter:key=="repair-tower"?PlayableBuildingKind.RepairTower:key=="sentry-turret"?PlayableBuildingKind.SentryTurret:key=="factoryUpgraded"?PlayableBuildingKind.Factory:key=="hangarUpgraded"?PlayableBuildingKind.Hangar:key=="refineryUpgraded"?PlayableBuildingKind.Refinery:(PlayableBuildingKind)System.Enum.Parse(typeof(PlayableBuildingKind),key,true));
+        private double BuildingScale(string key)=>BuildingCombatGeometry.ModelScale(profile,key=="relay-tower"?PlayableBuildingKind.RelayTower:key=="gauss-tower"?PlayableBuildingKind.GaussTower:(key=="research-scanner"||key=="research-scanner-upgraded")?PlayableBuildingKind.ScientificCenter:key=="repair-tower"?PlayableBuildingKind.RepairTower:key=="sentry-turret"?PlayableBuildingKind.SentryTurret:key=="factoryUpgraded"?PlayableBuildingKind.Factory:key=="hangarUpgraded"?PlayableBuildingKind.Hangar:key=="refineryUpgraded"?PlayableBuildingKind.Refinery:(PlayableBuildingKind)System.Enum.Parse(typeof(PlayableBuildingKind),key,true));
         private static IEnumerable<Renderer> ActorModelRenderers(Actor actor)=>actor.Hull.GetComponentsInChildren<Renderer>(true).Concat(actor.FactoryStaged?actor.FactoryStaged.GetComponentsInChildren<Renderer>(true):System.Array.Empty<Renderer>());
         public static void PaintOwner(Actor actor,Color owner)
         {
@@ -461,7 +467,7 @@ namespace Spacewars.Presentation
         {
             var prefab=key=="skat"?Resources.Load<GameObject>("StyleA/Skat/close"):ModelPrefab(key);
             if(!prefab)throw new System.InvalidOperationException("Missing approved Style A model: "+key);
-            var model=key=="Igla/close"?IglaPresentation.Create(parent):key=="Cerberus/cerberus0"?CerberusPresentation.Create(parent,false):Object.Instantiate(prefab,parent,false);Layer(model);var owner=friendly?Ally:Enemy;
+            var model=key=="Leviathan/close"?LeviathanPresentation.Create(parent):key=="Igla/close"?IglaPresentation.Create(parent):key=="Cerberus/cerberus0"?CerberusPresentation.Create(parent,false):Object.Instantiate(prefab,parent,false);Layer(model);var owner=friendly?Ally:Enemy;
             foreach(var renderer in model.GetComponentsInChildren<Renderer>(true))
             {
                 var materials=renderer.sharedMaterials;

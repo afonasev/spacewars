@@ -19,9 +19,13 @@ namespace Spacewars.Presentation
         private readonly List<TacticalOpponentRow> tacticalOpponents=new List<TacticalOpponentRow>();
         private float tacticalContentHeight;
         private OfflinePresentationFrame tacticalTeamFrame;
-        private bool tacticalTeamCollapsed, tacticalTeamReplacesHud;
+        private bool tacticalTeamCollapsed, splitTacticalTeamExpanded, tacticalTeamReplacesHud;
         private bool TacticalTeamActive=>mapOpen&&!spectatorMode&&matchSetup?.Spectator!=true&&
             campaignConfiguration==null&&provingGround==null&&matchSetup?.Participants!=null&&ownerFrame!=null&&view!=null;
+
+        private bool SplitTacticalTeam=>(localCoordinator??this).sharedMapFrame!=null;
+        private bool TacticalTeamCollapsed=>SplitTacticalTeam?!splitTacticalTeamExpanded:tacticalTeamCollapsed;
+        private bool TacticalRosterOnly=>TacticalTeamActive&&SplitTacticalTeam&&splitTacticalTeamExpanded;
 
         private void CreateTacticalTeam()
         {
@@ -61,7 +65,12 @@ namespace Spacewars.Presentation
         private void ToggleTacticalTeam()
         {
             if(!TacticalTeamActive)return;
-            tacticalTeamCollapsed=!tacticalTeamCollapsed;
+            if(SplitTacticalTeam)
+            {
+                splitTacticalTeamExpanded=!splitTacticalTeamExpanded;
+                battleGestures.SetMode(battleRally?"rallyMap":"tacticalMap");
+            }
+            else tacticalTeamCollapsed=!tacticalTeamCollapsed;
             SyncTacticalTeam();
             LayoutTacticalMap();
         }
@@ -69,15 +78,16 @@ namespace Spacewars.Presentation
         private void SyncTacticalTeam()
         {
             bool active=TacticalTeamActive;
+            tacticalMap.parent.style.display=TacticalRosterOnly?DisplayStyle.None:DisplayStyle.Flex;
             SyncTacticalColorsControl();
             tacticalTeam.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
             if(active)
             {
                 top.style.display=DisplayStyle.None;
                 armyComposition.style.display=DisplayStyle.None;
-                tacticalTeamToggle.text=tacticalTeamCollapsed?"Участники  RT ▾":"УЧАСТНИКИ  RT ▴";
-                tacticalTeamBody.style.display=tacticalTeamCollapsed?DisplayStyle.None:DisplayStyle.Flex;
-                if(!tacticalTeamCollapsed)RefreshTacticalTeam();
+                tacticalTeamToggle.text=TacticalTeamCollapsed?"Участники  RT ▾":"УЧАСТНИКИ  RT ▴";
+                tacticalTeamBody.style.display=TacticalTeamCollapsed?DisplayStyle.None:DisplayStyle.Flex;
+                if(!TacticalTeamCollapsed)RefreshTacticalTeam();
             }
             else if(tacticalTeamReplacesHud)
             {
@@ -88,7 +98,7 @@ namespace Spacewars.Presentation
 
         private void RefreshTacticalTeam()
         {
-            if(!TacticalTeamActive||tacticalTeamCollapsed||ReferenceEquals(tacticalTeamFrame,ownerFrame))return;
+            if(!TacticalTeamActive||TacticalTeamCollapsed||ReferenceEquals(tacticalTeamFrame,ownerFrame))return;
             if(tacticalTeamFrame!=null&&tacticalTeamFrame.Generation!=ownerFrame.Generation)tacticalTeamRows.scrollOffset=Vector2.zero;
             tacticalTeamFrame=ownerFrame;
             int row=0;float height=0;
@@ -137,11 +147,23 @@ namespace Spacewars.Presentation
         {
             float width=Mathf.Max(0,tacticalOverlay.contentRect.width+tacticalOverlay.resolvedStyle.paddingLeft+tacticalOverlay.resolvedStyle.paddingRight-2*TacticalInset);
             // Device diagnostics sit above the player viewports and may straddle a split seam.
-            float topInset=NativeDevicePreferences.ShowFps||NativeDevicePreferences.ShowTps?36:TacticalInset;
+            float topInset=NativeDevicePreferences.ShowFps || NativeDevicePreferences.ShowTps || NativeDevicePreferences.ShowPing && InNetworkMatch ? 36:TacticalInset;
             float height=Mathf.Max(0,tacticalOverlay.contentRect.height+tacticalOverlay.resolvedStyle.paddingTop+tacticalOverlay.resolvedStyle.paddingBottom-topInset-TacticalInset);
+            if(TacticalRosterOnly)
+            {
+                float controlsHeight=Mathf.Max(tacticalColorsToggle.style.height.value.value,
+                    tacticalColorsToggle.style.minHeight.value.value)+TacticalGap;
+                tacticalTeam.style.width=width;
+                tacticalTeam.style.height=Mathf.Min(Mathf.Max(0,height-controlsHeight),
+                    TacticalToggleHeight+tacticalContentHeight+2);
+                tacticalTeam.style.top=topInset+controlsHeight;
+                tacticalTeam.style.right=TacticalInset;
+                return;
+            }
             // The regions are computed for the local viewport, not the full screen.
-            float panelWidth=Mathf.Min(width,tacticalTeamCollapsed?TacticalToggleWidth:TacticalTeamWidth);
-            float desiredHeight=tacticalTeamCollapsed?TacticalToggleHeight:TacticalToggleHeight+tacticalContentHeight+2;
+            bool collapsed=TacticalTeamCollapsed;
+            float panelWidth=Mathf.Min(width,collapsed?TacticalToggleWidth:TacticalTeamWidth);
+            float desiredHeight=collapsed?TacticalToggleHeight:TacticalToggleHeight+tacticalContentHeight+2;
             float below=Mathf.Min(width,height-desiredHeight-TacticalGap);
             float beside=Mathf.Min(width-panelWidth-TacticalGap,height);
             bool side=beside>=below;
@@ -151,7 +173,7 @@ namespace Spacewars.Presentation
             float size=Mathf.Max(20,Mathf.Min(availableWidth,availableHeight));
             float x=TacticalInset+(availableWidth-size)/2;
             float y=topInset+(availableHeight-size)/2+(side?0:panelHeight+TacticalGap);
-            if(tacticalTeamCollapsed)
+            if(collapsed)
             {
                 float centered=Mathf.Min(width,height);
                 if((width-centered)/2>=panelWidth+TacticalGap||(height-centered)/2>=panelHeight+TacticalGap)
@@ -245,7 +267,8 @@ namespace Spacewars.Presentation
                     unitCells[i]=unitCell;
                     var portrait=new ModelPortrait("tactical-unit-portrait");
                     portrait.style.width=portrait.style.height=18;
-                    portrait.Set(RadialActionPresentation.UnitArtwork(Kinds[i],false),fitContent:true);
+                    portrait.Set(RadialActionPresentation.UnitArtwork(Kinds[i],false));
+                    portrait.FitSquareContent(0);
                     unitCell.Add(portrait);
                     counts[i]=Cell("",0);
                     counts[i].style.minWidth=17;

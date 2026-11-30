@@ -109,7 +109,7 @@ namespace Spacewars.Presentation
                     var entities=KeyboardEntities();
                     if(intent.Kind=="removeGroup")keyboardGroups.Remove(index,selection,entities);
                     else keyboardGroups.Add(index,selection,entities,activateIfSelected:intent.Kind=="assignGroup");
-                    CompleteCampaignTutorialTopic(5);runtime.RecordHumanAction(LocalOwnerId);
+                    CompleteCampaignTutorialTopic(5);runtime?.RecordHumanAction(LocalOwnerId);
                 }
                 return true;
             }
@@ -129,7 +129,7 @@ namespace Spacewars.Presentation
                 padGroupAwaitingFocus=intent.Kind=="cycleGroup"?ids:null;
                 if(ids!=null)
                 {
-                    SetPadSelection(ids,true);CompleteCampaignTutorialTopic(2);runtime.RecordHumanAction(LocalOwnerId);
+                    SetPadSelection(ids,true);CompleteCampaignTutorialTopic(2);runtime?.RecordHumanAction(LocalOwnerId);
                     var building=view.Buildings.FirstOrDefault(b=>ids.Contains(b.Id)&&b.Owner==view.Owner);
                     if(intent.Kind=="cycleGroup")
                     {
@@ -140,7 +140,7 @@ namespace Spacewars.Presentation
                     else if(building!=null&&!mapOpen){padRememberedBuilding=building.Id;battleGestures.SetMode("buildingWheel");}
                 }return true;
             }
-            if(intent.Kind=="selectAllArmy"){padGroupAwaitingFocus=null;padRememberedBuilding=0;SetPadSelection(view.Entities.Where(e=>e.Owner==view.Owner&&e.Health>0).Select(e=>e.Id).ToArray());CompleteCampaignTutorialTopic(6);runtime.RecordHumanAction(LocalOwnerId);return true;}
+            if(intent.Kind=="selectAllArmy"){padGroupAwaitingFocus=null;padRememberedBuilding=0;SetPadSelection(view.Entities.Where(e=>e.Owner==view.Owner&&e.Health>0).Select(e=>e.Id).ToArray());CompleteCampaignTutorialTopic(6);runtime?.RecordHumanAction(LocalOwnerId);return true;}
             if(intent.Kind=="cycleBase"||intent.Kind=="selectBase")
             {
                 var point=intent.Kind=="cycleBase"?ordinaryPadBases.CycleBase(OrdinaryBases(),padOriginalHq):actions.FirstOrDefault(a=>a.Sector.Id==intent.Id&&a.Sector.Enabled)?.Point is NavPoint p?new OfflinePadBase(0,p.X,p.Z):(OfflinePadBase?)null;
@@ -207,13 +207,19 @@ namespace Spacewars.Presentation
         }
         private void RenderOrdinaryPadCursor()
         {
+            UpdateRallyPreview();
+            if(TacticalRosterOnly)
+            {
+                battleCursorVisual.style.display=DisplayStyle.None;
+                padAreaPreview.style.display=DisplayStyle.None;
+                return;
+            }
             Vector2 point;
             if(mapOpen){point=tacticalMap.LocalToWorld(tacticalMap.Point(padCursorGround))-root.worldBound.position;}
             else point=PanelPoint(battleCursor);
             var cursorParent=!mapOpen&&MapAt(battleCursor)==1&&(localCoordinator??this).sharedLocalMap!=null?(localCoordinator??this).sharedMapFrame:root;
             if(battleCursorVisual.parent!=cursorParent)cursorParent.Add(battleCursorVisual);
             if(cursorParent!=root)point=GlobalPanelPoint(battleCursor)-cursorParent.worldBound.position;
-            UpdateRallyPreview();
             battleCursorVisual.Q<Label>("pad-queue-preview").style.display=battleGestures.QueuePreview?DisplayStyle.Flex:DisplayStyle.None;
             battleCursorVisual.style.backgroundImage=battleRally?Resources.Load<Texture2D>("OrbitalIcons/rally"):battleGestures.AttackPreview||!mapOpen&&MapAt(battleCursor)==0&&(HostileAt(battleCursor)||IsWreckAt(battleCursor))?padRedArrow:padWhiteArrow;
             battleCursorVisual.style.unityBackgroundImageTintColor=battleRally?MatchPaint(view.Owner):Color.white;var hotspot=battleRally?new Vector2(AngularCommandCursor.Size/2,AngularCommandCursor.Size):AngularCommandCursor.Hotspot;battleCursorVisual.style.left=point.x-hotspot.x;battleCursorVisual.style.top=point.y-hotspot.y;battleCursorVisual.style.display=battleController&&!PadAuxiliaryWheel&&battleGestures.Mode!="buildingWheel"&&(!battleRally||mapOpen)?DisplayStyle.Flex:DisplayStyle.None;battleCursorVisual.BringToFront();
@@ -266,6 +272,7 @@ namespace Spacewars.Presentation
             if(PollTeamSignalPad(pad)){CancelTacticalRt();return;}
             PollTacticalRt(pad);
             if(padRememberedBuilding!=0&&!view.Buildings.Any(b=>b.Id==padRememberedBuilding&&b.Owner==view.Owner)){padRememberedBuilding=0;battleGestures.Cancel();}
+            bool rosterOnly=TacticalRosterOnly;
             int mask=OrdinaryPadButtonMask(pad);
             var ls=pad.leftStick.ReadValue();
             bool stickActive=ls.magnitude>NativeDevicePreferences.Deadzone||
@@ -274,13 +281,21 @@ namespace Spacewars.Presentation
             var mouse=input.AssignedMouse??Mouse.current;
             bool mouseActivity=mouse?.added==true&&(mouse.delta.ReadValue().sqrMagnitude>0||mouse.scroll.ReadValue().sqrMagnitude>0||mouse.leftButton.wasPressedThisFrame||mouse.rightButton.wasPressedThisFrame||mouse.middleButton.wasPressedThisFrame);
             if(activity)battleController=true;else if(SeatUsesKeyboard&&mouseActivity)battleController=false;
-            if(!scanTargeting&&battleGestures.Blocked&&stickActive){HideOrdinaryPadUi();return;}
+            if(!rosterOnly&&!scanTargeting&&battleGestures.Blocked&&stickActive){HideOrdinaryPadUi();return;}
             if(!PadAuxiliaryWheel&&!scanTargeting)
             {
                 string mode=battleRally?(mapOpen?"rallyMap":"rallyTarget"):mapOpen?"tacticalMap":battleRing.style.display.value==DisplayStyle.Flex?"buildingWheel":"world";
                 if(battleGestures.Mode!=mode)battleGestures.SetMode(mode);
             }
-            MoveOrdinaryPadView(pad,ls,rs);
+            if(rosterOnly)
+            {
+                var scroll=tacticalTeamRows.verticalScroller;
+                if(pad.dpad.up.wasPressedThisFrame)scroll.value-=TacticalRowHeight;
+                if(pad.dpad.down.wasPressedThisFrame)scroll.value+=TacticalRowHeight;
+                // Keep the tactical back button and pause available while the map is hidden.
+                mask&=8|16;
+            }
+            else MoveOrdinaryPadView(pad,ls,rs);
             if(!scanTargeting&&!mapOpen&&!battleGestures.Blocked&&!PadAuxiliaryWheel&&battleGestures.Mode=="world"&&!pad.leftShoulder.isPressed&&!pad.rightShoulder.isPressed){
                 if(pad.dpad.up.wasPressedThisFrame)FocusMatchNotification(true);
             }
@@ -310,7 +325,7 @@ namespace Spacewars.Presentation
                 if(intent.Kind=="select")
                 {
                     int hit=OrdinaryPadHit();
-                    if(!mapOpen&&MapAt(battleCursor)==0&&TryInspectForeign(hit)){runtime.RecordHumanAction(LocalOwnerId);continue;}
+                    if(!mapOpen&&MapAt(battleCursor)==0&&TryInspectForeign(hit)){runtime?.RecordHumanAction(LocalOwnerId);continue;}
                     var ray=cameraView.ScreenPointToRay(battleCursor);
                     GroundFromRay(ray,out double surfaceDistance);
                     bool aircraft=view.Entities.Any(e=>e.Id==hit&&PlayableUnitRules.Aircraft(e.Kind));
@@ -321,7 +336,7 @@ namespace Spacewars.Presentation
                             hit=world.PickNearbyOwnUnit(cameraView,view,battleCursor);
                         SetPadSelection(ordinaryPadSelection.Tap(Time.unscaledTimeAsDouble*1000,hit,OrdinaryPadUnits(),battleInputProfile.doubleTapMs));
                     }
-                    runtime.RecordHumanAction(LocalOwnerId);
+                    runtime?.RecordHumanAction(LocalOwnerId);
                 }
                 else if(intent.Kind=="selectCircle"||intent.Kind=="selectScreen"||intent.Kind=="selectMapCircle"){double radius=intent.Kind=="selectScreen"?double.PositiveInfinity:(intent.HeldMs-battleInputProfile.holdMs)/1000*battleInputProfile.selectionGrowth;SetPadSelection(OrdinaryPadArea(radius,intent.Kind=="selectMapCircle"));runtime.RecordHumanAction(LocalOwnerId);}
                 else if(intent.Kind=="cameraJump")FocusPadPoint(padCursorGround);

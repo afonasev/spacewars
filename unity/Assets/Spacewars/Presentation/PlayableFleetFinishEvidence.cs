@@ -14,6 +14,16 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableBootstrap
     {
         // Opt-in photograph of the real sandbox, not an ordinary-match/navigation witness.
+        private IEnumerator CaptureCruiserCard(VisualElement card,string key)
+        {
+            var portrait=card.Q<ModelPortrait>();
+            if(portrait?.Texture==null||!card.Query<Label>().ToList().Any(l=>l.text.Contains(PlayableMenuDescriptions.LeviathanDescription)))
+                throw new InvalidOperationException("Incomplete cruiser card in "+key);
+            yield return new WaitForEndOfFrame();
+            var image=ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(Path.Combine(evidence,key+"-card.png"),image.EncodeToPNG());Destroy(image);
+        }
+
         private IEnumerator CaptureFleetFinishEvidence()
         {
             IEnumerator Until(Func<bool> ready, string description)
@@ -38,11 +48,41 @@ namespace Spacewars.Presentation
             OpenLaboratory();
             yield return null;
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-modelDetailLabEvidence")>=0)yield return EditModelDetailLabEvidence();
+            bool cruiserCards=Array.IndexOf(Environment.GetCommandLineArgs(),"-leviathanCards")>=0;
+            if(cruiserCards)
+            {
+                var page=laboratoryPage.Page;
+                var unit=page.Q<Button>("lab-object-Левиафан");
+                if(unit==null)throw new InvalidOperationException("Missing cruiser in laboratory unit tree");
+                menuNavigation.ActivateElement(unit);
+                yield return Until(()=>page.Q("lab-leviathan-card")?.worldBound.height>20,"laboratory cruiser card");
+                yield return CaptureCruiserCard(page.Q("lab-leviathan-card"),"lab");
+            }
             var button = laboratoryPage?.Page.Q<Button>("lab-proving-ground");
             if (button == null) throw new InvalidOperationException("Missing sandbox entry");
             menuNavigation.ActivateElement(button);
             yield return Until(() => provingGround != null && !provingGroundBusy && view != null && view.Tick > 0, "sandbox");
+            if(cruiserCards)
+            {
+                var unit=provingGroundLayer.Q<Button>("proving-unit-0-Leviathan");
+                var other=provingGroundLayer.Q<Button>("proving-unit-1-Leviathan");
+                if(unit==null||other==null)throw new InvalidOperationException("Missing cruiser in proving ground");
+                unit.GetFirstAncestorOfType<ScrollView>().ScrollTo(unit);
+                yield return null;
+                using(var hover=PointerEnterEvent.GetPooled()){hover.target=unit;unit.SendEvent(hover);}
+                yield return Until(()=>provingUnitDetail?.resolvedStyle.display==DisplayStyle.Flex,"proving ground cruiser card");
+                yield return CaptureCruiserCard(provingUnitDetail,"range");
+                foreach(var index in new[]{1,2,3})
+                {
+                    var clip=Resources.Load<AudioClip>("Sfx/Hybrid/leviathan-shot-"+index);
+                    if(!clip||clip.length<1)throw new InvalidOperationException("Missing heavy cannon variant "+index);
+                }
+                File.WriteAllText(Path.Combine(evidence,"cards-result.txt"),"PASS "+balanceStore.ActiveIdentity+" both placement menus, laboratory and three cannon clips");
+                Quit();yield break;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-weaponRestEvidence") >= 0) { yield return CaptureWeaponRestEvidence(); yield break; }
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-leviathanFilm")>=0){yield return CaptureLeviathanFilm();yield break;}
+            if(Array.IndexOf(Environment.GetCommandLineArgs(),"-leviathanRangeEvidence")>=0){yield return CaptureLeviathanRange();yield break;}
             Pause(false);
             // Authored photograph positions only; never used by shipping gameplay or camera tuning.
             var kinds = new[] { PlayableEntityKind.Tank, PlayableEntityKind.Explorer, PlayableEntityKind.Shkval, PlayableEntityKind.Hawk };

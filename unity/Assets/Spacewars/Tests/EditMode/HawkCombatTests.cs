@@ -30,7 +30,7 @@ namespace Spacewars.Tests.EditMode
             var visions=(IDictionary)typeof(PlayableDomain).GetField("visions",Hidden).GetValue(d);
             visions.Clear();
             var far=new BallisticPoint(512,3,512);
-            object[] args={far,far,0d,0,PlayableOwner.Player,false,0,PlayableOwner.Player,0,double.PositiveInfinity};
+            object[] args={far,far,0d,0,PlayableOwner.Player,false,0,PlayableOwner.Player,0,double.PositiveInfinity,false};
             Call("FindAirBodyContact",args);
             Assert.AreEqual(0,args[8]);
             Assert.AreEqual(double.PositiveInfinity,args[9]);
@@ -368,10 +368,10 @@ namespace Spacewars.Tests.EditMode
         [Test] public void SweptRocketMeetsRockAndEarliestBodyBeforeBuilding()
         {
             var rock=PlayableMap.SolidObstacles(p).First();double z=(rock.MinZ+rock.MaxZ)/2;
-            var args=new object[]{new BallisticPoint(rock.MinX-1,.5,z),new BallisticPoint(rock.MaxX+1,.5,z),.07d,0,null,false,0,default(BallisticPoint),0d,0,null};
+            var args=new object[]{new BallisticPoint(rock.MinX-1,.5,z),new BallisticPoint(rock.MaxX+1,.5,z),.07d,0,null,false,0,default(BallisticPoint),0d,0,null,false};
             Assert.True((bool)typeof(PlayableDomain).GetMethod("AirContact",Hidden).Invoke(d,args));Assert.Zero((int)args[6]);
             var hq=View.Buildings.First(b=>b.Kind==PlayableBuildingKind.Headquarters);double x=hq.Position.X,z2=hq.Position.Z;int near=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Explorer,x-8,z2);
-            args=new object[]{new BallisticPoint(x-10,.5,z2),new BallisticPoint(x+5,.5,z2),.07d,0,null,false,0,default(BallisticPoint),0d,0,null};Assert.True((bool)typeof(PlayableDomain).GetMethod("AirContact",Hidden).Invoke(d,args));Assert.AreEqual(near,(int)args[6],"First unit in front of the building receives physical contact");
+            args=new object[]{new BallisticPoint(x-10,.5,z2),new BallisticPoint(x+5,.5,z2),.07d,0,null,false,0,default(BallisticPoint),0d,0,null,false};Assert.True((bool)typeof(PlayableDomain).GetMethod("AirContact",Hidden).Invoke(d,args));Assert.AreEqual(near,(int)args[6],"First unit in front of the building receives physical contact");
             Call("Damage",near,10000);args[6]=0;Assert.True((bool)typeof(PlayableDomain).GetMethod("AirContact",Hidden).Invoke(d,args));Assert.AreEqual(hq.Id,(int)args[6],"Building stops the same 3D ray");
         }
         [Test]
@@ -445,7 +445,7 @@ namespace Spacewars.Tests.EditMode
                 var args=new object[]{
                     new BallisticPoint(start.X,height,start.Z),
                     new BallisticPoint(destination.X,targetHeight,destination.Z),
-                    p.HawkMissileRadius,shooter,PlayableOwner.Player,false,0,default(BallisticPoint),0d,0,PlayableOwner.Player
+                    p.HawkMissileRadius,shooter,PlayableOwner.Player,false,0,default(BallisticPoint),0d,0,PlayableOwner.Player,false
                 };
                 bool contacted=(bool)Call("AirContact",args);
                 int first=(int)args[6];

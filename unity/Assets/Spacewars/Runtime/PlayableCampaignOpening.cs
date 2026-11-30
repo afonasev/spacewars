@@ -88,7 +88,7 @@ namespace Spacewars.Runtime
                     {
                         var target=contacts.OrderBy(c=>{TryActor(c.Id,out var t);return Distance(n.Position,t.Position);}).First();TryActor(target.Id,out var tn);
                         u.Target=target.Id;u.ExplicitTarget=false;
-                        double brake=n.Radius+PlayableUnitRules.Speed(profile,u.Kind,UnitUpgraded(u))*dt;
+                        double brake=n.Radius+PlayableUnitRules.Speed(profile,u.Kind,UnitChassis(u))*dt;
                         if(n.Moving&&!CampaignReconOpening.Contains(region,n.Position,brake))
                         {campaignGuardStopPending[group]=true;InterruptBurst(u);u.Target=0;home=false;continue;}
                         if(Distance(n.Position,tn.Position)>PlayableUnitRules.Range(profile,u.Kind)&&!n.Moving&&!navigation.IsPending(u.Id)&&TryAttackApproach(u.Id,n.Position,tn.Position,out var approach))CombatMove(u.Id,approach);

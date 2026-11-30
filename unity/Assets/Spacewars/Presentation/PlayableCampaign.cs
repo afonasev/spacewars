@@ -12,6 +12,7 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableBootstrap
     {
         private OfflineMatchConfiguration campaignConfiguration;
+        private NativeMatchTelemetry pendingLobbyTelemetry;
         private Label campaignGoal,campaignHistory,campaignRadioText;
         private ScrollView campaignRadio;
         private Button campaignRetry;
@@ -43,16 +44,45 @@ namespace Spacewars.Presentation
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-eightPlayerPerformanceEvidence")>=0)
                 return PlayableRuntime.CreateEightPlayerPerformanceMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:balanceStore.ActiveAiProfile);
 #endif
-            var next=PlayableRuntime.CreateLobbyMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:balanceStore.ActiveAiProfile);
+            var next=PlayableRuntime.CreateLobbyMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:lanHost!=null?balanceStore.ReleasedAiProfile:balanceStore.ActiveAiProfile);
+            bool releaseProfile = balanceStore.MatchesPackagedRelease(profile, next.NativeAiProfile);
+            string profileLabel = releaseProfile
+                ? $"Релизный профиль {NativeBalanceStore.DefaultId}, версия {profile.Revision}"
+                : $"Пользовательский профиль, версия {profile.Revision}";
+            Debug.Log(profileLabel);
+            Record(profileLabel);
+            if (preparing)
+            {
+                var loadingProfile = loadingScreen.Q<Label>("loading-profile");
+                loadingProfile.text = profileLabel;
+                loadingProfile.style.display = DisplayStyle.Flex;
+            }
+            pendingLobbyTelemetry = null;
+            var config = next.MatchConfiguration;
+            if (lanHost == null && releaseProfile && NativeTelemetry.MatchEpoch >= 0 && !matchSetup.Spectator && !matchSetup.AiTestMap &&
+                config != null && config.Roster.Any(player => player.Control == OfflineControl.Human))
+            {
+                pendingLobbyTelemetry = new NativeMatchTelemetry(config, next.LobbyConfiguration);
+                if (!preparing)
+                    ActivateLobbyTelemetry(next);
+            }
             // Restart repeats this match's resolved corner layout; a new lobby launch may draw a new seed.
             if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is NereidaMap)matchSetup=next.LobbyConfiguration;
             return next;
+        }
+        private void ActivateLobbyTelemetry(PlayableRuntime match)
+        {
+            var telemetry = pendingLobbyTelemetry;
+            pendingLobbyTelemetry = null;
+            if (telemetry == null || match.IsStopped) return;
+            telemetry.Start();
+            match.ObserveMatchTelemetry(telemetry.Finish, telemetry.Discard);
         }
         private void LaunchCampaign()
         {
             if(preparing)return;
             inLobby=true;matchSetup=null;menuNavigation?.SetScope(null);preparing=preparingPresentation=true;cameraView.enabled=false;
-            loadingScreen.Q<Label>("loading-status").text="Подготовка миссии…";panelRoot.Add(loadingScreen);loadingScreen.style.display=DisplayStyle.Flex;
+            loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка миссии…";panelRoot.Add(loadingScreen);loadingScreen.style.display=DisplayStyle.Flex;
             StartCoroutine(LoadingPreparation.Run(PrepareCampaign(),FailLobbyPreparation));
         }
         private IEnumerator PrepareCampaign()

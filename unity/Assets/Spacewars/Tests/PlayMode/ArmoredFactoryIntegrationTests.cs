@@ -112,7 +112,7 @@ namespace Spacewars.Tests.PlayMode
             var host=new GameObject("Ordinary factory production witness");var app=host.AddComponent<PlayableBootstrap>();
             T Get<T>(string name)=>(T)typeof(PlayableBootstrap).GetField(name,Flags).GetValue(app);
             void Call(string name)=>typeof(PlayableBootstrap).GetMethod(name,Flags).Invoke(app,null);
-            void Submit(PlayableCommandKind kind,int[] ids=null)=>typeof(PlayableBootstrap).GetMethod("Submit",Flags).Invoke(app,new object[]{kind,ids,default(NavPoint),0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace});
+            void Submit(PlayableCommandKind kind,int[] ids=null)=>typeof(PlayableBootstrap).GetMethod("Submit",Flags).Invoke(app,new object[]{kind,ids,default(NavPoint),0,0L,PlayableEntityKind.Tank,PlayableResearchKind.TankChassis,PlayableOrderMode.Replace,0,null});
             Camera inspection=null;RenderTexture target=null;
             var trace=new List<string>();long traceTick=-30;string traceState=null;
             void Trace(string stage)
