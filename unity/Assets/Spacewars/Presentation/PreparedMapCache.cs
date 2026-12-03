@@ -44,7 +44,7 @@ namespace Spacewars.Presentation
         }
         static readonly JsonSerializerSettings geometrySettings=new JsonSerializerSettings{ContractResolver=new GeometryResolver()};
         public static string Key(IPlayableTerrain map,PlayableProfile profile,object extra=null)
-            =>Hash(Encoding.UTF8.GetBytes(FormatVersion+"|"+Application.unityVersion+"|"+QualitySettings.activeColorSpace+"|"+Stamp+"|"+JsonConvert.SerializeObject(map,geometrySettings)+(map is FoundryMap?"|standard-mine-aprons-v1":"")+"|"+(profile==null?"":JsonUtility.ToJson(profile.CopyData()))+"|"+JsonConvert.SerializeObject(extra)));
+            =>Hash(Encoding.UTF8.GetBytes(FormatVersion+"|"+Application.unityVersion+"|"+QualitySettings.activeColorSpace+"|"+Stamp+"|"+JsonConvert.SerializeObject(map,geometrySettings)+(map is FoundryMap?"|standard-mine-aprons-v1":map is NereidaMap?"|site-yards-v1":"")+"|"+(profile==null?"":JsonUtility.ToJson(profile.CopyData()))+"|"+JsonConvert.SerializeObject(extra)));
         static string DirectoryPath=>DirectoryOverride??Path.Combine(Application.persistentDataPath,"PreparedMaps",Application.isEditor?Hash(Encoding.UTF8.GetBytes(Application.dataPath)).Substring(0,12):"player");
         public static string VariantPath(string group,string key)=>Path.Combine(DirectoryPath,group+"-"+key+".swmap");
         public static void RememberPixels(Texture2D texture)=>retainedPixels[texture.GetInstanceID()]=texture.GetRawTextureData();

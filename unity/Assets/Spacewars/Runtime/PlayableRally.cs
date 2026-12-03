@@ -14,11 +14,21 @@ namespace Spacewars.Runtime
     internal sealed partial class PlayableDomain
     {
         private static readonly PlayableEntityKind[] RallyKinds={PlayableEntityKind.Tank,PlayableEntityKind.Explorer,PlayableEntityKind.Shkval};
+        internal struct RallyLane
+        {
+            public int Candidate,ProbeKey;
+            public long Request;
+            public bool Complete;
+            internal bool Matches(RallyLane other)=>Candidate==other.Candidate && ProbeKey==other.ProbeKey &&
+                Request==other.Request && Complete==other.Complete;
+        }
         private sealed class RallyWork
         {
-            public PlayableRallyIntentState Intent; public int Kind,Candidate;
-            public NavGeometry Geometry; public long RequestSequence;
+            public PlayableRallyIntentState Intent;
+            public NavGeometry Geometry;
+            public readonly RallyLane[] Lanes=new RallyLane[RallyKinds.Length];
             public NavPoint Target=>new NavPoint(Intent.TargetX,Intent.TargetZ);
+            public void Reset(){Array.Clear(Lanes,0,Lanes.Length);Geometry=null;}
         }
         private readonly AuthoritySlotMap<int,RallyWork> rallyWork=new AuthoritySlotMap<int,RallyWork>();
         private readonly List<PlayableCommandReceipt> rallyReceipts=new List<PlayableCommandReceipt>();
@@ -70,13 +80,13 @@ namespace Spacewars.Runtime
         internal PlayableCommandReceipt[] DrainRallyReceipts(){var result=rallyReceipts.ToArray();rallyReceipts.Clear();return result;}
         private void FinishRally(int id,RallyWork work,PlayableCommandStatus status,string message)
         {
-            navigation.CancelProbe(id);rallyWork.Remove(id);
+            CancelRallyProbes(work);rallyWork.Remove(id);
             rallyReceipts.Add(new PlayableCommandReceipt(work.Intent.Sequence,Tick,status,message,0,OwnerName(work.Intent.Owner)));
         }
         internal void CancelAllRally(){foreach(var row in rallyWork.ToArray())FinishRally(row.Key,row.Value,PlayableCommandStatus.Cancelled,"Runtime stopped.");}
         internal void SetRallyPaused(bool paused)
         {
-            if(paused&&!rallyPaused)foreach(var row in rallyWork){navigation.CancelProbe(row.Key);row.Value.RequestSequence=0;row.Value.Geometry=null;row.Value.Kind=0;row.Value.Candidate=0;}
+            if(paused&&!rallyPaused)foreach(var row in rallyWork){CancelRallyProbes(row.Value);row.Value.Reset();}
             rallyPaused=paused;
         }
         private static bool CompleteRallyRoute(NavigationRequest request,NavPoint[] route)
@@ -104,39 +114,65 @@ namespace Spacewars.Runtime
             navigation.RunHostStep(()=>{if(navigation.TryProbeAnswer(out var answer)){value=new RallyRouteResult(answer);taken=true;}});
             result=value;return taken;
         }
+        private void CancelRallyProbes(RallyWork work)
+        {
+            foreach(var lane in work.Lanes)
+                if(lane.Request!=0)navigation.CancelProbe(lane.ProbeKey);
+        }
+
+        // Probes have their own negative entity namespace. The request sequence
+        // distinguishes generations of work that reuse the same mailbox key.
+        private static int RallyProbeKey(int building,int kind)
+        {
+            long key=1L+((long)building-1)*RallyKinds.Length+kind;
+            // Large legacy IDs still make progress one footprint at a time.
+            return key<=int.MaxValue?(int)key:building;
+        }
+
         private void AdvanceRally()
         {
             if(rallyPaused)return;
             var answers=new Dictionary<long,RallyRouteResult>();
             while(TryTakeRallyResult(out var answer))answers[answer.Request]=answer;
+            if(rallyWork.Count==0)return;
+            var occupied=new HashSet<int>();
+            foreach(var work in rallyWork.Values)
+                foreach(var lane in work.Lanes)if(lane.Request!=0)occupied.Add(lane.ProbeKey);
             foreach(var row in rallyWork.OrderBy(r=>r.Key).ToArray())
             {
                 int id=row.Key;var work=row.Value;var b=RallyProducer(id,work.Intent.Owner);
                 if(b==null||b.Health<=0||Outcome!=PlayableMatchOutcome.Playing||work.Intent.Generation!=navigation.Generation){FinishRally(id,work,PlayableCommandStatus.Cancelled,"Producer no longer live/ready/owned.");continue;}
                 if(!ReferenceEquals(work.Geometry,Geometry)){
-                    navigation.CancelProbe(id);work.Geometry=Geometry;work.RequestSequence=0;work.Kind=0;work.Candidate=0;
+                    foreach(var lane in work.Lanes)if(lane.Request!=0)occupied.Remove(lane.ProbeKey);
+                    CancelRallyProbes(work);work.Reset();work.Geometry=Geometry;
                 }
-                if(work.RequestSequence!=0){
-                    if(!answers.TryGetValue(work.RequestSequence,out var answer)||answer.Session!=navigation.Generation||answer.Entity!=-id||answer.Order!=work.Intent.Sequence)continue;
-                    if(answer.Status==NavSolveStatus.CapacityExceeded){FinishRally(id,work,PlayableCommandStatus.Overflow,"Route capacity exceeded.");continue;}
-                    if(answer.Status==NavSolveStatus.InvalidEndpoint){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Invalid rally route endpoint.");continue;}
-                    if(answer.Status==NavSolveStatus.Stale){work.RequestSequence=0;continue;}
-                    if(answer.Status==NavSolveStatus.Ready&&answer.Complete){work.Kind++;work.Candidate=0;}
-                    else work.Candidate++;
-                    work.RequestSequence=0;
+                bool valid=true;
+                for(int index=0;index<RallyKinds.Length;index++){
+                    ref var lane=ref work.Lanes[index];
+                    if(lane.Complete)continue;
+                    if(lane.Request!=0){
+                        if(!answers.TryGetValue(lane.Request,out var result)||result.Session!=navigation.Generation||
+                            result.Entity!=-lane.ProbeKey||result.Order!=work.Intent.Sequence)continue;
+                        occupied.Remove(lane.ProbeKey);lane.Request=0;lane.ProbeKey=0;
+                        if(result.Status==NavSolveStatus.CapacityExceeded){FinishRally(id,work,PlayableCommandStatus.Overflow,"Route capacity exceeded.");valid=false;break;}
+                        if(result.Status==NavSolveStatus.InvalidEndpoint){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Invalid rally route endpoint.");valid=false;break;}
+                        if(result.Status==NavSolveStatus.Ready&&result.Complete){lane.Candidate=0;lane.Complete=true;continue;}
+                        if(result.Status!=NavSolveStatus.Stale)lane.Candidate++;
+                    }
+                    var kind=RallyKinds[index];
+                    double radius=PlayableUnitRules.Radius(profile,kind);
+                    if(!Geometry.IsFree(work.Target,radius)){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Invalid rally footprint.");valid=false;break;}
+                    int key=RallyProbeKey(id,index);
+                    if(occupied.Contains(key))continue;
+                    // Preserve the deterministic connector preference for each footprint.
+                    var exits=FactoryExitCandidates(b,kind).Select((point,order)=>new{point,order})
+                        .OrderBy(x=>Geometry.SegmentFree(x.point,work.Target,radius)?0:1).ThenBy(x=>x.order).Select(x=>x.point).ToArray();
+                    while(lane.Candidate<exits.Length&&!Geometry.IsFree(exits[lane.Candidate],radius))lane.Candidate++;
+                    if(lane.Candidate==exits.Length){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Unreachable rally point.");valid=false;break;}
+                    var request=navigation.Probe(key,work.Intent.Sequence,profile.Navigation.ForUnit(radius,PlayableUnitRules.Speed(profile,kind,false),PlayableUnitRules.Turn(profile,kind)),exits[lane.Candidate],work.Target);
+                    if(request!=null){lane.Request=request.Request;lane.ProbeKey=key;occupied.Add(key);}
                 }
-                if(work.Kind==RallyKinds.Length){StorePadRally(b,work.Target);FinishRally(id,work,PlayableCommandStatus.Applied,"Rally updated.");continue;}
-                var kind=RallyKinds[work.Kind];double radius=PlayableUnitRules.Radius(profile,kind);
-                if(!Geometry.IsFree(work.Target,radius)){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Invalid rally footprint.");continue;}
-                // Prefer an existing clear connector, preserving original tie order.
-                // Every footprint still needs a complete certified route proof;
-                // the production spawn exit policy is unchanged.
-                var exits=FactoryExitCandidates(b,kind).Select((point,index)=>new{point,index})
-                    .OrderBy(row=>Geometry.SegmentFree(row.point,work.Target,radius)?0:1).ThenBy(row=>row.index).Select(row=>row.point).ToArray();
-                // Bodies/HOLD are temporary occupancy, never topology obstacles.
-                while(work.Candidate<exits.Length&&!Geometry.IsFree(exits[work.Candidate],radius))work.Candidate++;
-                if(work.Candidate==exits.Length){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Unreachable rally point.");continue;}
-                work.RequestSequence=navigation.Probe(id,work.Intent.Sequence,profile.Navigation.ForUnit(radius,PlayableUnitRules.Speed(profile,kind,false),PlayableUnitRules.Turn(profile,kind)),exits[work.Candidate],work.Target)?.Request??0;
+                if(valid&&work.Lanes.All(l=>l.Complete)){StorePadRally(b,work.Target);FinishRally(id,work,PlayableCommandStatus.Applied,"Rally updated.");}
             }
         }
     }

@@ -81,30 +81,7 @@ namespace Spacewars.Runtime
             if(command.Kind==PlayableCommandKind.Follow&&(!units.TryGetValue(command.TargetId,out var leader)||Hostile(leader.Owner,owner)||ids.Contains(command.TargetId)))return PlayableCommandStatus.InvalidTarget;
             int[] ground=ids.Where(id=>units[id].Air==null).OrderBy(id=>id).ToArray();
             var aircraft=ids.Where(id=>units[id].Air!=null).OrderBy(id=>id).ToArray();
-            NavPoint[] destinations = Array.Empty<NavPoint>();
-            if (spatial)
-            {
-                if (ReplayAirAssignments != null)
-                {
-                    if (ReplayAirAssignments.Count == 0) throw new InvalidOperationException("Missing recorded air assignment.");
-                    destinations = ReplayAirAssignments.Peek().Resolve(Tick, command, aircraft);
-                    ReplayAirAssignments.Dequeue();
-                }
-                else
-                {
-                    var direction = ground.Length == 0
-                        ? AirFormationDirection(command.Target, aircraft)
-                        : navigation.GroundFormationDirection(command.Target, ground);
-                    var groundSlots = ground.Any(id => units[id].Kind == PlayableEntityKind.Tank) ||
-                        aircraft.Any(id => units[id].Kind == PlayableEntityKind.Skat)
-                        ? PreviewMixedGroundSlots(command, ground) : null;
-                    destinations = AirFormationDestinations(command.Target, aircraft, AirArrivalFootprints(aircraft),
-                        i => units[aircraft[i]].Air.Actor.Position, i => units[aircraft[i]].Kind,
-                        direction: direction, groundIds: ground, groundSlots: groundSlots, objective: RelayArrivalArea(command));
-                    AirAssignmentRecorded?.Invoke(new RecordedAirAssignment(Tick, command.Generation, command.Sequence,
-                        command.PlayerId, command.Kind, command.Mode, command.Target, aircraft, destinations));
-                }
-            }
+            var destinations = spatial ? ResolveAirOrderDestinations(command, ground, aircraft) : Array.Empty<NavPoint>();
             if(destinations==null)return PlayableCommandStatus.InvalidTarget;
             if(command.Mode==PlayableOrderMode.Append&&aircraft.Any(id=>(units[id].Air.Actor.Moving||units[id].CurrentOrder!=null)&&units[id].Air.Deferred.Count>=profile.UnitOrderQueueLimit))return PlayableCommandStatus.Overflow;
             if(ground.Length>0)
@@ -126,6 +103,32 @@ namespace Spacewars.Runtime
             if(recordHuman&&command.Origin==PlayableOrderOrigin.Human)RecordHumanAction(command.PlayerId);
             message="Aircraft order accepted.";return PlayableCommandStatus.Applied;
         }
+        private NavPoint[] ResolveAirOrderDestinations(PlayableCommand command, int[] ground, int[] aircraft)
+        {
+            NavPoint[] destinations;
+            if (ReplayAirAssignments != null)
+            {
+                if (ReplayAirAssignments.Count == 0) throw new InvalidOperationException("Missing recorded air assignment.");
+                destinations = ReplayAirAssignments.Peek().Resolve(Tick, command, aircraft);
+                ReplayAirAssignments.Dequeue();
+            }
+            else
+            {
+                var direction = ground.Length == 0
+                    ? AirFormationDirection(command.Target, aircraft)
+                    : navigation.GroundFormationDirection(command.Target, ground);
+                var groundSlots = ground.Any(id => units[id].Kind == PlayableEntityKind.Tank) ||
+                    aircraft.Any(id => units[id].Kind == PlayableEntityKind.Skat)
+                    ? PreviewMixedGroundSlots(command, ground) : null;
+                destinations = AirFormationDestinations(command.Target, aircraft, AirArrivalFootprints(aircraft),
+                    i => units[aircraft[i]].Air.Actor.Position, i => units[aircraft[i]].Kind,
+                    direction: direction, groundIds: ground, groundSlots: groundSlots, objective: RelayArrivalArea(command));
+                AirAssignmentRecorded?.Invoke(new RecordedAirAssignment(Tick, command.Generation, command.Sequence,
+                    command.PlayerId, command.Kind, command.Mode, command.Target, aircraft, destinations));
+            }
+            return destinations;
+        }
+
         private NavPoint[] PreviewMixedGroundSlots(PlayableCommand command, int[] ids)
         {
             if (ids.Length == 0 || command.Mode != PlayableOrderMode.Replace || !profile.UsesRecastGroundRoutes)
@@ -274,6 +277,8 @@ namespace Spacewars.Runtime
         private void SetAirOrder(Unit u,PlayableCommand command,NavPoint goal)
         {
             SetPreparedAirOrder(u, command, goal, ref nextOrderRevision, VisibleTarget);
+            if (u.CurrentOrder?.Kind == PlayableTacticalOrderKind.Attack &&
+                TryObserveDirectAttack(u.Owner, command.TargetId, out var lastSeen)) RememberDirectAttack(u, lastSeen);
             NotifyFlightDecision(u);
         }
         private void SetPreparedAirOrder(Unit u,PlayableCommand command,NavPoint goal,ref long revision,Func<PlayableOwner,int,bool> visible)
@@ -472,6 +477,8 @@ namespace Spacewars.Runtime
                     if(along<0||lateral>desiredSpeed)forward=0;
                 }
                 double vf=forward*(forward<0?Math.Min(n.Speed,profile.HawkReverseSpeed):desiredSpeed),vr=right*Math.Min(profile.HawkStrafeSpeed,desiredSpeed);
+                if(!a.Short&&!yielding&&!waitForRoute&&forward>0&&distance>profile.HawkShortDistance)
+                    vf=NavCrowdMotion.ForwardArcSpeed(desiredSpeed,forward,distance,yawSpeed);
                 var wanted=new NavPoint(vf*Math.Cos(n.Heading)-vr*Math.Sin(n.Heading),vf*Math.Sin(n.Heading)+vr*Math.Cos(n.Heading));
                 double speed=Distance(default,a.Velocity);double acceleration=Distance(default,wanted)<speed?braking:forwardAcceleration;
                 var delta=new NavPoint(wanted.X-a.Velocity.X,wanted.Z-a.Velocity.Z);double change=Distance(default,delta);double fraction=change>acceleration*dt?acceleration*dt/change:1;
@@ -557,7 +564,15 @@ namespace Spacewars.Runtime
                     if((u.Kind==PlayableEntityKind.Hawk||u.Kind==PlayableEntityKind.Leviathan)&&u.HasAttackMove&&u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove&&
                         (u.Target!=0||Distance(n.Position,u.AttackMove)>profile.Navigation.ArrivalTolerance))continue;
                     if(u.Kind==PlayableEntityKind.Hawk||u.Kind==PlayableEntityKind.Leviathan)u.HasAttackMove=false;
-                    a.LanSection=null;a.Short=false;n.Outcome=n.Held?NavigationOutcome.Held:NavigationOutcome.Arrived;if(u.DroneRepair.Detour||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Repair)continue;if(u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Move||u.CurrentOrder?.Kind==PlayableTacticalOrderKind.AttackMove)u.CurrentOrder=null;if(a.Deferred.Count>0){var command=a.Deferred.Dequeue();SetPreparedAirOrder(u,command,command.Target,ref frame.NextRevision,frame.VisibleTarget);}}
+                    a.LanSection=null;a.Short=false;n.Outcome=n.Held?NavigationOutcome.Held:NavigationOutcome.Arrived;
+                    if (u.DroneRepair.Detour || u.CurrentOrder?.Kind is PlayableTacticalOrderKind.Repair or PlayableTacticalOrderKind.Attack) continue;
+                    if (u.CurrentOrder?.Kind is PlayableTacticalOrderKind.Move or PlayableTacticalOrderKind.AttackMove) u.CurrentOrder=null;
+                    if (a.Deferred.Count > 0)
+                    {
+                        var command = a.Deferred.Dequeue();
+                        if (command.Kind != PlayableCommandKind.Attack || frame.VisibleTarget(u.Owner, command.TargetId))
+                            SetPreparedAirOrder(u, command, command.Target, ref frame.NextRevision, frame.VisibleTarget);
+                    }}
             }
         }
         private static void AdvanceAirYaw(AirState a,double desired,double dt,double yawSpeed,double acceleration)

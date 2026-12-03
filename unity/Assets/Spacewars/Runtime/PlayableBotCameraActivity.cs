@@ -8,8 +8,8 @@ namespace Spacewars.Runtime
     public sealed class BotCameraActivity
     {
         public readonly string OwnerId;public readonly long Generation,Sequence,Tick;public readonly NavPoint Position;
-        public BotCameraActivity(string owner,long generation,long sequence,long tick,NavPoint position)
-        {OwnerId=owner;Generation=generation;Sequence=sequence;Tick=tick;Position=position;}
+        public BotCameraActivity(string ownerId,long generation,long sequence,long tick,NavPoint position)
+        {OwnerId=ownerId;Generation=generation;Sequence=sequence;Tick=tick;Position=position;}
     }
     internal sealed partial class PlayableDomain
     {

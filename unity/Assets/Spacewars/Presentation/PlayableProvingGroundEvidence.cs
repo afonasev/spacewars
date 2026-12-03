@@ -51,8 +51,7 @@ namespace Spacewars.Presentation
                     (PlayableResearchKind.TankChassis,"Вепрь"),
                     (PlayableResearchKind.ExplorerAssaultGuns,"Исследователь"),
                     (PlayableResearchKind.ShkvalGuidance,"Шквал"),
-                    (PlayableResearchKind.HawkSalvoSystems,"Ястреб I"),
-                    (PlayableResearchKind.HawkWarheads,"Ястреб II"),
+                    (PlayableResearchKind.HawkSalvoSystems,"Ястреб"),
                     (PlayableResearchKind.IglaPiercing,"Игла")
                 };
                 Button Row(int side,PlayableResearchKind kind)=>root.Q<Button>("proving-research-"+side+"-"+kind);
@@ -70,11 +69,16 @@ namespace Spacewars.Presentation
                 Click(Row(0,PlayableResearchKind.TankChassis));
                 yield return Until(()=>runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.TankHull),"Vepr stage II applied");
                 Check(Stage(0,PlayableResearchKind.TankChassis)=="II","Vepr badge II");
-                Click(Row(0,PlayableResearchKind.HawkWarheads));
+                var hawk=Row(0,PlayableResearchKind.HawkSalvoSystems);
+                Check(Row(0,PlayableResearchKind.HawkWarheads)==null&&
+                    Row(1,PlayableResearchKind.HawkWarheads)==null,"one Hawk row per side");
+                Click(hawk);
+                yield return Until(()=>runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.HawkSalvoSystems),"Hawk stage I applied");
+                Check(Stage(0,PlayableResearchKind.HawkSalvoSystems)=="I"&&hawk.tooltip.StartsWith("Системы залпового огня · I"),"Hawk badge and tooltip I");
+                Click(hawk);
                 yield return Until(()=>runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.HawkWarheads),"Hawk stage II applied");
-                var hawk=Row(0,PlayableResearchKind.HawkWarheads);
-                Check(Stage(0,PlayableResearchKind.HawkWarheads)=="II"&&hawk.tooltip.StartsWith("Бронебойные боеголовки · II")&&
-                    Stage(0,PlayableResearchKind.HawkSalvoSystems)=="—","Hawk first and second rows keep independent selections and full tooltip names");
+                Check(Stage(0,PlayableResearchKind.HawkSalvoSystems)=="II"&&hawk.tooltip.StartsWith("Бронебойные боеголовки · II")&&
+                    runtime.ProvingGroundResearchSelection(0).Contains(PlayableResearchKind.HawkSalvoSystems),"Hawk stage II includes stage I");
                 if(provingUnitDetail!=null)provingUnitDetail.style.display=DisplayStyle.None;
                 yield return Frame("01-research-labels");
                 File.WriteAllText(Path.Combine(evidence,"proving-result.txt"),
@@ -89,8 +93,11 @@ namespace Spacewars.Presentation
                 var units=Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().Where(PlayableUnitRules.RangePlaceable).ToArray();
                 for(int side=0;side<2;side++)
                 {
-                    foreach(var kind in units)
+                    foreach(var faction in units.Select(PlayableFactions.Of).Distinct())
                     {
+                        Click(root.Q<Button>("proving-faction-"+side+"-"+faction));
+                        foreach(var kind in units.Where(k=>PlayableFactions.Of(k)==faction))
+                        {
                         var key=RadialActionPresentation.UnitArtwork(kind,false);
                         var button=root.Q<Button>("proving-unit-"+side+"-"+kind);
                         var portrait=button.Q<Image>("proving-unit-portrait");
@@ -98,6 +105,8 @@ namespace Spacewars.Presentation
                             portrait.uv.width<1&&button.Q<Image>("portrait-outline").uv==portrait.uv,
                             "portrait square crop side "+side+" "+kind);
                     }
+                    }
+                    Click(root.Q<Button>("proving-faction-"+side+"-"+PlayableFaction.Federation));
                 }
                 if(provingUnitDetail!=null)provingUnitDetail.style.display=DisplayStyle.None;
                 yield return Frame("01-proving-portraits");

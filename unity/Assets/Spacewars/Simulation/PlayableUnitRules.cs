@@ -4,6 +4,16 @@ using System.Linq;
 
 namespace Spacewars.Simulation
 {
+    public enum PlayableFaction { Federation, Guardians }
+
+    public static class PlayableFactions
+    {
+        public static PlayableFaction Of(PlayableEntityKind kind) =>
+            kind==PlayableEntityKind.Breacher ? PlayableFaction.Guardians : PlayableFaction.Federation;
+        public static string Name(PlayableFaction faction) =>
+            faction==PlayableFaction.Guardians ? "Стражи" : "Федерация";
+    }
+
     public enum DamageTarget { Ground, Air, Building }
     public enum TargetArmour { None, Light, Heavy, Structure }
     public enum DamageBonusTier { None, Light, Strong }
@@ -57,7 +67,7 @@ namespace Spacewars.Simulation
 
         public static TargetArmour Armour(PlayableEntityKind kind) => kind switch
         {
-            PlayableEntityKind.Tank or PlayableEntityKind.Igla or PlayableEntityKind.Cerberus or PlayableEntityKind.Leviathan => TargetArmour.Heavy,
+            PlayableEntityKind.Breacher or PlayableEntityKind.Tank or PlayableEntityKind.Igla or PlayableEntityKind.Cerberus or PlayableEntityKind.Leviathan => TargetArmour.Heavy,
             _ => TargetArmour.Light
         };
 
@@ -121,6 +131,8 @@ namespace Spacewars.Simulation
             double Hit(double damage)=>PlayableStatRounding.Damage(p,TypedDamage(p,damage*WeaponMultiplier(p,weaponLevel),armour,bonus));
             switch(kind)
             {
+                case PlayableEntityKind.Breacher:
+                    return new DamageEstimate(p.BreacherDamage,1,p.BreacherReload,p.BreacherReach);
                 case PlayableEntityKind.Leviathan:
                     return new DamageEstimate(Hit(p.LeviathanDamage),8,p.LeviathanPreparation+3*p.LeviathanInterval+p.LeviathanReload,p.LeviathanRange);
                 case PlayableEntityKind.Igla:
@@ -182,7 +194,7 @@ namespace Spacewars.Simulation
         public static PlayableEntityKind? ProductionKind(PlayableCommandKind command)
         {foreach(var row in productionCommands)if(row.Value==command)return row.Key;return null;}
         public static bool Supported(PlayableEntityKind k)=>productionCommands.ContainsKey(k);
-        public static bool RangePlaceable(PlayableEntityKind kind)=>Supported(kind);
+        public static bool RangePlaceable(PlayableEntityKind kind)=>kind==PlayableEntityKind.Breacher||Supported(kind);
         public static bool RequiresTierThree(PlayableEntityKind kind) => kind is PlayableEntityKind.Cerberus or PlayableEntityKind.Leviathan;
         public static bool Aircraft(PlayableEntityKind kind) => kind == PlayableEntityKind.Hawk || kind == PlayableEntityKind.Skat || kind == PlayableEntityKind.Leviathan;
         // C3.2 source is 3.02 m wide and 4.43 m long before the common actor scale.
@@ -193,7 +205,7 @@ namespace Spacewars.Simulation
         // Enclose the C3.2 hull and tracks in the shared circular ground footprint.
         // The swivelling weapon barrels do not contribute to movement clearance.
         public static double CerberusCollisionRadius(PlayableProfile p) => 2.63 * CerberusModelScale(p);
-        public static double Radius(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Leviathan?1.18:k==PlayableEntityKind.Igla?.65:k==PlayableEntityKind.Cerberus?CerberusCollisionRadius(p):Aircraft(k)?p.HawkRadius:k==PlayableEntityKind.Shkval?p.ShkvalCollisionRadius:k==PlayableEntityKind.Explorer?p.ExplorerCollisionRadius:p.TankCollisionRadius;
+        public static double Radius(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Breacher?.95:k==PlayableEntityKind.Leviathan?1.18:k==PlayableEntityKind.Igla?.65:k==PlayableEntityKind.Cerberus?CerberusCollisionRadius(p):Aircraft(k)?p.HawkRadius:k==PlayableEntityKind.Shkval?p.ShkvalCollisionRadius:k==PlayableEntityKind.Explorer?p.ExplorerCollisionRadius:p.TankCollisionRadius;
         public static double AirBuildingHeight(PlayableProfile profile,PlayableBuildingKind k)
         {
             if(k==PlayableBuildingKind.Hangar)return profile.HangarModelHeightMeters*profile.HangarModelScale;
@@ -211,12 +223,12 @@ namespace Spacewars.Simulation
             kind == PlayableEntityKind.Leviathan ? .94 : kind == PlayableEntityKind.Skat ? .387 * SkatModelScale : HawkBodyHeight(profile);
         public static double Speed(PlayableProfile p,PlayableEntitySnapshot unit)=>
             Speed(p,unit.Kind,p.TypedCombat?unit.Chassis:unit.Upgraded);
-        public static double Speed(PlayableProfile p,PlayableEntityKind k,bool chassis=false)=>k==PlayableEntityKind.Leviathan?p.LeviathanSpeed:k==PlayableEntityKind.Igla?p.IglaSpeed:k==PlayableEntityKind.Cerberus?p.CerberusSpeed:k==PlayableEntityKind.Skat?p.SkatSpeed:k==PlayableEntityKind.Hawk?p.HawkSpeed:k==PlayableEntityKind.Shkval?p.ShkvalSpeed:k==PlayableEntityKind.Explorer?p.ExplorerSpeed:chassis?p.TankChassisSpeed:p.TankSpeed;
+        public static double Speed(PlayableProfile p,PlayableEntityKind k,bool chassis=false)=>k==PlayableEntityKind.Breacher?p.BreacherSpeed:k==PlayableEntityKind.Leviathan?p.LeviathanSpeed:k==PlayableEntityKind.Igla?p.IglaSpeed:k==PlayableEntityKind.Cerberus?p.CerberusSpeed:k==PlayableEntityKind.Skat?p.SkatSpeed:k==PlayableEntityKind.Hawk?p.HawkSpeed:k==PlayableEntityKind.Shkval?p.ShkvalSpeed:k==PlayableEntityKind.Explorer?p.ExplorerSpeed:chassis?p.TankChassisSpeed:p.TankSpeed;
         public static double Turn(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Leviathan?1.4:k==PlayableEntityKind.Igla?p.IglaHullTurn:k==PlayableEntityKind.Cerberus?p.CerberusTurn*Math.PI/180:k==PlayableEntityKind.Skat?p.SkatYawSpeed:k==PlayableEntityKind.Hawk?p.HawkYawSpeed:k==PlayableEntityKind.Shkval?p.ShkvalTurnSpeed:k==PlayableEntityKind.Explorer?p.ExplorerTurnSpeed:p.TankTurnSpeed;
-        public static double Range(PlayableProfile p,PlayableEntityKind k,bool guidance=false)=>k==PlayableEntityKind.Leviathan?p.LeviathanRange:k==PlayableEntityKind.Igla?p.IglaRange:k==PlayableEntityKind.Cerberus?p.CerberusRange:k==PlayableEntityKind.Skat?p.SkatRepairRange:k==PlayableEntityKind.Hawk?p.HawkRange:k==PlayableEntityKind.Shkval?(guidance?p.ShkvalGuidanceRange:p.ShkvalBaseRange):k==PlayableEntityKind.Explorer?p.ExplorerRange:p.TankRange;
+        public static double Range(PlayableProfile p,PlayableEntityKind k,bool guidance=false)=>k==PlayableEntityKind.Breacher?p.BreacherReach:k==PlayableEntityKind.Leviathan?p.LeviathanRange:k==PlayableEntityKind.Igla?p.IglaRange:k==PlayableEntityKind.Cerberus?p.CerberusRange:k==PlayableEntityKind.Skat?p.SkatRepairRange:k==PlayableEntityKind.Hawk?p.HawkRange:k==PlayableEntityKind.Shkval?(guidance?p.ShkvalGuidanceRange:p.ShkvalBaseRange):k==PlayableEntityKind.Explorer?p.ExplorerRange:p.TankRange;
         public static double ShkvalFireInterval(PlayableProfile p,bool guidance)=>p.ShkvalFireIntervalMs/1000d*(guidance?p.ShkvalGuidanceFireIntervalMultiplier:1);
         public static double ShkvalBlastRadius(PlayableProfile p,bool guidance)=>guidance?p.ShkvalBlastRadius:p.ShkvalBaseBlastRadius;
-        public static double Vision(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Igla?p.IglaVision:k==PlayableEntityKind.Cerberus?p.CerberusVision:k==PlayableEntityKind.Skat?p.SkatVision:k==PlayableEntityKind.Hawk?p.HawkVision:k==PlayableEntityKind.Shkval?p.ShkvalVision:k==PlayableEntityKind.Explorer?p.ExplorerVision:p.TankVisionRange;
+        public static double Vision(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Breacher?p.BreacherVision:k==PlayableEntityKind.Igla?p.IglaVision:k==PlayableEntityKind.Cerberus?p.CerberusVision:k==PlayableEntityKind.Skat?p.SkatVision:k==PlayableEntityKind.Hawk?p.HawkVision:k==PlayableEntityKind.Shkval?p.ShkvalVision:k==PlayableEntityKind.Explorer?p.ExplorerVision:p.TankVisionRange;
         public static double MaximumHealth(PlayableProfile p,PlayableEntitySnapshot u)=>u.MaxHealth>0?u.MaxHealth:PlayableStatRounding.MaximumHealth(p,Health(p,u.Kind));
         // Combat strength compares remaining HP against a standard unit of the same kind.
         public static double CombatEndurance(PlayableProfile p,PlayableEntitySnapshot u) =>
@@ -224,9 +236,9 @@ namespace Spacewars.Simulation
         public static double CombatEndurance(PlayableProfile p,PlayableEntityKind kind,double remainingHealth) =>
             remainingHealth/PlayableStatRounding.MaximumHealth(p,Health(p,kind));
         public static double HealthRatio(PlayableProfile p,PlayableEntitySnapshot u)=>(u.ExactHealth??u.Health)/MaximumHealth(p,u);
-        public static int Health(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Leviathan?p.LeviathanHealth:k==PlayableEntityKind.Igla?p.IglaHealth:k==PlayableEntityKind.Cerberus?p.CerberusHealth:k==PlayableEntityKind.Skat?p.SkatHealth:k==PlayableEntityKind.Hawk?(int)p.HawkHealth:k==PlayableEntityKind.Shkval?p.ShkvalHealth:k==PlayableEntityKind.Explorer?p.ExplorerHealth:p.TankHealth;
-        public static int Cost(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Leviathan?p.LeviathanCost:k==PlayableEntityKind.Igla?p.IglaCreditCost:k==PlayableEntityKind.Cerberus?p.CerberusCreditCost:k==PlayableEntityKind.Skat?p.SkatCreditCost:k==PlayableEntityKind.Hawk?(int)p.HawkCreditCost:k==PlayableEntityKind.Shkval?p.ShkvalCreditCost:k==PlayableEntityKind.Explorer?p.ExplorerCreditCost:p.TankCreditCost;
-        public static int Population(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Leviathan?p.LeviathanSupply:k==PlayableEntityKind.Igla?p.IglaPopulation:k==PlayableEntityKind.Cerberus?p.CerberusPopulation:k==PlayableEntityKind.Skat?p.SkatPopulationCost:k==PlayableEntityKind.Hawk?(int)p.HawkPopulationCost:k==PlayableEntityKind.Shkval?p.ShkvalPopulationCost:k==PlayableEntityKind.Explorer?p.ExplorerPopulationCost:p.TankPopulationCost;
+        public static int Health(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Breacher?p.BreacherHealth:k==PlayableEntityKind.Leviathan?p.LeviathanHealth:k==PlayableEntityKind.Igla?p.IglaHealth:k==PlayableEntityKind.Cerberus?p.CerberusHealth:k==PlayableEntityKind.Skat?p.SkatHealth:k==PlayableEntityKind.Hawk?(int)p.HawkHealth:k==PlayableEntityKind.Shkval?p.ShkvalHealth:k==PlayableEntityKind.Explorer?p.ExplorerHealth:p.TankHealth;
+        public static int Cost(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Breacher?p.BreacherCreditCost:k==PlayableEntityKind.Leviathan?p.LeviathanCost:k==PlayableEntityKind.Igla?p.IglaCreditCost:k==PlayableEntityKind.Cerberus?p.CerberusCreditCost:k==PlayableEntityKind.Skat?p.SkatCreditCost:k==PlayableEntityKind.Hawk?(int)p.HawkCreditCost:k==PlayableEntityKind.Shkval?p.ShkvalCreditCost:k==PlayableEntityKind.Explorer?p.ExplorerCreditCost:p.TankCreditCost;
+        public static int Population(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Breacher?p.BreacherPopulation:k==PlayableEntityKind.Leviathan?p.LeviathanSupply:k==PlayableEntityKind.Igla?p.IglaPopulation:k==PlayableEntityKind.Cerberus?p.CerberusPopulation:k==PlayableEntityKind.Skat?p.SkatPopulationCost:k==PlayableEntityKind.Hawk?(int)p.HawkPopulationCost:k==PlayableEntityKind.Shkval?p.ShkvalPopulationCost:k==PlayableEntityKind.Explorer?p.ExplorerPopulationCost:p.TankPopulationCost;
         public static double Duration(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Leviathan?p.LeviathanDuration:k==PlayableEntityKind.Igla?p.IglaDuration:k==PlayableEntityKind.Cerberus?p.CerberusDuration:k==PlayableEntityKind.Skat?p.SkatProductionSeconds:k==PlayableEntityKind.Hawk?p.HawkProductionSeconds:k==PlayableEntityKind.Shkval?p.ShkvalProductionDurationSec:k==PlayableEntityKind.Explorer?p.ExplorerProductionDurationSec:p.TankProductionSeconds;
     }
 }

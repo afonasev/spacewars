@@ -3,6 +3,8 @@ using UnityEngine;
 
 namespace Spacewars.Presentation
 {
+    public enum PolarSnowfall { Light, Heavy, Blizzard }
+
     [Serializable]
     public sealed class CrossingsAtmosphereProfile
     {
@@ -11,22 +13,52 @@ namespace Spacewars.Presentation
             public float at, elevation, azimuth, intensity, saturation, ambient, shadow;
         }
         public string id;
+        public bool orbitalSun, dryClouds, cloudOnly, occasionalDrizzle;
+        public float cloudEdgeInset;
+        public float cloudCellMetres = 28f, cloudShadowStrength = .52f;
+        public float orbitalElevation;
         public bool urbanRain;
         public bool volcanicAsh;
         public int ashFlakes, farAshFlakes;
+        public int stormFlakes, farStormFlakes;
         public float ashFallChance, ashFlakeRadius, rumbleRange;
         public IndustrialLightingProfile meridianNight;
         public float nightMinute;
-        public int[] morningWindowMinutes, gustRestSeconds;
-        public Vector2[] basinCenters;
+        public int[] morningWindowMinutes, eveningWindowMinutes, gustRestSeconds;
+        public bool IsHighland => id == "moss-highland-atmosphere";
+        public bool IsPolar => id == "nereida-polar-weather";
+        public bool IsBasalt => id == "basalt-crown-atmosphere";
         public bool IsMeridian => meridianNight != null && id == "meridian-atmosphere-v1";
+        public int weatherGridCells;
         public int[] showerSeconds;
         public int revision, phaseCount, rainStrips, farRainStrips, dustWisps;
         public float cycleMinutes, transitionSeconds, weatherVolume;
         public int[] startMinutes, clearSeconds, weatherSeconds, gustSeconds;
         public Sky[] light;
-        public static CrossingsAtmosphereProfile Load(bool city = false, bool meridian = false, bool foundry = false) =>
-            JsonUtility.FromJson<CrossingsAtmosphereProfile>(Resources.Load<TextAsset>(foundry ? "FoundryAtmosphere" : meridian ? "MeridianAtmosphere" : city ? "NovaCityAtmosphere" : "CrossingsAtmosphere").text);
+        public static CrossingsAtmosphereProfile Load(bool city = false, bool meridian = false, bool foundry = false, bool dock = false, bool basalt = false, bool highland = false, bool polar = false) =>
+            LoadResource(polar ? "NereidaAtmosphere" : highland ? "MossHighlandAtmosphere" : basalt ? "BasaltCrownAtmosphere" : dock ? "NullDockAtmosphere" : foundry ? "FoundryAtmosphere" : meridian ? "MeridianAtmosphere" : city ? "NovaCityAtmosphere" : "CrossingsAtmosphere");
+
+        public static CrossingsAtmosphereProfile LoadResource(string name) =>
+            JsonUtility.FromJson<CrossingsAtmosphereProfile>(Resources.Load<TextAsset>(name).text);
+
+        public static string MapResource(Spacewars.Simulation.IPlayableTerrain map)
+        {
+            switch (map)
+            {
+                case Spacewars.Simulation.ThreeCrossingsMap _: return "CrossingsAtmosphere";
+                case Spacewars.Simulation.WhiteMeridianMap _: return "MeridianAtmosphere";
+                case Spacewars.Simulation.AntennaCityMap _: return "NovaCityAtmosphere";
+                case Spacewars.Simulation.FoundryMap _: return "FoundryAtmosphere";
+                case Spacewars.Simulation.BasaltCrownMap _: return "BasaltCrownAtmosphere";
+                case Spacewars.Simulation.MossHighlandMap _: return "MossHighlandAtmosphere";
+                case Spacewars.Simulation.NereidaMap _: return "NereidaAtmosphere";
+                case Spacewars.Simulation.NullDockMap _: return "NullDockAtmosphere";
+                case Spacewars.Simulation.DeafMirrorMap _: return "LunarAtmosphere";
+                case Spacewars.Simulation.AiTestMap _: return "RangeAtmosphere";
+                case Spacewars.Simulation.CrimsonGroveMap _: return "GroveAtmosphere";
+                default: return null;
+            }
+        }
     }
 
     // Everything is indexed by the match clock. Looking up a restored tick never
@@ -40,11 +72,14 @@ namespace Spacewars.Presentation
         public readonly CrossingsAtmosphereProfile Profile;
         public readonly float StartMinute;
         readonly int[] ends;
+        readonly float[] cloudSpells;
+        readonly PolarSnowfall[] snowfall;
         readonly Vector3[] strengths; // Precipitation, wind-blown material, mist.
         readonly int[] gustStarts, gustLengths;
         readonly int period, offset;
         readonly MeridianDaylight meridianSky;
         Light lastSun;
+        Quaternion orbitalBaseRotation, lastOrbitalRotation;
         Color lastFill, lastColor;
         float lastIntensity, lastShadow;
 
@@ -53,9 +88,12 @@ namespace Spacewars.Presentation
             Profile = profile;
             var random = new System.Random(seed ^ 0x362a59);
             StartMinute = profile.startMinutes[profile.IsMeridian ? WhiteMeridianLightingVariants.Index(seed) : random.Next(profile.startMinutes.Length)];
+            if (profile.orbitalSun) return;
             if (profile.IsMeridian) meridianSky = new MeridianDaylight(profile);
             ends = new int[profile.phaseCount];
             strengths = new Vector3[ends.Length];
+            cloudSpells = new float[ends.Length];
+            if (profile.IsPolar) snowfall = new PolarSnowfall[ends.Length];
             gustStarts = new int[ends.Length];
             gustLengths = new int[ends.Length];
             // Keep weather phases and the starting sun stable for existing seeds.
@@ -71,6 +109,23 @@ namespace Spacewars.Presentation
                 {
                     int type = random.Next(5);
                     float strength = .45f + .55f * (float)random.NextDouble();
+                    if (profile.dryClouds && type == 0)
+                    {
+                        cloudSpells[i] = strength;
+                        continue;
+                    }
+                    if (profile.cloudOnly || profile.occasionalDrizzle)
+                    {
+                        if (profile.occasionalDrizzle && type == 1)
+                            strengths[i].x = .32f + .12f * strength;
+                        continue;
+                    }
+                    if (profile.IsPolar)
+                    {
+                        snowfall[i] = type == 3 ? PolarSnowfall.Heavy : type == 4 ? PolarSnowfall.Blizzard : PolarSnowfall.Light;
+                        strengths[i] = new Vector3(strength, strength, 0);
+                        continue;
+                    }
                     if (profile.volcanicAsh)
                     {
                         float ash = random.NextDouble() < profile.ashFallChance ? .75f + .25f * strength : 0;
@@ -79,16 +134,16 @@ namespace Spacewars.Presentation
                         gustStarts[i] = gustRandom.Next(profile.gustRestSeconds[0], profile.gustRestSeconds[1] + 1);
                         continue;
                     }
-                    if (profile.IsMeridian)
+                    if (profile.IsMeridian || profile.IsBasalt)
                     {
                         gustLengths[i] = gustRandom.Next(profile.gustSeconds[0], profile.gustSeconds[1] + 1);
                         gustStarts[i] = gustRandom.Next(profile.gustRestSeconds[0], profile.gustRestSeconds[1] + 1);
-                        strengths[i] = new Vector3(0, strength, type < 2 ? strength : 0);
+                        strengths[i] = new Vector3(0, strength, profile.IsBasalt || type < 2 ? strength : 0);
                         continue;
                     }
                     if (profile.urbanRain)
                     {
-                        bool shower = type == 4;
+                        bool shower = profile.IsHighland || type == 4;
                         strengths[i].x = shower ? .85f + .15f * strength : .30f + .15f * strength;
                         if (shower)
                         {
@@ -109,14 +164,41 @@ namespace Spacewars.Presentation
             offset = random.Next(period);
         }
 
+        public PolarSnowfall SnowfallAt(double seconds)
+        {
+            if (snowfall == null) return PolarSnowfall.Light;
+            int index = Array.BinarySearch(ends, (int)((seconds + offset) % period) + 1);
+            return snowfall[index < 0 ? ~index : index];
+        }
+
+        public float DryCloudCover(double seconds)
+        {
+            if (!Profile.dryClouds) return 0;
+            double t = (seconds + offset) % period;
+            int i = Array.BinarySearch(ends, (int)t + 1);
+            if (i < 0) i = ~i;
+            int start = i == 0 ? 0 : ends[i - 1];
+            float edge = (float)Math.Min(t - start, ends[i] - t);
+            return cloudSpells[i] * Mathf.SmoothStep(0, 1, edge / Profile.transitionSeconds);
+        }
+
         public Vector3 Weather(double seconds) => Weather(seconds, seconds);
 
         public Vector3 Weather(double seconds, double skySeconds)
         {
+            if (Profile.orbitalSun) return Vector3.zero;
             double t = (seconds + offset) % period;
             int i = Array.BinarySearch(ends, (int)t + 1);
             if (i < 0) i = ~i;
             float age = (float)(t - (i == 0 ? 0 : ends[i - 1]));
+            if (Profile.IsPolar)
+            {
+                float minute = (float)((skySeconds / 60 + StartMinute) % Profile.cycleMinutes);
+                float duration = ends[i] - (i == 0 ? 0 : ends[i - 1]);
+                float envelope = Mathf.SmoothStep(0, 1, Mathf.Min(age, duration-age)/Profile.transitionSeconds);
+                return new Vector3(strengths[i].x * WindowStrength(minute, Profile.eveningWindowMinutes, Profile.cycleMinutes),
+                    strengths[i].y * WindowStrength(minute, Profile.morningWindowMinutes, Profile.cycleMinutes), 0) * envelope;
+            }
             if (Profile.volcanicAsh)
             {
                 if (gustLengths[i] == 0) return Vector3.zero;
@@ -127,22 +209,21 @@ namespace Spacewars.Presentation
                     ? Mathf.SmoothStep(0, 1, Mathf.Min(gustAge, gustLengths[i] - gustAge) / 3f) : 0;
                 return new Vector3(strengths[i].x, strengths[i].y * (.28f + .72f * gust), 0) * envelope;
             }
-            if (meridianSky != null)
+            if (meridianSky != null || Profile.IsBasalt)
             {
                 if (gustLengths[i] == 0) return Vector3.zero;
                 float duration = ends[i] - (i == 0 ? 0 : ends[i - 1]);
                 float duskOrDawn = (float)((skySeconds / 60 + StartMinute) % Profile.cycleMinutes);
-                var window = Profile.morningWindowMinutes;
-                if (duskOrDawn >= Profile.cycleMinutes + window[0]) duskOrDawn -= Profile.cycleMinutes;
-                float morning = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(window[0], window[1], duskOrDawn)) *
-                    (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(window[2], window[3], duskOrDawn)));
+                float morning = WindowStrength(duskOrDawn, Profile.morningWindowMinutes, Profile.cycleMinutes);
                 float mist = strengths[i].z > 0 ? morning : 0;
                 float gustAge = age % (gustLengths[i] + gustStarts[i]);
                 float gustStart = age - gustAge;
+                float fadeSeconds = Profile.IsBasalt ? gustLengths[i] * .38f : 3f;
                 float gust = gustStart + gustLengths[i] <= duration
-                    ? Mathf.SmoothStep(0, 1, Mathf.Clamp01(Mathf.Min(gustAge, gustLengths[i] - gustAge) / 3)) : 0;
+                    ? Mathf.SmoothStep(0, 1, Mathf.Clamp01(Mathf.Min(gustAge, gustLengths[i] - gustAge) / fadeSeconds)) : 0;
                 float bank = Mathf.SmoothStep(0, 1, Mathf.Clamp01(Mathf.Min(age, duration - age) / Profile.transitionSeconds));
-                return new Vector3(0, strengths[i].y * gust * (1 - mist), strengths[i].z * mist * bank);
+                float windWindow = Profile.IsBasalt ? WindowStrength(duskOrDawn, Profile.eveningWindowMinutes, Profile.cycleMinutes) : 1 - mist;
+                return new Vector3(0, strengths[i].y * gust * windWindow, strengths[i].z * mist * bank);
             }
             int last = (i + ends.Length - 1) % ends.Length;
             if (Profile.urbanRain && gustLengths[i] > 0)
@@ -168,6 +249,19 @@ namespace Spacewars.Presentation
             return weather;
         }
 
+        static float WindowStrength(float minute, int[] window, float cycle)
+        {
+            if (minute >= cycle + window[0]) minute -= cycle;
+            return Mathf.SmoothStep(0, 1, Mathf.InverseLerp(window[0], window[1], minute)) *
+                (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(window[2], window[3], minute)));
+        }
+
+        internal float VehicleDustStrength(double seconds)
+        {
+            float rain = Weather(seconds).x;
+            return rain > 0 ? 0 : 1 - Mathf.Clamp01(RoadWetness(seconds, 0));
+        }
+
         // Sample recent rain on the match clock, including after a replay seek.
         public float RoadWetness(double seconds, float rain)
         {
@@ -180,6 +274,17 @@ namespace Spacewars.Presentation
         public void Illuminate(Light sun, double seconds, float rain)
         {
             float phase = (float)(((seconds / 60 + StartMinute) / Profile.cycleMinutes) % 1);
+            if (Profile.orbitalSun)
+            {
+                // A graphics-settings rebind supplies a new base direction for the orbit.
+                if (lastSun != sun || sun.transform.rotation != lastOrbitalRotation)
+                    orbitalBaseRotation = Profile.orbitalElevation > 0
+                        ? Quaternion.Euler(Profile.orbitalElevation,sun.transform.eulerAngles.y,0) : sun.transform.rotation;
+                sun.transform.rotation = Quaternion.AngleAxis(360 * phase, Vector3.up) * orbitalBaseRotation;
+                lastOrbitalRotation = sun.transform.rotation;
+                lastSun = sun;
+                return;
+            }
             if (meridianSky != null)
             {
                 meridianSky.Sample(phase, out var rotation, out var direct, out var ambient, out var power, out var opacity);
@@ -200,10 +305,13 @@ namespace Spacewars.Presentation
             float night = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.53f, .65f, phase)) *
                 (1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.88f, 1, phase)));
             float saturation = Mathf.Lerp(a.saturation, b.saturation, t);
-            Color warm = Color.HSVToRGB(.086f, saturation, 1);
+            float hue = Profile.IsPolar
+                ? Mathf.Lerp(.086f, .97f - 1, WindowStrength(phase * Profile.cycleMinutes, Profile.eveningWindowMinutes, Profile.cycleMinutes))
+                : .086f;
+            Color warm = Color.HSVToRGB(Mathf.Repeat(hue,1), saturation, 1);
             Color cool = Color.HSVToRGB(.61f, saturation + .14f, 1);
             float coolMix = night;
-            if (Profile.urbanRain)
+            if (Profile.urbanRain || Profile.IsBasalt || Profile.IsPolar)
             {
                 float morning = 1 - Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.10f, .27f, phase));
                 float dawn = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.88f, 1, phase));

@@ -16,7 +16,7 @@ namespace Spacewars.Presentation
         public static void SetInt(string key,int value)=>Apply(()=>PlayerPrefs.SetInt(key,value));
         public static Action Capture()
         {
-            var intKeys=Ints.Concat(NativeGraphicsSettings.PreferenceKeys.Where(k=>k.EndsWith("bloomEnabled")||k.EndsWith("occlusionEnabled"))).Distinct().ToArray();
+            var intKeys=Ints.Concat(NativeGraphicsSettings.ToggleKeys).Distinct().ToArray();
             var ints=intKeys.ToDictionary(k=>k,k=>new KeyValuePair<bool,int>(PlayerPrefs.HasKey(k),PlayerPrefs.GetInt(k)));
             var floats=Floats.Concat(NativeGraphicsSettings.PreferenceKeys.Except(intKeys)).Distinct().ToDictionary(k=>k,k=>new KeyValuePair<bool,float>(PlayerPrefs.HasKey(k),PlayerPrefs.GetFloat(k)));
             return ()=>{

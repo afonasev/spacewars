@@ -101,6 +101,92 @@ namespace Spacewars.Tests.PlayMode
             }
         }
 
+        [UnityTest, Timeout(180000)]
+        public IEnumerator LocalLobbyRecordsAndReopensMatchThroughReplayLibrary()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "spacewars-native-replay-" + Guid.NewGuid().ToString("N"));
+            var library = new MatchReplayLibrary(path);
+            PlayableRuntime match = null;
+            try
+            {
+                CreateHost();
+                Set("replayLibrary", library);
+                Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice").value = PlayableBootstrap.NereidaLobbyName;
+                var lobby = Get<NativeLobbyConfiguration>("lobbySetup");
+                lobby.HasExplicitSeed = true;
+                lobby.ExplicitSeed = Seed;
+                Call("LaunchLobbyMatch");
+
+                double deadline = Time.realtimeSinceStartupAsDouble + 120;
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    Frame();
+                    match = Get<PlayableRuntime>("runtime");
+                    if (!Get<bool>("preparing") && match?.Latest.Tick > 3) break;
+                    if (match?.IsStopped == true) break;
+                    yield return null;
+                }
+                Assert.That(match?.Latest?.Tick, Is.GreaterThan(3), UiFailure());
+                Assert.That(match.Latest.Failure, Is.Null.Or.Empty);
+                match.RequestFinish();
+                deadline = Time.realtimeSinceStartupAsDouble + 12;
+                while (Time.realtimeSinceStartupAsDouble < deadline && !library.Read().Last.HasValue)
+                {
+                    Frame();
+                    yield return null;
+                }
+                var entry = library.Read().Entries.Single();
+                Assert.That(entry.Match.Statistics, Is.Not.Null);
+                Assert.That(entry.Match.LastTick, Is.EqualTo(match.Result.Tick));
+                Assert.That(Get<VisualElement>("root").Q<Button>("result-save-replay"), Is.Not.Null);
+                Call("ReturnToMainMenu");
+                deadline = Time.realtimeSinceStartupAsDouble + 12;
+                while (Time.realtimeSinceStartupAsDouble < deadline && Get<PlayableRuntime>("runtime") != null)
+                {
+                    Frame();
+                    yield return null;
+                }
+                Assert.That(Get<PlayableRuntime>("runtime"), Is.Null);
+
+                Call("ShowReplayLibrary");
+                Assert.That(Get<VisualElement>("replayScreen").Q<Button>("replay-watch").enabledSelf, Is.True);
+                var map = (PlayableProfile)typeof(PlayableBootstrap).GetMethod("ReplayMap", BindingFlags.Static | BindingFlags.NonPublic)
+                    .Invoke(null, new object[] { entry.Match });
+                Call("OpenReplayPlayback", entry, map);
+                deadline = Time.realtimeSinceStartupAsDouble + 45;
+                while (Time.realtimeSinceStartupAsDouble < deadline && Get<bool>("preparing"))
+                {
+                    Frame();
+                    yield return null;
+                }
+                Frame();
+                var playback = Get<MatchReplayPlayback>("replayPlayback");
+                Assert.That(playback, Is.Not.Null);
+                Assert.That(Get<VisualElement>("replayControls").Q<Slider>("replay-position"), Is.Not.Null);
+                Call("SeekReplay", playback.Duration / 2);
+                Call("SeekReplay", playback.Duration);
+                var queued = Get<System.Threading.Tasks.Task<MatchReplayPlayback.PreparedSeek>>("replaySeek");
+                Assert.That(queued, Is.Not.Null);
+                double seekDeadline = Time.realtimeSinceStartupAsDouble + 5;
+                do
+                {
+                    Frame();
+                    if (Get<System.Threading.Tasks.Task<MatchReplayPlayback.PreparedSeek>>("replaySeek") == null)
+                        break;
+                    yield return null;
+                }
+                while (Time.realtimeSinceStartupAsDouble < seekDeadline);
+                Assert.That(Get<PlayableSnapshot>("view").Tick, Is.EqualTo(entry.Match.LastTick));
+                Call("ExitReplayPlayback", true);
+                Assert.That(Get<VisualElement>("root").Q<Button>("result-menu").text, Is.EqualTo("К повторам"));
+            }
+            finally
+            {
+                match?.RequestStop();
+                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+            }
+        }
+
         [UnityTest] public IEnumerator EveryLobbyMapReachesLiveGameplay()=>RunCatalog(60,15,"launch");
         [UnityTest,Timeout(1800000)] public IEnumerator EveryLobbyMapContinuesWithoutErrors()=>RunCatalog(1800,180,"continuation");
         IEnumerator RunCatalog(int liveTicks,float liveBudget,string packet)
@@ -113,7 +199,7 @@ namespace Spacewars.Tests.PlayMode
             Application.logMessageReceived+=Log;LogAssert.ignoreFailingMessages=true;
             try{
                 CreateHost();var maps=Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice").choices.ToArray();UnityEngine.Object.DestroyImmediate(host);host=null;app=null;yield return null;
-                Assert.AreEqual(11,maps.Length,"Every shipped lobby map must be covered.");var ordered=maps.OrderBy(m=>m==AntennaCityMap.DisplayName?0:1).ToArray();
+                Assert.AreEqual(12,maps.Length,"Every shipped lobby map must be covered.");var ordered=maps.OrderBy(m=>m==AntennaCityMap.DisplayName?0:1).ToArray();
                 for(int index=0;index<ordered.Length;index++){
                     current=new Result{map=ordered[index]};report.maps.Add(current);Save();if(!string.IsNullOrEmpty(folder))File.WriteAllText(Path.Combine(folder,"phase.txt"),(index+1)+"/"+ordered.Length+" "+current.map+" preparation");
                     PlayableRuntime launched=null;Exception setup=null;float started=Time.realtimeSinceStartup;

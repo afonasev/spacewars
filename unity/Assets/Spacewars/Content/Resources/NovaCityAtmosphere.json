@@ -1,6 +1,10 @@
 {
   "id": "nova-city-atmosphere",
   "revision": 1,
+  "dryClouds": true,
+  "cloudEdgeInset": 0.055,
+  "cloudCellMetres": 14,
+  "cloudShadowStrength": 0.80,
   "cycleMinutes": 100,
   "startMinutes": [
     7,

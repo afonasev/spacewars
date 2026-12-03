@@ -246,7 +246,7 @@ namespace Spacewars.Runtime
             var removals=new System.Collections.Generic.List<Building>();
             foreach(var victim in victims){
                 int id=victim.Id;
-                if(units.TryGetValue(id,out var unit)&&!Frozen(unit)&&unit.Health-DamageFor(id)<=0&&TryActor(id,out var actor))prospective.Add(id,CreateUnitWreck(unit,actor));
+                if(units.TryGetValue(id,out var unit)&&!Frozen(unit)&&unit.Health<=MatrixDamage(id,DamageFor(id))&&TryActor(id,out var actor))prospective.Add(id,CreateUnitWreck(unit,actor));
                 if(buildings.TryGetValue(id,out var building)&&building.Phase!=ConstructionPhase.Pending&&
                     building.Health-DamageFor(id)*(building.Ready?1:profile.ConstructionDamageMultiplier)<=0)removals.Add(building);
             }
@@ -260,6 +260,9 @@ namespace Spacewars.Runtime
             SalvoTrace.Record(SalvoPhase.Published,prospective.Count);
             foreach(int id in wreckVictims)wrecks[id]=wrecks[id].Destroy(Tick,p.Kind);
             MarkMinesForAreaDamage(point,radius);
+            MarkGround(directId != 0 || buildingHit ? BattleMarkKind.Splash : BattleMarkKind.Shell,
+                point.Ground, radius * (directId != 0 || buildingHit ? .70 : .49),
+                Math.Atan2(point.Z-segmentStart.Z,point.X-segmentStart.X), point.Y, visibleMask);
             impacts.Add(new PlayableImpactSnapshot(p.Id,p.Faction,point,radius,Tick,visibleMask));
 
             var incoming=new NavPoint(point.X-segmentStart.X,point.Z-segmentStart.Z);
@@ -270,7 +273,7 @@ namespace Spacewars.Runtime
                 int id=victim.Id;
                 units.TryGetValue(id,out var unit);
                 double healthBefore=unit?.Health??0;
-                TryDamagePrepared(id,DamageFor(id),p.Owner,p.Faction,null,default(NavPoint),null,prospective,incoming);
+                TryDamagePrepared(id,DamageFor(id),p.Owner,p.Faction,null,default(NavPoint),null,prospective,incoming,matrixOrigin:id==directId?null:(BallisticPoint?)point);
                 if(healthBefore<=0||unit.Health>=healthBefore)continue;
                 damagedUnits++;
                 foreach(PlayableOwner observer in observers)

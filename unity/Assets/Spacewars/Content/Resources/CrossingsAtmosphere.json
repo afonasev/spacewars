@@ -1,6 +1,7 @@
 {
   "id": "crossings-atmosphere-v1",
   "revision": 3,
+  "dryClouds": true,
   "cycleMinutes": 100,
   "startMinutes": [
     7,
@@ -18,7 +19,6 @@
   "transitionSeconds": 16,
   "phaseCount": 48,
   "rainStrips": 156,
-  "dustWisps": 121,
   "weatherVolume": 0.32,
   "light": [
     {

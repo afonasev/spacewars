@@ -216,7 +216,7 @@ namespace Spacewars.Runtime
             var kind = GroundProductionKind(o, ai, requireScience: false);
             return kind is PlayableEntityKind.Shkval or PlayableEntityKind.Igla ? kind : (PlayableEntityKind?)null;
         }
-        public AiCompositionAssessment Assess(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState ledger,int scoutBudget=0,bool usefulScouting=false,bool massAirThreat=false,bool relayGroundSupport=false)
+        public AiCompositionAssessment Assess(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState ledger,int scoutBudget=0,bool usefulScouting=false,bool massAirThreat=false,bool relayGroundSupport=false,int idleProducer=0)
         {
             var kinds=CompositionKinds;var target=ProductionTargets(o,ai);var counts=new double[kinds.Length];
             bool relayArmor=!ai.OpeningPlans&&relayGroundSupport&&(doctrine==AiDoctrine.Explorers||doctrine==AiDoctrine.HawksExplorers);
@@ -243,6 +243,9 @@ namespace Spacewars.Runtime
             foreach(var held in ledger?.Reserved??Array.Empty<AiBudgetEntry>())
             {
                 if(held.Purpose!="factory-startup"||!PlayableUnitRules.ProductionKind(held.Action.Kind).HasValue)continue;
+                // Keep another factory's money reserved, but leave this line
+                // free to evaluate its ordinary composition deficit.
+                if(idleProducer!=0&&!held.Action.EntityIds.Contains(idleProducer))continue;
                 if(AiEconomyAdmission.Reject(o,p,held.Action,true)==null)
                     candidates.Add(new AiEconomyCandidate("production",new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,held.Action.Kind,held.Action.CopyEntityIds(),unitKind:held.Action.UnitKind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity),null,1));
             }
@@ -280,7 +283,7 @@ namespace Spacewars.Runtime
                 foreach(var b in AiEconomyAdmission.Producers(o,AiRosterCatalog.Initial.For(k)))
                 {
                     var a=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableUnitRules.ProductionCommand(k),new[]{b.Id},unitKind:k,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
-                    var rejection=AiEconomyAdmission.Reject(o,p,a,true);
+                    var rejection=AiEconomyAdmission.Reject(o,p,a,true,allowNextFactoryOrder:true);
                     // A missing/busy/unavailable line may yield to another type. A
                     // ready legal line short only of money keeps the typed deficit:
                     // buying a cheaper unit each income period would starve it forever.
@@ -290,7 +293,10 @@ namespace Spacewars.Runtime
                 if(PlayableUnitRules.Cost(p,k)>available)
                     return new AiCompositionAssessment(AiGamePhase.Mid,new[]{0d,1d,0d},new double[3],supportCount,counts[0]+counts[1]>0,
                         typed.Select(c=>new AiEconomyCandidate(c.Policy,c.Action,"saving for doctrine "+k,c.Priority)),"saving for doctrine "+k);
-                candidates.AddRange(typed.Where(c=>c.Legal));
+                // Choose idle producers before buying a second cycle on a busy line.
+                var legal=typed.Where(c=>c.Legal).ToArray();
+                var idle=legal.Where(c=>o.Buildings.Any(b=>b.Id==c.Action.EntityIds[0]&&b.QueueCount==0)).ToArray();
+                candidates.AddRange(idle.Length>0?idle:legal);
                 // One desired headcount deficit per decision; unavailable producers do not freeze another line.
                 if(candidates.Count>0)break;
             }
@@ -310,14 +316,23 @@ namespace Spacewars.Runtime
                     !(ledger?.Reserved??Array.Empty<AiBudgetEntry>()).Any(e=>e.Purpose=="factory-startup"&&PlayableUnitRules.ProductionKind(e.Action.Kind)==kind);
             });
         }
+        internal bool NeedsGroundFactory(PlayableAiObservation o,PlayableProfile p)
+        {
+            if(!chosen||!factoryAllowed||o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Factory&&Alive(b)))return false;
+            if(doctrine!=AiDoctrine.Air)return true;
+            return nextCompositionChange>=0&&o.Tick>=nextCompositionChange&&pendingDoctrine!=doctrine&&
+                !CriticalDefense(o,p)&&SpendableCredits>=TerritoryRules.Cost(p,PlayableBuildingKind.Factory);
+        }
         public IEnumerable<AiEconomyCandidate> ProducerRequests(PlayableAiObservation o,PlayableProfile p)
         {
             if(!chosen)yield break;
             foreach(var kind in new[]{PlayableBuildingKind.Factory,PlayableBuildingKind.Hangar})
             {
-                bool dueFactory=doctrine==AiDoctrine.Air&&nextCompositionChange>=0&&o.Tick>=nextCompositionChange&&pendingDoctrine!=doctrine&&!CriticalDefense(o,p)&&SpendableCredits>=TerritoryRules.Cost(p,PlayableBuildingKind.Factory);
-                bool needed=kind==PlayableBuildingKind.Factory?doctrine!=AiDoctrine.Air||dueFactory:mixed||doctrine==AiDoctrine.Air;
-                if(!needed||kind==PlayableBuildingKind.Factory&&!factoryAllowed||o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==kind&&Alive(b)))continue;
+                if(kind==PlayableBuildingKind.Factory)
+                {
+                    if(!NeedsGroundFactory(o,p))continue;
+                }
+                else if(!(mixed||doctrine==AiDoctrine.Air)||o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==kind&&Alive(b)))continue;
                 foreach(var s in o.Sites.Where(s=>s.Owner==o.Owner&&s.Ready&&!s.Contested))foreach(var slot in s.Site.Slots)
                 {var a=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.BuildAt,siteId:s.Site.Id,slotId:slot.Id,parentId:s.CenterId,buildingKind:kind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);yield return new AiEconomyCandidate("economy",a,AiEconomyAdmission.Reject(o,p,a,true),1);}
             }

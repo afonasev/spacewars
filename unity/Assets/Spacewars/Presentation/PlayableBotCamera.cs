@@ -42,7 +42,7 @@ namespace Spacewars.Presentation
                 if(botCameraTarget.HasValue)MoveBotCamera(botCameraTarget.Value,true,0);
             }
             if(paused||inLobby||preparing||ResultsVisible)return;
-            var activity=runtime?.BotCameraFocus(owner);botCameraProfile=botCameraProfile??SplitScreenHudProfile.Load();
+            var activity=runtime?.BotCameraFocus(owner) ?? LanGuest?.ObserverFrame?.CameraActivities?.FirstOrDefault(candidate => candidate.OwnerId == owner);botCameraProfile=botCameraProfile??SplitScreenHudProfile.Load();
             if(activity!=null&&activity.Generation==view.Generation&&activity.Tick<=view.Tick&&activity.Sequence!=botCameraSequence&&Time.unscaledTime>=botCameraNextFocus){
                 botCameraTarget=activity.Position;botCameraSequence=activity.Sequence;botCameraNextFocus=Time.unscaledTime+botCameraProfile.botCameraHold;
             }

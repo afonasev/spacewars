@@ -324,6 +324,77 @@ namespace Spacewars.Tests.PlayMode
         }
 
         [Test, Timeout(60000)]
+        public void InternalReplanKeepsDisplacingTheActorWhileTheWorkerIsParked()
+        {
+            var start = Explorer(-17.684331483828124, -6.899709803850865, 3.133426191254266);
+            var config = Configuration(new[] { start }, true);
+            var world = new PlayableAuthorityTick(config, Generation, asynchronousRoutes: true);
+            world.EnableAccruedCredits();
+            var navigation = world.Domain.Navigation;
+            var actor = navigation.Crowd.Units.Single(u => u.Position.Equals(start.Position));
+            using var worker = new CertifiedRouteWorker(world.NavigationBinding, config.Profile.NavigationRequestsPerFrame);
+            var clock = Stopwatch.StartNew();
+
+            void CheckWorker() => Assert.IsNull(worker.Publication.Failure);
+            double Distance(NavPoint a, NavPoint b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Z - b.Z, 2));
+            bool TimedOut() => clock.Elapsed.TotalSeconds >= 35;
+
+            try
+            {
+                Assert.True(SpinWait.SpinUntil(() => worker.Publication.RecastFoundationBuilds > 0 ||
+                    worker.Publication.Failure != null, 15000));
+                CheckWorker();
+                using (world.NavigationBinding.RoutePort.AcquireCapture(TimedOut))
+                    Assert.AreEqual(PlayableCommandStatus.Applied, world.Apply(new PlayableCommand(Generation, 1, Human,
+                        PlayableCommandKind.Move, new[] { actor.Id }, new NavPoint(-6.3472514152526855, 1.4160501956939697))).Status);
+
+                while ((!actor.Moving || actor.InstalledRequest == 0 || Distance(actor.Position, start.Position) < 1) && !TimedOut())
+                {
+                    CheckWorker();
+                    world.TryAdvance();
+                    Thread.Sleep(1);
+                }
+                Assert.False(TimedOut(), "first installed route must move a full metre");
+                long installed = actor.InstalledRequest;
+                NavPoint position = actor.Position;
+                using (world.NavigationBinding.RoutePort.AcquireCapture(TimedOut))
+                {
+                    Assert.True(navigation.Move(actor.Id, start.Position), "internal replacement must be admitted");
+                    Assert.True(navigation.IsPending(actor.Id));
+                    long expected = world.Tick + 8;
+                    while (world.Tick < expected && !TimedOut())
+                    {
+                        world.TryAdvance();
+                        Thread.Sleep(1);
+                    }
+                    Assert.AreEqual(expected, world.Tick);
+                    Assert.True(navigation.IsPending(actor.Id), "worker must still be parked");
+                    Assert.AreEqual(installed, actor.InstalledRequest);
+                    Assert.Greater(Distance(position, actor.Position), .2,
+                        "an internal replan of the same order must keep using its safe installed motor");
+                }
+
+                while (navigation.IsPending(actor.Id) && !TimedOut())
+                {
+                    CheckWorker();
+                    world.TryAdvance();
+                    Thread.Sleep(1);
+                }
+                Assert.False(navigation.IsPending(actor.Id), "worker must finish the replacement");
+                Assert.AreNotEqual(installed, actor.InstalledRequest);
+            }
+            finally
+            {
+                worker.Dispose();
+                Assert.True(SpinWait.SpinUntil(() => worker.IsStopped, 5000));
+                world.Stop();
+                navigation.ReleaseCommittedHostRoot();
+                world.Domain.DestroyOwnedNavigation();
+                Assert.Zero(navigation.PhysicalHostBudget.PhysicalBytes);
+            }
+        }
+
+        [Test, Timeout(60000)]
         public void JournalRecordsCommittedAirDestinationsAndCancellation()
         {
             string output = Environment.GetEnvironmentVariable("SPACEWARS_INDEPENDENT_ROUTE_WITNESS") ??

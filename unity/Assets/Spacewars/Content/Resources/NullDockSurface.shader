@@ -21,10 +21,13 @@ Shader "Spacewars/NullDockSurface"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
             TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);TEXTURE2D(_Steel);SAMPLER(sampler_Steel);TEXTURE2D(_SteelB);TEXTURE2D(_SteelC);TEXTURE2D(_Panel);TEXTURE2D(_PanelB);TEXTURE2D(_PanelC);
             CBUFFER_START(UnityPerMaterial)
             float4 _FogBounds,_FogColor,_Finish,_BattleColor,_ContestedColor,_RearColor,_ThreatBounds,_BaseSitesA,_BaseSitesB,_SiteDisk,_RelayCenters,_RelayPavingShape,_RelayPavingColor,_RelayStripeColor;float _PatchSize,_Emission,_RouteWidth,_CoreEmission,_RelayCaptureRadius;
@@ -126,7 +129,7 @@ Shader "Spacewars/NullDockSurface"
                 float diffuse=saturate(dot(n,sun.direction));float3 light=SampleSH(n)+sun.color*diffuse*sun.shadowAttenuation;
                 float metal=i.role.x>=1.5&&i.role.x<7.5?1:.3;
                 float spec=pow(saturate(dot(n,normalize(sun.direction+GetWorldSpaceNormalizeViewDir(i.p)))),lerp(28,56,metal))*.24*sun.shadowAttenuation;
-                col=col*light+sun.color*spec;
+                col=FrontierSurface(col*(light+FrontierLocalIrradiance(i.p,n)),n,i.p,sun,metal*.78,0)+sun.color*spec;
                 if(i.role.x>4.5&&i.role.x<5.5)col+=baseColor*_Emission;
                 if(i.role.x>6.5&&i.role.x<7.5){
                     // Opaque recessed core: directional internal light and fine longitudinal filaments,

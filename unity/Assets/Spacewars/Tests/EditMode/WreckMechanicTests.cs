@@ -440,6 +440,44 @@ namespace Spacewars.Tests.EditMode
         [TestCase(PlayableEntityKind.Cerberus)] [TestCase(PlayableEntityKind.Igla)]
         public void NewGroundVehiclesLeaveTheirOwnBlockingWreck(PlayableEntityKind kind)
         {int id=Spawn(default,kind);Call("Damage",id,int.MaxValue);var w=View().Wrecks.Single();Assert.AreEqual(kind,w.Kind);Assert.True(w.Blocks(domain.Tick));Assert.False(domain.Geometry.IsFree(default,0));}
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MovingSkatUsesActualVelocityAndRechecksTheContactPoint(bool occupiedAtLanding)
+        {
+            var data=profile.CopyData();data.skatWreckChancePercent=100;Recreate(data);
+            int id=Spawn(default,PlayableEntityKind.Skat);
+            Send(id,PlayableCommandKind.Move,new NavPoint(25,12));
+            Steps(45);
+            var before=View().Entities.Single(e=>e.Id==id).Position;
+            Steps(1);
+            var origin=View().Entities.Single(e=>e.Id==id).Position;
+            Call("Damage",id,int.MaxValue);
+            var w=View().Wrecks.Single();
+            Assert.True(w.HasGround);Assert.AreEqual(origin,w.DeathPosition);
+            long ticks=w.LandTick-w.DeathTick;
+            Assert.That(w.Position.X,Is.EqualTo(origin.X+(origin.X-before.X)*ticks).Within(1e-8));
+            Assert.That(w.Position.Z,Is.EqualTo(origin.Z+(origin.Z-before.Z)*ticks).Within(1e-8));
+            Assert.Greater(Math.Abs(w.Position.X-origin.X),w.Radius);
+            Assert.AreEqual(origin,w.PositionAt(w.DeathTick));
+            Steps((int)ticks/2);
+            var packet=LanPacket.Encode(LanMessage.Frame,new LanOwnerFrame{Wrecks=new[]{w}});
+            var remote=LanPacket.Decode<LanOwnerFrame>(packet).Wrecks.Single();
+            Assert.AreEqual(w.DeathPosition,remote.DeathPosition);
+            Assert.AreEqual(w.Position,remote.Position);
+            Assert.AreEqual(w.PositionAt(domain.Tick),remote.PositionAt(domain.Tick));
+            var bytes=domain.CaptureWorldBytes(7,"skat-mid-fall");
+            var restored=PlayableDomain.RestoreWorldBytes(bytes,profile,7,"skat-mid-fall");
+            try{
+                CollectionAssert.AreEqual(bytes,restored.CaptureWorldBytes(7,"skat-mid-fall"));
+                var mid=restored.Snapshot(1,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7).Wrecks.Single();
+                Assert.AreEqual(w.DeathPosition,mid.DeathPosition);Assert.AreEqual(w.PositionAt(domain.Tick),mid.PositionAt(domain.Tick));
+            }finally{restored.DestroyOwnedNavigation();}
+            if(occupiedAtLanding)Spawn(w.Position);
+            Steps((int)(w.LandTick-domain.Tick));
+            var landed=View().Wrecks.Single();Assert.AreEqual(!occupiedAtLanding,landed.HasGround);
+            Assert.AreEqual(w.Position,landed.Position);
+            if(!occupiedAtLanding){Assert.False(domain.Geometry.IsFree(w.Position,0));Assert.True(domain.Geometry.IsFree(origin,0));}
+        }
         [Test] public void LabControlsHaveMetadataAndValidateBurialRange()
         {
             Assert.AreEqual(1,profile.WreckSpawnProtectionSeconds);Assert.AreEqual(30,profile.UnitWreckLifetimeSeconds);Assert.AreEqual(2,profile.UnitDeathSmokeSeconds);Assert.AreEqual(30,profile.HawkWreckChancePercent);

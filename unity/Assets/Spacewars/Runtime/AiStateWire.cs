@@ -448,7 +448,7 @@ namespace Spacewars.Runtime
         private Action<PlayableAiTraceRecord> Feedback(string name,long id,long generation)
         {
             // Orbital planning is stateless; its complete obligation is the existing pending intent.
-            if(name==AiOrbitalPolicy.Policy||name==AiRelayObjectives.DominationPolicy||name==ProducerRallyPolicy||name==AiStrategicFallback.Policy)
+            if(name==AiOrbitalPolicy.Policy||name==AiRelayObjectives.DominationPolicy||name==ProducerRallyPolicy||name==AiStrategicFallback.Policy||name==AiExplorerRaid.Policy)
             {AiStateWire.Require(id>0,"stateless callback ID");return _=>{};}
             AiStateWire.Require(PolicyPending(name)==id,"terminal callback local ID");
             switch(name){case AiCombatMicroPolicy.Policy:AiStateWire.Require(combatMicro.PendingGeneration==generation,"micro callback generation");return combatMicro.Receipt;case AiArmyPlanner.FlankPolicy:AiStateWire.Require(flankPlanner.PendingGeneration==generation,"callback generation");return flankPlanner.ObserveReceipt;case AiArmyPlanner.Policy:AiStateWire.Require(armyPlanner.PendingGeneration==generation,"callback generation");return armyPlanner.ObserveReceipt;case "infrastructure":AiStateWire.Require(infrastructure.PendingGeneration==generation,"callback generation");return infrastructure.ObserveReceipt;case "expansion":AiStateWire.Require(expansion.PendingGeneration==generation,"callback generation");return expansion.ObserveReceipt;case "economy":AiStateWire.Require(economy.StatePendingGeneration==generation,"callback generation");return economy.ObserveReceipt;

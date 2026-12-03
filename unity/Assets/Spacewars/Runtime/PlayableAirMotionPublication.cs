@@ -548,7 +548,7 @@ namespace Spacewars.Runtime
             if(r.BaseStream.Position==r.BaseStream.Length)return;
             long start=r.BaseStream.Position;
             int marker=r.ReadInt32();
-            if(marker==ProjectileWarheadsMarker){r.BaseStream.Position=start;return;}
+            if(marker==ProjectileWarheadsMarker||marker==AlliedOrderMarker){r.BaseStream.Position=start;return;}
             if(marker!=0x41495231)throw new ArgumentException("Invalid air source extension.");
             long watermark=r.ReadInt64();int count=r.ReadInt32();if(watermark<1||count<0||count>100000)throw new ArgumentException("Invalid air source registry.");
             AirRegistry registry=null;

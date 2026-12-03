@@ -330,7 +330,23 @@ namespace Spacewars.Presentation
         readonly List<Color> colors=new List<Color>();readonly List<Vector2> uv=new List<Vector2>(),roles=new List<Vector2>();readonly List<int> triangles=new List<int>();
         void Vertex(Vector3 p,Vector3 normal,Color color,int role,int theme,Vector2 tex){vertices.Add(p);normals.Add(normal);colors.Add(color);uv.Add(tex);roles.Add(new Vector2(role,theme));}
         public void Triangle(Vector3 a,Vector3 b,Vector3 c,Vector3 normal,Color color,int role,int theme=0){int s=vertices.Count;Vertex(a,normal,color,role,theme,new Vector2(a.x,a.z));Vertex(b,normal,color,role,theme,new Vector2(b.x,b.z));Vertex(c,normal,color,role,theme,new Vector2(c.x,c.z));triangles.Add(s);bool front=Vector3.Dot(Vector3.Cross(b-a,c-a),normal)>=0;triangles.Add(s+(front?1:2));triangles.Add(s+(front?2:1));}
-        public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Color color,int role,int theme=0,Vector2? size=null){int s=vertices.Count;var q=size??Vector2.one;Vertex(a,normal,color,role,theme,Vector2.zero);Vertex(b,normal,color,role,theme,new Vector2(q.x,0));Vertex(c,normal,color,role,theme,q);Vertex(d,normal,color,role,theme,new Vector2(0,q.y));bool front=Vector3.Dot(Vector3.Cross(b-a,c-a),normal)>=0;triangles.AddRange(front?new[]{s,s+1,s+2,s,s+2,s+3}:new[]{s,s+2,s+1,s,s+3,s+2});}
+        public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Color color,int role,int theme=0,Vector2? size=null)
+            => GradientQuad(a,b,c,d,normal,color,color,role,theme,size);
+
+        public void GradientQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal,
+            Color nearColor, Color farColor, int role, int theme=0, Vector2? size=null)
+        {
+            int start=vertices.Count;
+            var extent=size??Vector2.one;
+            Vertex(a,normal,nearColor,role,theme,Vector2.zero);
+            Vertex(b,normal,nearColor,role,theme,new Vector2(extent.x,0));
+            Vertex(c,normal,farColor,role,theme,extent);
+            Vertex(d,normal,farColor,role,theme,new Vector2(0,extent.y));
+            bool front=Vector3.Dot(Vector3.Cross(b-a,c-a),normal)>=0;
+            triangles.AddRange(front
+                ? new[]{start,start+1,start+2,start,start+2,start+3}
+                : new[]{start,start+2,start+1,start,start+3,start+2});
+        }
         public void FlatRect(Vector3 at,float width,float depth,Color color,int role,int theme=0){var x=Vector3.right*width*.5f;var z=Vector3.forward*depth*.5f;Quad(at-x-z,at+x-z,at+x+z,at-x+z,Vector3.up,color,role,theme,new Vector2(width,depth));}
         public void Strip(Vector3 a,Vector3 b,float width,Color color,int role){var d=(b-a).normalized;var n=new Vector3(d.z,0,-d.x)*width*.5f;Quad(a-n,b-n,b+n,a+n,Vector3.up,color,role);}
         public void Box(Vector3 at,Vector3 size,Color color,int role){var a=at-size*.5f;var b=at+size*.5f;FlatRect(new Vector3(at.x,b.y,at.z),size.x,size.z,color,role);Quad(new Vector3(a.x,a.y,a.z),new Vector3(b.x,a.y,a.z),new Vector3(b.x,b.y,a.z),new Vector3(a.x,b.y,a.z),Vector3.back,color,role);Quad(new Vector3(b.x,a.y,b.z),new Vector3(a.x,a.y,b.z),new Vector3(a.x,b.y,b.z),new Vector3(b.x,b.y,b.z),Vector3.forward,color,role);Quad(new Vector3(a.x,a.y,b.z),new Vector3(a.x,a.y,a.z),new Vector3(a.x,b.y,a.z),new Vector3(a.x,b.y,b.z),Vector3.left,color,role);Quad(new Vector3(b.x,a.y,a.z),new Vector3(b.x,a.y,b.z),new Vector3(b.x,b.y,b.z),new Vector3(b.x,b.y,a.z),Vector3.right,color,role);}

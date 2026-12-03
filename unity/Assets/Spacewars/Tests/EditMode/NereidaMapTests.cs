@@ -91,6 +91,28 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(ramp.Id.StartsWith("ice")?map.MiddleHeight:map.HomeHeight,heights.Max(),1e-8);
             }
         }
+        [TestCase(1)]
+        [TestCase(1.5)]
+        public void RampLanesMeetVisibleGroundAcrossTheirWidth(double scale)
+        {
+            var map = new NereidaMap(new NereidaProfileData { scale = scale });
+            for (int q = 0; q < 4; q++)
+            {
+                Check("home-x/"+q,54,72,88,108,false,map.MiddleHeight,map.HomeHeight);
+                Check("home-z/"+q,54,72,88,108,true,map.MiddleHeight,map.HomeHeight);
+                Check("ice-access/"+q,16,30,86,106,false,0,map.MiddleHeight);
+                void Check(string id,double toe,double crest,double left,double right,bool alongZ,double low,double high)
+                {
+                    for (double across = left+.1; across < right; across += .5)
+                    for (double along = toe-.25; along <= crest+.25; along += .25)
+                    {
+                        var point = alongZ ? map.Point(q,across,along) : map.Point(q,along,across);
+                        double t = Math.Max(0,Math.Min(1,(along-toe)/(crest-toe)));
+                        Assert.AreEqual(low+(high-low)*t,map.OverheadSurfaceHeight(point),1e-7,id+" at "+point);
+                    }
+                }
+            }
+        }
         [TestCase(1)] [TestCase(1.5)]
         public void LowerShoreMeshesAndNavigationAgreeAndDoNotRepeatByRotation(double scale)
         {

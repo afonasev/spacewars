@@ -11,12 +11,13 @@ namespace Spacewars.Presentation
         private int nextAiDefeat;
         private long lastAiDefeatTick=-1;
         private double defeatReadUntil;
+        private double defeatSpeechUntil;
 
         private void ResetAiDefeatLines()
         {
             nextAiDefeat=0;
             lastAiDefeatTick=-1;
-            defeatReadUntil=0;
+            defeatReadUntil=defeatSpeechUntil=0;
             usedDefeatLines.Clear();
             gameplayAudio?.Speech?.ResetSpeech();
         }
@@ -38,6 +39,10 @@ namespace Spacewars.Presentation
                 double readable=speech?.FarewellReadingSeconds(line.Key)??AiDefeatLines.ReadingSeconds;
                 if(!matchChat.SendAiPublicLine(defeat.Slot,line.Text,now,readable))continue;
                 usedDefeatLines.Add(line.Key);
+                var clip = Resources.Load<AudioClip>("Sfx/Voice/"+line.Key);
+                double speechUntil = now + (clip ? clip.length : readable);
+                defeatSpeechUntil = lastAiDefeatTick == defeat.Tick
+                    ? System.Math.Max(defeatSpeechUntil, speechUntil) : speechUntil;
                 lastAiDefeatTick=defeat.Tick;
                 defeatReadUntil=now+readable;
                 speech?.PlayFarewell(line.Key,now);
@@ -49,8 +54,9 @@ namespace Spacewars.Presentation
             var defeats=runtime.AiDefeats;
             if(defeats.Count==0||defeats[defeats.Count-1].Tick!=result.Tick||result.Manual)return false;
             double now=Time.unscaledTimeAsDouble;
+            double waitUntil = result.VictoryReason == MatchVictoryReason.Domination ? defeatReadUntil : defeatSpeechUntil;
             return nextAiDefeat<defeats.Count||lastAiDefeatTick==result.Tick&&
-                (now<defeatReadUntil||gameplayAudio?.Speech?.FarewellPlaying(now)==true);
+                (now<waitUntil||gameplayAudio?.Speech?.FarewellPlaying(now)==true);
         }
     }
 }

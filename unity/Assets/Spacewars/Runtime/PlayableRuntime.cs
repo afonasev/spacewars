@@ -48,7 +48,8 @@ namespace Spacewars.Runtime
         }
         private bool NeedsCommandHostBoundary(PlayableCommand command)
             =>(command.Origin==PlayableOrderOrigin.Human||command.Origin==PlayableOrderOrigin.Ai)&&
-                PlayableDomain.UsesPreparedTacticalCommand(command.Kind)&&domain.Navigation.HasCertifiedHost;
+                (PlayableDomain.UsesPreparedTacticalCommand(command.Kind)||PlayableDomain.IsAlliedOrderCommand(command.Kind))&&
+                (domain.Navigation.HasCertifiedHost||domain.Navigation.AccruedCreditsEnabled);
         private bool TryPrepareQueuedCommand(PlayableCommand command,bool isPaused,out IDisposable boundary)
         {
             boundary=null;
@@ -244,10 +245,10 @@ namespace Spacewars.Runtime
         internal static PlayableRuntime CreateLobbyMatch(PlayableProfile profile,long generation,NativeLobbyConfiguration setup,bool startPaused,AiProfile aiProfile,PlayableAiOpening? forcedAiOpening,IReadOnlyList<PlayableAiOpening> seatOpenings=null)
         {
             if(setup==null)throw new ArgumentNullException(nameof(setup));setup=setup.Copy();
-            if(profile.AuthoredMap is DeafMirrorMap||profile.AuthoredMap is AntennaCityMap||profile.AuthoredMap is CrimsonGroveMap||profile.AuthoredMap is WhiteMeridianMap||profile.AuthoredMap is BasaltCrownMap||profile.AuthoredMap is MossHighlandMap)setup.InitializeParticipants();
+            if(profile.AuthoredMap is ThermalRiftMap||profile.AuthoredMap is DeafMirrorMap||profile.AuthoredMap is AntennaCityMap||profile.AuthoredMap is CrimsonGroveMap||profile.AuthoredMap is WhiteMeridianMap||profile.AuthoredMap is BasaltCrownMap||profile.AuthoredMap is MossHighlandMap)setup.InitializeParticipants();
             var error=setup.Validate(profile,true,true);
             if(error!=null)throw new ArgumentException(error,nameof(setup));
-            if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is NereidaMap){
+            if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is ThermalRiftMap || profile.AuthoredMap is NereidaMap){
                 setup.InitializeParticipants();
                 int matchSeed=setup.ResolveSeed();setup.HasExplicitSeed=true;setup.ExplicitSeed=matchSeed;
             }
@@ -291,8 +292,9 @@ namespace Spacewars.Runtime
             aiScheduler=new AiAuthorityScheduler(new[]{ownerAi,enemyAi});
             authorityTick=new PlayableAuthorityTick(domain,aiScheduler,seed);
             PublishNavigationBinding();
-            latest=domain.PlayerSnapshot(0,RuntimeStatus.Starting,false,Metrics(0,0),null,seed);
+            latest=domain.PlayerSnapshot(0,RuntimeStatus.Starting,startPaused,Metrics(0,0),null,seed);
             PublishParticipantViews(RuntimeStatus.Starting,null);
+            domain.CaptureStartingRouteViews();
             InitializeJournal(profile);worker=new Thread(Loop){IsBackground=true,Name="Spacewars.Playable.MatchRuntime"};worker.Start();
         }
         private readonly OfflineMatchConfiguration offlineConfiguration;
@@ -325,14 +327,16 @@ namespace Spacewars.Runtime
                 return new PlayableAiOwnerLoop(configuration.Profile,PlayableAiOpeningComposition.Initialize(seed,p.Id,aiProfile:NativeAiProfile,forcedOpening:forcedOpenings?[i],difficulty:difficulty),generation,null,NativeAiProfile,difficulty);
             }));
             authorityTick=new PlayableAuthorityTick(domain,aiScheduler,seed,configuration,asynchronousRoutes:true);authorityTick.EnableAccruedCredits();
-            PublishNavigationBinding();latest=domain.PlayerSnapshot(0,RuntimeStatus.Starting,false,Metrics(0,0),null,seed);PublishParticipantViews(RuntimeStatus.Starting,null);
+            PublishNavigationBinding();latest=domain.PlayerSnapshot(0,RuntimeStatus.Starting,startPaused,Metrics(0,0),null,seed);PublishParticipantViews(RuntimeStatus.Starting,null);
+            domain.CaptureStartingRouteViews();
             InitializeJournal(configuration.Profile);worker=new Thread(Loop){IsBackground=true,Name="Spacewars.Offline.SharedAuthority"};worker.Start();
         }
         public PlayableSnapshot ParticipantView(string ownerId)
         {
             var views=Volatile.Read(ref publishedViews)?.Offline?.Views;if(views==null||!views.TryGetValue(ownerId,out var view))throw new ArgumentException("No gameplay perspective for this participant.");return view;
         }
-        private bool HasSpectator => localSpectator || offlineConfiguration?.Spectators.Count > 0;
+        internal PlayableSpectatorFrame NetworkObserverFrame => lobbyConfiguration?.NetworkObservers == true ? Volatile.Read(ref publishedViews)?.Spectator : null;
+        private bool HasSpectator => lobbyConfiguration?.NetworkObservers == true || localSpectator || offlineConfiguration?.Spectators.Count > 0;
         private bool CanReusePrimaryView => aiScheduler.Owners.Count == 0 && matchJournal == null;
         private void PublishParticipantViews(RuntimeStatus status,string failure,bool? publicationPaused=null,PlayableSnapshot currentPlayer=null,PlayableDomain.ProjectionScope projection=null)
         {
@@ -350,8 +354,14 @@ namespace Spacewars.Runtime
             PublishProvingGroundCosts();
             Volatile.Write(ref botCameraActivities,domain.BotCameraActivities);
             bool framePaused=publicationPaused??(Volatile.Read(ref paused)!=0);
+            var capture = Volatile.Read(ref replayCapture);
+            var replayResult = Result;
+            bool replayTerminal = status is RuntimeStatus.Stopped or RuntimeStatus.Failed ||
+                replayResult != null && domain.Tick >= replayResult.Tick;
+            bool record = capture?.WantsFrame(domain.Tick, replayTerminal, offlineConfiguration?.Roster.Count ?? 2) == true;
             bool spectator = HasSpectator;
-            if (!spectator && offlineConfiguration == null) {
+            bool includesOverview = spectator || record;
+            if (!includesOverview && offlineConfiguration == null) {
                 if (currentPlayer != null && presentationWorker != null)
                     presentationWorker.Submit(new PresentationInput(Array.Empty<PlayableSnapshot>(),null,
                         Array.Empty<PlayableGroundTrail>(),null,null,0,currentPlayer));
@@ -361,18 +371,18 @@ namespace Spacewars.Runtime
             var metrics = Metrics(lastCpu,0);
             // Without an AI review or journal callback there was no intervening world writer.
             // Only reuse the ordinary owner's exact publication, never the observer overview.
-            bool reusePlayer = (!spectator || projection != null) && currentPlayer != null && CanReusePrimaryView &&
+            bool reusePlayer = (!includesOverview || projection != null) && currentPlayer != null && CanReusePrimaryView &&
                 currentPlayer.Sequence == snapshotSequence && currentPlayer.Tick == domain.Tick &&
                 currentPlayer.Status == status && currentPlayer.Paused == framePaused;
             int ownerCount = offlineConfiguration?.Roster.Count ?? 2;
             var views = new PlayableSnapshot[ownerCount];
             PlayableSnapshot overview = null;
-            using (spectator ? (reusePlayer && projection != null ? projection.Enter() : domain.BeginProjectionBatch(includesOverview:true)) : null) {
+            using (includesOverview ? (reusePlayer && projection != null ? projection.Enter() : domain.BeginProjectionBatch(includesOverview:true)) : null) {
                 for (int i = 0; i < ownerCount; i++)
                     views[i] = reusePlayer && (PlayableOwner)i == PlayableOwner.Player
                         ? currentPlayer.WithFrameMetrics(metrics)
                         : domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,(PlayableOwner)i);
-                if (spectator) overview = domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,PlayableOwner.Player,true);
+                if (includesOverview) overview = domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,PlayableOwner.Player,true);
             }
             OfflineReceipt[] history = null;
             long ordinal = 0;
@@ -380,22 +390,40 @@ namespace Spacewars.Runtime
                 history = offlineReceipts.ToArray();
                 ordinal = receiptOrdinal;
             }
-            var input = new PresentationInput(views, overview, domain.CapturePresentationTrails(),
-                reusePlayer ? currentPlayer.Owner : (PlayableOwner?)null, history, ordinal,currentPlayer);
+            var motion = Volatile.Read(ref lanMotionHistories);
+            if (motion != null)
+                foreach (var view in views)
+                    if (motion.TryGetValue(view.OwnerId, out var historyForSeat)) historyForSeat.Record(view);
+            var trails = domain.CapturePresentationTrails();
+            var completedOwner = reusePlayer ? currentPlayer.Owner : (PlayableOwner?)null;
+            if (record)
+            {
+                if (replayResult == null && (replayTerminal || capture.NeedsCheckpoint(domain.Tick)))
+                    replayResult = domain.CaptureResult();
+                capture.Submit(new PresentationInput(views, overview, trails, completedOwner, null, 0), replayResult, replayTerminal);
+            }
+            var input = new PresentationInput(views, spectator ? overview : null, trails,
+                completedOwner, history, ordinal, currentPlayer);
             if (presentationWorker == null) CompletePresentation(input);
             else presentationWorker.Submit(input);
         }
         // Trusted local route service only; never a map/HUD or network view.
         public NavGeometry NavigationGeometry=>Volatile.Read(ref navigationGeometry);
+        private Dictionary<string, LanMotionHistory> lanMotionHistories;
+        internal void BindLanMotion(Dictionary<string, LanMotionHistory> histories) =>
+            Volatile.Write(ref lanMotionHistories, histories);
         internal void BindLanAirRoutes(LanAirRouteInbox inbox) => domain.BindLanAirRoutes(inbox);
         // Explicit presentation capability; no all-team events enter owner snapshots or AI input.
         public AiCommunication[] AiCommunications(string viewerId)
         {
             var messages=aiScheduler.Communications;
-            if(AuthorizesSpectator(viewerId))return (AiCommunication[])messages.Clone();
+            if(AuthorizesSpectator(viewerId))return messages.Where(e => !e.AlliedOrder).ToArray();
             var roster=Latest.Participants;var viewer=roster.FirstOrDefault(p=>p.Id==viewerId);
             if(viewer==null)return Array.Empty<AiCommunication>();
-            return messages.Where(e=>e.Team==viewer.Team).ToArray();
+            var current = Volatile.Read(ref publishedViews)?.Offline?.Views;
+            bool receivesOrders = viewer.Control == OfflineControl.Human && current != null &&
+                current.TryGetValue(viewerId, out var participantView) && !participantView.OwnerEliminated;
+            return messages.Where(e => e.Team == viewer.Team && (!e.AlliedOrder || receivesOrders)).ToArray();
         }
         // Opt-in detached telemetry, available only through the local spectator capability.
         public string[] AiCommunicationDiagnostics(string viewerId)=>AuthorizesSpectator(viewerId)?(string[])aiScheduler.CommunicationDiagnostics.Clone():Array.Empty<string>();
@@ -489,6 +517,10 @@ namespace Spacewars.Runtime
                     authorityTick.PrepareNavigationViews(()=>IsStopRequested);
                 }
                 if(domain.RoutingProfile.UsesRecastGroundRoutes)NavigationBinding.RoutePort.PrepareRecastStartup(domain.RoutingProfile,()=>IsStopRequested);
+#if ENABLE_MONO
+                if (domain.RoutingProfile.UsesRecastGroundRoutes && domain.Navigation.AccruedCreditsEnabled)
+                    PlayableAuthorityTick.PrepareMovementCode(()=>IsStopRequested);
+#endif
                 domain.BackgroundDecisionProjections=true;
                 if(aiScheduler.Owners.Count>0){
                     domain.EnableAsyncObservedPaths();
@@ -512,6 +544,8 @@ namespace Spacewars.Runtime
                     bool isPaused=Volatile.Read(ref paused)!=0;
                     double wait=pacing.WaitSeconds(now,Volatile.Read(ref spectatorSpeed),isPaused);
                     if(wait>0){
+                        if (!isPaused && !authorityTick.AwaitingRoutes && TryApplyUnitOrdersBetweenTicks())
+                            continue;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                         long sleepAt=earlyScoutProbe!=null?Stopwatch.GetTimestamp():0;
 #endif
@@ -600,15 +634,40 @@ namespace Spacewars.Runtime
                     TerminalAttempt(()=>Volatile.Write(ref latest,domain.PlayerSnapshot(++snapshotSequence,failure==null?RuntimeStatus.Stopped:RuntimeStatus.Failed,paused!=0,Metrics(lastCpu,0),failure,seed)));
                     TerminalAttempt(()=>PublishParticipantViews(failure==null?RuntimeStatus.Stopped:RuntimeStatus.Failed,failure));
                     TerminalAttempt(PerformanceProfile.Flush);
-                }finally{CompleteMatchTelemetry(primaryFailure);JournalComplete();domain.FlushMovementDelayEvidence();Volatile.Write(ref stopped,1);TerminalAttempt(commandResolutionAvailable.Dispose);TerminalAttempt(wake.Dispose);}
+                }finally{Volatile.Read(ref replayCapture)?.Close();CompleteMatchTelemetry(primaryFailure);JournalComplete();domain.FlushMovementDelayEvidence();Volatile.Write(ref stopped,1);TerminalAttempt(commandResolutionAvailable.Dispose);TerminalAttempt(wake.Dispose);}
             }
         }
-        private void ApplyCommands(bool isPaused)
+        // Human unit orders can commit on the authority thread while it waits for the next step.
+        // Account the upcoming tick once; normal advancement uses the same watermark.
+        private bool TryApplyUnitOrdersBetweenTicks()
         {
+            lock(gate)
+            {
+                if(inbox.Count==0 || !IsHumanUnitOrder(inbox.Peek().Command) || requestedBalance!=null ||
+                    requestedAiProfile!=null || provingEdits.Count!=0 || requestedWrecksEnabled!=appliedWrecksEnabled)
+                    return false;
+            }
+            var nav=domain.Navigation;
+            if(!nav.AccruedCreditsEnabled)return false;
+            var batch=ApplyCommands(false,unitOrdersOnly:true);
+            if(!batch.Routes)return batch.Applied>0;
+            var routing=domain.RoutingProfile;
+            nav.AccountAccruedCredit(domain.Tick+1,routing.NavigationRequestsPerFrame,routing.Revision,routing.MaxAccruedCredits,domain);
+            return true;
+        }
+
+        private static bool IsHumanUnitOrder(PlayableCommand command)
+            => command.Origin==PlayableOrderOrigin.Human &&
+               (PlayableDomain.UsesPreparedTacticalCommand(command.Kind)||command.Kind==PlayableCommandKind.RepairTarget);
+
+        private (int Applied,bool Routes) ApplyCommands(bool isPaused,bool unitOrdersOnly=false)
+        {
+            int applied=0;bool routes=false;
             int count;lock(gate)count=inbox.Count;
             for(int i=0;i<count&&Volatile.Read(ref stopping)==0;i++)
             {
                 Pending p;lock(gate)p=inbox.Peek();
+                if(unitOrdersOnly&&!IsHumanUnitOrder(p.Command))break;
                 // An accepted intent stays in the bounded FIFO inbox until
                 // its host boundary is available. No command body is replayed.
                 if(!TryPrepareQueuedCommand(p.Command,isPaused&&!p.DuringPause,out var boundary))break;
@@ -620,7 +679,10 @@ namespace Spacewars.Runtime
                 catch {RecordReceipt(new PlayableCommandReceipt(p.Command.Sequence,domain.Tick,PlayableCommandStatus.Rejected,"Command failed.",latency,p.Command.PlayerId));throw;}
                 try{OnCampaignCommandApplied(p.Command,status);}catch{RecordReceipt(new PlayableCommandReceipt(p.Command.Sequence,domain.Tick,status,message,latency,p.Command.PlayerId));throw;}
                 RecordReceipt(new PlayableCommandReceipt(p.Command.Sequence,domain.Tick,status,message,latency,p.Command.PlayerId));
+                routes|=p.Command.Kind is PlayableCommandKind.Move or PlayableCommandKind.AttackMove;
+                applied++;
             }
+            return (applied,routes);
         }
         private void PublishRallyReceipts()
         {

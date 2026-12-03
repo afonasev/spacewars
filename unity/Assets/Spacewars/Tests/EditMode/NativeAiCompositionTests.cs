@@ -16,12 +16,15 @@ namespace Spacewars.Tests.EditMode
         private const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
         private static PlayableAiObservation Observation(PlayableProfile p,int credits=10000,int free=100,PlayableProductionOrderSnapshot[] orders=null,
             PlayableResearchOrderSnapshot[] research=null,PlayableBuildingKind producer=PlayableBuildingKind.Factory,bool selling=false,
-            long tick=45,double income=0,PlayableEntitySnapshot[] units=null,bool factory=true)
+            long tick=45,double income=0,PlayableEntitySnapshot[] units=null,bool factory=true,bool science=false)
         {
             var lifecycle=selling?new PlayableBuildingLifecycleSnapshot(true,0,false,false,0,0,null,null,1,0,false):null;
             var own=new PlayableBuildingSnapshot(4,PlayableOwner.Player,producer,default(NavPoint),100,1,orders?.Length??0,0,default(NavPoint),orders:orders,lifecycle:lifecycle);
+            var buildings=factory?new[]{own}:Array.Empty<PlayableBuildingSnapshot>();
+            if(science)buildings=buildings.Append(new PlayableBuildingSnapshot(5,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,
+                default(NavPoint),100,1,0,0,default(NavPoint))).ToArray();
             return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,41,1,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,credits,null,
-                units??Array.Empty<PlayableEntitySnapshot>(),factory?new[]{own}:Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                units??Array.Empty<PlayableEntitySnapshot>(),buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
                 population:new PlayablePopulationSnapshot(0,0,free),ownerResearch:research,incomePerSecond:income));
         }
         private static AiRosterCatalog RemapLine(PlayableEntityKind kind)
@@ -148,14 +151,14 @@ namespace Spacewars.Tests.EditMode
         }
         [Test] public void SupportMinimumNeedsLivingCoverFundsPopulationAndProducerAndCountsPaidWaiting()
         {
-            var p=PlayableProfile.Default;var ai=AiProfile.Initial;var c=new AiPhaseCompositionPlanner("player-1",71);c.Observe(Observation(p,tick:0,income:4),p,ai);c.Observe(Observation(p,tick:900,income:8),p,ai);
-            var selected=c.Assess(Observation(p,tick:900,units:Cover(p)),p,ai,reconCap:0);Assert.AreEqual("minimum support deficit",selected.Reason);Assert.AreEqual(PlayableEntityKind.Shkval,selected.Candidates.Single().Action.UnitKind);
-            Assert.False(c.Assess(Observation(p,tick:900),p,ai,reconCap:0).Candidates.Any(a=>a.Action.UnitKind==PlayableEntityKind.Shkval));
-            Assert.False(c.Assess(Observation(p,tick:900,units:Cover(p),credits:p.ShkvalCreditCost-1),p,ai,reconCap:0).Candidates.Any(a=>a.Action.UnitKind==PlayableEntityKind.Shkval));
-            Assert.False(c.Assess(Observation(p,tick:900,units:Cover(p),free:p.ShkvalPopulationCost-1),p,ai,reconCap:0).Candidates.Any(a=>a.Action.UnitKind==PlayableEntityKind.Shkval));
-            Assert.IsEmpty(c.Assess(Observation(p,tick:900,units:Cover(p),factory:false),p,ai).Candidates);Assert.IsEmpty(c.Assess(Observation(p,tick:900,units:Cover(p),selling:true),p,ai).Candidates);
+            var p=PlayableProfile.Default;var ai=AiProfile.Initial;var c=new AiPhaseCompositionPlanner("player-1",71);c.Observe(Observation(p,tick:0,income:4),p,ai);c.Observe(Observation(p,science:true,tick:900,income:8),p,ai);
+            var selected=c.Assess(Observation(p,science:true,tick:900,units:Cover(p)),p,ai,reconCap:0);Assert.AreEqual("minimum support deficit",selected.Reason);Assert.AreEqual(PlayableEntityKind.Shkval,selected.Candidates.Single().Action.UnitKind);
+            Assert.False(c.Assess(Observation(p,science:true,tick:900),p,ai,reconCap:0).Candidates.Any(a=>a.Action.UnitKind==PlayableEntityKind.Shkval));
+            Assert.False(c.Assess(Observation(p,science:true,tick:900,units:Cover(p),credits:p.ShkvalCreditCost-1),p,ai,reconCap:0).Candidates.Any(a=>a.Action.UnitKind==PlayableEntityKind.Shkval));
+            Assert.False(c.Assess(Observation(p,science:true,tick:900,units:Cover(p),free:p.ShkvalPopulationCost-1),p,ai,reconCap:0).Candidates.Any(a=>a.Action.UnitKind==PlayableEntityKind.Shkval));
+            Assert.IsEmpty(c.Assess(Observation(p,science:true,tick:900,units:Cover(p),factory:false),p,ai).Candidates);Assert.IsEmpty(c.Assess(Observation(p,science:true,tick:900,units:Cover(p),selling:true),p,ai).Candidates);
             var waiting=new[]{new PlayableProductionOrderSnapshot(1,PlayableEntityKind.Shkval,71,p.ShkvalPopulationCost,77,77,false)};
-            var paid=c.Assess(Observation(p,tick:900,units:Cover(p),orders:waiting),p,ai);Assert.AreEqual(1,paid.SupportCount);Assert.AreEqual(71,paid.CommittedRoleCredits[2]);Assert.IsEmpty(paid.Candidates);
+            var paid=c.Assess(Observation(p,science:true,tick:900,units:Cover(p),orders:waiting),p,ai);Assert.AreEqual(1,paid.SupportCount);Assert.AreEqual(71,paid.CommittedRoleCredits[2]);Assert.IsEmpty(paid.Candidates);
             Assert.Throws<ArgumentException>(()=>c.Assess(PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,72,41,1,45,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null)),p,ai));
         }
         [Test] public void CreditSharesRetainPaidTermsAndCountAcceptedUnpaidOnceNotPaidHistory()

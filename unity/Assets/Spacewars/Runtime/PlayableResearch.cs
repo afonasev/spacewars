@@ -300,7 +300,7 @@ namespace Spacewars.Runtime
             foreach(var b in buildings.Values)if(b.Owner==owner)b.Health=RescaleCurrentHealth(b.Health,previous[b.Id],BuildingMaximumHealth(owner,b.Kind));
         }
         private double UnitMaximumHealth(PlayableOwner owner,PlayableEntityKind kind) =>
-            RoundedUnitHealth(kind, HealthMultiplier(owner)*HandicapMultiplier(owner), kind == PlayableEntityKind.Tank && (profile.TypedCombat?Hull(owner):Chassis(owner)));
+            RoundedUnitHealth(kind, (kind==PlayableEntityKind.Breacher?1:HealthMultiplier(owner))*HandicapMultiplier(owner), kind == PlayableEntityKind.Tank && (profile.TypedCombat?Hull(owner):Chassis(owner)));
 
         private double RoundedUnitHealth(PlayableEntityKind kind, double defenseMultiplier, bool chassis) =>
             PlayableStatRounding.MaximumHealth(profile,
@@ -317,7 +317,7 @@ namespace Spacewars.Runtime
             return RoundedUnitHealth(kind, (1 + defenseBonus / 100)*HandicapMultiplier(owner),
                 kind == PlayableEntityKind.Tank && (profile.TypedCombat||profile.TankChassisHealthBonusPercent > 0));
         }
-        private bool UnitUpgraded(Unit u)=>u.Kind==PlayableEntityKind.Igla?false:u.Kind==PlayableEntityKind.Cerberus?false:PlayableUnitRules.Aircraft(u.Kind)?false:u.AuthoredUpgrade??(u.Kind==PlayableEntityKind.Tank?(profile.TypedCombat?Hull(u.Owner):Chassis(u.Owner)):u.Kind==PlayableEntityKind.Explorer?Assault(u.Owner):Guidance(u.Owner));
+        private bool UnitUpgraded(Unit u)=>u.Kind==PlayableEntityKind.Breacher?false:u.Kind==PlayableEntityKind.Igla?false:u.Kind==PlayableEntityKind.Cerberus?false:PlayableUnitRules.Aircraft(u.Kind)?false:u.AuthoredUpgrade??(u.Kind==PlayableEntityKind.Tank?(profile.TypedCombat?Hull(u.Owner):Chassis(u.Owner)):u.Kind==PlayableEntityKind.Explorer?Assault(u.Owner):Guidance(u.Owner));
         private bool HawkSalvo(PlayableOwner owner)=>HasResearch(owner,PlayableResearchKind.HawkSalvoSystems);
         private double HawkPreparation(Unit u)=>HawkSalvo(u.Owner)?profile.HawkUpgradedPreparationSeconds:profile.HawkPreparationSeconds;
         private double HawkSalvoDelay(Unit u)=>HawkSalvo(u.Owner)?profile.HawkUpgradedSalvoDelay:profile.HawkSalvoDelay;

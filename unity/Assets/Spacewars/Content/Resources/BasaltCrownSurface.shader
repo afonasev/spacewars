@@ -29,10 +29,13 @@ Shader "Spacewars/BasaltCrownSurface"
  HLSLPROGRAM
  #pragma vertex vert
  #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
  #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
  #include "MapDetailProjection.hlsl"
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
  TEXTURE2D(_PaintA);SAMPLER(sampler_PaintA);TEXTURE2D(_PaintB);SAMPLER(sampler_PaintB);
@@ -162,7 +165,8 @@ Shader "Spacewars/BasaltCrownSurface"
  float3 slope=(r1*ddx(grain)+r2*ddy(grain))*sign(det)/max(abs(det),.00001);
  if(!any(slope!=slope)){slope=clamp(slope,-_NormalSlope,_NormalSlope);slope*=min(1,_NormalSlope/max(length(slope),.0001));n=normalize(n-slope);}
  Light sun=GetMainLight(TransformWorldToShadowCoord(v.p+normalize(v.n)*_ReceiverBias));
- float3 lit=albedo*(SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);
+ float3 lit=albedo*(FrontierLocalIrradiance(v.p,n)+SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);
+ lit=FrontierSurface(lit,n,v.p,sun,.10+.40*saturate(a.x+a.y+b.x+b.y),0);
  float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,mapUV).r;float grey=dot(lit,float3(.2126,.7152,.0722));lit=lerp(lit,grey.xxx,fog);
  return half4(lerp(lit,_FogColor.rgb,fog),1);
  }

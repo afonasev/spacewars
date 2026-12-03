@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Spacewars.Simulation;
 using Spacewars.Runtime;
 using UnityEngine;
@@ -45,11 +46,36 @@ namespace Spacewars.Presentation
             audioRuntime=runtime;
         }
 
+        private readonly List<AiCommunication> lanAlliedSpeech = new List<AiCommunication>();
+
+        private void ReceiveLanAiCommunications()
+        {
+            foreach (var phrase in lanGuest.DrainAiChat())
+            {
+                if (view != null) PresentAiCommunication(phrase);
+                if (phrase.AlliedOrder && phrase.VoiceKey != null) lanAlliedSpeech.Add(phrase);
+            }
+            var frames = lanGuest.Frames;
+            if (frames == null || frames.Length == 0) return;
+            var frame = frames[0];
+            lanAlliedSpeech.RemoveAll(phrase => phrase.Generation != frame.Generation ||
+                phrase.Tick < frame.Tick && !frames.Any(seat => seat.AlliedOrders != null &&
+                    seat.AlliedOrders.Any(order => order.Id == phrase.AlliedOrderId)));
+        }
+
         private void AddAudioScreen(PlayableBootstrap seat)
         {
             if(seat.view==null||!seat.cameraView)return;
             var right=seat.cameraView.transform.right;
-            audioScreens.Add(new GameplayAudioScreen(seat.view,seat.Ground(seat.SeatScreenCenter),new NavPoint(right.x,right.z),seat.selection,seat.IsChatSpectator&&!seat.spectatorPerspective.HasValue?Array.Empty<AiCommunication>():runtime?.AiCommunications(seat.view.OwnerId)??Array.Empty<AiCommunication>(),seat.spectatorMode&&!seat.spectatorPerspective.HasValue));
+            IReadOnlyList<AiCommunication> communications = Array.Empty<AiCommunication>();
+            if (!seat.IsChatSpectator || !LanMatch && seat.spectatorPerspective.HasValue)
+            {
+                if (runtime != null) communications = runtime.AiCommunications(seat.view.OwnerId);
+                else if (LanGuest != null) communications = lanAlliedSpeech;
+            }
+            audioScreens.Add(new GameplayAudioScreen(seat.view,seat.Ground(seat.SeatScreenCenter),
+                new NavPoint(right.x,right.z),seat.selection,communications,
+                seat.spectatorMode&&!seat.spectatorPerspective.HasValue));
         }
     }
     public sealed partial class OfflineTwoLocalBootstrap

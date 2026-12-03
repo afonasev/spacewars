@@ -1,0 +1,328 @@
+{
+  "schema": 2,
+  "baseline": "v0.6.22",
+  "balance_reviewed": true,
+  "entries": [
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Новая карта «Термальный разлом» на четыре старта. Боковые спуски ведут от снежных плато к геотермальной станции, а авиация пересекает ущелье напрямую.",
+      "en": "Thermal Rift is a new four-start map. Side ramps lead from the snowy plateaus to a geothermal station, while aircraft can cross the ravine directly.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-thermal-rift.png",
+          "source_commit": "7a493b97b6432d2405427352699bd8376f115449",
+          "ru": "Четыре стартовых места на Термальном разломе",
+          "en": "Four starting slots on Thermal Rift"
+        }
+      ]
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "В LAN и интернет-комнатах появились места для зрителей. До восьми зрителей могут войти до старта, переключать перспективы и общаться в отдельном чате во время боя.",
+      "en": "LAN and online lobbies now offer spectator seats. Up to eight spectators can join before launch, switch perspectives, and use a separate chat during the match.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-network-spectator.png",
+          "source_commit": "c6b31bc4b38ab4815809440c4a5c4bb41f7c9452",
+          "ru": "Зритель в комнате с четырьмя занятыми игровыми местами",
+          "en": "Spectator in a room with four occupied player slots"
+        }
+      ]
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Защитная матрица доступна на IV ступени эскалации. Она выдаёт временные щиты своим и союзным юнитам в выбранной области. Щит снижает входящий урон на 75 % в течение пяти секунд.",
+      "en": "Protective Matrix is available at escalation tier IV. It gives your units and allied units temporary shields in the targeted area. Shields reduce incoming damage by 75% for five seconds.",
+      "highlight": true,
+      "balance": {
+        "before": {
+          "ru": "на IV ступени был доступен ядерный удар",
+          "en": "nuclear strike was available at tier IV"
+        },
+        "after": {
+          "ru": "на IV ступени можно выбрать ядерный удар или защитную матрицу",
+          "en": "tier IV now offers a choice between Nuclear Strike and Protective Matrix"
+        }
+      },
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-protective-matrix.png",
+          "source_commit": "64b4e1fb1c8c6e3cb6a7421d745f4fa9aa3a0444",
+          "ru": "Щит защитной матрицы при попадании",
+          "en": "Protective Matrix shield taking a hit"
+        }
+      ]
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "На поле боя остаются следы попаданий и подбитой техники. Плотность следов можно изменить в настройках графики.",
+      "en": "Impacts and destroyed vehicles leave marks on the battlefield. Adjust their density in the graphics settings.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-battle-marks.png",
+          "source_commit": "4a73200347623a58be00bf2949221faeefd57e51",
+          "ru": "Следы попаданий на Полигоне",
+          "en": "Impact marks on the proving ground"
+        }
+      ]
+    },
+    {
+      "category_ru": "Управление и интерфейс",
+      "category_en": "Controls and interface",
+      "ru": "Наземные отряды начинают выполнять приказы быстрее и продолжают движение по пригодному маршруту, пока прокладывается новый участок.",
+      "en": "Ground squads respond to orders sooner and keep moving along a usable route while the next segment is planned.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Сетевые повторы доступны из архива. Участник, вышедший из матча, может открыть запись до момента своего выхода.",
+      "en": "Online replays are available from the archive. A player who leaves can open the recording up to the point they left."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Движение чужих юнитов в сетевых матчах сглаживается по соседним обновлениям хоста.",
+      "en": "Remote units move more smoothly between host updates in multiplayer matches."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "Приказы гостя на строительство проходят через хост матча.",
+      "en": "Guest construction orders go through the match host."
+    },
+    {
+      "category_ru": "Сетевая игра",
+      "category_en": "Multiplayer",
+      "ru": "В шапке каталога интернет-комнат показана активность матчей.",
+      "en": "The online lobby browser shows match activity in its header."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Союзным ботам можно отдавать приказы.",
+      "en": "Players can issue orders to allied bots."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Разведчики самостоятельно атакуют открытые фабрики и отступают, если цель прикрыта.",
+      "en": "Scouts independently raid exposed factories and retreat when defenders cover the target."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Атакующие колонны ботов продолжают движение мимо безоружных целей и ищут новый маршрут, если путь к месту сбора перекрыт.",
+      "en": "AI attack columns keep moving past unarmed objectives and reroute when the path to their regroup point is blocked."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Боты распределяют разведчиков между задачами и включают подходящие юниты в штурмовые группы.",
+      "en": "Bots assign scouts to tasks and commit suitable units to assault groups."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Боты сохраняют средства на ближайшие заказы фабрик и исследовательских центров, когда копят на модернизацию нефтепереработки.",
+      "en": "Bots protect near-term factory and research orders while saving for refinery upgrades."
+    },
+    {
+      "category_ru": "ИИ",
+      "category_en": "AI",
+      "ru": "Боты могут финансировать первую подходящую лабораторию на форпосте до следующего планового нефтеперерабатывающего завода.",
+      "en": "Bots can fund an eligible first outpost lab ahead of their next discretionary refinery."
+    },
+    {
+      "category_ru": "Управление и интерфейс",
+      "category_en": "Controls and interface",
+      "ru": "Точка сбора видна сразу после приказа, пока игра проверяет проходимость.",
+      "en": "Rally points appear as soon as the order is submitted, while the game checks access."
+    },
+    {
+      "category_ru": "Управление и интерфейс",
+      "category_en": "Controls and interface",
+      "ru": "Значки действий и подсказки геймпада получили отдельные места в меню.",
+      "en": "Action icons and controller prompts now have separate slots in menus."
+    },
+    {
+      "category_ru": "Управление и интерфейс",
+      "category_en": "Controls and interface",
+      "ru": "На экране результатов кнопки выхода и повторного матча используют общий ряд действий со значками.",
+      "en": "The results screen groups exit and rematch actions in one row with icons."
+    },
+    {
+      "category_ru": "Управление и интерфейс",
+      "category_en": "Controls and interface",
+      "ru": "Чат сообщает об уходе игрока до открытия результатов.",
+      "en": "The chat announces a player's departure before the results screen opens."
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Метка попадания «Шквала» показывает приближение удара и цвет владельца.",
+      "en": "The Shkval impact marker shows the approaching strike and the owner's color."
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Остовы на многоуровневых картах остаются на поверхности, где уничтожили технику.",
+      "en": "Wrecks on layered maps stay on the surface where the vehicle was destroyed."
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Сбитый «Скат» падает по ходу движения, а при зависании приземляется рядом с местом попадания.",
+      "en": "A moving Skat carries its momentum into the crash, while a hovering Skat comes down close to where it was hit."
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Сбитый «Ястреб» падает по спирали.",
+      "en": "A downed Hawk spirals as it falls."
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "«Ястреб» — вероятность оставить остов, если место падения свободно",
+      "en": "Hawk wreck chance when the landing spot is clear",
+      "balance": {
+        "before": 30,
+        "after": 50,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "«Скат» — вероятность оставить остов, если место падения свободно",
+      "en": "Skat wreck chance when the landing spot is clear",
+      "balance": {
+        "before": 30,
+        "after": 50,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На Нереиде появились непрерывные спуски с ледяного шельфа к нижнему уровню и открытая вода вдоль кромки.",
+      "en": "Nereida now has continuous ramps from the ice shelf to the lower level and open water along its edge."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Стратегические площадки Нереиды получили полярное мощение.",
+      "en": "Nereida's strategic sites now use polar paving.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-nereida.png",
+          "source_commit": "601e1d190caa09a2aaa6e50cdf07b07b4464335a",
+          "ru": "Полярное мощение Нереиды с высоты",
+          "en": "Aerial view of Nereida’s polar paving"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Мосты и спуски Нереиды покрыты стальными плитами, вдоль краёв лежит иней.",
+      "en": "Nereida's bridges and ramps have steel decks with frost along the edges."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Концы мостов и спусков Нереиды переходят в грунт ледяного шельфа.",
+      "en": "The ends of Nereida’s bridges and ramps meet the frozen shelf.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-nereida-bridge.png",
+          "source_commit": "7ded576a0e60729d801fbac89c23a16e760b8944",
+          "ru": "Стык западного моста с ледяным шельфом Нереиды",
+          "en": "Nereida’s west bridge meets the ice shelf"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На кромке ледяного шельфа Нереиды появились сколы и трещины у воды.",
+      "en": "Nereida’s ice shelf now has fractured edges and cracks along the waterline.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.23-nereida-ice-edge.png",
+          "source_commit": "e9e26b7a559d1d02b3163da1d5baaa5d7e47f102",
+          "ru": "Сколы на краю ледяного шельфа Нереиды",
+          "en": "Fractures along the edge of Nereida’s ice shelf"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На «Базальтовом венце» по долине стелется утренний туман, а вечером ветер гонит пепел.",
+      "en": "Morning mist drifts across the Basalt Crown valley, and wind carries ash through it in the evening."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На Забытом нагорье по склонам проходят тени облаков, а ливни оставляют мокрый сланец.",
+      "en": "Cloud shadows cross the slopes of Forgotten Highlands, and passing showers wet the slate."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Освещение и погода меняются от матча к матчу на нескольких авторских картах.",
+      "en": "Lighting and weather vary between matches on several authored maps."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Visuals",
+      "ru": "Пыль от техники зависит от поверхности и погоды.",
+      "en": "Vehicle dust responds to the ground surface and weather."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Visuals",
+      "ru": "На штабах появились угловые прожекторы.",
+      "en": "Headquarters now have corner floodlights."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Visuals",
+      "ru": "Оптимизировано отображение штабных антенн.",
+      "en": "Headquarters antennas render more efficiently."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Visuals",
+      "ru": "Солнечные тени стали чётче, а фасады зданий лучше читаются в тени.",
+      "en": "Sun shadows are sharper, and building facades are easier to read in shade."
+    },
+    {
+      "category_ru": "Полигон и лаборатория",
+      "category_en": "Proving ground and lab",
+      "ru": "На Полигоне можно испытать штурмовика Стражей, а в лаборатории параметры сгруппированы по фракциям.",
+      "en": "The Guardians' Breacher is available at the proving ground, and the lab groups settings by faction."
+    },
+    {
+      "category_ru": "Управление и интерфейс",
+      "category_en": "Controls and interface",
+      "ru": "Наземные юниты продолжают путь через доступные повороты, когда прямой отрезок до цели перекрыт.",
+      "en": "Ground units keep following reachable turns when the straight line to their destination is blocked."
+    }
+  ]
+}

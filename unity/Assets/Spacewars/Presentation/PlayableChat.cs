@@ -14,7 +14,7 @@ namespace Spacewars.Presentation
         private NativeTeamSignals teamSignals;
         private long lastAiCommunication;
         private NativeTeamSignals SharedSignals=>(localCoordinator??this).teamSignals;
-        private bool SignalPerspectiveActive=>!IsChatSpectator||spectatorPerspective.HasValue;
+        private bool SignalPerspectiveActive=>!IsChatSpectator||!LanMatch && spectatorPerspective.HasValue;
         private PlayableTeamSignal[] VisibleAiSignals=>!SignalPerspectiveActive||view==null?Array.Empty<PlayableTeamSignal>():SharedSignals?.Visible(view.Team,false,view.Tick)??Array.Empty<PlayableTeamSignal>();
 
         private VisualElement chatPanel,chatFeed,chatCompose;
@@ -26,7 +26,8 @@ namespace Spacewars.Presentation
         private readonly Dictionary<NativeMatchChat.Message,VisualElement> chatLines=new Dictionary<NativeMatchChat.Message,VisualElement>();
         private NativeMatchChat SharedChat=>(localCoordinator??this).matchChat;
         private const int LocalChatObserverId=-1;
-        private int ChatAuthorId=>IsChatSpectator?LocalChatObserverId:localRosterIndex;
+        private int ChatAuthorId => IsChatSpectator ? localObserverAuthor : localRosterIndex;
+        private int localObserverAuthor = LocalChatObserverId;
         private bool IsChatSpectator=>spectatorMode||matchSetup?.Spectator==true;
         private void ResetChat()
         {
@@ -38,7 +39,14 @@ namespace Spacewars.Presentation
                 ResetAiDefeatLines();
                 ResetAiGreetings();
                 ResetBotRemarks();
-                if(matchSetup?.Spectator==true)matchChat.RegisterSpectator(LocalChatObserverId,"Зритель");
+                localObserverAuthor = LocalChatObserverId;
+                var observer = (lanGuest?.Room ?? lanHost?.Room)?.Roster.FirstOrDefault(row => row.LocalControl >= 0 && row.Player.Team == 0);
+                if (observer != null)
+                {
+                    localObserverAuthor = -observer.Id - 1;
+                    matchChat.RegisterSpectator(localObserverAuthor, observer.Player.Name);
+                }
+                else if(matchSetup?.Spectator==true)matchChat.RegisterSpectator(LocalChatObserverId,"Зритель");
             }
             if(chatPanel!=null)
             {
@@ -121,7 +129,7 @@ namespace Spacewars.Presentation
             if(IsChatSpectator&&!SharedChat.CanWrite(ChatAuthorId))SharedChat.RegisterSpectator(ChatAuthorId,"Зритель");
             if(!SharedChat.CanWrite(ChatAuthorId))return;
             input.ClearMode();battleGestures.Cancel();CloseMap();
-            chatChannel=all?NativeMatchChat.Public:SharedChat.DefaultChannel(ChatAuthorId);
+            chatChannel=LanMatch && IsChatSpectator ? NativeMatchChat.Spectators : all?NativeMatchChat.Public:SharedChat.DefaultChannel(ChatAuthorId);
             chatChannelLabel.text=NativeMatchChat.AudienceLabel(chatChannel)+":";
             chatInput.SetValueWithoutNotify("");chatOpen=true;
             chatPanel.style.display=chatCompose.style.display=DisplayStyle.Flex;
@@ -152,8 +160,16 @@ namespace Spacewars.Presentation
         {
             using var measured=PerformanceProfile.Measure(ProfileStage.HudChat);
             if(chatPanel==null)return;
+            double now=Time.unscaledTimeAsDouble;
             if(localCoordinator==null)
             {
+                if (runtime != null && matchSetup?.Participants != null && !inLobby && !preparing &&
+                    !returningToLobby && campaignConfiguration == null && provingGround == null)
+                {
+                    var frame = runtime.OfflineFrame;
+                    foreach (var owner in frame.EliminatedOwners)
+                        matchChat?.AnnounceDeparture((int)frame.Views[owner].Owner, now);
+                }
                 ReadAiCommunications();
                 PresentAiDefeatLines();
                 PresentAiGreetings();
@@ -161,7 +177,6 @@ namespace Spacewars.Presentation
             }
             bool visible=!inLobby&&!preparing&&(!paused||LanMatch||runtime?.Result!=null)&&!ResultsVisible&&view!=null;
             if(!visible){CloseChat();chatPanel.style.display=DisplayStyle.None;return;}
-            double now=Time.unscaledTimeAsDouble;
             var messages=(SharedChat?.Visible(ChatAuthorId,IsChatSpectator,now)??Array.Empty<NativeMatchChat.Message>())
                 .Where(m=>m.Team==NativeMatchChat.Public||!m.IsAi||!IsChatSpectator||SignalPerspectiveActive&&m.Team==view.Team).ToArray();
             var keep=new HashSet<NativeMatchChat.Message>(messages);
@@ -196,24 +211,26 @@ namespace Spacewars.Presentation
         private string ChatMessageText(NativeMatchChat.Message message)
         {
             var paint = Ink;
-            if (message.Author >= 0 && (UsesRelationshipColors || UsesSpectatorTeamColors))
+            if (!message.IsDeparture && message.Author >= 0 && (UsesRelationshipColors || UsesSpectatorTeamColors))
                 paint = MatchPaint((PlayableOwner)message.Author);
             else if (message.Color >= 0)
                 ColorUtility.TryParseHtmlString(NativeLobbyConfiguration.ColorHex[message.Color], out paint);
+            if (message.IsDeparture)
+                return ChatLineText(message.Name, message.Text, paint, system: true);
             return NativeMatchChat.AudienceLabel(message.Team)+" "+ChatLineText(message.Name,message.Text,paint);
         }
 
-        private static string ChatLineText(string name,string text,Color paint)
+        private static string ChatLineText(string name,string text,Color paint,bool system=false)
         {
             // Escape every user '<' independently, including literal closing tags.
             string Literal(string value) => value.Replace("<","<noparse><</noparse>");
             return "<color=#"+ColorUtility.ToHtmlStringRGB(paint)+
-                "><b>"+Literal(name)+":</b></color> "+Literal(text);
+                "><b>"+Literal(name)+(system?"":":")+"</b></color> "+Literal(text);
         }
 
         private void ReadAiCommunications()
         {
-            if(runtime==null||matchChat==null||matchSetup==null||view==null)return;
+            if(runtime==null||matchChat==null||matchSetup==null||view==null||LanMatch && IsChatSpectator)return;
             if(IsChatSpectator&&!SignalPerspectiveActive)return;
             var viewers=IsChatSpectator?new[]{view.OwnerId}:
                 matchSetup.Participants.Select((p,i)=>new{p.Human,Id=i==0?"player-1":"foundry-"+(i+1)}).Where(p=>p.Human).Select(p=>p.Id).ToArray();
@@ -225,7 +242,7 @@ namespace Spacewars.Presentation
         }
         private bool PresentAiCommunication(AiCommunication evt)
         {
-            if(evt.Generation!=view.Generation||view.Tick-evt.Tick>profile.CopyData().aiChatMaxAgeSeconds*30)return false;
+            if(evt.Generation!=view.Generation||evt.AlliedOrder&&IsChatSpectator||view.Tick-evt.Tick>profile.CopyData().aiChatMaxAgeSeconds*30)return false;
             int author=evt.Author=="player-1"?0:evt.Author.StartsWith("foundry-")&&int.TryParse(evt.Author.Substring(8),out int n)?n-1:-1;
             if(author<0&&evt.Author=="enemy-1")author=1;
             double now=Time.unscaledTimeAsDouble;

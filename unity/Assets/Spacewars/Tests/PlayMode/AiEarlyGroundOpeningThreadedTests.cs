@@ -178,7 +178,7 @@ namespace Spacewars.Tests.PlayMode
                     return greedy&&order.Kind==PlayableTacticalOrderKind.AttackMove&&
                         AiOpponentSelector.Distance(order.Destination,starts[1].Position)<=p.TankRange;
                 }
-                long sequence=0;
+                long sequence=0,scoutOrder=-1;
                 var members=new Dictionary<int,(PlayableEntityKind Kind,NavPoint Origin)>();
                 while(runtime.Latest.Tick<3600&&runtime.Latest.Outcome==PlayableMatchOutcome.Playing&&
                     !runtime.IsStopped&&Time.realtimeSinceStartupAsDouble<deadline)
@@ -197,6 +197,9 @@ namespace Spacewars.Tests.PlayMode
                         else if(movement<0&&AiOpponentSelector.Distance(start.Origin,unit.Position)>PlayableUnitRules.Radius(p,unit.Kind))
                             movement=view.Tick;
                     }
+                    var starter=view.Entities.FirstOrDefault(u=>u.Id==scout);
+                    if(scoutOrder<0&&sequence>0&&starter?.OrderStamp?.Sequence==sequence)
+                        scoutOrder=starter.OrderStamp.Tick;
                     var mine=view.Buildings.FirstOrDefault(b=>b.Id==targetId);
                     if(mine!=null)
                     {
@@ -228,7 +231,7 @@ namespace Spacewars.Tests.PlayMode
                 }
                 bool sawCompetingRoutes=members.Count>0&&competingCohorts.Any(cohort=>members.Keys.All(cohort.Contains));
                 File.WriteAllText(Path.Combine(output,"readback.json"),Newtonsoft.Json.JsonConvert.SerializeObject(new{
-                    opening=expected.ToString(),seed,ai.Id,ai.Revision,ai.Hash,genesisAiHash=genesisAi.Hash,withRelay,sawCompetingRoutes,scout,targetId,factory,command,movement,firstDamage,damaged,destroyed,captured,income,sequence,
+                    opening=expected.ToString(),seed,ai.Id,ai.Revision,ai.Hash,genesisAiHash=genesisAi.Hash,withRelay,sawCompetingRoutes,scout,targetId,factory,command,movement,firstDamage,damaged,destroyed,captured,income,sequence,scoutOrder,
                     members=members.Select(m=>new{id=m.Key,kind=m.Value.Kind.ToString()}),last=runtime.Latest.Tick,outcome=runtime.Latest.Outcome.ToString()
                 },Newtonsoft.Json.Formatting.Indented));
                 TestContext.WriteLine("EARLY_GROUND_WITNESS "+output);
@@ -247,7 +250,8 @@ namespace Spacewars.Tests.PlayMode
                 }
                 else if(!greedy)Assert.Greater(destroyed,damaged,"The visible enemy mine is destroyed.");
                 Assert.Less(greedy?damaged:captureMine?income:destroyed,AiProfile.SecondsToTicks(ai.Value("opening.deadlineSeconds"),30));
-                Assert.True(runtime.ParticipantView(Owner).Entities.Any(u=>u.Id==scout&&u.Health>0),"The separate starter remains available to scout or capture.");
+                if(withRelay)Assert.AreEqual(command,scoutOrder,"The starter joins the same first assault as the paid ground force.");
+                Assert.True(runtime.ParticipantView(Owner).Entities.Any(u=>u.Id==scout&&u.Health>0),"The starter survives the opening attack.");
 
                 var capture=runtime.RequestCaptureBytes();
                 while(!capture.IsCompleted&&Time.realtimeSinceStartupAsDouble<deadline)

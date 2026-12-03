@@ -13,7 +13,7 @@ Shader "Spacewars/CrossingsWeather"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             TEXTURE2D(_FogMask); SAMPLER(sampler_FogMask);
             TEXTURE2D(_Density); SAMPLER(sampler_Density);
-            float _Extent, _MatchSeconds, _Kind, _Strength, _RainDetail, _CityRain, _Salt;
+            float _Extent, _MatchSeconds, _Kind, _Strength, _RainDetail, _CityRain, _Salt, _BasaltAsh, _GroundField;
             float4 _Center;
             struct A { float3 position:POSITION; float2 data:TEXCOORD0; float4 volume:TEXCOORD1; };
             struct V { float4 position:SV_POSITION; float2 uv:TEXCOORD0; float2 ground:TEXCOORD1; half fade:TEXCOORD2; float2 heightSeed:TEXCOORD3; };
@@ -27,6 +27,13 @@ Shader "Spacewars/CrossingsWeather"
                 o.uv=corner;
                 o.heightSeed=0;
                 o.fade=_Strength;
+                if (_BasaltAsh > .5 || (_GroundField > .5 && _Kind > .5 && (_Kind < 1.5 || _Salt > .5)))
+                {
+                    o.position=TransformWorldToHClip(p);
+                    o.ground=p.xz;
+                    o.heightSeed=i.data;
+                    return o;
+                }
                 if (_Kind<.5)
                 {
                     float span=max(36,_Center.z*max(1.45,_Center.w)*2.25);
@@ -81,6 +88,38 @@ Shader "Spacewars/CrossingsWeather"
                 float2 fog=(i.ground+_Extent)/(2*_Extent);
                 clip(min(min(fog.x,fog.y),min(1-fog.x,1-fog.y)));
                 clip(.02-SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,fog).r);
+                if (_BasaltAsh > .5 || (_GroundField > .5 && _Kind > .5 && (_Kind < 1.5 || _Salt > .5)))
+                {
+                    float layer=i.heightSeed.y;
+                    bool mist=_Kind>1.5;
+                    float2 wind=float2(i.ground.x,i.ground.y-i.ground.x*.20);
+                    if (_GroundField > .5 && _Salt < .5)
+                    {
+                        // Different scales drift together across open ground. The slow bend
+                        // breaks up long parallel stripes without placing local emitters.
+                        float2 drift=wind-float2(_MatchSeconds*1.65,0);
+                        half gust=SAMPLE_TEXTURE2D(_Density,sampler_Density,drift*.032).r;
+                        drift.y+=3.8*(gust-.5);
+                        half sand=SAMPLE_TEXTURE2D(_Density,sampler_Density,drift*float2(.075,.19)).r;
+                        half opacity=.14*smoothstep(.40,.74,gust)*smoothstep(.26,.76,sand);
+                        half3 dust=half3(.50,.43,.35)*lerp(.42,1,saturate(_MainLightColor.rgb));
+                        return half4(dust,opacity*i.fade*i.heightSeed.x);
+                    }
+                    float2 flow=wind-float2(_MatchSeconds*(mist?.48:2.4),0);
+                    float2 uv=flow*(mist?float2(.028,.057):float2(.023,.12));
+                    uv+=float2(layer*.083,layer*.054);
+                    half broad=SAMPLE_TEXTURE2D(_Density,sampler_Density,uv).r;
+                    half detail=SAMPLE_TEXTURE2D(_Density,sampler_Density,uv*2.35+float2(-_MatchSeconds*.014,.37)).r;
+                    half density=smoothstep(.22,.80,.72*broad+.28*detail);
+                    if (_GroundField > .5)
+                    {
+                        half3 tint=mist?half3(.52,.65,.71):lerp(half3(.85,.64,.38),half3(.98,.94,.85),_Salt);
+                        return half4(tint,.38*i.fade*i.heightSeed.x*density*(1-.65*layer));
+                    }
+                    half weight=mist?lerp(.13,1,i.heightSeed.x):.68+.26*i.heightSeed.x;
+                    half alpha=(mist?.085:.13)*i.fade*weight*density*(1-.65*layer);
+                    return half4(mist?half3(.66,.73,.77):half3(.31,.28,.255),alpha);
+                }
                 if (_Kind<.5)
                 {
                     half taper=saturate(1-abs(i.uv.x))*(1-.72*abs(i.uv.y));
@@ -95,7 +134,8 @@ Shader "Spacewars/CrossingsWeather"
                     half strands=SAMPLE_TEXTURE2D(_Density,sampler_Density,uv*float2(1.6,2.7)+float2(-_MatchSeconds*.12,.38)).r;
                     half edge=saturate(1-dot(i.uv,i.uv));
                     half dust=smoothstep(.29,.73,billow*.72+strands*.28);
-                    return half4(lerp(half3(.85,.64,.38),half3(.98,.94,.85),_Salt), .54*i.fade*edge*dust);
+                    half3 tint=lerp(half3(.85,.64,.38),half3(.98,.94,.85),_Salt);
+                    return half4(tint, .54*i.fade*edge*dust);
                 }
                 half radial=saturate(1-dot(i.uv,i.uv));
                 float h=i.heightSeed.x;

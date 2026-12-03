@@ -130,7 +130,7 @@ namespace Spacewars.Tests.PlayMode
                 runtime = Get<PlayableRuntime>("runtime");
                 Assert.That(runtime, Is.Not.Null);
                 Assert.That(View.ProfileId, Is.EqualTo("unity-owner-research-queue-u6-v1"));
-                Assert.That(View.ProfileRevision, Is.EqualTo(27));
+                Assert.That(View.ProfileRevision, Is.EqualTo(28));
                 var profile = Get<PlayableProfile>("profile");
                 var map = (NereidaMap)profile.AuthoredMap;
                 Assert.True(profile.UsesRecastGroundRoutes);
@@ -197,52 +197,80 @@ namespace Spacewars.Tests.PlayMode
                 var lowerCrossing = new System.Collections.Generic.HashSet<int>();
                 var arrivals = new System.Collections.Generic.HashSet<int>();
                 bool capturedUpper = false, capturedLower = false;
-                yield return Wait(() => {
-                    bool upperAtBridge = false, lowerAtBridge = false;
-                    foreach (var actor in View.Entities)
+                // Rendering and PNG readback may stall the test thread for several seconds.
+                // Keep one immutable crossing observation per ordered unit on the live host.
+                var seen = new System.Collections.Concurrent.ConcurrentDictionary<int,PlayableEntitySnapshot>();
+                using var stopObserving = new System.Threading.CancellationTokenSource();
+                bool Crossing(PlayableEntitySnapshot actor, bool onDeck)
+                {
+                    if (!actor.Location.HasValue || actor.OrderStamp?.Sequence != (onDeck ? over : under)) return false;
+                    var local = map.Point((4-q)%4,actor.Position.X/map.Scale,actor.Position.Z/map.Scale);
+                    return Math.Abs(local.X)<12 && (onDeck ? actor.Location.Value.SurfaceId==deck :
+                        actor.Location.Value.SurfaceId=="ice" && local.Z>=30*map.Scale && local.Z<=54*map.Scale);
+                }
+                var observe = System.Threading.Tasks.Task.Run(() => {
+                    while (!stopObserving.Token.WaitHandle.WaitOne(15))
                     {
-                        var completion = actor.Completion;
-                        bool isUpper = upper.Contains(actor.Id);
-                        bool isLower = lower.Contains(actor.Id);
-                        if (completion != null && (isUpper || isLower) &&
-                            completion.Order.Sequence == (isUpper ? over : under) &&
-                            completion.AssignedLocation.SurfaceId == (isUpper ? farTerrace : "ice") &&
-                            arrivals.Add(actor.Id))
-                        {
-                            Assert.That(completion.OriginalLocation,Is.EqualTo(isUpper ? At(-44,42,farTerrace) : At(0,19,"ice")));
-                            var endpoint = completion.AssignedLocation;
-                            log.WriteLine($"Tick {completion.CompletionTick} arrived {actor.Id} {endpoint.SurfaceId} {endpoint.Position.X:R},{endpoint.Position.Z:R}");
-                        }
-                        var local = map.Point((4-q)%4,actor.Position.X/map.Scale,actor.Position.Z/map.Scale);
-                        if (upper.Contains(actor.Id) && actor.OrderStamp?.Sequence == over && actor.Location?.SurfaceId == deck &&
-                            Math.Abs(local.X) < 12)
-                        {
-                            Assert.That(world.EntityPoint(actor).y,Is.EqualTo(map.MiddleHeight).Within(1e-4));
-                            upperAtBridge = true;
-                            if (upperCrossing.Add(actor.Id)) log.WriteLine($"Tick {View.Tick} upper {actor.Id} {actor.Location?.SurfaceId} {actor.Position.X:R},{actor.Position.Z:R} H={OrbitalRepairNanobots.Height(map,actor.Location.Value)}");
-                        }
-                        if (lower.Contains(actor.Id) && actor.OrderStamp?.Sequence == under && actor.Location?.SurfaceId == "ice" &&
-                            local.Z >= 30*map.Scale && local.Z <= 54*map.Scale && Math.Abs(local.X) < 12)
-                        {
-                            Assert.That(world.EntityPoint(actor).y,Is.EqualTo(0).Within(1e-4));
-                            lowerAtBridge = true;
-                            if (lowerCrossing.Add(actor.Id)) log.WriteLine($"Tick {View.Tick} lower {actor.Id} {actor.Location?.SurfaceId} {actor.Position.X:R},{actor.Position.Z:R} H={OrbitalRepairNanobots.Height(map,actor.Location.Value)}");
-                        }
+                        var frame = View;
+                        foreach (var actor in frame.Entities)
+                            if ((upper.Contains(actor.Id) && Crossing(actor,true)) ||
+                                (lower.Contains(actor.Id) && Crossing(actor,false))) seen.TryAdd(actor.Id,actor);
                     }
-                    if (!capturedUpper && upperAtBridge)
-                    {
-                        Capture(Path.Combine(output,"over-bridge.png"),map,q);
-                        capturedUpper = true;
-                    }
-                    if (!capturedLower && lowerAtBridge)
-                    {
-                        Capture(Path.Combine(output,"under-bridge.png"),map,q,below:true);
-                        capturedLower = true;
-                    }
-                    // The authority can reset another actor's transient navigation
-                    // status on a later geometry change. Keep each exact completion.
-                    return arrivals.Count == upper.Length+lower.Length;
-                },180,"all four units arrive on their assigned surfaces");
+                });
+                try {
+                    yield return Wait(() => {
+                        bool upperAtBridge = false, lowerAtBridge = false;
+                        foreach (var actor in View.Entities)
+                        {
+                            var completion = actor.Completion;
+                            bool isUpper = upper.Contains(actor.Id);
+                            bool isLower = lower.Contains(actor.Id);
+                            if (completion != null && (isUpper || isLower) &&
+                                completion.Order.Sequence == (isUpper ? over : under) &&
+                                completion.AssignedLocation.SurfaceId == (isUpper ? farTerrace : "ice") &&
+                                arrivals.Add(actor.Id))
+                            {
+                                Assert.That(completion.OriginalLocation,Is.EqualTo(isUpper ? At(-44,42,farTerrace) : At(0,19,"ice")));
+                                var endpoint = completion.AssignedLocation;
+                                log.WriteLine($"Tick {completion.CompletionTick} arrived {actor.Id} {endpoint.SurfaceId} {endpoint.Position.X:R},{endpoint.Position.Z:R}");
+                            }
+                            if (isUpper && Crossing(actor,true))
+                            {
+                                Assert.That(world.EntityPoint(actor).y,Is.EqualTo(map.MiddleHeight).Within(1e-4));
+                                upperAtBridge = true;
+                                if (upperCrossing.Add(actor.Id)) log.WriteLine($"Tick {View.Tick} upper {actor.Id} {actor.Location?.SurfaceId} {actor.Position.X:R},{actor.Position.Z:R} H={OrbitalRepairNanobots.Height(map,actor.Location.Value)}");
+                            }
+                            if (isLower && Crossing(actor,false))
+                            {
+                                Assert.That(world.EntityPoint(actor).y,Is.EqualTo(0).Within(1e-4));
+                                lowerAtBridge = true;
+                                if (lowerCrossing.Add(actor.Id)) log.WriteLine($"Tick {View.Tick} lower {actor.Id} {actor.Location?.SurfaceId} {actor.Position.X:R},{actor.Position.Z:R} H={OrbitalRepairNanobots.Height(map,actor.Location.Value)}");
+                            }
+                        }
+                        if (!capturedUpper && upperAtBridge)
+                        {
+                            Capture(Path.Combine(output,"over-bridge.png"),map,q);
+                            capturedUpper = true;
+                        }
+                        if (!capturedLower && lowerAtBridge)
+                        {
+                            Capture(Path.Combine(output,"under-bridge.png"),map,q,below:true);
+                            capturedLower = true;
+                        }
+                        // The authority can reset another actor's transient navigation
+                        // status on a later geometry change. Keep each exact completion.
+                        return arrivals.Count == upper.Length+lower.Length;
+                    },180,"all four units arrive on their assigned surfaces");
+                } finally {
+                    stopObserving.Cancel();
+                    observe.GetAwaiter().GetResult();
+                }
+                foreach (var entry in seen)
+                {
+                    bool onDeck = upper.Contains(entry.Key);
+                    Assert.That(world.EntityPoint(entry.Value).y,Is.EqualTo(onDeck ? map.MiddleHeight : 0).Within(1e-4));
+                    (onDeck ? upperCrossing : lowerCrossing).Add(entry.Key);
+                }
                 CollectionAssert.AreEquivalent(upper,upperCrossing);
                 CollectionAssert.AreEquivalent(lower,lowerCrossing);
                 Assert.True(capturedUpper && capturedLower,"Both crossings were rendered during the match.");
@@ -252,8 +280,19 @@ namespace Spacewars.Tests.PlayMode
                 typeof(PlayableBootstrap).GetField("sequence",Hidden).SetValue(app,runtime.HumanSequenceWatermark);
                 var intent = new PlayableCommand(runtime.Generation,0,"player-1",PlayableCommandKind.Move,lower,relay.Position);
                 typeof(PlayableBootstrap).GetMethod("QueueHumanIntent",Hidden).Invoke(app,new object[] { intent,null,relay.Id });
-                yield return Wait(() => View.MapRelayControl.Any(row => row.SiteId==relay.Id && row.Owner==View.Owner),
-                    90,"capture a standard lower-ice relay using the ordinary command queue");
+                string lastRelayState=null;
+                yield return Wait(() => {
+                    var frame=View;
+                    var site=frame.Sites.FirstOrDefault(row=>row.Site.Id==relay.Id);
+                    if(site!=null) {
+                        string state=$"{site.Owner}/{site.Claimant}/{(int)(site.Progress*10)}/{site.Contested}";
+                        if(state!=lastRelayState) {
+                            log.WriteLine($"Tick {frame.Tick} relay {relay.Id} owner/claimant/tenths/contested {state}");
+                            lastRelayState=state;
+                        }
+                    }
+                    return frame.MapRelayControl.Any(row=>row.SiteId==relay.Id && row.Owner==frame.Owner);
+                },90,"capture a standard lower-ice relay using the ordinary command queue");
                 log.WriteLine($"Tick {View.Tick} relay {relay.Id} captured");
                 var capture = runtime.RequestCaptureBytes();
                 yield return Wait(() => capture.IsCompleted,60,"current-format world capture");

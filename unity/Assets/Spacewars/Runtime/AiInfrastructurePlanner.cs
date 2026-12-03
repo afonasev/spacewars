@@ -48,7 +48,7 @@ namespace Spacewars.Runtime
         private PlayableAiAction Action(PlayableAiObservation o,PlayableCommandKind kind,int id=0,PlayableBuildingKind target=PlayableBuildingKind.Factory,int siteId=0,int slotId=0,int parentId=0,PlayableEntityKind unitKind=PlayableEntityKind.Tank)=>
             new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,kind,id==0?System.Array.Empty<int>():new[]{id},siteId:siteId,slotId:slotId,parentId:parentId,buildingKind:target,unitKind:unitKind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
         public IReadOnlyList<AiEconomyCandidate> Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiProductionCapacity capacity=null,
-            long discretionaryCash=0,PlayableEntityKind startupKind=PlayableEntityKind.Tank,InfrastructureRequest scienceGoal=null,bool outpostProspect=true,long? factoryConversionCash=null)
+            long discretionaryCash=0,PlayableEntityKind startupKind=PlayableEntityKind.Tank,InfrastructureRequest scienceGoal=null,bool outpostProspect=true,long? factoryConversionCash=null,bool missingGroundLine=false)
         {
             if(o.OwnerId!=ownerId)throw new ArgumentException("Foreign infrastructure observation.");
             var result=new List<AiEconomyCandidate>();
@@ -93,7 +93,7 @@ namespace Spacewars.Runtime
             }
             bool science=scienceGoal!=null&&!o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&
                 b.PrivateState?.Lifecycle?.Selling!=true&&(b.Health>0||b.Phase!=ConstructionPhase.Ready));
-            bool secondLine=!outpostProspect&&capacity?.GrowingBusyLine==true&&AiEconomicInvestmentPlanner.ProducerCount(o)==1;
+            bool secondLine=!outpostProspect&&FactoryConversionDemand(o,capacity,missingGroundLine);
             var targets=new List<PlayableBuildingKind>();
             if(secondLine)targets.Add(PlayableBuildingKind.Factory);
             if(science)targets.Add(PlayableBuildingKind.ScientificCenter);
@@ -110,7 +110,7 @@ namespace Spacewars.Runtime
                         PlayableCommandKind.SellBuilding,new[]{b.Id},siteId:b.SiteId,slotId:b.SlotId,buildingKind:targetKind,
                         parentId:parentSite.CenterId,unitKind:startupKind,researchKind:scienceGoal?.Research??default,
                         seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
-                    if(!CanSellRefinery(o,p,ai,a,available,capacity,outpostProspect))continue;
+                    if(!CanSellRefinery(o,p,ai,a,available,capacity,outpostProspect,missingGroundLine))continue;
                     result.Add(new AiEconomyCandidate("infrastructure",a,null,1));
                     return result.AsReadOnly();
                 }
@@ -121,8 +121,19 @@ namespace Spacewars.Runtime
         private static double RefineryIncome(PlayableProfile p,PlayableBuildingSnapshot b)=>
             b.RefineryUpgraded?p.RefineryUpgradedIncome:p.RefineryIncomePerPeriod;
 
+        // A missing ground producer cannot accumulate ground utilization. Require an
+        // actual doctrine request and a live hangar before considering this conversion.
+        private static bool FactoryConversionDemand(PlayableAiObservation o,AiProductionCapacity capacity,bool missingGroundLine)
+        {
+            if(capacity==null||AiEconomicInvestmentPlanner.ProducerCount(o)!=1)return false;
+            if(capacity.GrowingBusyLine)return true;
+            return missingGroundLine&&AiProfile.BehaviorDifficulty(o.Difficulty)==AiDifficulty.Veteran&&
+                o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Hangar&&b.Health>0&&
+                    b.Phase==ConstructionPhase.Ready&&!b.SystemsDisabled&&b.PrivateState?.Lifecycle?.Selling!=true);
+        }
+
         internal static bool CanSellRefinery(PlayableAiObservation o,PlayableProfile p,AiProfile ai,PlayableAiAction action,long freeCredits,
-            AiProductionCapacity capacity=null,bool outpostProspect=true)
+            AiProductionCapacity capacity=null,bool outpostProspect=true,bool missingGroundLine=false)
         {
             var b=o.Buildings.FirstOrDefault(x=>x.Id==action.EntityIds.SingleOrDefault()&&x.Owner==o.Owner);
             if(b?.Kind!=PlayableBuildingKind.Refinery||b.PrivateState?.Lifecycle==null||b.PrivateState.Lifecycle.Repairing||
@@ -131,7 +142,8 @@ namespace Spacewars.Runtime
             bool fundedSecondFactory=action.BuildingKind==PlayableBuildingKind.Factory&&capacity!=null;
             if(fundedSecondFactory)
             {
-                if(outpostProspect||!capacity.GrowingBusyLine||AiEconomicInvestmentPlanner.ProducerCount(o)!=1)return false;
+                if(outpostProspect||!FactoryConversionDemand(o,capacity,missingGroundLine)||o.Population==null||
+                    o.Population.Capacity-o.Population.Living-o.Population.Reserved<PlayableUnitRules.Population(p,action.UnitKind))return false;
             }
             else if(!o.Buildings.Any(x=>x.Owner==o.Owner&&x.Kind==PlayableBuildingKind.Mine&&x.Health>0&&
                 x.Phase==ConstructionPhase.Ready&&!x.SystemsDisabled&&x.PrivateState?.Lifecycle?.Selling!=true))return false;
@@ -154,7 +166,8 @@ namespace Spacewars.Runtime
             double lost=RefineryIncome(p,b)/p.IncomePeriodSeconds*(expert?ai.IncomeMultiplier(o.Difficulty):1);
             double income=expert?o.IncomePerSecond:AiEconomicInvestmentPlanner.SustainableIncome(o,p,ai);
             double after=Math.Max(0,income-lost);
-            double spend=AiEconomicInvestmentPlanner.QueueSpend(o,p,action.UnitKind)+addedSpend;
+            double spend=fundedSecondFactory?AiEconomicInvestmentPlanner.ExpandedQueueSpend(o,p,ai,action.UnitKind,action.UnitKind):
+                AiEconomicInvestmentPlanner.QueueSpend(o,p,action.UnitKind)+addedSpend;
             if(!fundedSecondFactory)return AiEconomicInvestmentPlanner.CoversSpend(after,spend,ai);
             // Startup pays for the building and first orders. Uncommitted cash must also
             // cover any running deficit for the existing income assessment window.

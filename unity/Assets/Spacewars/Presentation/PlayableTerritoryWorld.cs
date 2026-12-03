@@ -276,7 +276,12 @@ namespace Spacewars.Presentation
             if(!territoryPads.TryGetValue(key,out var pad))
             {
                 var obj=new GameObject("Site pad "+key);obj.transform.SetParent(root,false);obj.transform.localPosition=Point(point);obj.transform.rotation=facing;
-                var surface=new GameObject("Technical apron");surface.transform.SetParent(obj.transform,false);var filter=surface.AddComponent<MeshFilter>();filter.sharedMesh=ConstructionApronMesh.Build(half,SiteApronArt(lightPad),lunarMine,kind);surface.AddComponent<MeshRenderer>().sharedMaterial=ApronMaterial;
+                var surface=new GameObject("Technical apron");surface.transform.SetParent(obj.transform,false);var filter=surface.AddComponent<MeshFilter>();filter.sharedMesh=ConstructionApronMesh.Build(half,SiteApronArt(lightPad),lunarMine,kind);var supportRenderer=surface.AddComponent<MeshRenderer>();supportRenderer.sharedMaterial=ApronMaterial;
+                if(profile.AuthoredMap is NereidaMap){
+                    var paint=new MaterialPropertyBlock();
+                    paint.SetColor("_BaseColor",new Color(.56f,.76f,.88f));
+                    supportRenderer.SetPropertyBlock(paint);
+                }
                 var fill=new GameObject("Capture");fill.transform.SetParent(obj.transform,false);var mesh=new Mesh{name="Capture pad fill"};fill.AddComponent<MeshFilter>().sharedMesh=mesh;fill.AddComponent<MeshRenderer>().sharedMaterial=CapturePadMaterial;
                 Layer(obj);pad=new PadView{Site=site,Slot=slot,Deck=surface.GetComponent<MeshRenderer>(),Root=obj,Fill=fill,Facing=facing,Mesh=mesh,Surface=filter,Half=half};territoryPads.Add(key,pad);
             }

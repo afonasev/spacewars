@@ -17,10 +17,11 @@ namespace Spacewars.Tests.EditMode
         private static object Owner(PlayableAuthorityTick a)=>((IEnumerable)Get(Get(a,"scheduler"),"owners")).Cast<object>().Single();
         private static AiBudgetLedger Budget(PlayableAiObservation o){var b=new AiBudgetLedger(o.OwnerId,o.Generation);b.ObserveBank(o.Credits);return b;}
         private static PlayableAiObservation View(PlayableProfile p,PlayableEntityKind kind=PlayableEntityKind.Tank,bool center=true,PlayableResearchOrderSnapshot[] research=null,PlayableProductionOrderSnapshot[] orders=null,int credits=10000,PlayableEntityKind? secondKind=null,int unitCount=1,bool upgradedCenter=false,
-            int secondKindCount=1,int incomeBuildings=0,PlayableResearchKind[] available=null)
+            int secondKindCount=1,int incomeBuildings=0,PlayableResearchKind[] available=null,bool secondCenter=false,double income=0)
         {
             var buildings=new[]{new PlayableBuildingSnapshot(4,PlayableOwner.Player,center?PlayableBuildingKind.ScientificCenter:PlayableBuildingKind.Factory,default(NavPoint),100,1,orders?.Length??0,0,default(NavPoint),orders:orders,scientificCenterUpgraded:upgradedCenter)}
                 .Concat(center?new[]{new PlayableBuildingSnapshot(5,PlayableOwner.Player,PlayableBuildingKind.Factory,new NavPoint(4,0),100,1,0,0,default(NavPoint))}:Array.Empty<PlayableBuildingSnapshot>())
+                .Concat(secondCenter?new[]{new PlayableBuildingSnapshot(6,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,new NavPoint(8,0),100,1,0,0,default(NavPoint),scientificCenterUpgraded:upgradedCenter)}:Array.Empty<PlayableBuildingSnapshot>())
                 .Concat(Enumerable.Range(0,incomeBuildings).Select(i=>new PlayableBuildingSnapshot(100+i,PlayableOwner.Player,
                     PlayableBuildingKind.Refinery,new NavPoint(4,4+i),100,1,0,0,default(NavPoint)))).ToArray();
             var entities=Enumerable.Range(0,unitCount).Select(i=>new PlayableEntitySnapshot(i==0?2:10+i,PlayableOwner.Player,kind,default(NavPoint),PlayableUnitRules.Health(p,kind),false,0,0,0))
@@ -28,7 +29,7 @@ namespace Spacewars.Tests.EditMode
                     secondKind.Value,new NavPoint(2,0),PlayableUnitRules.Health(p,secondKind.Value),false,0,0,0)):Array.Empty<PlayableEntitySnapshot>()).ToArray();
             return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,41,1,45,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,credits,null,
                 entities,buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
-                researchAvailability:AiResearchCatalog.All.Where(d=>available==null||available.Contains(d.Kind)).Select(d=>new PlayableResearchAvailabilitySnapshot(d.Kind,d.Cost(p),true)).ToArray(),ownerResearch:research));
+                researchAvailability:(available??AiResearchCatalog.All.Select(d=>d.Kind).ToArray()).Select(k=>new PlayableResearchAvailabilitySnapshot(k,PlayableResearchRules.Cost(p,k),true)).ToArray(),ownerResearch:research,incomePerSecond:income));
         }
         private static AiBudgetLedger WithTechnologyHold(PlayableAiObservation o,PlayableProfile p,PlayableResearchKind branch,int amount)
         {
@@ -36,6 +37,53 @@ namespace Spacewars.Tests.EditMode
             var entry=new AiBudgetEntry("technology-funding:Research:"+branch+":1:1:1",AiTechnologyFunding.Purpose,action,amount,1,o.Tick,o.Tick+300,"test hold",Array.Empty<string>(),p.ProfileId+"@"+p.Revision);
             Assert.True(b.Reserve(entry),"fixture technology reservation fits observed cash");return b;
         }
+        [TestCase(false)][TestCase(true)]
+        public void WaitingResearchKeepsFundsForOneOrderPerCenter(bool secondCenter)
+        {
+            var p=PlayableProfile.Default;
+            var order=new PlayableResearchOrderSnapshot(1,PlayableResearchKind.ExplorerAssaultGuns,4,0,0,10,false,false);
+            var view=View(p,research:new[]{order},unitCount:(int)AiProfile.Initial.Value("openingsMidgame.specializedLiving"),
+                upgradedCenter:true,available:new[]{PlayableResearchKind.TankChassis},secondCenter:secondCenter);
+            var plan=new AiTechnologyPlanner().Plan(view,p,AiProfile.Initial,Budget(view).Capture());
+            if(secondCenter)
+            {
+                Assert.AreEqual(PlayableResearchKind.TankChassis,plan.FundingGoal?.Research);
+                CollectionAssert.AreEqual(new[]{6},plan.Action?.EntityIds);
+            }
+            else
+            {
+                Assert.IsNull(plan.FundingGoal);
+                Assert.IsNull(plan.Action);
+            }
+        }
+        [TestCase(false)][TestCase(true)]
+        public void WaitingInvoiceLeavesNextProductionOrderAffordable(bool enoughForBoth)
+        {
+            var p=PlayableProfile.Default;
+            var kind=PlayableResearchKind.TankChassis;
+            int unit=PlayableUnitRules.Cost(p,PlayableEntityKind.Explorer);
+            int balance=(int)Math.Ceiling(AiResearchCatalog.For(kind).Cost(p))+unit-(enoughForBoth?0:1);
+            var active=new PlayableResearchOrderSnapshot(1,PlayableResearchKind.ExplorerAssaultGuns,4,125,1,10,true,false);
+            var view=View(p,research:new[]{active},credits:balance,unitCount:(int)AiProfile.Initial.Value("openingsMidgame.specializedLiving"),
+                upgradedCenter:true,available:new[]{kind});
+            var plan=new AiTechnologyPlanner().PlanWithProduction(view,p,AiProfile.Initial,Budget(view).Capture(),nextProductionCost:unit);
+            Assert.AreEqual(enoughForBoth,plan.FundingGoal!=null);
+            Assert.AreEqual(enoughForBoth,plan.Action!=null);
+        }
+        [Test]
+        public void WaitingScienceCenterUpgradeKeepsOneProductionCycle()
+        {
+            var p=PlayableProfile.Default;
+            var upgrade=PlayableResearchKind.ScientificCenterUpgrade;
+            var active=new PlayableResearchOrderSnapshot(1,PlayableResearchKind.TankChassis,4,0,0,30,true,false);
+            var view=View(p,research:new[]{active},incomeBuildings:4,available:new[]{upgrade},income:100);
+            int price=(int)Math.Ceiling(PlayableResearchRules.Cost(p,upgrade)),unit=p.TankCreditCost;
+            PlayableAiAction Plan(long credits)=>AiEconomicInvestmentPlanner.BuildingUpgrade(view,p,AiProfile.Initial,
+                PlayableEntityKind.Tank,credits,false,waitingProductionCost:unit);
+            Assert.AreEqual(upgrade,Plan(price+unit)?.ResearchKind);
+            Assert.IsNull(Plan(price+unit-1));
+        }
+
         [TestCase(PlayableEntityKind.Tank,PlayableResearchKind.TankChassis)]
         [TestCase(PlayableEntityKind.Explorer,PlayableResearchKind.ExplorerAssaultGuns)]
         [TestCase(PlayableEntityKind.Shkval,PlayableResearchKind.ShkvalGuidance)]
@@ -394,7 +442,12 @@ namespace Spacewars.Tests.EditMode
             // Bind a real ordinary waiting order to the same shared deferred-payment path as owner Apply.
             var ledger=Budget(O());var action=new PlayableAiAction(90,o.OwnerId,o.ProfileId,o.ProfileRevision,71,O().SnapshotSequence,PlayableCommandKind.QueueResearch,new[]{center.Id},researchKind:waiting.Kind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
             var receipt=new AiReceiptIdentity(71,o.OwnerId,1,1);var entry=new AiBudgetEntry("o5-waiting","research",action,(int)config.Profile.ExplorerAssaultCost,0,o.Tick,o.Tick+100,"terminal receipt",new[]{"recipient:"+center.Id,"policy:research"},config.Profile.ProfileId+"@"+config.Profile.Revision,receipt);
-            Assert.True(ledger.Accept(entry));Assert.True(ledger.Reconcile(entry.Id,receipt,PlayableAiDeliveryStatus.Applied,false));Assert.AreEqual(config.Profile.ExplorerAssaultCost,ledger.Unpaid);
+            Assert.True(ledger.Accept(entry));
+            Assert.True(ledger.HasConflictingClaims("other",new[]{"policy:research"}));
+            Assert.True(ledger.Reconcile(entry.Id,receipt,PlayableAiDeliveryStatus.Applied,false));
+            Assert.AreEqual(config.Profile.ExplorerAssaultCost,ledger.Unpaid);
+            Assert.False(ledger.HasConflictingClaims("other",new[]{"policy:research","recipient:999"}));
+            Assert.True(ledger.HasConflictingClaims("other",new[]{"recipient:"+center.Id}));
             Call("Damage",center.Id,(int)config.Profile.ScienceHealth+1);
             Assert.IsEmpty(O().OwnerResearch);
             Assert.AreEqual(before,(double)Call("Balance",o.Owner));

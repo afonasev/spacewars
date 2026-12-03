@@ -11,7 +11,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from server import DAY, Receiver, Store, valid_record
+from server import DAY, Receiver, ReplayArchive, Store, valid_record
+from replay_archive import FRAME, token_hash
 
 DiskUsage = namedtuple("DiskUsage", "total used free")
 
@@ -47,7 +48,7 @@ class TelemetryTests(unittest.TestCase):
             ready = queue.Queue()
 
             def serve():
-                store = Store(path, clock=lambda: now, disk_usage=lambda _: DiskUsage(100, 40, 60))
+                store = Store(path, clock=lambda: now, disk_usage=lambda _: DiskUsage(10_000_000, 4_000_000, 6_000_000))
                 try:
                     with Receiver(("127.0.0.1", 0), store) as receiver:
                         ready.put(receiver)
@@ -85,13 +86,13 @@ class TelemetryTests(unittest.TestCase):
                 receiver.shutdown()
                 worker.join(timeout=5)
 
-    def test_age_threshold_pressure_hysteresis_and_recovery(self):
+    def test_age_threshold_rejects_writes_without_deleting_telemetry(self):
         now = DAY * 100
         pressure = [0]
 
         def disk(_):
             fraction = pressure[0]
-            return DiskUsage(100, fraction, 100 - fraction)
+            return DiskUsage(10_000_000, 100_000 * fraction, 100_000 * (100 - fraction))
 
         with tempfile.TemporaryDirectory() as folder:
             store = Store(Path(folder) / "test.sqlite", lambda: now, disk)
@@ -103,13 +104,58 @@ class TelemetryTests(unittest.TestCase):
                 self.assertEqual(store.db.execute("SELECT count(*) FROM records").fetchone()[0], 1)
                 pressure[0] = 85
                 self.assertEqual(store.ingest(error(now, 3)), 503)
-                self.assertEqual(store.db.execute("SELECT count(*) FROM records").fetchone()[0], 0)
+                self.assertEqual(store.db.execute("SELECT count(*) FROM records").fetchone()[0], 1)
+                self.assertEqual(store.ingest(error(now - 2 * DAY, 2)), 204)
                 pressure[0] = 82
-                self.assertEqual(store.ingest(error(now, 3)), 503)
-                pressure[0] = 80
                 self.assertEqual(store.ingest(error(now, 3)), 204)
             finally:
                 store.db.close()
+
+    def test_shared_volume_eviction_reclaims_multiple_old_replays_first(self):
+        now = DAY * 100
+        total = 16_000_000
+        background = 100_000
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            path = folder / "replays.sqlite3"
+
+            def disk(_):
+                used = background + sum(entry.stat().st_size for entry in folder.iterdir())
+                return DiskUsage(total, used, total - used)
+
+            with closing(ReplayArchive(path, lambda: now, disk)) as archive:
+                store = Store(folder / "telemetry.sqlite", lambda: now, disk, path)
+                self.addCleanup(store.db.close)
+                humanless = match(now, 1)
+                humanless["data"]["players"][0].update(human=False, difficulty=2)
+                self.assertTrue(valid_record(humanless))
+                self.assertEqual(store.ingest(humanless), 204)
+                secret = "a" * 64
+                token = "b" * 64
+                ids = [f"{i:032x}" for i in range(1, 5)]
+                for i, key in enumerate(ids, 1):
+                    now += 1
+                    archive.begin(key, "lan:" + key, token_hash(secret), {}, [token])
+                    frame = FRAME.pack(0, 400_000) + b"x" * 400_000
+                    archive.append(key, secret, 0, frame)
+                    if i < 4:
+                        archive.seal(key, secret, {}, {})
+                    archive.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                start_size = path.stat().st_size
+                background += total * 85 // 100 - disk(folder).used + 500_000
+                self.assertEqual(store.ingest(match(now, 2)), 204)
+                self.assertEqual(store.ingest(match(now, 2)), 204)
+                remaining = archive.db.execute("SELECT id FROM replay ORDER BY started").fetchall()
+                self.assertEqual(remaining, [(ids[2],), (ids[3],)])
+                self.assertLess(path.stat().st_size, start_size - 750_000)
+                self.assertLessEqual(disk(folder).used, total * 85 // 100)
+                self.assertEqual(store.db.execute("SELECT count(*) FROM records").fetchone()[0], 2)
+
+                # With no completed match eligible, keep existing telemetry and refuse a new write.
+                background += total * 85 // 100 - disk(folder).used + 500_000
+                self.assertEqual(store.ingest(match(now, 3)), 503)
+                self.assertEqual(store.db.execute("SELECT count(*) FROM records").fetchone()[0], 2)
+                self.assertEqual(archive.db.execute("SELECT id FROM replay").fetchall(), [(ids[3],)])
 
     def test_uncompressed_identifiers_and_compressed_limit(self):
         record = match(DAY, 1)

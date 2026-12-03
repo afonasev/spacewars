@@ -5,6 +5,17 @@ using Spacewars.Simulation;
 
 namespace Spacewars.Runtime
 {
+    internal readonly struct AiProductionRefill
+    {
+        internal readonly PlayableEntityKind? Kind;
+        internal readonly bool KeepRepeat;
+        private AiProductionRefill(PlayableEntityKind? kind,bool keep){Kind=kind;KeepRepeat=keep;}
+        internal static AiProductionRefill Wait=>new AiProductionRefill(null,true);
+        internal static AiProductionRefill Withdraw=>new AiProductionRefill(null,false);
+        internal static AiProductionRefill Once(PlayableEntityKind kind)=>new AiProductionRefill(kind,false);
+        internal static AiProductionRefill Series(PlayableEntityKind kind)=>new AiProductionRefill(kind,true);
+    }
+
     internal sealed partial class PlayableDomain
     {
         // Six slots is the canonical structural queue contract (one head plus five waiting).
@@ -206,16 +217,19 @@ namespace Spacewars.Runtime
         }
         private PlayableProductionOrderSnapshot[] ProductionSnapshot(Building b)
             =>b.Orders.Select(o=>new PlayableProductionOrderSnapshot(o.Id,o.Kind,o.PaidCost,o.PopulationCost,o.Duration,o.Remaining,o.Active,o.IsUpgrade,ProductionWaitReason(b,o))).ToArray();
-        // null withdraws a repeat choice when the owning AI has changed its production plan.
-        private Func<PlayableOwner,int,PlayableEntityKind,bool?> aiProductionRepeat;
-        internal void ConfigureAiProductionRepeat(Func<PlayableOwner,int,PlayableEntityKind,bool?> admission)=>aiProductionRepeat=admission;
-        internal void SetAiProductionRepeat(int producerId,string ownerId,PlayableEntityKind kind)
+        private Func<PlayableOwner,int,PlayableEntityKind,AiProductionRefill> aiProductionRepeat;
+        private Func<PlayableOwner,int,PlayableEntityKind?> aiIdleCycle;
+        internal void ConfigureAiIdleCycle(Func<PlayableOwner,int,PlayableEntityKind?> service)=>aiIdleCycle=service;
+        internal bool AiProducerCanStillUpgrade(int id,string ownerId)=>Producer(id,OwnerFor(ownerId)) is Building b&&b.ProducerUpgrade?.Complete!=true;
+        internal void ConfigureAiProductionRepeat(Func<PlayableOwner,int,PlayableEntityKind,AiProductionRefill> admission)=>aiProductionRepeat=admission;
+        internal void SetAiProductionRepeat(int producerId,string ownerId,PlayableEntityKind kind,bool parallel)
         {
             var owner=OwnerFor(ownerId);
             var producer=Producer(producerId,owner);
             if(producer==null||aiProductionRepeat==null)return;
-            foreach(var building in buildings.Values)
-                if(building.Owner==owner&&building.RepeatTank&&building!=producer)building.RepeatTank=false;
+            if(!parallel)
+                foreach(var building in buildings.Values)
+                    if(building.Owner==owner&&building.RepeatTank&&building!=producer)building.RepeatTank=false;
             producer.RepeatTank=true;
             producer.RepeatKind=kind;
         }
@@ -235,19 +249,27 @@ namespace Spacewars.Runtime
                 }
                 foreach(var b in factories)
                 {
-                    if(b.Owner!=owner||!b.RepeatTank||b.Orders.Count!=0||b.LaunchPhase!=0||usage+PlayableUnitRules.Population(profile,b.RepeatKind)>profile.ArmyCapacity||!CanAfford(owner,PlayableUnitRules.Cost(profile,b.RepeatKind))||!UnitPrerequisite(owner,b.RepeatKind))continue;
-                    if (PlayableUnitRules.RequiresTierThree(b.RepeatKind) && AiHeavyOrderRejection(owner, b.RepeatKind) != null) continue;
-                    bool? repeat=aiProductionRepeat==null?true:aiProductionRepeat(owner,b.Id,b.RepeatKind);
-                    if(repeat==null)b.RepeatTank=false;
-                    if(repeat!=true)continue;
-                    var order=NewOrder(b.RepeatKind,false);ActivateUnitOrder(b,order);AddCredits(owner,-order.PaidCost);b.Orders.Add(order);Fact(owner,MatchFactKind.UnitOrdered,order.PaidCost,(int)order.Kind,order.Kind.ToString());usage+=PlayableUnitRules.Population(profile,order.Kind);
+                    if(b.Owner!=owner||b.Orders.Count!=0||b.LaunchPhase!=0||usage>=profile.ArmyCapacity)continue;
+                    var refill=b.RepeatTank?(aiProductionRepeat?.Invoke(owner,b.Id,b.RepeatKind)??AiProductionRefill.Series(b.RepeatKind)):AiProductionRefill.Withdraw;
+                    if(!refill.Kind.HasValue&&aiIdleCycle!=null&&IsAiOwner(owner)&&
+                        aiIdleCycle(owner,b.Id) is PlayableEntityKind chosen)
+                        refill=b.RepeatTank&&refill.KeepRepeat?AiProductionRefill.Series(chosen):AiProductionRefill.Once(chosen);
+                    if(!refill.Kind.HasValue){b.RepeatTank=refill.KeepRepeat;continue;}
+                    var kind=refill.Kind.Value;
+                    if((b.Kind==PlayableBuildingKind.Hangar)!=PlayableUnitRules.Aircraft(kind))continue;
+                    if(usage+PlayableUnitRules.Population(profile,kind)>profile.ArmyCapacity||!CanAfford(owner,PlayableUnitRules.Cost(profile,kind))||!UnitPrerequisite(owner,kind))continue;
+                    if(PlayableUnitRules.RequiresTierThree(kind)&&AiHeavyOrderRejection(owner,kind)!=null)continue;
+                    b.RepeatKind=kind;
+                    b.RepeatTank=refill.KeepRepeat;
+                    var order=NewOrder(kind,false);ActivateUnitOrder(b,order);AddCredits(owner,-order.PaidCost);b.Orders.Add(order);Fact(owner,MatchFactKind.UnitOrdered,order.PaidCost,(int)order.Kind,order.Kind.ToString());usage+=PlayableUnitRules.Population(profile,order.Kind);
                     Sound(PlayableSoundKind.ProductionQueued,b.Position,order.Kind,owner,true);
                     Sound(PlayableSoundKind.ProductionStarted,b.Position,order.Kind,owner,true);
                 }
             }
+            foreach(var id in soundProductionLimits.Keys.Where(id=>!buildings.ContainsKey(id)).ToArray())soundProductionLimits.Remove(id);
             foreach(var b in factories)
             {
-                ObserveProductionLimit(b);
+                ObserveProductionLimit(b,dt,overflow.Contains(b.Owner));
                 // Capture can exceed the cap after an order has already paid/reserved space.
                 // Preserve that work, but do not produce another unit until capacity returns.
                 if(overflow.Contains(b.Owner)&&b.Orders.Count>0&&b.Orders[0].Active&&!b.Orders[0].IsUpgrade)continue;
@@ -270,22 +292,69 @@ namespace Spacewars.Runtime
                 Sound(PlayableSoundKind.ProductionComplete,b.Position,order.Kind,b.Owner,true,notificationPoint:spawn);b.Orders.RemoveAt(0);
             }
         }
-        private readonly System.Collections.Generic.Dictionary<int,string> soundProductionLimits=new System.Collections.Generic.Dictionary<int,string>();
-        private void ObserveProductionLimit(Building b)
+        // Give automatic clearance time to turn and move before issuing a warning.
+        private const double FactoryExitWarningWaitSeconds=2;
+        private struct ProductionLimitObservation
         {
-            string reason="";
-            if(b.Orders.Count>0&&b.Orders[0].IsUpgrade)return;
-            if(b.Orders.Count>0&&!b.Orders[0].Active&&b.LaunchPhase==0)reason="capacity";
-            else if(b.RepeatTank&&b.Orders.Count==0)reason=Population(b.Owner).Living+Population(b.Owner).Reserved+PlayableUnitRules.Population(profile,b.RepeatKind)>profile.ArmyCapacity?"capacity":!CanAfford(b.Owner,PlayableUnitRules.Cost(profile,b.RepeatKind))?"credits":"";
-            else if(b.Orders.Count>0&&b.Orders[0].Remaining<=1e-9&&!TryFactoryExit(b,b.Orders[0].Kind,out _))reason="exit";
-            if(reason.Length>0&&(!soundProductionLimits.TryGetValue(b.Id,out var previous)||previous!=reason))
-            {
-                Sound(PlayableSoundKind.ProductionLimited,b.Position,b.RepeatKind,b.Owner,true);
-                MatchEvent(reason=="capacity"?MatchEventKind.ProductionCapacity:reason=="credits"?MatchEventKind.ProductionCredits:MatchEventKind.ProductionExit,b.Owner,b.Position);
-            }
-            soundProductionLimits[b.Id]=reason;
-            foreach(var id in soundProductionLimits.Keys.Where(id=>!buildings.ContainsKey(id)).ToArray())soundProductionLimits.Remove(id);
+            public string Reason;
+            public long OrderId;
+            public double BestObstruction,StalledSeconds;
+            public bool Warned;
         }
+        private readonly Dictionary<int,ProductionLimitObservation> soundProductionLimits=new Dictionary<int,ProductionLimitObservation>();
+        private void ObserveProductionLimit(Building b,double dt,bool overCapacity)
+        {
+            soundProductionLimits.TryGetValue(b.Id,out var previous);
+            var order=b.Orders.Count>0?b.Orders[0]:null;
+            var current=new ProductionLimitObservation{Reason=""};
+            if(order!=null&&order.IsUpgrade)return;
+            if(order!=null&&!order.Active&&b.LaunchPhase==0)current.Reason="capacity";
+            else if(b.RepeatTank&&order==null)
+                current.Reason=Population(b.Owner).Living+Population(b.Owner).Reserved+PlayableUnitRules.Population(profile,b.RepeatKind)>profile.ArmyCapacity?"capacity":!CanAfford(b.Owner,PlayableUnitRules.Cost(profile,b.RepeatKind))?"credits":"";
+            else if(order!=null&&order.Remaining<=1e-9)
+            {
+                if(b.Kind!=PlayableBuildingKind.Factory)
+                {
+                    if(!TryFactoryExit(b,order.Kind,out _))current.Reason="exit";
+                }
+                else if(order.Active&&!overCapacity&&
+                    (b.LaunchPhase==FactoryReleaseRules.Closed||b.LaunchPhase==FactoryReleaseRules.Driving)&&
+                    !FactoryCorridorFree(b,order.Kind,out _,out _,out double obstruction,measureObstruction:true))
+                {
+                    current.Reason="exit";
+                    current.OrderId=order.Id;
+                    current.BestObstruction=obstruction;
+                    if(previous.Reason==current.Reason&&previous.OrderId==current.OrderId)
+                    {
+                        current.Warned=previous.Warned;
+                        // Progress must improve on the best clearance in this wait. Moving
+                        // back and forth in the corridor cannot keep silencing the warning.
+                        if(obstruction>=previous.BestObstruction-1e-6)
+                        {
+                            current.BestObstruction=previous.BestObstruction;
+                            current.StalledSeconds=previous.StalledSeconds+dt;
+                        }
+                    }
+                    if(!current.Warned&&current.StalledSeconds+1e-9>=FactoryExitWarningWaitSeconds)
+                    {
+                        current.Warned=true;
+                        SignalProductionLimit(b,current.Reason);
+                    }
+                    soundProductionLimits[b.Id]=current;
+                    return;
+                }
+            }
+            if(current.Reason.Length>0&&previous.Reason!=current.Reason)
+                SignalProductionLimit(b,current.Reason);
+            soundProductionLimits[b.Id]=current;
+        }
+
+        private void SignalProductionLimit(Building b,string reason)
+        {
+            Sound(PlayableSoundKind.ProductionLimited,b.Position,b.RepeatKind,b.Owner,true);
+            MatchEvent(reason=="capacity"?MatchEventKind.ProductionCapacity:reason=="credits"?MatchEventKind.ProductionCredits:MatchEventKind.ProductionExit,b.Owner,b.Position);
+        }
+
         private NavPoint[] FactoryExitCandidates(Building b,PlayableEntityKind kind)
             // The accepted native TerritorySlot projects its authored outward anchor
             // through the existing profile distance; map/slot geometry is unchanged.

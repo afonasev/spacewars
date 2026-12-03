@@ -16,6 +16,41 @@ namespace Spacewars.Tests.EditMode
         }
         static NavMotionBody Body(NavPoint target,double reverse=2)=>new NavMotionBody{Id=1,Position=new NavPoint(0,0),Target=target,Radius=.72,Speed=4,TurnSpeed=4.5,Active=true,ReverseDistance=reverse,ReverseSpeedRatio=.45,ReverseConeRadians=.4};
         static NavMotionProposal Select(NavMotionBody a,NavGeometry g,NavPoint? final)=>NavCrowdMotion.Select(new[]{a},0,new int[32],0,NavigationProfile.Default,1d/30,new Clearance(g,a),final);
+        [Test] public void TightFormationAdvancesWhileAnOpposingHullIsStillTurning()
+        {
+            var actor=Body(new NavPoint(0,8));
+            actor.TightFormationTurn=true;
+            actor.TurnSpeed=Math.PI/4;
+            var peer=actor;
+            peer.Id=2;
+            peer.Position=new NavPoint(3,0);
+            peer.Target=new NavPoint(-8,0);
+            var bodies=new[]{actor,peer};
+            var neighbors=new int[NavCrowdMotion.NeighborCapacity];
+            neighbors[0]=1;
+            var profile=NavigationProfile.Default;
+            var geometry=new NavGeometry(20,Array.Empty<NavObstacle>(),1);
+            var proposal=NavCrowdMotion.Select(bodies,0,neighbors,1,profile,1d/30,new Clearance(geometry,actor),actor.Target);
+            Assert.Greater(proposal.Position.Z,0);
+            Assert.LessOrEqual(NavCrowdMotion.Length(proposal.Velocity),profile.ArrivalTolerance*actor.TurnSpeed+1e-12);
+            Assert.AreEqual(actor.TurnSpeed/30,proposal.Heading,1e-12);
+        }
+        [Test] public void SidewaysMoveUsesOpenSpaceAndKeepsTheTighterArcBesideAWall()
+        {
+            var tank=Body(new NavPoint(0,8));
+            tank.GroundOrderArc=true;
+            var open=new NavGeometry(20,Array.Empty<NavObstacle>(),1);
+            var wall=new NavGeometry(20,new[]{new NavObstacle(.78,-2,1,2)},1);
+            var fast=Select(tank,open,tank.Target);
+            var tight=Select(tank,wall,tank.Target);
+            Assert.AreEqual(tank.TurnSpeed/30,fast.Heading,1e-9);
+            Assert.Greater(NavCrowdMotion.Length(fast.Velocity),tank.Speed*Math.Sin(fast.Heading));
+            Assert.Less(NavCrowdMotion.Length(fast.Velocity),tank.Speed);
+            Assert.False(wall.SegmentFree(tank.Position,fast.Position,tank.Radius));
+            Assert.True(wall.SegmentFree(tank.Position,tight.Position,tank.Radius));
+            Assert.Greater(tight.Position.Z,0);
+            Assert.Less(tight.Position.X,fast.Position.X);
+        }
         [Test] public void NearbyFinalRearGoalReversesWithBoundedSpeedAndNoHullFlip()
         {var a=Body(new NavPoint(-1.5,0));var p=Select(a,new NavGeometry(20,Array.Empty<NavObstacle>(),1),a.Target);Assert.Less(p.Velocity.X,0);Assert.AreEqual(0,p.Heading);Assert.LessOrEqual(NavCrowdMotion.Length(p.Velocity),a.Speed*.45);Assert.Less(p.Position.X,0);}
         [TestCase(false)][TestCase(true)] public void DistantGoalOrIntermediateCornerKeepsForwardSteering(bool corner)

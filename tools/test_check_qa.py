@@ -54,7 +54,7 @@ class QaContractTests(unittest.TestCase):
         self.assertEqual('NotRun', result['result'])
         play = result['expected_methods']['PlayMode']
         self.assertEqual(1, play['NativeLobbyUiTests.AllAiLobbyStartsViewerAndResetsOnHumanSession'])
-        self.assertEqual(11, play['Spacewars.Tests.PlayMode.RelayAllMapsOrdinaryTests.PreparedRelayGroundLoadsFromLobbyTwice'])
+        self.assertEqual(12, play['Spacewars.Tests.PlayMode.RelayAllMapsOrdinaryTests.PreparedRelayGroundLoadsFromLobbyTwice'])
         self.assertFalse(any('EveryLobbyMapContinuesWithoutErrors' in method for method in play))
 
     def test_noncampaign_release_preserves_only_nunit_explicit_as_not_run(self):

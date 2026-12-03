@@ -81,7 +81,7 @@ namespace Spacewars.Presentation
 
         static int FindMovieSeed(int minute)
         {
-            var profile = CrossingsAtmosphereProfile.Load(CityReview);
+            var profile = FrontMap=="grove" || FrontMap=="range" || FrontMap=="moon" ? CrossingsAtmosphereProfile.LoadResource(FrontMap=="grove" ? "GroveAtmosphere" : FrontMap=="range" ? "RangeAtmosphere" : "LunarAtmosphere") : CrossingsAtmosphereProfile.Load(CityReview || FrontMap=="city", meridian: FrontMap=="meridian", dock: DockReview, basalt: BasaltReview, highland: HighlandReview, polar: PolarReview);
             for (int seed=1; seed<=4096; seed++)
             {
                 var sky = new CrossingsAtmosphere(profile,seed);
@@ -94,17 +94,203 @@ namespace Spacewars.Presentation
         {
             var sky = Get<CrossingsAtmosphere>("atmosphere");
             Require(sky != null && sky.StartMinute == minute, "curated start loaded");
-            Require(CrossingsAtmosphere.WeatherEnabled && CrossingsAtmosphere.DaylightEnabled, "weather and daylight enabled");
+            Require((DockReview || CrossingsAtmosphere.WeatherEnabled) && CrossingsAtmosphere.DaylightEnabled, "weather and daylight enabled");
             log.WriteLine($"seed={runtime.MatchSeed} start={minute} profile={Get<NativeBalanceStore>("balanceStore")?.ActiveIdentity} atmosphere={sky.Profile.id}@{sky.Profile.revision}");
             // Reveal the map only in this development-camera recording.
-            reveal = true;
-            app.RevealWeatherForInspection = true;
+            reveal = !WeatherSpectator;
+            app.RevealWeatherForInspection = reveal;
             var hq = new Vector3((float)home.X,0,(float)home.Z);
             var bridge = Vector3.zero;
             var yard = new Vector3(-43,0,40);
             var river = new Vector3(0,0,18);
             var camera = Get<Camera>("cameraView");
             var lens = minute == 7 ? hq : minute == 26 ? bridge : yard;
+            if (FrontMap != null)
+            {
+                if (FrontMap == "crossings" && Array.IndexOf(Environment.GetCommandLineArgs(), "-crossingsDustVisibility") >= 0)
+                {
+                    double dust = WeatherWindow(1);
+                    yield return Clip("dust", new Vector3(-23,0,16),21,32,dust,dust+8);
+                    int peak = 0;
+                    for (int t=1;t<86400;t++)
+                        if (sky.Weather(t).y > sky.Weather(peak).y) peak=t;
+                    Require(View.Entities.Count>0,"visible units for dust review");
+                    var point = View.Entities[0].Position;
+                    var center = new Vector3((float)point.X,0,(float)point.Z);
+                    try
+                    {
+                        app.ReviewSuppressWeather=true;
+                        yield return Clip("units-clear",center,17,32,peak-2,peak+2);
+                        app.ReviewSuppressWeather=false;
+                        yield return Clip("units-dust",center,17,32,peak-2,peak+2);
+                    }
+                    finally { app.ReviewSuppressWeather=false; app.ReviewAtmosphereSeconds=null; }
+                    var crossings = (ThreeCrossingsMap)profile.AuthoredMap;
+                    Vector3 approach = Vector3.zero;
+                    bool UnitAtBridge()
+                    {
+                        foreach (var unit in View.Entities)
+                        {
+                            var pos = unit.Position;
+                            double deckZ = Math.Round(pos.Z/crossings.CrossingZ)*crossings.CrossingZ;
+                            if (Math.Abs(deckZ) > crossings.CrossingZ || Math.Abs(pos.Z-deckZ) > 10 ||
+                                Math.Abs(pos.X) > crossings.RiverHalfWidth + 9) continue;
+                            approach = new Vector3((float)(Math.Sign(pos.X)*(crossings.RiverHalfWidth+5)),0,(float)deckZ);
+                            return true;
+                        }
+                        return false;
+                    }
+                    const string observer = Spacewars.Runtime.PlayableRuntime.LocalSpectatorId;
+                    runtime.SetSpectatorSpeed(observer,4);
+                    try { yield return Wait(UnitAtBridge,150,"unit at a bridge approach"); }
+                    finally { runtime.SetSpectatorSpeed(observer,1); }
+                    yield return Clip("bridge-units",approach,18,32,dust,dust+8);
+                    yield break;
+                }
+                if (profile.AuthoredMap is DeafMirrorMap moon)
+                {
+                    var site=moon.Headquarters(PlayableOwner.Player);
+                    var center=new Vector3((float)site.X,0,(float)site.Z);
+                    yield return Clip("lunar-sun",center,23,20,0,sky.Profile.cycleMinutes*30);
+                }
+                else if (FrontMap=="meridian")
+                {
+                    double gust=WeatherWindow(1), mist=WeatherWindow(2);
+                    yield return Clip("salt", new Vector3(3,0,-8),22,20,gust,gust+8);
+                    yield return Clip("basin", new Vector3(0,0,51),31,10,mist,mist+8);
+                }
+                else
+                {
+                    var center=FrontMap=="city" ? new Vector3(-50,0,88) : new Vector3(-9,0,1);
+                    if (FrontMap=="grove" || FrontMap=="range")
+                    {
+                        var site=profile.AuthoredMap.Headquarters(PlayableOwner.Player);
+                        center=new Vector3((float)site.X,0,(float)site.Z);
+                    }
+                    int cloud=0;
+                    while (cloud<86400 && !(sky.DryCloudCover(cloud)>.55f && sky.DryCloudCover(cloud+16)>.5f
+                        && (sky.StartMinute+cloud/60f)%sky.Profile.cycleMinutes < 48)) cloud+=3;
+                    Require(cloud<86400 && sky.Weather(cloud)==Vector3.zero,"dry cloud spell");
+                    yield return Clip("cloud",center,22,18,cloud,cloud+16);
+                    if (FrontMap=="grove")
+                    {
+                        int t=0;
+                        while (t<86400 && !(sky.Weather(t).x>.29f && sky.Weather(t+8).x>.28f)) t+=3;
+                        Require(t<86400,"valley drizzle");
+                        yield return Clip("drizzle",center,16,18,t,t+8);
+                    }
+                    if (FrontMap=="grove" || FrontMap=="range")
+                        yield return Clip("daylight",center,25,18,0,sky.Profile.cycleMinutes*60);
+                    if (FrontMap=="crossings")
+                    {
+                        double dust=WeatherWindow(1), mist=WeatherWindow(2);
+                        yield return Clip("dust",new Vector3(-23,0,16),21,32,dust,dust+8);
+                        yield return Clip("river",river,17,-28,mist,mist+8);
+                    }
+                }
+                app.ReviewAtmosphereSeconds=null;
+                yield break;
+            }
+            if (PolarReview)
+            {
+                var map = (NereidaMap)profile.AuthoredMap;
+                var point = map.Point(0, 4, 36);
+                var deck = new Vector3((float)point.X, (float)map.MiddleHeight, (float)point.Z);
+                double drift = WeatherWindow(1), snow = SnowWindow(PolarSnowfall.Light);
+                double SnowWindow(PolarSnowfall mode)
+                {
+                    for (int t=0;t<172800;t+=2)
+                        if (sky.SnowfallAt(t)==mode && sky.Weather(t).x>.56f && sky.Weather(t+8).x>.52f) return t;
+                    throw new InvalidOperationException("No evening recording window for "+mode);
+                }
+                if (Array.IndexOf(Environment.GetCommandLineArgs(), "-nereidaStormReview") >= 0)
+                {
+                    bool OnBridge()
+                    {
+                        foreach (var unit in View.Entities)
+                        {
+                            if (unit.Location?.SurfaceId?.StartsWith("bridge/",StringComparison.Ordinal) != true) continue;
+                            deck = new Vector3((float)unit.Position.X,(float)map.MiddleHeight,(float)unit.Position.Z);
+                            return true;
+                        }
+                        return false;
+                    }
+                    const string observer=Spacewars.Runtime.PlayableRuntime.LocalSpectatorId;
+                    runtime.SetSpectatorSpeed(observer,4);
+                    try { yield return Wait(OnBridge,200,"unit on the elevated bridge"); }
+                    finally { runtime.SetSpectatorSpeed(observer,1); }
+                    runtime.RequestPause(true);
+                    yield return Wait(()=>View.Paused,10,"same bridge units for both snowfalls");
+                    foreach (var mode in new[]{PolarSnowfall.Heavy,PolarSnowfall.Blizzard})
+                    {
+                        double start=SnowWindow(mode);
+                        yield return Clip("nereida-"+mode.ToString().ToLowerInvariant(),deck,20,-28,start,start+8);
+                    }
+                    app.ReviewAtmosphereSeconds=null;
+                    yield break;
+                }
+                yield return Clip("nereida-drift", deck, 25, -28, drift, drift+8);
+                yield return Clip("nereida-snow", deck, 24, -28, snow, snow+8);
+                yield return Clip("nereida-cycle", deck, 34, -28, 0, sky.Profile.cycleMinutes*60);
+                app.ReviewAtmosphereSeconds = null;
+                yield break;
+            }
+            if (HighlandReview)
+            {
+                var pass = new Vector3(22,0,0);
+                double shower = WeatherWindow(0);
+                double end = shower;
+                while (sky.Weather(end).x > 0) end++;
+                yield return Clip("highland-cloud", pass, 18, -20, 0, 20);
+                yield return Clip("highland-rain", pass, 14, -20, shower, shower+8);
+                yield return Clip("highland-drying", pass, 14, -20, end-5, end+42);
+                yield return Clip("highland-daylight", pass, 24, -20, 0, sky.Profile.cycleMinutes*60);
+                app.ReviewAtmosphereSeconds = null;
+                yield break;
+            }
+            if (BasaltReview)
+            {
+                var shoulder = new Vector3(37, 0, 17);
+                double morning = WeatherWindow(2);
+                double evening = WeatherWindow(1);
+                yield return Clip("basalt-mist", shoulder, 16, -24, morning, morning + 8);
+                yield return Clip("basalt-ash", shoulder, 16, -24, evening, evening + 8);
+                yield return Clip("basalt-mist-wide", new Vector3(10,0,6), 36, -24, morning, morning + 8);
+                yield return Clip("basalt-ash-wide", new Vector3(10,0,6), 36, -24, evening, evening + 8);
+                app.ReviewAtmosphereSeconds = null;
+                yield break;
+            }
+            if (DockReview)
+            {
+                var sun = Get<Light>("atmosphereSun");
+                var color = sun.color;
+                var intensity = sun.intensity;
+                var fill = RenderSettings.ambientLight;
+                yield return Clip("dock-1x", hq, 14, 15, 0, 8);
+                var rotation = sun.transform.rotation;
+                yield return Clip("dock-orbit", hq, 14, 15, 8, 8 + sky.Profile.cycleMinutes * 30);
+                Require(Mathf.Abs(Quaternion.Angle(rotation, sun.transform.rotation) - 180) < .1f, "half orbit rotates sunlight 180 degrees");
+                Require(sun.color == color && sun.intensity == intensity && RenderSettings.ambientLight == fill, "constant direct light and fill");
+                var held = sun.transform.rotation;
+                string key = CrossingsAtmosphere.DaylightKey;
+                bool hadSetting = PlayerPrefs.HasKey(key);
+                int initialSetting = PlayerPrefs.GetInt(key, 1);
+                try
+                {
+                    PlayerPrefs.SetInt(key, 0);
+                    app.ReviewAtmosphereSeconds += 300;
+                    yield return null;
+                    yield return new WaitForEndOfFrame();
+                    Require(Quaternion.Angle(held, sun.transform.rotation) < .01f, "daylight toggle holds the orbital angle");
+                }
+                finally
+                {
+                    if (hadSetting) PlayerPrefs.SetInt(key, initialSetting);
+                    else PlayerPrefs.DeleteKey(key);
+                }
+                app.ReviewAtmosphereSeconds = null;
+                yield break;
+            }
             if (CityReview)
             {
                 var street = new Vector3(-50,0,88);
@@ -179,7 +365,7 @@ namespace Spacewars.Presentation
 
             IEnumerator Clip(string name,Vector3 center,float size,float yaw,double from,double to)
             {
-                int frames = name=="gust" ? Mathf.RoundToInt((float)(to-from)*18)+1 : 145;
+                int frames = name=="gust" || name=="cloud" || name.StartsWith("units-",StringComparison.Ordinal) ? Mathf.RoundToInt((float)(to-from)*18)+1 : 145;
                 string folder = Path.Combine(output,name);
                 Directory.CreateDirectory(folder);
                 using var csv = new StreamWriter(Path.Combine(folder,"frames.csv"));

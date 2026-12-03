@@ -274,7 +274,7 @@ namespace Spacewars.Runtime
         private bool LocalScout(PlayableAiObservation o,PlayableProfile p,AiArmyRegistry registry,PlayableEntitySnapshot u,PlayableEntitySnapshot target)=>
             u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer&&u.Id!=ProtectedUnit&&!u.Held&&
             CanReassignOrder(u,target.Kind==PlayableEntityKind.Hawk)&&
-            (registry.ArmyFor(u.Id)==0||registry.CanYieldScoutToDefense(u.Id))&&
+            (registry.ArmyFor(u.Id)==0||registry.CanYieldScout(u.Id))&&
             o.Buildings.Any(b=>b.Owner==o.Owner&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&
                 Distance(target.Position,b.Position)<=DefenseRange(b,p)&&Distance(u.Position,b.Position)<=DefenseRange(b,p));
         // O5 read-only coverage. Broad A3 threats/preemption remain unchanged.
@@ -445,12 +445,12 @@ namespace Spacewars.Runtime
             if(!Active&&registry.ManeuverCount<registry.MajorCap)
             {
                 // Scouts join below through the explicit local defense handoff.
-                var free=own.Where(u=>(registry.ArmyFor(u.Id)==0||registry.CanYieldScoutToDefense(u.Id))&&AiRosterCatalog.Initial.For(u.Kind).lineWeight>0).ToArray();
+                var free=own.Where(u=>(registry.ArmyFor(u.Id)==0||registry.CanYieldScout(u.Id))&&AiRosterCatalog.Initial.For(u.Kind).lineWeight>0).ToArray();
                 if(free.Length>0)groups.Add(new{Id=0L,Units=free});
             }
             var choices=groups.SelectMany(g=>threats.Select(t=>
             {
-                var reachable=g.Units.Where(u=>Route(o,u,t)!=null&&(g.Id!=0||!registry.CanYieldScoutToDefense(u.Id)||LocalScout(o,p,registry,u,t))).OrderBy(u=>RouteDistance(Route(o,u,t))).ThenBy(u=>u.Id).ToArray();
+                var reachable=g.Units.Where(u=>Route(o,u,t)!=null&&(g.Id!=0||!registry.CanYieldScout(u.Id)||LocalScout(o,p,registry,u,t))).OrderBy(u=>RouteDistance(Route(o,u,t))).ThenBy(u=>u.Id).ToArray();
                 var local=LocalThreats(o,p,t);
                 var targetClass=TargetClasses(new[]{t});
                 if(g.Id!=0&&reachable.Length!=g.Units.Length)return null; // Whole-group atomic ownership.
@@ -508,7 +508,9 @@ namespace Spacewars.Runtime
         {
             Bind(o);if(!Active||pendingId!=0||registry.OwnerId!=owner||registry.Generation!=generation)return null;
             var army=registry.Capture().Armies.FirstOrDefault(a=>a.Id==armyId&&a.TacticalOwner==Policy&&a.Phase!=AiArmyPhase.Disbanded);
-            return army==null?null:Recovering?ProposeRecovery(o,army,p,ai??AiProfile.Initial,knowledge):
+            if (army == null || Recovering && RecoveryMembers(o, army).Any(u =>
+                AiArmyPlanner.IsContinuingDirectAttack(o, u, Policy, records))) return null;
+            return Recovering?ProposeRecovery(o,army,p,ai??AiProfile.Initial,knowledge):
                 AiTacticalExecutor.Propose(o,army,p,nextId,assemblyOnly:true,records:records,knowledge:knowledge,ai:ai);
         }
         internal void CommitAssembly(PlayableAiObservation o,PlayableAiAction action,AiArmyRegistry registry,PlayableProfile p,IEnumerable<PlayableAiTraceRecord> records)
@@ -545,7 +547,7 @@ namespace Spacewars.Runtime
             Bind(o);if(action==null||action.ActionId!=nextId||pendingId!=0||action.PlayerId!=owner||action.Generation!=generation||action.SnapshotSequence!=o.SnapshotSequence||registry.OwnerId!=owner||registry.Generation!=generation||action.Kind!=PlayableCommandKind.Attack||!o.Entities.Any(e=>e.Id==action.TargetId&&o.IsHostile(e.Owner)&&e.Health>0))throw new InvalidOperationException("Defense commit binding");
             if(action.EntityIds.Any(id=>id==ProtectedUnit||!o.Entities.Any(u=>u.Id==id&&u.Owner==o.Owner&&u.Health>0&&!u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human))))throw new InvalidOperationException("Defense actor authority");
             if(!registry.CanAdmitDefense(action.EntityIds))throw new InvalidOperationException("Defense handoff admission");
-            var yielded=action.EntityIds.Where(registry.CanYieldScoutToDefense).ToArray();
+            var yielded=action.EntityIds.Where(registry.CanYieldScout).ToArray();
             if(yielded.Any(id=>!LocalScout(o,profile??PlayableProfile.Default,registry,o.Entities.Single(u=>u.Id==id),o.Entities.Single(u=>u.Id==action.TargetId))))throw new InvalidOperationException("Defense scout is not local or protected");
             var assigned=action.EntityIds.Where(id=>!yielded.Contains(id)).Select(registry.ArmyFor).Where(assignedArmy=>assignedArmy!=0).Distinct().ToArray();
             var donors=Active?assigned.Where(group=>group!=armyId).ToArray():Array.Empty<long>();

@@ -14,8 +14,8 @@ namespace Spacewars.Tests.PlayMode
     public sealed class DefaultCombatThreadedTests
     {
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
-        [TestCase(false)] [TestCase(true)] [Timeout(60000)]
-        public void AttackMoveKillsFirstTargetAndContinuesToOriginalDestination(bool recast)
+        [TestCase(false, false)] [TestCase(true, false)] [TestCase(true, true)] [Timeout(60000)]
+        public void AttackContinuesAfterKillingFirstTarget(bool recast, bool direct)
         {
             var data=PlayableProfile.Default.CopyData();data.groundRouteBackend=recast?1:0;var map=new AiTestMap();
             var p=PlayableProfile.Create(data,map);var basis=map.Configuration(p,7,new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("player-2",2,2,OfflineControl.Human)});
@@ -30,17 +30,26 @@ namespace Spacewars.Tests.PlayMode
                 var view=runtime.Latest;int shooter=view.Entities.Single(e=>e.Owner==PlayableOwner.Player&&e.Kind==PlayableEntityKind.Tank).Id;
                 int enemy=view.Entities.Single(e=>e.Owner==PlayableOwner.Enemy&&e.Kind==PlayableEntityKind.Tank).Id;
                 var units=(IDictionary)typeof(PlayableDomain).GetField("units",F).GetValue(d);units[enemy].GetType().GetField("Health",F).SetValue(units[enemy],1d);units[enemy].GetType().GetField("Reload",F).SetValue(units[enemy],1000d);
-                var goal=new NavPoint(-20,-38);runtime.RequestPause(false);Assert.True(runtime.TrySubmit(new PlayableCommand(819,1,"player-2",PlayableCommandKind.Hold,new[]{enemy})).Accepted);
-                Assert.True(runtime.TrySubmit(new PlayableCommand(819,1,"player-1",PlayableCommandKind.AttackMove,new[]{shooter},goal)).Accepted);runtime.RequestPause(false);
-                bool fired=false,killed=false,resumed=false,arrived=false;NavPoint deathPosition=default;
+                if (direct) Assert.True(d.TrySetUnitWrecksEnabled(false));
+                var goal=direct ? new NavPoint(-30,-35) : new NavPoint(-20,-38);
+                runtime.RequestPause(false);Assert.True(runtime.TrySubmit(new PlayableCommand(819,1,"player-2",PlayableCommandKind.Hold,new[]{enemy})).Accepted);
+                Assert.True(runtime.TrySubmit(new PlayableCommand(819,1,"player-1",direct ? PlayableCommandKind.Attack : PlayableCommandKind.AttackMove,
+                    new[]{shooter},direct ? default : goal,targetId:direct ? enemy : 0)).Accepted);runtime.RequestPause(false);
+                bool fired=false,killed=false,resumed=false,arrived=false,continuationSeen=false;NavPoint deathPosition=default;
                 while(runtime.Latest.Tick<900&&clock.Elapsed.TotalSeconds<45){
                     Service();view=runtime.Latest;var actor=view.Entities.Single(e=>e.Id==shooter);fired|=view.Projectiles.Any(x=>x.OwnerId==shooter);
                     if(!killed&&!view.Entities.Any(e=>e.Id==enemy)){killed=true;deathPosition=actor.Position;}
+                    if (killed)
+                        continuationSeen |= actor.CurrentOrder is { Kind: PlayableTacticalOrderKind.AttackMove } order &&
+                            order.CommandSequence == 1 && order.Destination.Equals(goal);
                     if(killed){resumed|=Math.Pow(actor.Position.X-deathPosition.X,2)+Math.Pow(actor.Position.Z-deathPosition.Z,2)>1;arrived=Math.Pow(actor.Position.X-goal.X,2)+Math.Pow(actor.Position.Z-goal.Z,2)<1;if(arrived)break;}Thread.Sleep(1);
                 }
                 TestContext.WriteLine($"ATTACK_MOVE_RESUME recast={recast} seed=7 tick={runtime.Latest.Tick} fired={fired} killed={killed} resumed={resumed} arrived={arrived} pumps={host.CertifiedPublication.Pumps}");
                 Assert.True(hold&&ordered,"Both commands must apply through the ordinary command queue");Assert.True(fired&&killed,"Attack-move must engage and kill the first live target through actual projectiles");
-                Assert.True(resumed,"After target death, the original attack-move must resume without a new command");Assert.True(arrived,"Original destination must still be reached");Assert.Greater(host.CertifiedPublication.Pumps,0);
+                Assert.True(resumed,"After target death, movement with attack must resume under the same command sequence");
+                Assert.True(arrived,"The expected destination must be reached");
+                if (direct) Assert.True(continuationSeen,"Direct attack must become AttackMove toward the last visible point");
+                Assert.Greater(host.CertifiedPublication.Pumps,0);
             }finally{var worker=(CertifiedRouteWorker)typeof(Spacewars.Presentation.UnityHostRouteService).GetField("worker",F).GetValue(host);runtime.RequestStop();host.Dispose();runtime.Dispose();Assert.True(SpinWait.SpinUntil(()=>runtime.IsStopped&&(worker==null||worker.IsStopped),10000));d.Navigation.ReleaseCommittedHostRoot();d.DestroyOwnedNavigation();Assert.Zero(d.Navigation.PhysicalHostBudget.PhysicalBytes);Assert.Zero(d.Navigation.PhysicalHostBudget.HeldBytes);}
         }
         [Test,Timeout(60000)]

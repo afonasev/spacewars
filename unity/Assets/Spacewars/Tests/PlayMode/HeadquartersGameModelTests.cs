@@ -69,6 +69,75 @@ public sealed class HeadquartersGameModelTests
         }
         finally{world?.Dispose();Object.Destroy(host);if(groundMaterial)Object.Destroy(groundMaterial);RenderSettings.ambientLight=ambient;RenderSettings.ambientMode=ambientMode;}
     }
+    [TestCase(PlayableBuildingKind.Headquarters)]
+    [TestCase(PlayableBuildingKind.Outpost)]
+    public void ReadyCentralAntennaRotatesWithMatchTime(PlayableBuildingKind kind)
+    {
+        var host = new GameObject("Central antenna test");
+        try
+        {
+            using var world = new PlayableWorld(host.transform, PlayableProfile.Default);
+            var actor = world.Building(7001, kind.ToString(), true);
+            var rotor = actor.Hull.GetComponentsInChildren<Transform>().Single(node => node.name == "antennaYaw");
+            var hull = actor.Hull.localRotation;
+            var bind = rotor.localRotation;
+            void Present(long tick, ConstructionPhase phase)
+            {
+                var building = new PlayableBuildingSnapshot(7001, PlayableOwner.Player, kind, default, 100,
+                    1, 0, 0, default, phase: phase);
+                var view = new PlayableSnapshot(PlayableProfile.RequiredProfileId, 1, 1, 73, tick, tick,
+                    RuntimeStatus.Running, false, PlayableMatchOutcome.Playing, 0, null,
+                    Array.Empty<PlayableEntitySnapshot>(), new[] { building }, Array.Empty<PlayableProjectileSnapshot>(),
+                    new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null);
+                world.UpdateFactoryModel(actor, building, view);
+            }
+            Present(60, ConstructionPhase.Constructing);
+            Assert.AreEqual(bind, rotor.localRotation);
+            Present(60, ConstructionPhase.Ready);
+            var operating = rotor.localRotation;
+            Assert.Greater(Quaternion.Angle(bind, operating), 1f);
+            Present(60, ConstructionPhase.Ready);
+            Assert.AreEqual(operating, rotor.localRotation);
+            Present(90, ConstructionPhase.Ready);
+            Assert.Greater(Quaternion.Angle(operating, rotor.localRotation), 1f);
+            Assert.AreEqual(hull, actor.Hull.localRotation);
+        }
+        finally { Object.DestroyImmediate(host); }
+    }
+
+    [Test] public void FloodlightsHoldAndTurnIndependentlyOnTheMatchClock()
+    {
+        var root = new GameObject("HQ work lights");
+        var world = new PlayableWorld(root.transform, PlayableProfile.Default);
+        try
+        {
+            var hq = world.Building(7001, "Headquarters", true);
+            var lamps = hq.Hull.GetComponentsInChildren<Light>();
+            Assert.AreEqual(2, lamps.Length);
+            Assert.IsTrue(lamps.All(l => l.type == LightType.Spot && l.shadows == LightShadows.None));
+            int leftOnly = 0, rightOnly = 0, holding = 0;
+            for (int tick = 0; tick < 360; tick++)
+            {
+                var a = lamps[0].transform.rotation;
+                var b = lamps[1].transform.rotation;
+                hq.Floodlights.Drive(7001, tick / 30d, true);
+                bool left = Quaternion.Angle(a, lamps[0].transform.rotation) > .05f;
+                bool right = Quaternion.Angle(b, lamps[1].transform.rotation) > .05f;
+                if (left && !right) leftOnly++;
+                if (right && !left) rightOnly++;
+                if (!left && !right) holding++;
+            }
+            Assert.Greater(leftOnly, 0);
+            Assert.Greater(rightOnly, 0);
+            Assert.Greater(holding, 0);
+            var pose = lamps[0].transform.rotation;
+            hq.Floodlights.Drive(7001, 359 / 30d, false);
+            Assert.AreEqual(pose, lamps[0].transform.rotation);
+            Assert.IsTrue(lamps.All(l => !l.enabled));
+        }
+        finally { world.Dispose(); Object.DestroyImmediate(root); }
+    }
+
     static void AssertPaint(PlayableWorld.Actor actor,Color color)
     {
         int body=0,lamps=0;

@@ -1,0 +1,10 @@
+{
+  "id": "sea-of-silence-sun",
+  "revision": 1,
+  "orbitalSun": true,
+  "cycleMinutes": 120,
+  "startMinutes": [
+    0
+  ],
+  "orbitalElevation": 31
+}

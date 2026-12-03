@@ -63,6 +63,9 @@ namespace Spacewars.Runtime
         {
             if(offline?.ProvingGround==null)return;
             var map=(ProvingGroundMap)profile.AuthoredMap;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            SeedBattleMarkBenchmark();
+#endif
             var left=ProvingOpeningFormation(PlayableOwner.Player);
             var right=ProvingOpeningFormation(PlayableOwner.Enemy);
             // Keep the ordinary command's logical destination at the opposing HQ.
@@ -137,7 +140,7 @@ namespace Spacewars.Runtime
             if(!FreeProvingGround||side<0||side>1||!Enum.IsDefined(typeof(PlayableResearchKind),kind)||PlayableResearchRules.Local(kind))return "Недоступное исследование";
             var desired=CurrentProvingResearchSelection(side);
             desired.SetResearch(side,kind,enabled);
-            bool Affected(PlayableResearchKind candidate){if(candidate==kind)return true;for(var prev=PlayableResearchRules.Previous(candidate);prev.HasValue;prev=PlayableResearchRules.Previous(prev.Value))if(prev.Value==kind)return true;return false;}
+            bool Affected(PlayableResearchKind candidate){if(candidate==kind)return true;for(var prev=ProvingGroundSetup.PreviousResearch(candidate);prev.HasValue;prev=ProvingGroundSetup.PreviousResearch(prev.Value))if(prev.Value==kind)return true;return false;}
             return ApplyProvingResearchSelection(side,desired,candidate=>!enabled&&Affected(candidate));
         }
         private ProvingGroundSetup CurrentProvingResearchSelection(int side)
@@ -148,8 +151,8 @@ namespace Spacewars.Runtime
         }
         internal string SelectProvingResearch(int side,PlayableResearchKind root,PlayableResearchKind? selectedKind)
         {
-            if(!FreeProvingGround||side<0||side>1||!Enum.IsDefined(typeof(PlayableResearchKind),root)||PlayableResearchRules.Local(root)||PlayableResearchRules.Previous(root).HasValue)return "Недоступное исследование";
-            bool InChain(PlayableResearchKind kind){for(PlayableResearchKind? current=kind;current.HasValue;current=PlayableResearchRules.Previous(current.Value))if(current.Value==root)return true;return false;}
+            if(!FreeProvingGround||side<0||side>1||!Enum.IsDefined(typeof(PlayableResearchKind),root)||PlayableResearchRules.Local(root)||ProvingGroundSetup.PreviousResearch(root).HasValue)return "Недоступное исследование";
+            bool InChain(PlayableResearchKind kind){for(PlayableResearchKind? current=kind;current.HasValue;current=ProvingGroundSetup.PreviousResearch(current.Value))if(current.Value==root)return true;return false;}
             if(selectedKind.HasValue&&(!Enum.IsDefined(typeof(PlayableResearchKind),selectedKind.Value)||!InChain(selectedKind.Value)))return "Недоступная ступень";
             var desired=CurrentProvingResearchSelection(side);desired.SetResearch(side,root,false);
             if(selectedKind.HasValue)desired.SetResearch(side,selectedKind.Value,true);

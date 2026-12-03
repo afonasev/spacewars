@@ -27,6 +27,7 @@ namespace Spacewars.Presentation
         private VisualElement spectatorTable;
         private const int SpectatorNameWidth=96, SpectatorCreditsWidth=80, SpectatorArmyWidth=54;
         private const int SpectatorIconColumnWidth=96, SpectatorEscalationWidth=154;
+        private const int SpectatorTileWidth=24, SpectatorUpgradeRowHeight=26;
         private const int SpectatorTeamColumnsWidth=SpectatorNameWidth+SpectatorCreditsWidth+SpectatorArmyWidth;
         private const int SpectatorTableWidth=SpectatorTeamColumnsWidth+3*SpectatorIconColumnWidth+SpectatorEscalationWidth;
         private const float SpectatorModeButtonWidth=88;
@@ -39,21 +40,31 @@ namespace Spacewars.Presentation
         private double spectatorRate=1;
         private void ResetSpectatorPresentation()
         {
-            spectatorMode=matchSetup?.Spectator==true;spectatorPerspective=null;spectatorManualCamera=false;spectatorFrame=null;inspectionEntityId=0;spectatorTableMode=SpectatorTableMode.Players;spectatorSequence=-1;spectatorRate=1;
+            spectatorMode=LanMatch ? lanHost?.LocalSpectator == true || LanGuest?.Start?.Spectator == true : matchSetup?.Spectator==true;spectatorPerspective=null;spectatorManualCamera=false;spectatorFrame=null;inspectionEntityId=0;spectatorTableMode=SpectatorTableMode.Players;spectatorSequence=-1;spectatorRate=1;
             spectatorPalette=null;SyncSpectatorColorsButton();
             spectatorCollapsedTeams.Clear();spectatorRowCache.Clear();spectatorRows?.Clear();if(spectatorPanel!=null){UpdateSpectatorSpeed();UpdateSpectatorTableMode();spectatorPanel.style.display=DisplayStyle.None;}if(spectatorTooltip!=null)spectatorTooltip.style.display=DisplayStyle.None;
-            input?.ClearMode();if(input!=null)input.CommandInputEnabled=!spectatorMode;
+            input?.ClearMode();if(input!=null){input.CommandInputEnabled=!spectatorMode;input.InspectionInputEnabled=spectatorMode;}
         }
         private void ReadPresentationFrame()
         {
-            if(RemoteMatch){view=ReadLanView(LocalOwnerId);return;}
-            if(spectatorMode){ownerFrame=localBinding!=null?runtime.OfflineFrame:null;spectatorFrame=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);view=spectatorFrame?.Perspective(spectatorPerspective);ValidateInspection();}else {ownerFrame=matchSetup?.Participants!=null?runtime.OfflineFrame:null;view=ownerFrame!=null?ownerFrame.Views[LocalOwnerId]:runtime.Latest;}
+            if (RemoteMatch)
+            {
+                if (!spectatorMode) { view = ReadLanView(LocalOwnerId); return; }
+                var packet = LanGuest.ObserverFrame;
+                if (packet == null) return;
+                if (spectatorFrame?.Overview.Sequence != packet.Overview.Sequence)
+                    spectatorFrame = new PlayableSpectatorFrame(packet.Materialize(profile, lanParticipants), spectatorFrame);
+                view = spectatorFrame.Perspective(spectatorPerspective);
+                ValidateInspection();
+                return;
+            }
+            if(spectatorMode){ownerFrame=localBinding!=null?runtime.OfflineFrame:null;spectatorFrame=lanHost?.LocalSpectator == true ? runtime.NetworkObserverFrame : runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);view=spectatorFrame?.Perspective(spectatorPerspective);ValidateInspection();}else {ownerFrame=matchSetup?.Participants!=null?runtime.OfflineFrame:null;view=ownerFrame!=null?ownerFrame.Views[LocalOwnerId]:runtime.Latest;}
         }
         private void CreateSpectatorHud()
         {
             spectatorPanel=new VisualElement{name="spectator-summary"};spectatorPanel.style.position=Position.Absolute;spectatorPanel.style.left=8;spectatorPanel.style.top=8;spectatorPanel.style.width=SpectatorTableWidth+2;spectatorPanel.style.maxWidth=Length.Percent(95);spectatorPanel.style.backgroundColor=PanelColor;spectatorPanel.style.display=DisplayStyle.None;OrbitalPrecision.Frame(spectatorPanel,flush:true);root.Add(spectatorPanel);
             var controls=new VisualElement{name="spectator-controls"};controls.style.paddingLeft=8;controls.style.paddingRight=8;controls.style.paddingTop=8;controls.style.paddingBottom=8;controls.style.flexDirection=FlexDirection.Row;controls.style.height=42;controls.style.alignItems=Align.Center;spectatorPanel.Add(controls);spectatorPrimaryControls=controls;
-            foreach(double rate in new[]{.5,1,2,3,4}){var speed=Button(rate.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)+"×",()=>{runtime?.SetSpectatorSpeed(PlayableRuntime.LocalSpectatorId,rate);spectatorRate=rate;UpdateSpectatorSpeed();});speed.name="spectator-speed-"+rate;speed.userData=rate;speed.style.width=42;speed.style.minWidth=42;speed.style.paddingLeft=2;speed.style.paddingRight=2;speed.style.paddingTop=0;speed.style.paddingBottom=0;speed.style.whiteSpace=WhiteSpace.NoWrap;speed.style.marginTop=0;speed.style.marginBottom=0;speed.style.height=26;speed.style.minHeight=26;speed.style.fontSize=12;speed.style.marginLeft=0;speed.style.marginRight=8;controls.Add(speed);}
+            foreach(double rate in new[]{.5,1,2,3,4}){var speed=Button(rate.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)+"×",()=>{if(replayPlayback!=null)replayPlayback.SetSpeed(rate);else runtime?.SetSpectatorSpeed(PlayableRuntime.LocalSpectatorId,rate);spectatorRate=rate;UpdateSpectatorSpeed();});speed.name="spectator-speed-"+rate;speed.userData=rate;speed.style.width=42;speed.style.minWidth=42;speed.style.paddingLeft=2;speed.style.paddingRight=2;speed.style.paddingTop=0;speed.style.paddingBottom=0;speed.style.whiteSpace=WhiteSpace.NoWrap;speed.style.marginTop=0;speed.style.marginBottom=0;speed.style.height=26;speed.style.minHeight=26;speed.style.fontSize=12;speed.style.marginLeft=0;speed.style.marginRight=8;controls.Add(speed);}
             var spacer=new VisualElement();spacer.style.flexGrow=1;controls.Add(spacer);
             controls.Add(CreateSpectatorColorsButton());
             spectatorModeButton=Button("Игроки",()=>SetSpectatorTableMode(spectatorTableMode switch
@@ -102,7 +113,7 @@ namespace Spacewars.Presentation
             spectatorPanel.Add(spectatorColorControls);
             spectatorPanel.RegisterCallback<GeometryChangedEvent>(_=>OrbitalTheme.LayoutDeviceDiagnostics(panelRoot));
             top.RegisterCallback<GeometryChangedEvent>(_=>OrbitalTheme.LayoutDeviceDiagnostics(panelRoot));
-            spectatorTableScroll=new ScrollView(ScrollViewMode.Horizontal){name="spectator-table-scroll"};spectatorTableScroll.horizontalScrollerVisibility=ScrollerVisibility.Auto;spectatorTableScroll.verticalScrollerVisibility=ScrollerVisibility.Hidden;spectatorTableScroll.style.flexShrink=0;spectatorPanel.Add(spectatorTableScroll);
+            spectatorTableScroll=new ScrollView(ScrollViewMode.VerticalAndHorizontal){name="spectator-table-scroll"};spectatorTableScroll.horizontalScrollerVisibility=ScrollerVisibility.Auto;spectatorTableScroll.verticalScrollerVisibility=ScrollerVisibility.Hidden;spectatorTableScroll.style.flexShrink=0;spectatorPanel.Add(spectatorTableScroll);
             spectatorTableScroll.horizontalScroller.style.height=18;
             spectatorTable=new VisualElement{name="spectator-table"};spectatorTable.style.width=SpectatorTableWidth;spectatorTable.style.flexShrink=0;spectatorTableScroll.Add(spectatorTable);
             spectatorHead=SpectatorRow();var widths=new[]{SpectatorNameWidth,SpectatorCreditsWidth,SpectatorArmyWidth,SpectatorIconColumnWidth,SpectatorIconColumnWidth,SpectatorIconColumnWidth,SpectatorEscalationWidth};var names=new[]{"ИГРОК","КРЕДИТЫ","АРМИЯ","ЮНИТЫ","ПРОИЗВОДСТВО","АПГРЕЙДЫ","ЭСКАЛАЦИЯ"};for(int i=0;i<names.Length;i++){var label=SpectatorCell(names[i],widths[i]);label.style.fontSize=10;label.style.color=Muted;spectatorHead.Add(label);}spectatorHead.style.height=26;spectatorTable.Add(spectatorHead);
@@ -143,7 +154,7 @@ namespace Spacewars.Presentation
             Label mark,overflow;
             internal SpectatorIconTile(string glyph)
             {
-                focusable=true;style.width=22;style.height=26;style.flexShrink=0;style.marginRight=2;style.backgroundColor=new Color(.12f,.19f,.21f,.9f);
+                focusable=true;style.width=SpectatorTileWidth-2;style.height=SpectatorUpgradeRowHeight;style.flexShrink=0;style.marginRight=2;
                 icon=new OrbitalGlyph(glyph){pickingMode=PickingMode.Ignore};icon.style.width=21;icon.style.height=22;Add(icon);
             }
             internal void Update(string glyph,string text,double progress,string badge,bool unitCount=false,bool unitPortrait=false)
@@ -157,7 +168,17 @@ namespace Spacewars.Presentation
                 }else bar?.RemoveFromHierarchy();
                 if(badge!=null){
                     if(mark==null){mark=new Label{pickingMode=PickingMode.Ignore};mark.style.position=Position.Absolute;mark.style.right=0;mark.style.top=-5;mark.style.fontSize=11;mark.style.color=Cyan;}
-                    mark.style.top=unitCount?5:-5;mark.text=badge;if(mark.parent!=this)Add(mark);
+                    bool repeat=badge=="∞";
+                    mark.style.left=repeat?new StyleLength(0f):new StyleLength(StyleKeyword.Auto);
+                    mark.style.top=repeat?0:unitCount?5:-5;
+                    mark.style.height=repeat?new StyleLength(22):new StyleLength(StyleKeyword.Auto);
+                    mark.style.fontSize=repeat?17:11;
+                    mark.style.unityTextAlign=repeat?TextAnchor.MiddleCenter:TextAnchor.UpperLeft;
+                    mark.style.unityTextOutlineColor=Color.black;
+                    mark.style.unityTextOutlineWidth=repeat?.65f:0;
+                    mark.style.marginLeft=mark.style.marginRight=mark.style.marginTop=mark.style.marginBottom=0;
+                    mark.style.paddingLeft=mark.style.paddingRight=mark.style.paddingTop=mark.style.paddingBottom=0;
+                    mark.text=badge;if(mark.parent!=this)Add(mark);
                 }else mark?.RemoveFromHierarchy();
             }
             internal void ShowOverflow(string text)
@@ -272,17 +293,17 @@ namespace Spacewars.Presentation
                 .Select(group=>group.OrderByDescending(order=>PlayableMenuDescriptions.ResearchDisplayLevel(order.Kind)).First())
                 .ToArray();
             upgrades.userData=0;
-            foreach(var order in research.Take(3))
+            foreach(var order in research)
                 SpectatorIcon(upgrades,OrbitalPrecision.ResearchGlyph(order.Kind),
                     ResearchName(order.Kind)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,order.Kind,player.OwnerResearch,player.OwnerHealthMultiplier),
                     order.Active?order.Progress:-1,order.Complete?"✓":null);
-            if(research.Length>3)
-                SpectatorTile(upgrades,"army").ShowOverflow(string.Join("\n",research.Select(order=>
-                    ResearchName(order.Kind)+(order.Complete?" ✓":" · в работе"))));
+            int perLine=SpectatorIconColumnWidth/SpectatorTileWidth;
+            int lines=(research.Length+perLine-1)/perLine;
+            upgrades.parent.style.height=Mathf.Max(32,lines*SpectatorUpgradeRowHeight+6);
             FinishSpectatorCell(upgrades);
         }
         private static string SpectatorUnitGlyph(PlayableEntityKind kind)=>RadialActionPresentation.UnitArtwork(kind,false);
-        private string SpectatorName(PlayableSnapshot player)=>matchSetup==null?player.OwnerId:matchSetup.ParticipantName((int)player.Owner);
+        private string SpectatorName(PlayableSnapshot player)=>playingReplay!=null?playingReplay.Match.Players[(int)player.Owner].Name:matchSetup==null?player.OwnerId:matchSetup.ParticipantName((int)player.Owner);
         private Color SpectatorPaint(PlayableOwner owner)=>matchSetup!=null?MatchPaint(owner):Color.HSVToRGB((int)owner/8f,.5f,.9f);
         private int SpectatorTeam(PlayableSnapshot player)=>player.Team;
         private void SetSpectatorPerspective(PlayableOwner owner)
@@ -303,6 +324,13 @@ namespace Spacewars.Presentation
             if(!view.Entities.Any(e=>e.Id==inspectionEntityId&&e.Health>0)&&
                 !view.Buildings.Any(b=>b.Id==inspectionEntityId&&b.Health>0&&b.Phase!=ConstructionPhase.Pending))
                 inspectionEntityId=0;
+        }
+
+        private void InspectAsSpectator(int id)
+        {
+            inspectionEntityId=id;
+            ValidateInspection();
+            root.Focus();
         }
 
         private bool TryInspectForeign(int id)
@@ -359,7 +387,8 @@ namespace Spacewars.Presentation
             foreach (var button in spectatorPanel.Query<Button>().ToList())
             {
                 if (!(button.userData is double rate)) continue;
-                if (rate == 3) button.style.display = runtime?.SupportsTripleSpeed == true ? DisplayStyle.Flex : DisplayStyle.None;
+                button.SetEnabled(!LanMatch);
+                if (rate == 3) button.style.display = (runtime?.SupportsTripleSpeed == true || replayPlayback != null && (profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is AntennaCityMap)) ? DisplayStyle.Flex : DisplayStyle.None;
                 button.style.color = rate == spectatorRate ? Cyan : Ink;
             }
         }
@@ -410,7 +439,7 @@ namespace Spacewars.Presentation
                 bool created=!spectatorRowCache.TryGetValue(player.OwnerId,out var row);if(created){row=SpectatorRow();spectatorRowCache.Add(player.OwnerId,row);spectatorRows.Add(row);}row.name="spectator-row-"+player.OwnerId;bool eliminated=player.OwnerEliminated||!player.Buildings.Any(b=>b.Owner==player.Owner&&TerritoryRules.Center(b.Kind)&&b.Phase!=ConstructionPhase.Pending);StyleRosterElimination(row,eliminated,shades[Array.IndexOf(teams,SpectatorTeam(player))]);
                 Button name;if(created){name=Button(SpectatorName(player),()=>SetSpectatorPerspective(player.Owner));name.name="spectator-player-"+player.OwnerId;name.style.width=SpectatorNameWidth;name.style.minWidth=SpectatorNameWidth;name.style.height=30;name.style.minHeight=30;name.style.fontSize=11;name.style.whiteSpace=WhiteSpace.NoWrap;name.style.paddingTop=name.style.paddingBottom=0;name.style.paddingLeft=8;name.style.paddingRight=2;name.style.marginRight=0;name.style.marginBottom=0;name.style.backgroundColor=Color.clear;name.style.unityTextAlign=TextAnchor.MiddleLeft;name.style.borderTopWidth=name.style.borderRightWidth=name.style.borderBottomWidth=0;name.style.borderLeftWidth=3;name.tooltip=SpectatorName(player);row.Add(name);
                 row.RegisterCallback<ClickEvent>(e=>{var target=e.target as VisualElement;for(var at=target;at!=null&&at!=row;at=at.parent)if(at.focusable)return;SetSpectatorPerspective(player.Owner);});
-                row.Add(SpectatorCell("",SpectatorCreditsWidth));row.Add(SpectatorCell("",SpectatorArmyWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));row.Add(CreateSpectatorEscalation());}
+                row.Add(SpectatorCell("",SpectatorCreditsWidth));row.Add(SpectatorCell("",SpectatorArmyWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));var upgrades=SpectatorIcons(SpectatorIconColumnWidth);upgrades.style.flexWrap=Wrap.Wrap;row.Add(upgrades);row.Add(CreateSpectatorEscalation());}
                 row.style.display=teamsOnly||spectatorCollapsedTeams.Contains(SpectatorTeam(player))
                     ?DisplayStyle.None:DisplayStyle.Flex;
                 if(teamsOnly)continue;

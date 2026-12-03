@@ -168,7 +168,11 @@ namespace Spacewars.Simulation
             // Bound the whole-layout search. On tight terrain switch to reachable
             // individual places so a single obstructed row cannot reject the order.
             int rings = Math.Max(1, (int)Math.Ceiling(2 * extent / pitch));
-            foreach (var shift in RingOffsets(Math.Min(2, rings), pitch * .5))
+            // Keep the click inside a compact group when a building splits the
+            // preferred ranks. Try translating the entire footprint before
+            // assigning individual places on opposite sides of the blocker.
+            int layoutRings=Math.Max(2,(int)Math.Ceiling(Math.Sqrt(members.Length)));
+            foreach (var shift in RingOffsets(Math.Min(layoutRings, rings), pitch * .5, fullRings: 2))
             {
                 var center = At(target, direction, shift.X, shift.Z);
                 int placed = 0;
@@ -202,11 +206,20 @@ namespace Spacewars.Simulation
             return x * x + z * z;
         }
 
-        private static IEnumerable<NavPoint> RingOffsets(int limit, double step)
+        private static IEnumerable<NavPoint> RingOffsets(int limit, double step, int fullRings = int.MaxValue)
         {
             yield return default;
             for (int ring = 1; ring <= limit; ring++)
             {
+                if (ring > fullRings)
+                {
+                    double distance = ring * step;
+                    yield return new NavPoint(0, -distance);
+                    yield return new NavPoint(0, distance);
+                    yield return new NavPoint(-distance, 0);
+                    yield return new NavPoint(distance, 0);
+                    continue;
+                }
                 // Use side shifts before shifts along the approach at equal distance.
                 for (int along = 0; along <= ring; along++)
                 {

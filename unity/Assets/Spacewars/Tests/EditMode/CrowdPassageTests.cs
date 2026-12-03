@@ -85,6 +85,23 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(start,Select(new StationaryOnlyClearance()).Position);
         }
 
+        [TestCase(45)][TestCase(90)]
+        public void TankStartsAlongItsHullOnlyWhenTurningStepIsClear(int degrees)
+        {
+            const double dt=1d/30;
+            double radians=degrees*Math.PI/180;
+            var target=new NavPoint(8*Math.Cos(radians),8*Math.Sin(radians));
+            var body=new NavMotionBody{Active=true,GroundOrderArc=true,Target=target,Radius=.58,Speed=4,TurnSpeed=2};
+            var bodies=new[]{body};
+            var flat=new RowClearance(bodies,new NavGeometry(30,Array.Empty<NavObstacle>(),1));
+            NavMotionProposal Select(INavMotionClearance clearance)=>NavCrowdMotion.Select(bodies,0,Array.Empty<int>(),0,PlayableProfile.Default.Navigation,dt,clearance,target);
+            var arc=Select(flat);
+            Assert.That(NavCrowdMotion.Length(arc.Velocity),Is.GreaterThan(0).And.LessThan(body.Speed));
+            Assert.AreEqual(arc.Heading,Math.Atan2(arc.Velocity.Z,arc.Velocity.X),1e-10);
+            Assert.LessOrEqual(arc.Heading,body.TurnSpeed*dt);
+            Assert.AreEqual(body.Position,Select(new StationaryOnlyClearance()).Position);
+        }
+
         [TestCase(0d)][TestCase(-1d)]
         public void NonPositiveComposedSpeedPreservesInactiveSelectDisposition(double speed)
         {

@@ -391,6 +391,7 @@ namespace Spacewars.Runtime
         public IReadOnlyList<GroupOrderState> GroupOrders=>groups.Values.OrderBy(g=>g.GroupId).Select(g=>g.Copy()).ToArray();
         internal bool HasGroupMember(int entity)=>memberGroups.ContainsKey(entity);
         internal bool IsSoloGroupMember(int entity)=>memberGroups.TryGetValue(entity,out var group)&&groups[group].Members.Length==1;
+        internal bool IsMultiUnitGroupMember(int entity)=>memberGroups.TryGetValue(entity,out var group)&&groups[group].Members.Length>1;
         public GroupOrderState GroupFor(int entity)=>memberGroups.TryGetValue(entity,out var id)?groups[id].Copy():null;
         internal void PrepareCommandGroup(PlayableCommand command,long revision,long tick,int team,long groupId=0,long issuanceRevision=0,long issuedTick=-1)
         {

@@ -116,7 +116,14 @@ namespace Spacewars.Presentation
             var fps=root.Q<Label>("device-fps");
             var tps=root.Q<Label>("device-tps");
             var ping=root.Q<Label>("device-ping");
-            if(fps==null||tps==null){divider?.BringToFront();map?.BringToFront();return;}
+            var flag=root.Q("domination-flag");
+            if(fps==null||tps==null)
+            {
+                divider?.BringToFront();
+                map?.BringToFront();
+                if(divider!=null)flag?.BringToFront();
+                return;
+            }
             bool showFps=NativeDevicePreferences.ShowFps;
             bool showTps=NativeDevicePreferences.ShowTps&&!string.IsNullOrEmpty(tps.text);
             fps.style.display=showFps?DisplayStyle.Flex:DisplayStyle.None;
@@ -131,7 +138,6 @@ namespace Spacewars.Presentation
             void Place(Label label,float offset)
             {
                 label.style.left=split?Length.Percent(50):new Length(gutter+offset);
-                var flag=root.Q("domination-flag");
                 float flagClearance=flag!=null&&flag.style.display.value!=DisplayStyle.None?35:0;
                 label.style.marginLeft=split?offset-(flagClearance>0?countersWidth+flagClearance:countersWidth/2):0;
                 label.style.top=gutter;
@@ -142,13 +148,25 @@ namespace Spacewars.Presentation
             Place(tps,fpsWidth);
             if(ping!=null)Place(ping,localCountersWidth);
             if(split){
+                divider=divider??root.Q("ordinary-viewport-dividers");
+                map=map??root.Q("ordinary-shared-minimap");
                 // Keep the same overlay order without removing/reinserting
                 // the same elements on each rendered frame.
                 int last=root.childCount-1-(ping==null?0:1);
                 bool ordered=(ping==null||root[last+1]==ping)&&root[last]==tps&&root[last-1]==fps;
-                if(ordered&&map!=null)ordered=root[last-2]==map;
-                if(ordered&&divider!=null)ordered=root[last-(map!=null?3:2)]==divider;
-                if(!ordered){divider?.BringToFront();map?.BringToFront();fps.BringToFront();tps.BringToFront();ping?.BringToFront();}
+                int overlay=last-2;
+                if(ordered&&flag!=null)ordered=root[overlay--]==flag;
+                if(ordered&&map!=null)ordered=root[overlay--]==map;
+                if(ordered&&divider!=null)ordered=root[overlay]==divider;
+                if(!ordered)
+                {
+                    divider?.BringToFront();
+                    map?.BringToFront();
+                    flag?.BringToFront();
+                    fps.BringToFront();
+                    tps.BringToFront();
+                    ping?.BringToFront();
+                }
                 return;
             }
             var table=root.Q("spectator-summary");if(table==null||table.resolvedStyle.display==DisplayStyle.None||table.parent==null)return;

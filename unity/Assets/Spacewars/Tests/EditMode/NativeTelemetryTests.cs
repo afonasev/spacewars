@@ -16,6 +16,38 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class NativeTelemetryTests
     {
+        const string Production = "{\"Channel\":\"production\",\"TestBuild\":false,\"Development\":false}";
+        const string TestEndpoint = "https://example.invalid/v1/telemetry";
+
+        [TestCase(Production, false, false, null, true)]
+        [TestCase(Production, false, false, TestEndpoint, true)]
+        [TestCase(Production, false, false, "off", false)]
+        [TestCase(Production, true, false, TestEndpoint, false)]
+        [TestCase(Production, false, true, TestEndpoint, false)]
+        [TestCase("{\"Channel\":\"test\",\"TestBuild\":true,\"Development\":false}", false, false, TestEndpoint, false)]
+        [TestCase("{\"Channel\":\"production\",\"TestBuild\":true,\"Development\":false}", false, false, TestEndpoint, false)]
+        [TestCase("{\"Channel\":\"production\",\"TestBuild\":false,\"Development\":true}", false, false, TestEndpoint, false)]
+        [TestCase("{\"Channel\":\"production\",\"TestBuild\":\"false\",\"Development\":false}", false, false, null, false)]
+        [TestCase("{\"TestBuild\":false,\"Development\":false}", false, false, TestEndpoint, false)]
+        [TestCase("invalid JSON", false, false, TestEndpoint, false)]
+        [TestCase(null, false, false, TestEndpoint, false)]
+        public void TelemetryRequiresAnExplicitProductionBuild(string identity, bool editor,
+            bool development, string endpointOverride, bool expected)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+            var path = Path.Combine(directory.FullName, "TestBuildIdentity.json");
+            try
+            {
+                if (identity != null) File.WriteAllText(path, identity);
+                Assert.That(NativeTelemetry.ShouldStart(editor, development, endpointOverride, path),
+                    Is.EqualTo(expected));
+            }
+            finally
+            {
+                directory.Delete(true);
+            }
+        }
+
         [Test]
         public void StackDropsMessageArgumentsAndLocalPaths()
         {

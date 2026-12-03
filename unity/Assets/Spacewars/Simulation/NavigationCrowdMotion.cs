@@ -2,6 +2,7 @@ using System;
 
 namespace Spacewars.Simulation
 {
+    internal enum NavGroundTurn { None, Open, Formation }
     internal struct NavMotionBody
     {
         internal int Id;
@@ -17,7 +18,7 @@ namespace Spacewars.Simulation
         internal double LocalLookaheadSeconds;
         internal double OwnSpeed=>!Yielding&&OwnPaceCap>0?Math.Min(Speed,OwnPaceCap):Speed;
         internal double ReverseDistance,ReverseSpeedRatio,ReverseConeRadians,OwnedShortReverseDistance;
-        internal bool Active,Potential,Yielding,TerminalSeed,MovingTurn,MissingTypedTarget;
+        internal bool Active,Potential,Yielding,TerminalSeed,GroundOrderArc,MovingTurn,TightFormationTurn,MissingTypedTarget;
         internal bool ExplorerMayYield,DirectArrival;
     }
     internal struct NavMotionProposal
@@ -120,6 +121,14 @@ namespace Spacewars.Simulation
         }
         internal const int NeighborCapacity=32;
         internal static double Angle(double value){while(value>Math.PI)value-=2*Math.PI;while(value< -Math.PI)value+=2*Math.PI;return value;}
+        // A wide, unobstructed approach can use a larger turning radius. Close
+        // to the waypoint the ordinary alignment limit controls the approach.
+        internal static double ForwardArcSpeed(double speed,double alignment,double distance,double turnRate)
+        {
+            if(speed<=0||alignment<=0||distance<=0||turnRate<=0)return 0;
+            double radiusFraction=Math.Min(1,(speed/turnRate)/distance);
+            return speed*alignment/(alignment+(1-alignment)*radiusFraction);
+        }
         internal static double Turn(double heading,double aim,double limit)=>Angle(heading+Math.Max(-limit,Math.Min(limit,Angle(aim-heading))));
         internal static double Length(NavPoint p)=>Math.Sqrt(p.X*p.X+p.Z*p.Z);
         private static NavPoint Sub(NavPoint a,NavPoint b)=>new NavPoint(a.X-b.X,a.Z-b.Z);
@@ -708,11 +717,47 @@ namespace Spacewars.Simulation
         }
         private static int Root(int[] labels,int row)
         {int root=row;while(labels[root]!=root)root=labels[root];while(labels[row]!=row){int next=labels[row];labels[row]=root;row=next;}return root;}
-        private static double Risk(NavMotionBody[] bodies,int row,NavPoint velocity,int[] neighbors,int count,double horizon)
+        // A heavy formation peer cannot cover the full lookahead at cruise speed
+        // while its tracks are still turning. Average its turn and cruise phases.
+        private static NavPoint FormationForecast(in NavMotionBody observer,in NavMotionBody peer,double horizon,
+            NavigationProfile profile)
         {
-            double risk=0;ref readonly var a=ref bodies[row];horizon=MotorLookahead(in a,horizon);for(int k=0;k<count;k++){
+            var preferred=Preferred(in peer);
+            if(!observer.TightFormationTurn||!peer.TightFormationTurn||peer.Yielding||preferred.Equals(default(NavPoint))||
+                horizon<=0||peer.TurnSpeed<=0)return preferred;
+            double aim=Math.Atan2(preferred.Z,preferred.X);
+            double angle=Angle(aim-peer.Heading);
+            double turning=Math.Min(horizon,(Math.Abs(angle)-profile.ForwardAlignmentAngle)/peer.TurnSpeed);
+            if(turning<=0)return preferred;
+            double heading=Turn(peer.Heading,aim,peer.TurnSpeed*turning/2);
+            var arc=Velocity(heading,Math.Min(Length(preferred)*Math.Max(0,Math.Cos(aim-heading)),
+                profile.ArrivalTolerance*peer.TurnSpeed));
+            double fraction=turning/horizon;
+            return new NavPoint(arc.X*fraction+preferred.X*(1-fraction),arc.Z*fraction+preferred.Z*(1-fraction));
+        }
+        // A tight arc stays inside its turn radius while the hull aligns. When the
+        // long straight-line forecast rejects it, require a clear reaction distance
+        // around both bodies even if the neighbor drives directly toward us.
+        private static bool HasTurnRoom(NavMotionBody[] bodies,int row,int[] neighbors,int count,
+            double arcSpeed,double dt,double lookahead)
+        {
+            ref readonly var actor=ref bodies[row];
+            for(int k=0;k<count;k++){
+                ref readonly var peer=ref bodies[neighbors[row*NeighborCapacity+k]];
+                double peerSpeed=peer.Active||peer.Potential?peer.Speed:0;
+                double horizon=Math.Min(lookahead,actor.Radius/actor.Speed);
+                if(peerSpeed>0)horizon=Math.Min(horizon,peer.Radius/peerSpeed);
+                horizon=Math.Max(dt,horizon);
+                double reach=actor.Radius+peer.Radius+(arcSpeed+peerSpeed)*horizon;
+                if(NavFormationLayout.SquaredDistance(actor.Position,peer.Position)<=reach*reach)return false;
+            }
+            return true;
+        }
+        private static double Risk(NavMotionBody[] bodies,int row,NavPoint velocity,int[] neighbors,int count,NavigationProfile profile)
+        {
+            double risk=0;ref readonly var a=ref bodies[row];double horizon=MotorLookahead(in a,profile.CrowdLookaheadSeconds);for(int k=0;k<count;k++){
                 ref readonly var b=ref bodies[neighbors[row*NeighborCapacity+k]];double r=a.Radius+b.Radius;
-                double gap=ClosestSquared(Sub(a.Position,b.Position),Sub(velocity,Preferred(in b)),horizon);
+                double gap=ClosestSquared(Sub(a.Position,b.Position),Sub(velocity,FormationForecast(in a,in b,horizon,profile)),horizon);
                 risk=Math.Max(risk,Math.Max(0,1-gap/(r*r)));
             }return risk;
         }
@@ -728,20 +773,21 @@ namespace Spacewars.Simulation
             internal NavPoint Separation,Preferred;
             internal double RadiusSquared;
         }
-        private static double Risk(NavMotionBody[] bodies,int row,NavPoint velocity,int[] neighbors,int count,double horizon,Span<RiskInput> inputs,ref bool prepared)
+        private static double Risk(NavMotionBody[] bodies,int row,NavPoint velocity,int[] neighbors,int count,NavigationProfile profile,Span<RiskInput> inputs,ref bool prepared)
         {
             // Keep out-of-contract oversized diagnostic inputs on the original path.
-            if(inputs.Length!=count)return Risk(bodies,row,velocity,neighbors,count,horizon);
+            double horizon=profile.CrowdLookaheadSeconds;
+            if(inputs.Length!=count)return Risk(bodies,row,velocity,neighbors,count,profile);
+            horizon=MotorLookahead(in bodies[row],horizon);
             if(!prepared){
                 ref readonly var a=ref bodies[row];
                 for(int k=0;k<count;k++){
                     ref readonly var b=ref bodies[neighbors[row*NeighborCapacity+k]];double r=a.Radius+b.Radius;
-                    var separation=Sub(a.Position,b.Position);var preferred=Preferred(in b);
+                    var separation=Sub(a.Position,b.Position);var preferred=FormationForecast(in a,in b,horizon,profile);
                     inputs[k]=new RiskInput{Separation=separation,Preferred=preferred,RadiusSquared=r*r};
                 }
                 prepared=true;
             }
-            horizon=MotorLookahead(in bodies[row],horizon);
             double risk=0;for(int k=0;k<count;k++){
                 ref readonly var input=ref inputs[k];
                 double gap=ClosestSquared(input.Separation,Sub(velocity,input.Preferred),horizon);
@@ -793,8 +839,38 @@ namespace Spacewars.Simulation
                 var future=new NavPoint(a.Position.X+eventual.X*dt,a.Position.Z+eventual.Z*dt);
                 if((!ownedReverse||StepAllowed(end)&&StepAllowed(future))&&
                     SelectClear(row,end,clearance,clearEntries,ref clearUsed,ref clearNext)&&SelectClear(row,future,clearance,clearEntries,ref clearUsed,ref clearNext)&&StaticPeersClear(bodies,row,neighbors,count,eventual,dt)&&StaticPeersClear(bodies,row,neighbors,count,velocity,dt)&&
-                    Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared)<=Risk(bodies,row,default,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared)+1e-12)
+                    Risk(bodies,row,eventual,neighbors,count,profile,riskInputs,ref riskPrepared)<=Risk(bodies,row,default,neighbors,count,profile,riskInputs,ref riskPrepared)+1e-12)
                     return new NavMotionProposal{Position=end,Velocity=velocity,Heading=rearHeading,IndependentTurn=!aligned&&!rearHeading.Equals(a.Heading)&&ImprovesGoal(a.Position,future,assignedGoal.Value)};
+            }
+            // Follow the hull through a turn while the forward arc still makes progress.
+            // Formation arcs use the waypoint tolerance as their turning radius.
+            // Inside that radius the arrival controller retains its precise approach.
+            if ((a.GroundOrderArc || a.TightFormationTurn) && !a.Yielding && !allowStaticGoalTurn && limit>0 &&
+                distance>profile.ArrivalTolerance+(a.TightFormationTurn?profile.ArrivalTolerance:a.Speed/a.TurnSpeed))
+            {
+                double heading=Turn(a.Heading,aim,limit);
+                double error=Math.Abs(Angle(aim-heading));
+                if (error>profile.ForwardAlignmentAngle && error<Math.PI/2)
+                {
+                    double alignment=Math.Cos(error);
+                    double tightSpeed=a.Speed*alignment;
+                    double arcSpeed=a.TightFormationTurn
+                        ? Math.Min(tightSpeed,profile.ArrivalTolerance*a.TurnSpeed)
+                        : ForwardArcSpeed(a.Speed,alignment,distance,a.TurnSpeed);
+                    for(int attempt=0;attempt<2;attempt++)
+                    {
+                        if(attempt==1&&arcSpeed<=tightSpeed)break;
+                        var velocity=Velocity(heading,attempt==0?arcSpeed:tightSpeed);
+                        var end=new NavPoint(a.Position.X+velocity.X*dt,a.Position.Z+velocity.Z*dt);
+                        if (ImprovesGoal(a.Position,end,a.Target) && StepAllowed(end) &&
+                            SelectClear(row,end,clearance,clearEntries,ref clearUsed,ref clearNext) &&
+                            StaticPeersClear(bodies,row,neighbors,count,velocity,dt) &&
+                            (Risk(bodies,row,velocity,neighbors,count,profile,riskInputs,ref riskPrepared)<=
+                            Risk(bodies,row,default,neighbors,count,profile,riskInputs,ref riskPrepared)+1e-12 ||
+                            a.TightFormationTurn && HasTurnRoom(bodies,row,neighbors,count,arcSpeed,dt,profile.CrowdLookaheadSeconds)))
+                            return new NavMotionProposal{Position=end,Velocity=velocity,Heading=heading};
+                    }
+                }
             }
             if (a.DirectArrival && !a.Yielding && !allowStaticGoalTurn)
             {
@@ -819,7 +895,7 @@ namespace Spacewars.Simulation
                     return new NavMotionProposal { Position = end, Velocity = velocity, Heading = heading, IndependentTurn = velocity.Equals(default(NavPoint)) };
             }
             double turning=Turn(a.Heading,aim,limit);result.Heading=turning;
-            var preferred=Preferred(in a);double bestRisk=Risk(bodies,row,default,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared),bestError=a.Speed*a.Speed;
+            var preferred=Preferred(in a);double bestRisk=Risk(bodies,row,default,neighbors,count,profile,riskInputs,ref riskPrepared),bestError=a.Speed*a.Speed;
             // Squared-velocity errors need a scale-relative comparison at tiny
             // composed speeds; retain the existing tolerance at normal speeds.
             double errorEpsilon=Math.Min(1e-12,a.Speed*a.Speed*1e-12);
@@ -861,7 +937,7 @@ namespace Spacewars.Simulation
                     double candidateEscapeError=escapeEx*escapeEx+escapeEz*escapeEz;
                     if(allowStaticGoalTurn&&staticTurnThreat&&(aligned||!heading.Equals(a.Heading))&&objective.HasValue&&(!assignedGoal.HasValue||!a.Position.Equals(assignedGoal.Value))&&candidateEscapeError<escapeError-errorEpsilon&&
                         (!endpointEscape||ImprovesGoal(a.Position,futureEnd,assignedGoal.Value)&&(end.Equals(a.Position)||ImprovesGoal(a.Position,end,assignedGoal.Value)))&&StepAllowed(end)&&StepAllowed(futureEnd)&&
-                        Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared)<=1e-12&&
+                        Risk(bodies,row,eventual,neighbors,count,profile,riskInputs,ref riskPrepared)<=1e-12&&
                         StaticPeersClear(bodies,row,neighbors,count,eventual,dt)&&StaticPeersClear(bodies,row,neighbors,count,velocity,dt)&&
                         SelectClear(row,end,clearance,clearEntries,ref clearUsed,ref clearNext)&&SelectClear(row,futureEnd,clearance,clearEntries,ref clearUsed,ref clearNext)&&
                         SelectClear(row,StaticTurnForecastEnd(a.Position,steering,speed,distance,Math.Max(dt,profile.CrowdLookaheadSeconds)),clearance,clearEntries,ref clearUsed,ref clearNext)){
@@ -873,7 +949,7 @@ namespace Spacewars.Simulation
                     // that witness exists, retain the original query order too.
                     bool ranked=rankFirst&&futureStaticMove;double risk=0,error=0;
                     if(ranked){
-                        risk=Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared);
+                        risk=Risk(bodies,row,eventual,neighbors,count,profile,riskInputs,ref riskPrepared);
                         double ex=eventual.X-preferred.X,ez=eventual.Z-preferred.Z;error=ex*ex+ez*ez;
                         if(pass==1&&error>=a.Speed*a.Speed-errorEpsilon)continue;
                         if(risk>bestRisk+1e-12||Math.Abs(risk-bestRisk)<=1e-12&&error>=bestError-errorEpsilon)continue;
@@ -887,7 +963,7 @@ namespace Spacewars.Simulation
                         // A cap denial alone is insufficient: the same improving
                         // choice must pass physical, peer and ranking predicates.
                         if(!roleCapWait&&pure&&clearance is NavCrowd capOwner&&capOwner.AllowsCurrentMotionWithoutRowCap(row,end,futureEnd)){
-                            double deniedRisk=ranked?risk:Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared);
+                            double deniedRisk=ranked?risk:Risk(bodies,row,eventual,neighbors,count,profile,riskInputs,ref riskPrepared);
                             double dx=eventual.X-preferred.X,dz=eventual.Z-preferred.Z,deniedError=ranked?error:dx*dx+dz*dz;
                             if(deniedError<a.Speed*a.Speed-errorEpsilon&&deniedRisk<=bestRisk+1e-12&&
                                 (Math.Abs(deniedRisk-bestRisk)>1e-12||deniedError<bestError-errorEpsilon)&&
@@ -904,7 +980,7 @@ namespace Spacewars.Simulation
                     // otherwise the same ranked candidate is retracted by Joint forever.
                     if(!StaticPeersClear(bodies,row,neighbors,count,velocity,dt))continue;
                     if(!ranked){
-                        risk=Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared);
+                        risk=Risk(bodies,row,eventual,neighbors,count,profile,riskInputs,ref riskPrepared);
                         double ex=eventual.X-preferred.X,ez=eventual.Z-preferred.Z;error=ex*ex+ez*ez;
                     }
                     if(pass==1&&error>=a.Speed*a.Speed-errorEpsilon)continue;
@@ -951,8 +1027,8 @@ namespace Spacewars.Simulation
                     if(ImprovesGoal(a.Position,end,a.Target)&&StepAllowed(end)&&
                         SelectClear(row,end,clearance,clearEntries,ref clearUsed,ref clearNext)&&
                         StaticPeersClear(bodies,row,neighbors,count,velocity,dt)&&
-                        Risk(bodies,row,velocity,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared)<=
-                        Risk(bodies,row,default,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared)+1e-12){
+                        Risk(bodies,row,velocity,neighbors,count,profile,riskInputs,ref riskPrepared)<=
+                        Risk(bodies,row,default,neighbors,count,profile,riskInputs,ref riskPrepared)+1e-12){
                         result.Position=end;
                         result.Velocity=velocity;
                         result.IndependentTurn=false;
@@ -992,11 +1068,11 @@ namespace Spacewars.Simulation
                 var end=new NavPoint(a.Position.X+velocity.X*dt,a.Position.Z+velocity.Z*dt);
                 var future=new NavPoint(a.Position.X+eventual.X*dt,a.Position.Z+eventual.Z*dt);
                 if(clearance.ClearMotion(row,end)&&clearance.ClearMotion(row,future)&&StaticPeersClear(bodies,row,neighbors,count,eventual,dt)&&StaticPeersClear(bodies,row,neighbors,count,velocity,dt)&&
-                    Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds)<=Risk(bodies,row,default,neighbors,count,profile.CrowdLookaheadSeconds)+1e-12)
+                    Risk(bodies,row,eventual,neighbors,count,profile)<=Risk(bodies,row,default,neighbors,count,profile)+1e-12)
                     return new NavMotionProposal{Position=end,Velocity=velocity,Heading=rearHeading,IndependentTurn=!aligned&&!rearHeading.Equals(a.Heading)&&ImprovesGoal(a.Position,future,assignedGoal.Value)};
             }
             double turning=Turn(a.Heading,aim,limit);result.Heading=turning;
-            var preferred=Preferred(in a);double bestRisk=Risk(bodies,row,default,neighbors,count,profile.CrowdLookaheadSeconds),bestError=a.Speed*a.Speed;
+            var preferred=Preferred(in a);double bestRisk=Risk(bodies,row,default,neighbors,count,profile),bestError=a.Speed*a.Speed;
             // Squared-velocity errors need a scale-relative comparison at tiny
             // composed speeds; retain the existing tolerance at normal speeds.
             double errorEpsilon=Math.Min(1e-12,a.Speed*a.Speed*1e-12);
@@ -1026,7 +1102,7 @@ namespace Spacewars.Simulation
                     if(!aligned&&!futureAvailable)continue;
                     if(!clearance.ClearMotion(row,end))continue;
                     if(!StaticPeersClear(bodies,row,neighbors,count,velocity,dt))continue;
-                    double risk=Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds);
+                    double risk=Risk(bodies,row,eventual,neighbors,count,profile);
                     double ex=eventual.X-preferred.X,ez=eventual.Z-preferred.Z,error=ex*ex+ez*ez;
                     if(pass==1&&error>=a.Speed*a.Speed-errorEpsilon)continue;
                     // Stable clockwise enumeration breaks an exact reciprocal tie.
@@ -1123,7 +1199,7 @@ namespace Spacewars.Simulation
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
                     if(CountRefinementForQa&&riskInputs.Length==count)RefinementRiskReuseCallsForQa++;
 #endif
-                    available=Risk(bodies,row,eventual,neighbors,count,profile.CrowdLookaheadSeconds,riskInputs,ref riskPrepared)<=risk+1e-12;
+                    available=Risk(bodies,row,eventual,neighbors,count,profile,riskInputs,ref riskPrepared)<=risk+1e-12;
                 }
                 if(available){
                     safe=middle;result.Position=end;result.Velocity=velocity;result.Heading=heading;

@@ -9,7 +9,7 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableBootstrap
     {
         private VisualElement appliedUpgradesRow, appliedUpgradeTip;
-        private (int Id, int Weapon, int Defense, int Concrete, bool Upgraded, bool Rocket, int Revision) appliedUpgradeKey;
+        private (int Id, int Weapon, int Defense, int Concrete, bool Upgraded, bool Rocket, bool Chassis, bool Piercing, bool Warheads, int Revision) appliedUpgradeKey;
 
         private void ConfigureAppliedUpgrades(VisualElement identity)
         {
@@ -53,7 +53,8 @@ namespace Spacewars.Presentation
             var key=(Id:building?.Id??unit?.Id??0,
                 Weapon:building?.WeaponSystemsLevel??(unit?.Kind==PlayableEntityKind.Skat?0:unit?.WeaponSystemsLevel??0),
                 Defense:unit?.DefensiveSystemsLevel??0,Concrete:building?.ConcreteLevel??0,
-                Upgraded:building?.ModelUpgraded??unit?.Upgraded??false,Rocket:unit?.RocketLauncher??false,Revision:profile.Revision);
+                Upgraded:building?.ModelUpgraded??unit?.Upgraded??false,Rocket:unit?.RocketLauncher??false,
+                Chassis:unit?.Chassis??false,Piercing:unit?.Piercing??false,Warheads:unit?.Warheads??false,Revision:profile.Revision);
             if(key==appliedUpgradeKey)return;
             appliedUpgradeKey=key;
             HideAppliedUpgradeTip();
@@ -62,8 +63,12 @@ namespace Spacewars.Presentation
             AddResearchBadge(WeaponResearch(key.Weapon),null);
             AddResearchBadge(defense,null);
             AddResearchBadge(ConcreteResearch(key.Concrete),null);
+            if(key.Chassis&&(profile.TypedCombat||!key.Upgraded))AddResearchBadge(PlayableResearchKind.TankChassis,CompletedResearch(defense));
             if(unit!=null&&unit.Kind!=PlayableEntityKind.Skat&&unit.Upgraded)
-                AddResearchBadge(RadialActionPresentation.Specialization(unit.Kind),CompletedResearch(defense));
+                AddResearchBadge(unit.Kind==PlayableEntityKind.Tank&&profile.TypedCombat?PlayableResearchKind.TankHull:
+                    RadialActionPresentation.Specialization(unit.Kind),CompletedResearch(defense));
+            if(key.Piercing)AddResearchBadge(PlayableResearchKind.IglaPiercing,null);
+            if(key.Warheads)AddResearchBadge(PlayableResearchKind.HawkWarheads,null);
             if(key.Rocket)AddResearchBadge(PlayableResearchKind.ExplorerRocketLauncher,null);
             if(building?.ScientificCenterUpgraded==true)
                 AddResearchBadge(PlayableResearchKind.ScientificCenterUpgrade,null);

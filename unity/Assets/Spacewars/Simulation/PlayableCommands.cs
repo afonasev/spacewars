@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace Spacewars.Simulation
 {
-    public enum PlayableCommandKind { BuildFactory, BuildRefinery, QueueTank, SetRally, Move, Attack, AttackMove, Stop, Restart, BuildAt, CancelBuilding, CancelProductionOrder, ToggleRepeatProduction, SellBuilding, StartBuildingRepair, CancelBuildingRepair, UpgradeRefinery, CancelRefineryUpgrade, QueueExplorer, QueueShkval, QueueResearch, CancelResearch, Hold, Follow, QueueHawk, SignalAttack, SignalDefend, SignalRecon, UpgradeProducer, ChooseOrbital, UseOrbital, TransferRelay, BeginOrbitalReinforcement, CancelOrbitalReinforcement, QueueSkat, RepairTarget, QueueCerberus, QueueIgla, StopRepeatProduction, QueueLeviathan }
+    public enum PlayableCommandKind { BuildFactory, BuildRefinery, QueueTank, SetRally, Move, Attack, AttackMove, Stop, Restart, BuildAt, CancelBuilding, CancelProductionOrder, ToggleRepeatProduction, SellBuilding, StartBuildingRepair, CancelBuildingRepair, UpgradeRefinery, CancelRefineryUpgrade, QueueExplorer, QueueShkval, QueueResearch, CancelResearch, Hold, Follow, QueueHawk, SignalAttack, SignalDefend, SignalRecon, UpgradeProducer, ChooseOrbital, UseOrbital, TransferRelay, BeginOrbitalReinforcement, CancelOrbitalReinforcement, QueueSkat, RepairTarget, QueueCerberus, QueueIgla, StopRepeatProduction, QueueLeviathan, AlliedAttack, AlliedDefend, MoveAlliedOrder, CancelAlliedOrder }
     public enum PlayableCommandStatus { Accepted, Applied, Rejected, Overflow, StaleGeneration, InvalidSequence, InvalidOwner, InvalidEntity, InvalidTarget, InsufficientCredits, OccupiedPad, Stopped, Cancelled }
     public enum PlayableOrderMode { Replace, Append }
     public enum PlayableOrderOrigin { Unknown,Human,Ai }

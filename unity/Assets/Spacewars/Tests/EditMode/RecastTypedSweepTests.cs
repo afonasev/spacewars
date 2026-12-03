@@ -1439,6 +1439,63 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
+        [Test]
+        public void IntermediateBodyStillAllowsDueRepairAfterTheBlockedTimeout()
+        {
+            var session = Ready();
+            var budget = Budget(session);
+            const double dt = 1d / 30;
+            try
+            {
+                var route = Route(session);
+                var state = NavRecastIntervals.Initial(route);
+                var position = new NavPoint(-24.75, 48);
+                for (int i = 0; i < 8; i++)
+                {
+                    double angle = i * Math.PI / 4;
+                    var point = new NavPoint(position.X + .95 * Math.Cos(angle),
+                        position.Z + .95 * Math.Sin(angle));
+                    session.Crowd.Add(101 + i, point, .15, 4, 4.5).Held = true;
+                }
+                Assert.True(budget.TryOpenScope(NavigationPreparationKind.Admission, 801, 1, out var scope));
+                using (scope)
+                {
+                    var frame = NavPreparedCrowdStep.Create(session.Crowd, session.Crowd.Units.Count, scope.OwnedReservation());
+                    try
+                    {
+                        frame.Observe();
+                        int row = frame.Find(2);
+                        var actor = frame.After[row];
+                        actor.Position = position;
+                        actor.Location = new NavLocation(position, actor.Location.NameReference);
+                        actor.routeIndex = NavRecastIntervals.FirstTargetSurface(route, state);
+                        Assert.False(frame.Working.NearArrivalSlot(actor, actor.GoalLocation.Value));
+                        actor.noProgressTicks = (int)Math.Ceiling(frame.Profile.BlockedTimeoutSeconds / dt);
+                        actor.blockedSeconds = frame.Profile.RepairRetrySeconds;
+                        frame.BindRecast(row, route, state);
+                        frame.Compute(dt);
+
+                        Assert.False(frame.Motion[row].Active);
+                        Assert.True(frame.Motion[row].MissingTypedTarget);
+
+                        Assert.AreEqual(position, actor.Position, "the ring blocks the physical step");
+                        Assert.True(actor.Moving, "the installed route survives an intermediate blockage");
+                        Assert.Zero(actor.blockedSeconds,
+                            "keeping the route must still dispatch the due bounded repair and reset its retry timer");
+                    }
+                    finally { frame.Release(); }
+                    scope.Discard();
+                }
+            }
+            finally
+            {
+                session.ReleaseCommittedHostRoot();
+                session.DestroyNavigationAuthority();
+                Assert.Zero(budget.PhysicalBytes);
+                Assert.Zero(budget.HeldBytes);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void MissingTypedMotorTargetUsesBlockedClockButVoluntaryWaitDoesNot(bool wait)

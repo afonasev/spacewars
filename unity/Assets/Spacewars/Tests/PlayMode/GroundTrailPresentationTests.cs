@@ -21,6 +21,40 @@ namespace Spacewars.Tests.PlayMode
             var type=typeof(PlayableWorld).GetNestedType("PadView",BindingFlags.NonPublic);var pad=Activator.CreateInstance(type,true);type.GetField("Root").SetValue(pad,root);type.GetField("Surface").SetValue(pad,root.AddComponent<MeshFilter>());type.GetField("Half").SetValue(pad,new Vector2(bounds.extents.x+1,bounds.extents.z+1));
             ((IDictionary)typeof(PlayableWorld).GetField("territoryPads",Hidden).GetValue(world)).Add("geometry-test",pad);return root;
         }
+        [Test]
+        public void MeridianReusesTerrainWhenOnlyTheConstructionPadMoves()
+        {
+            var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),new WhiteMeridianMap());
+            var host=new GameObject("Meridian stationary impressions");
+            var world=new PlayableWorld(host.transform,profile,staged:true);
+            bool previous=NativeGraphicsSettings.GroundTrailsEnabled;
+            try
+            {
+                NativeGraphicsSettings.GroundTrailsEnabled=true;
+                var samples=new[]{new PlayableGroundTrail(new NavPoint(-12,-25),new NavPoint(-10,-25),0,0,1,PlayableEntityKind.Tank)};
+                world.RenderGroundTrails(Frame(2,samples));
+                Assert.Greater(world.GroundTrailQuadCount,0);
+                var original=TrailMeshBytes(world);
+                var queries=typeof(PlayableWorld).GetField("TrailTerrainQueriesForQa",Hidden);
+                long initial=(long)queries.GetValue(world);
+                Assert.Greater(initial,0);
+
+                var pad=GeometryTestPad(world);
+                world.RenderGroundTrails(Frame(3,samples));
+                Assert.Zero(world.GroundTrailQuadCount);
+                pad.transform.position+=Vector3.right*20;
+                world.RenderGroundTrails(Frame(4,samples));
+                CollectionAssert.AreEqual(original,TrailMeshBytes(world));
+                Assert.AreEqual(initial,(long)queries.GetValue(world),"A moving pad only changes clipping of the existing tracks");
+            }
+            finally
+            {
+                NativeGraphicsSettings.GroundTrailsEnabled=previous;
+                world.Dispose();
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
         [Test] public void GeometryMemoKeepsMovingPadsAndArtEditsExact()
         {
             var p=PlayableProfile.ThreeCrossingsDefault;var host=new GameObject("geometry live input test");PlayableWorld original=null,memo=null;GameObject a=null,b=null;bool previous=NativeGraphicsSettings.GroundTrailsEnabled;
@@ -73,7 +107,7 @@ namespace Spacewars.Tests.PlayMode
                 original.RenderGroundTrails(Frame(240,facts));memo.RenderGroundTrails(Frame(240,facts));Assert.Greater(memo.GroundTrailQuadCount,0);CollectionAssert.AreEqual(TrailMeshBytes(original),TrailMeshBytes(memo),"full memo must fall back to identical rendering");
                 Assert.AreEqual(8192,((IDictionary)typeof(PlayableWorld).GetField("trailGeometry",Hidden).GetValue(memo)).Count);
                 original.RenderGroundTrails(Frame(241,active));memo.RenderGroundTrails(Frame(241,active));CollectionAssert.AreEqual(TrailMeshBytes(original),TrailMeshBytes(memo));Assert.Zero(((IDictionary)typeof(PlayableWorld).GetField("trailGeometry",Hidden).GetValue(memo)).Count,"retired cache entries must release their sample references");
-                memo.RenderGroundTrails(Frame(1000,active));Assert.Zero(memo.GroundTrailQuadCount);Assert.Zero((int)typeof(PlayableWorld).GetField("trailGeometryQuads",Hidden).GetValue(memo));Assert.Zero(((IList)typeof(PlayableWorld).GetField("trailGeometryRetired",Hidden).GetValue(memo)).Count);
+                memo.RenderGroundTrails(Frame(240+p.GroundTrailLifetimeTicks,active));Assert.Zero(memo.GroundTrailQuadCount);Assert.Zero((int)typeof(PlayableWorld).GetField("trailGeometryQuads",Hidden).GetValue(memo));Assert.Zero(((IList)typeof(PlayableWorld).GetField("trailGeometryRetired",Hidden).GetValue(memo)).Count);
             }finally{NativeGraphicsSettings.GroundTrailsEnabled=previous;original?.Dispose();memo?.Dispose();UnityEngine.Object.DestroyImmediate(host);}
         }
         [TestCase(30)][TestCase(50)]
@@ -278,7 +312,7 @@ namespace Spacewars.Tests.PlayMode
     var root=new GameObject("dynamic pad after cached ground");root.transform.SetParent(host.transform);root.transform.position=b.Point(point);
     var padType=typeof(PlayableWorld).GetNestedType("PadView",BindingFlags.NonPublic);var pad=Activator.CreateInstance(padType,true);padType.GetField("Root").SetValue(pad,root);padType.GetField("Surface").SetValue(pad,root.AddComponent<MeshFilter>());padType.GetField("Half").SetValue(pad,new Vector2(1,1));
     ((IDictionary)typeof(PlayableWorld).GetField("territoryPads",Hidden).GetValue(b)).Add("memo-test",pad);Assert.AreEqual(GroundTrailSurfaceKind.Hard,b.TrailSurface(point),"new pad still occludes previously cached soft terrain");
-    foreach(var w in new[]{a,b})w.RenderGroundTrails(Frame(1000,facts));Assert.Zero(a.GroundTrailQuadCount);Assert.Zero(b.GroundTrailQuadCount);
+    foreach(var w in new[]{a,b})w.RenderGroundTrails(Frame(1000+p.GroundTrailLifetimeTicks,facts));Assert.Zero(a.GroundTrailQuadCount);Assert.Zero(b.GroundTrailQuadCount);
     b.Rebind(p);Assert.Zero(((IDictionary)typeof(PlayableWorld).GetField("trailTerrainKinds",Hidden).GetValue(b)).Count);
    }finally{NativeGraphicsSettings.GroundTrailsEnabled=previous;a?.Dispose();b?.Dispose();UnityEngine.Object.DestroyImmediate(host);}
   }
@@ -303,7 +337,7 @@ namespace Spacewars.Tests.PlayMode
     var mesh=obj.GetComponent<MeshFilter>().sharedMesh;var uv=new System.Collections.Generic.List<Vector4>();mesh.GetUVs(1,uv);Assert.AreEqual(3,uv.Select(x=>x.y).Distinct().Count());
     NativeGraphicsSettings.GroundTrailsEnabled=false;world.RenderGroundTrails(Frame(4,facts));Assert.False(obj.activeSelf);
     NativeGraphicsSettings.GroundTrailsEnabled=true;world.RenderGroundTrails(Frame(4,facts));Assert.True(obj.activeSelf);
-    world.RenderGroundTrails(Frame(303,facts));Assert.Zero(world.GroundTrailQuadCount);world.RenderGroundTrails(Frame(0,Array.Empty<PlayableGroundTrail>(),2));Assert.Zero(world.GroundTrailQuadCount);
+    world.RenderGroundTrails(Frame(1803,facts));Assert.Zero(world.GroundTrailQuadCount);world.RenderGroundTrails(Frame(0,Array.Empty<PlayableGroundTrail>(),2));Assert.Zero(world.GroundTrailQuadCount);
    }finally{world?.Dispose();UnityEngine.Object.DestroyImmediate(host);NativeGraphicsSettings.GroundTrailsEnabled=previous;}
   }
   [Test] public void DistantCameraHidesAllTrailsAndNearReturnUsesCurrentAge()
@@ -317,8 +351,8 @@ namespace Spacewars.Tests.PlayMode
     world.RenderGroundTrails(frame,camera);var obj=host.GetComponentsInChildren<Transform>().Single(t=>t.name=="Ground vehicle trails").gameObject;int count=world.GroundTrailQuadCount;Assert.Greater(count,0);
     camera.orthographicSize=detail.trailHideZoom;world.RenderGroundTrails(frame,camera);Assert.False(obj.activeSelf,"all trail rendering disabled at far threshold");
     camera.orthographicSize--;world.RenderGroundTrails(frame,camera);Assert.True(obj.activeSelf,"zoom works on the same paused snapshot");Assert.AreEqual(count,world.GroundTrailQuadCount);
-    camera.orthographicSize=detail.trailHideZoom;world.RenderGroundTrails(Frame(303,facts),camera);Assert.False(obj.activeSelf);
-    camera.orthographicSize--;world.RenderGroundTrails(Frame(303,facts),camera);Assert.Zero(world.GroundTrailQuadCount,"far zoom must not freeze trail age");
+    camera.orthographicSize=detail.trailHideZoom;world.RenderGroundTrails(Frame(1803,facts),camera);Assert.False(obj.activeSelf);
+    camera.orthographicSize--;world.RenderGroundTrails(Frame(1803,facts),camera);Assert.Zero(world.GroundTrailQuadCount,"far zoom must not freeze trail age");
    }finally{world?.Dispose();UnityEngine.Object.DestroyImmediate(host);NativeGraphicsSettings.GroundTrailsEnabled=old;ModelDetailProfile.UseSession(null);}
   }
   [TestCase(1)] [TestCase(20)] public void ConfiguredLifetimeControlsMeshAndShader(int seconds)
@@ -328,7 +362,7 @@ namespace Spacewars.Tests.PlayMode
     var facts=new[]{new PlayableGroundTrail(new NavPoint(0,0),new NavPoint(2,0),0,0,1,PlayableEntityKind.Tank)};
     world.RenderGroundTrails(Frame(p.GroundTrailLifetimeTicks,facts));Assert.Greater(world.GroundTrailQuadCount,0);
     var material=host.GetComponentsInChildren<MeshRenderer>().Single(x=>x.name=="Ground vehicle trails").sharedMaterial;
-    Assert.AreEqual(seconds,material.GetFloat("_Lifetime"));Assert.AreEqual(Math.Min(seconds,2.5f),material.GetFloat("_Fade"));
+    Assert.AreEqual(seconds,material.GetFloat("_Lifetime"));Assert.AreEqual(seconds,material.GetFloat("_Fade"));
     world.RenderGroundTrails(Frame(p.GroundTrailLifetimeTicks+1,facts));Assert.Zero(world.GroundTrailQuadCount);
    }finally{world?.Dispose();UnityEngine.Object.DestroyImmediate(host);NativeGraphicsSettings.GroundTrailsEnabled=old;}
   }
@@ -434,6 +468,6 @@ namespace Spacewars.Tests.PlayMode
    }finally{world?.Dispose();UnityEngine.Object.DestroyImmediate(host);NativeGraphicsSettings.GroundTrailsEnabled=old;}
   }
   [Test] public void EveryReadabilityValueHasValidatedLabMetadata()
-  {var p=GroundTrailProfile.Load();Assert.AreEqual(30,p.Parameters().Count());foreach(var f in p.Parameters()){float old=f.Read();Assert.IsNotEmpty(f.Description);Assert.Greater(f.Step,0);f.Write(float.NaN);Assert.Throws<ArgumentException>(()=>p.Validate());f.Write(old);}p.Validate();}
+  {var p=GroundTrailProfile.Load();Assert.AreEqual(29,p.Parameters().Count());foreach(var f in p.Parameters()){float old=f.Read();Assert.IsNotEmpty(f.Description);Assert.Greater(f.Step,0);f.Write(float.NaN);Assert.Throws<ArgumentException>(()=>p.Validate());f.Write(old);}p.Validate();}
  }
 }

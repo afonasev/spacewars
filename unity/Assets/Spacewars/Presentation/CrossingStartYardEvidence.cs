@@ -18,6 +18,20 @@ namespace Spacewars.Presentation
         const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
         PlayableBootstrap app;PlayableRuntime runtime;string output;StreamWriter log;
         double started,lastLog;bool finished,reveal;
+        static string FrontMap
+        {
+            get
+            {
+                var args=Environment.GetCommandLineArgs();
+                int index=Array.IndexOf(args,"-weatherFrontMap");
+                return index>=0 && index+1<args.Length ? args[index+1] : null;
+            }
+        }
+        static bool PolarReview => Environment.GetCommandLineArgs().Contains("-nereidaWeatherReview");
+        static bool HighlandReview => Environment.GetCommandLineArgs().Contains("-highlandWeatherReview");
+        static bool WeatherSpectator => FrontMap != null || BasaltReview || HighlandReview || PolarReview;
+        static bool BasaltReview => Environment.GetCommandLineArgs().Contains("-basaltCrownWeatherReview");
+        static bool DockReview => Environment.GetCommandLineArgs().Contains("-nullDockOrbitReview");
         static bool CityReview => Array.IndexOf(Environment.GetCommandLineArgs(), "-novaCityAtmosphereReview") >= 0;
         bool VisualOnly=>Environment.GetCommandLineArgs().Contains("-crossingYardVisualOnly");
         void LateUpdate(){if(reveal&&app)Get<PlayableWorld>("world")?.InspectionReveal();}
@@ -31,7 +45,7 @@ namespace Spacewars.Presentation
         void Call(string name)=>typeof(PlayableBootstrap).GetMethod(name,Flags).Invoke(app,null);
         static void Require(bool condition,string message){if(!condition)throw new InvalidOperationException(message);}
         static bool FarSpectator => Array.IndexOf(Environment.GetCommandLineArgs(), "-crossingsFarSpectator") >= 0;
-        PlayableSnapshot View => FarSpectator ? Get<PlayableSnapshot>("view") : runtime.ParticipantView("player-1");
+        PlayableSnapshot View => FarSpectator || WeatherSpectator ? Get<PlayableSnapshot>("view") : runtime.ParticipantView("player-1");
         IEnumerator Start()
         {
             Directory.CreateDirectory(output);log=new StreamWriter(Path.Combine(output,"ordinary.txt")){AutoFlush=true};started=Time.realtimeSinceStartupAsDouble;
@@ -44,7 +58,7 @@ namespace Spacewars.Presentation
                 if(!next){stack.Pop();continue;}
                 if(value is IEnumerator nested)stack.Push(nested);else yield return value;
             }
-            Finish("PASS",Environment.GetCommandLineArgs().Contains("-constructionPadReview")?"Captured vacant pads and building previews in a live match.":Environment.GetCommandLineArgs().Contains("-crossingsRainTiming")?"Paired rain timing complete.":MovieStartMinute.HasValue?"Native atmosphere recording complete.":Environment.GetCommandLineArgs().Contains("-crossingsAtmosphereReview")?"Three Crossings atmosphere visual samples at specified match times.":VisualOnly?"Visual capture only: ordinary lobby and real HUD; gameplay witness is not rerun.":"Native lobby, live HUD, moved mine arrival and AI displacement; no full/device/FPS acceptance.");
+            Finish("PASS",Environment.GetCommandLineArgs().Contains("-thermalRiftReview") ? "Thermal Rift ordinary match and crossing." : Environment.GetCommandLineArgs().Contains("-battlefieldMaterialMap") ? "Battlefield material comparison complete." : Environment.GetCommandLineArgs().Contains("-novaCityMaterialReview")?"City material comparison complete.":Environment.GetCommandLineArgs().Contains("-constructionPadReview")?"Captured vacant pads and building previews in a live match.":Environment.GetCommandLineArgs().Contains("-crossingsRainTiming")?"Paired rain timing complete.":MovieStartMinute.HasValue?"Native atmosphere recording complete.":Environment.GetCommandLineArgs().Contains("-crossingsAtmosphereReview")?"Three Crossings atmosphere visual samples at specified match times.":VisualOnly?"Visual capture only: ordinary lobby and real HUD; gameplay witness is not rerun.":"Native lobby, live HUD, moved mine arrival and AI displacement; no full/device/FPS acceptance.");
         }
         void Finish(string result,string message)
         {
@@ -109,18 +123,42 @@ namespace Spacewars.Presentation
             yield return Wait(()=>Get<NativeMainMenu>("nativeMainMenu")?.ScreenRoot!=null,10,"native main menu ready");
             Get<NativeMainMenu>("nativeMainMenu").ScreenRoot.Q<Button>("main-play").Focus();Get<NativeMenuNavigation>("menuNavigation").Activate();
             yield return Wait(()=>Get<VisualElement>("lobbyScreen").style.display.value==DisplayStyle.Flex,10,"play button enters lobby");
-            var lobby=Get<VisualElement>("lobbyScreen");lobby.Q<DropdownField>("lobby-map-choice").value=CityReview ? AntennaCityMap.DisplayName : "Переправа (2)";
+            var lobby=Get<VisualElement>("lobbyScreen");
+            if(Environment.GetCommandLineArgs().Contains("-thermalRiftReview")){yield return ReviewThermalRift(lobby);yield break;}
+            lobby.Q<DropdownField>("lobby-map-choice").value=FrontMap == "grove" ? CrimsonGroveMap.DisplayName : FrontMap=="range" ? "Полигон (8)" : FrontMap=="moon" ? DeafMirrorMap.DisplayName : FrontMap == "meridian" ? WhiteMeridianMap.DisplayName : FrontMap == "city" ? AntennaCityMap.DisplayName : PolarReview ? PlayableBootstrap.NereidaLobbyName : HighlandReview ? MossHighlandMap.DisplayName : BasaltReview ? BasaltCrownMap.DisplayName : DockReview ? NullDockMap.DisplayName : CityReview ? AntennaCityMap.DisplayName : "Переправа (2)";
+            string[] args = Environment.GetCommandLineArgs();
+            int materialMap = Array.IndexOf(args, "-battlefieldMaterialMap");
+            if (materialMap >= 0)
+            {
+                var choice = lobby.Q<DropdownField>("lobby-map-choice");
+                string requested = args[materialMap+1];
+                Require(choice.choices.Contains(requested), "Unknown map: " + requested + " choices=" + string.Join(", ",choice.choices));
+                choice.value = requested;
+            }
             var setup=Get<NativeLobbyConfiguration>("lobbySetup");setup.HasExplicitSeed=true;// Keep the render comparison on the same match when weather scheduling changes.
             setup.ExplicitSeed=FarSpectator ? 22 : MovieStartMinute.HasValue ? FindMovieSeed(MovieStartMinute.Value) : 7;
-            if (FarSpectator)
+            if (FarSpectator || WeatherSpectator)
             {
                 setup.InitializeParticipants();
                 foreach (var participant in setup.Participants) { participant.Human=false; participant.ScreenSlot=-1; }
             }
             Set("battleHudUnattended",true);Call("LaunchLobbyMatch");
             yield return Wait(()=>!Get<bool>("inLobby")&&!Get<bool>("preparing"),120,"ordinary match launched");
-            runtime=Get<PlayableRuntime>("runtime");Require(runtime!=null,"runtime");var profile=Get<PlayableProfile>("profile");Require(CityReview ? profile.AuthoredMap is AntennaCityMap : profile.AuthoredMap is ThreeCrossingsMap,"requested map");
+            runtime=Get<PlayableRuntime>("runtime");Require(runtime!=null,"runtime");var profile=Get<PlayableProfile>("profile");if (materialMap < 0) Require(FrontMap=="grove" ? profile.AuthoredMap is CrimsonGroveMap : FrontMap=="range" ? profile.AuthoredMap is AiTestMap : FrontMap=="moon" ? profile.AuthoredMap is DeafMirrorMap : FrontMap == "meridian" ? profile.AuthoredMap is WhiteMeridianMap : FrontMap == "city" ? profile.AuthoredMap is AntennaCityMap : PolarReview ? profile.AuthoredMap is NereidaMap : HighlandReview ? profile.AuthoredMap is MossHighlandMap : BasaltReview ? profile.AuthoredMap is BasaltCrownMap : DockReview ? profile.AuthoredMap is NullDockMap : CityReview ? profile.AuthoredMap is AntennaCityMap : profile.AuthoredMap is ThreeCrossingsMap,"requested map");
             yield return Wait(()=>View.Tick>=5,10,"live simulation");
+            if (materialMap >= 0)
+            {
+                var headquarters = View.Buildings.First(b=>b.Owner==View.Owner && b.Kind==PlayableBuildingKind.Headquarters);
+                log.WriteLine("map=" + profile.AuthoredMap.Id);
+                yield return CompareCityMaterials(profile, Get<PlayableWorld>("world").Point(headquarters.Position));
+                yield break;
+            }
+            if (Environment.GetCommandLineArgs().Contains("-novaCityMaterialReview"))
+            {
+                Require(CityReview, "Nova City selected for material comparison");
+                yield return CompareCityMaterials(profile);
+                yield break;
+            }
             if(Environment.GetCommandLineArgs().Contains("-constructionPadReview")){
                 yield return CaptureConstructionPads();yield break;
             }
@@ -128,6 +166,12 @@ namespace Spacewars.Presentation
             {
                 Require(Get<bool>("spectatorMode") && View.Participants.All(p=>p.Control==OfflineControl.Ai), "global spectator with AI opponents");
                 yield return MeasureRainFrameCost(new NavPoint(0,0));
+                yield break;
+            }
+            if (WeatherSpectator)
+            {
+                Require(Get<bool>("spectatorMode") && MovieStartMinute.HasValue, "public spectator weather recording");
+                yield return RecordAtmosphereMovies(profile, new NavPoint(0,0), MovieStartMinute.Value);
                 yield break;
             }
             var home=View.Buildings.Single(b=>b.Owner==View.Owner&&b.Kind==PlayableBuildingKind.Headquarters);

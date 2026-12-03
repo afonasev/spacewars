@@ -1,19 +1,19 @@
 using Spacewars.Simulation;
 namespace Spacewars.Presentation
 {
-    public enum GroundTrailSurfaceKind{Hard,Soil,Grass,Sand,Salt}
+    public enum GroundTrailSurfaceKind{Hard,Soil,Grass,Sand,Salt,Snow}
     public static class GroundTrailSurface
     {
         // Authored semantic materials, never inferred from a pixel's brightness.
-        public static GroundTrailSurfaceKind At(IPlayableTerrain map,NavPoint p)
+        public static GroundTrailSurfaceKind At(IPlayableTerrain map,NavPoint p, MapSupport occupied = null)
         {
             // Nereida's authored surfaces are bare ice and hard station/deck materials.
             if(map==null||map is NereidaMap)return GroundTrailSurfaceKind.Hard;
             if(double.IsNaN(p.X)||double.IsInfinity(p.X)||double.IsNaN(p.Z)||double.IsInfinity(p.Z))return GroundTrailSurfaceKind.Hard;
             foreach(var solid in map.Solids)if(solid.Contains(p))return GroundTrailSurfaceKind.Hard;
             // Bridge decks can overlap the bank support: hard coverage wins at the seam.
-            foreach(var deck in map.Supports)if(deck.IsBridge&&deck.Contains(p))return GroundTrailSurfaceKind.Hard;
-            var support=map.SupportAt(p);if(support==null||support.IsBridge)return GroundTrailSurfaceKind.Hard;
+            if(occupied==null) foreach(var deck in map.Supports)if(deck.IsBridge&&deck.Contains(p))return GroundTrailSurfaceKind.Hard;
+            var support=occupied??map.SupportAt(p);if(support==null||support.IsBridge)return GroundTrailSurfaceKind.Hard;
             if(map is MossHighlandMap moss){
                 foreach(var river in moss.BorderRivers)if(river.Contains(p))return GroundTrailSurfaceKind.Hard;
                 string material="moss-ground";
@@ -31,6 +31,7 @@ namespace Spacewars.Presentation
                 foreach(var deck in mirror.Bridges)if(deck.Contains(p))return GroundTrailSurfaceKind.Hard;
                 return PlayableWorld.MirrorDistrictAt(mirror,p).a>=.5f?GroundTrailSurfaceKind.Hard:GroundTrailSurfaceKind.Sand;
             }
+            if(map is ThermalRiftMap)return PlayableWorld.ThermalRoadAt(p)?GroundTrailSurfaceKind.Hard:GroundTrailSurfaceKind.Snow;
             if(map is WhiteMeridianMap)return GroundTrailSurfaceKind.Salt;
             if(map is ThreeCrossingsMap)return support.Id.StartsWith("platform-")?GroundTrailSurfaceKind.Hard:GroundTrailSurfaceKind.Soil;
             if(map is CampaignOpeningMap||map is AiTestMap)return GroundTrailSurfaceKind.Sand;

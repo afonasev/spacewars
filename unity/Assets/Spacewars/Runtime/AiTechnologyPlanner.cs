@@ -42,6 +42,17 @@ namespace Spacewars.Runtime
             return String.IsNullOrWhiteSpace(descriptor.exclusionReason)&&descriptor.unlockDependencies.All(kind=>o.OwnerResearch.Any(r=>r.Kind==kind&&r.Complete))&&
                 AiProductionDemand.Lines(o,catalog,research.Unit).Any();
         }
+        internal static PlayableBuildingSnapshot[] ResearchSlots(PlayableAiObservation o)
+        {
+            return o.Buildings.Where(b => b.Owner == o.Owner && b.Kind == PlayableBuildingKind.ScientificCenter &&
+                    b.Phase == ConstructionPhase.Ready && b.Health > 0 && !b.SystemsDisabled && b.PrivateState?.Lifecycle?.Selling != true &&
+                    !o.OwnerResearch.Any(r => r.CenterId == b.Id && !r.Active && !r.Complete))
+                .OrderBy(b => o.OwnerResearch.Any(r => r.CenterId == b.Id && r.Active))
+                .ThenBy(b => b.Id).ToArray();
+        }
+        internal static PlayableBuildingSnapshot ResearchSlot(PlayableBuildingSnapshot[] slots, PlayableProfile p, PlayableResearchKind kind)
+            => slots.FirstOrDefault(b => b.ScientificCenterUpgraded || !PlayableResearchRules.NeedsUpgradedCenter(kind, p));
+
         internal static bool MassAirThreat(PlayableAiObservation o,AiProfile ai,AiKnowledgeState knowledge)
         {
             var visible=o.Entities.Where(u=>o.IsHostile(u.Owner)&&u.Health>0&&(o.Vision==null||o.Vision.IsVisible(u.Position)));
@@ -68,7 +79,7 @@ namespace Spacewars.Runtime
             kind==PlayableResearchKind.ReinforcedConcrete||PlayableResearchRules.Local(kind)|| (PlayableResearchRules.Global(kind)?o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0)>=p.ArmySystemsMinimumUnits:o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==AiResearchCatalog.For(kind).Unit)>=(ai??AiProfile.Initial).Value("openingsMidgame.specializedLiving"));
         public AiTechnologyPlan Plan(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState budget,bool emergency=false,AiRosterCatalog catalog=null,PlayableResearchKind? preferredFunding=null,AiArmyResearchPolicy armyPolicy=null,AiDoctrinePolicy doctrine=null)
             =>PlanWithProduction(o,p,ai,budget,emergency,catalog,preferredFunding,armyPolicy,doctrine,false);
-        public AiTechnologyPlan PlanWithProduction(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState budget,bool emergency=false,AiRosterCatalog catalog=null,PlayableResearchKind? preferredFunding=null,AiArmyResearchPolicy armyPolicy=null,AiDoctrinePolicy doctrine=null,bool usefulProductionPending=false,bool massAirThreat=false)
+        public AiTechnologyPlan PlanWithProduction(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState budget,bool emergency=false,AiRosterCatalog catalog=null,PlayableResearchKind? preferredFunding=null,AiArmyResearchPolicy armyPolicy=null,AiDoctrinePolicy doctrine=null,bool usefulProductionPending=false,bool massAirThreat=false,int nextProductionCost=0)
         {
             if(o==null||p==null||ai==null||budget==null)throw new ArgumentNullException();
             if(budget.OwnerId!=o.OwnerId||budget.Generation!=o.Generation||p.ProfileId!=o.ProfileId||p.Revision!=o.ProfileRevision)throw new ArgumentException("Foreign technology context.");
@@ -127,10 +138,21 @@ namespace Spacewars.Runtime
             // Existing-center proposals remain visible to shared admission/retry diagnostics.
             // Science and research are separate purchases. Preserve doctrine ranking
             // while funding only the currently actionable purchase stage.
-            var goal=branches.Where(b=>b.Progress==AiResearchProgress.Available&&b.Utility>0&&ProductivePrerequisiteReady(o,b.Descriptor,catalog)&&o.ResearchAvailability.Any(r=>r.Kind==b.Descriptor.Kind&&r.Available)).OrderBy(b=>massAirThreat&&b.Descriptor.Kind==PlayableResearchKind.ExplorerRocketLauncher?-1:doctrine?.ResearchRank(b.Descriptor.Kind)??int.MaxValue).ThenByDescending(b=>armyPolicy?.Prioritizes(b.Descriptor.Kind)==true).ThenByDescending(b=>b.Descriptor.Kind==preferredFunding).ThenByDescending(b=>b.Utility).ThenBy(b=>b.Descriptor.Cost(p)).ThenBy(b=>b.Descriptor.Kind).FirstOrDefault();
+            var slots=ResearchSlots(o);
+            bool CanQueue(AiResearchAssessment b)
+            {
+                if(center==null)return true;
+                var slot=ResearchSlot(slots,p,b.Descriptor.Kind);
+                if(slot==null)return false;
+                // A waiting research invoice reserves its entire price immediately.
+                // Keep one useful unit affordable when science is already running.
+                return nextProductionCost==0 || !o.OwnerResearch.Any(r=>r.Active&&r.CenterId==slot.Id) ||
+                    available+AiTechnologyFunding.CoveredAmount(budget,b.Descriptor.Kind,p)>=b.Descriptor.Cost(p)+nextProductionCost;
+            }
+            var goal=branches.Where(b=>CanQueue(b)&&b.Progress==AiResearchProgress.Available&&b.Utility>0&&ProductivePrerequisiteReady(o,b.Descriptor,catalog)&&o.ResearchAvailability.Any(r=>r.Kind==b.Descriptor.Kind&&r.Available)).OrderBy(b=>massAirThreat&&b.Descriptor.Kind==PlayableResearchKind.ExplorerRocketLauncher?-1:doctrine?.ResearchRank(b.Descriptor.Kind)??int.MaxValue).ThenByDescending(b=>armyPolicy?.Prioritizes(b.Descriptor.Kind)==true).ThenByDescending(b=>b.Descriptor.Kind==preferredFunding).ThenByDescending(b=>b.Utility).ThenBy(b=>b.Descriptor.Cost(p)).ThenBy(b=>b.Descriptor.Kind).FirstOrDefault();
             var fundingGoal=goal==null?null:new InfrastructureRequest(goal.Descriptor.Kind,goal.Utility);
             bool priority=goal!=null&&armyPolicy?.Prioritizes(goal.Descriptor.Kind)==true;
-            var best=branches.Where(b=>(!priority||armyPolicy.Prioritizes(b.Descriptor.Kind))&&b.Utility>0&&ProductivePrerequisiteReady(o,b.Descriptor,catalog)&&(b.Progress==AiResearchProgress.Waiting||o.ResearchAvailability.Any(r=>r.Kind==b.Descriptor.Kind&&r.Available))&&
+            var best=branches.Where(b=>CanQueue(b)&&(!priority||armyPolicy.Prioritizes(b.Descriptor.Kind))&&b.Utility>0&&ProductivePrerequisiteReady(o,b.Descriptor,catalog)&&(b.Progress==AiResearchProgress.Waiting?center==null:o.ResearchAvailability.Any(r=>r.Kind==b.Descriptor.Kind&&r.Available))&&
                 (center!=null?available+AiTechnologyFunding.CoveredAmount(budget,b.Descriptor.Kind,p)>=b.Descriptor.Cost(p):available+AiTechnologyFunding.CoveredAmount(budget,b.Descriptor.Kind,p)>=Math.Ceiling(missing)))
                 .OrderBy(b=>massAirThreat&&b.Descriptor.Kind==PlayableResearchKind.ExplorerRocketLauncher?-1:doctrine?.ResearchRank(b.Descriptor.Kind)??int.MaxValue).ThenByDescending(b=>b.Utility).ThenBy(b=>b.Descriptor.Cost(p)).ThenBy(b=>b.Descriptor.Kind).FirstOrDefault();
             if(best==null&&fundingGoal==null&&centers.Length==0&&!emergency&&
@@ -147,10 +169,7 @@ namespace Spacewars.Runtime
             }
             if(best==null)return new AiTechnologyPlan(branches,null,null,emergency?"visible center threat: defer new technology":branches.Any(b=>b.Utility>0)&&!branches.Any(b=>b.Utility>0&&ProductivePrerequisiteReady(o,b.Descriptor,catalog))?"compatible productive prerequisite unresolved":"no affordable useful available research",fundingGoal,priority);
             if(center==null)return new AiTechnologyPlan(branches,centers.Length==0?new InfrastructureRequest(best.Descriptor.Kind,best.Utility):null,null,centers.Length==0?"request science prerequisite through shared macro":"science construction pending",fundingGoal,priority);
-            if(best.Progress==AiResearchProgress.Waiting)return new AiTechnologyPlan(branches,null,null,"ordinary waiting research owns its existing order/receipt");
-            if(PlayableResearchRules.NeedsUpgradedCenter(best.Descriptor.Kind,p))
-                center=centers.FirstOrDefault(b=>b.Phase==ConstructionPhase.Ready&&b.ScientificCenterUpgraded);
-            if(center==null)return new AiTechnologyPlan(branches,null,null,"research needs an upgraded science center",fundingGoal,priority);
+            center=ResearchSlot(slots,p,best.Descriptor.Kind);
             var action=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.QueueResearch,new[]{center.Id},researchKind:best.Descriptor.Kind,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
             return new AiTechnologyPlan(branches,null,action,"highest gameplay payoff research",fundingGoal,priority);
         }

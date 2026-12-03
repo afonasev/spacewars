@@ -19,7 +19,7 @@ namespace Spacewars.Tests.EditMode
    journal.Observe(1,PlayableEntityKind.Explorer,new NavPoint(-5,-4),new NavPoint(-4.9,-4),0,211);
    try{
     PlayableGroundTrail[] retained=null;string oldValues=null;long referenceQueries=0,reusedQueries=0;
-    foreach(int tick in new[]{211,212,350,500,511})foreach(double x in new[]{0d,20d,40d}){
+    foreach(int tick in new[]{211,212,350,500,511,2011})foreach(double x in new[]{0d,20d,40d}){
      vision.Refresh(new[]{new VisionSource(new NavPoint(x,0),18),new VisionSource(new NavPoint(-5,-4),.1)},Array.Empty<KnownBuilding>());
      var snapshot=vision.Snapshot();
      GroundTrailJournal.DisableEndpointReuseForTests=true;GroundTrailJournal.VisibilityQueriesForTests=0;var expected=journal.Visible(tick,snapshot);referenceQueries+=GroundTrailJournal.VisibilityQueriesForTests;
@@ -33,7 +33,7 @@ namespace Spacewars.Tests.EditMode
     TestContext.WriteLine("TRAIL_QUERIES reference="+referenceQueries+" reused="+reusedQueries);
    }finally{GroundTrailJournal.DisableEndpointReuseForTests=false;GroundTrailJournal.VisibilityQueriesForTests=0;}
   }
-  [Test] public void UnobservedPassageIsRevealedWithOriginalAgeAndExpiresAtTenSeconds()
+  [Test] public void UnobservedPassageIsRevealedWithOriginalAgeAndExpiresAtSixtySeconds()
   {
    var journal=new GroundTrailJournal();var vision=new PlayableVision(0,50,50,1,1);
    vision.Refresh(new[]{new VisionSource(new NavPoint(30,30),2)},Array.Empty<KnownBuilding>());
@@ -41,9 +41,9 @@ namespace Spacewars.Tests.EditMode
    Assert.AreEqual(1,journal.Count);Assert.IsEmpty(journal.Visible(1,vision.Snapshot()));
    vision.Refresh(new[]{new VisionSource(new NavPoint(0,0),10)},Array.Empty<KnownBuilding>());
    var revealed=journal.Visible(211,vision.Snapshot());Assert.AreEqual(1,revealed.Length);Assert.AreEqual(1,revealed[0].Tick);
-   Assert.AreEqual(1,journal.Visible(300,vision.Snapshot()).Length);Assert.IsEmpty(journal.Visible(301,vision.Snapshot()));
+   Assert.AreEqual(1,journal.Visible(1800,vision.Snapshot()).Length);Assert.IsEmpty(journal.Visible(1801,vision.Snapshot()));
   }
-  [TestCase(1)] [TestCase(20)] public void ConfiguredLifetimeExpiresAtExactTick(int seconds)
+  [TestCase(1)] [TestCase(20)] [TestCase(60)] public void ConfiguredLifetimeExpiresAtExactTick(int seconds)
   {
    var data=PlayableProfile.Default.CopyData();data.groundTrailLifetimeSeconds=seconds;var p=PlayableProfile.Create(data);
    var j=new GroundTrailJournal();j.Observe(1,PlayableEntityKind.Tank,new NavPoint(0,0),new NavPoint(1,0),0,1);
@@ -54,8 +54,8 @@ namespace Spacewars.Tests.EditMode
   {
    var j=new GroundTrailJournal();j.Observe(1,PlayableEntityKind.Tank,new NavPoint(0,0),new NavPoint(1,0),0,1);
    for(int i=0;i<40;i++)Assert.AreEqual(1,j.Visible(100).Length);
-   for(int t=2;t<=300;t++)j.Observe(1,PlayableEntityKind.Tank,new NavPoint(1,0),new NavPoint(1,0),0,t);
-   Assert.AreEqual(1,j.Count);Assert.IsEmpty(j.Visible(301));
+   for(int t=2;t<=1800;t++)j.Observe(1,PlayableEntityKind.Tank,new NavPoint(1,0),new NavPoint(1,0),0,t);
+   Assert.AreEqual(1,j.Count);Assert.IsEmpty(j.Visible(1801));
   }
   [Test] public void FirstDisplacementAndRestartAreImmediateButSteadyMotionIsBounded()
   {

@@ -11,7 +11,7 @@ namespace Spacewars.Tests.EditMode
     public class AiStrategicFallbackTests
     {
         static PlayableAiAction Decision(AiDifficulty difficulty, int health=100, bool hq=false, bool deadline=false,bool ownRelay=false,bool closing=false,bool pursuing=false,
-            PlayableUnitQueueSnapshot queue=null,bool visibleThreat=true,HashSet<int> reserved=null,PlayableAiTraceRecord[] records=null)
+            PlayableUnitQueueSnapshot queue=null,bool visibleThreat=true,HashSet<int> reserved=null,PlayableAiTraceRecord[] records=null,bool contested=false)
         {
             var p=PlayableProfile.Default;
             var from=new NavPoint(0,0);
@@ -21,9 +21,13 @@ namespace Spacewars.Tests.EditMode
                     currentOrder:orders?.Active==null?null:new PlayableTacticalOrderSnapshot(id,owner,1,1,1,PlayableTacticalOrderKind.AttackMove,refuge,0),
                     navigationOutcome:orders?.Active==null?NavigationOutcome.Idle:NavigationOutcome.Waiting,queue:orders,maxHealth:100);
             var actor=Tank(1,PlayableOwner.Player,from,health,queue);
+            double hostileEdge=contested?p.RelayCaptureRadius*1.8:
+                closing?p.TankRange+p.TankCollisionRadius*2+1:ownRelay?p.RelayCaptureRadius+1:3;
+            int hostileCount=!visibleThreat?0:contested?2:5;
             var units=new[]{actor,Tank(2,PlayableOwner.Third,refuge)}
-                .Concat(Enumerable.Range(0,visibleThreat?5:0).Select(i=>Tank(i+3,PlayableOwner.Enemy,new NavPoint((closing?p.TankRange+p.TankCollisionRadius*2+1:ownRelay?p.RelayCaptureRadius+1:3)+i*.2,0)))).ToArray();
-            var relay=new TerritorySite(60,PlayableBuildingKind.RelayTower,from,Array.Empty<TerritorySlot>());
+                .Concat(Enumerable.Range(0,hostileCount).Select(i=>Tank(i+3,PlayableOwner.Enemy,new NavPoint(hostileEdge+i*.2,0)))).ToArray();
+            var center=contested?new NavPoint(p.RelayCaptureRadius*.9,0):from;
+            var relay=new TerritorySite(60,PlayableBuildingKind.RelayTower,center,Array.Empty<TerritorySlot>());
             var safe=new TerritorySite(61,PlayableBuildingKind.RelayTower,refuge,Array.Empty<TerritorySlot>());
             var vision=new PlayableVision(0,64,64,1,1);
             vision.Refresh(new[]{new VisionSource(from,60)},Array.Empty<KnownBuilding>());
@@ -35,6 +39,7 @@ namespace Spacewars.Tests.EditMode
                 new OfflineParticipant("ally",3,1,OfflineControl.Ai)};
             var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,1,7,30,30,RuntimeStatus.Running,false,
                 PlayableMatchOutcome.Playing,0,null,units,structures,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                sites:contested?new[]{new TerritorySiteSnapshot(relay,null,null,0,true,0,false)}:null,
                 vision:vision.Snapshot(),publicScoutObjectives:new[]{new PlayablePublicScoutObjective(safe.Id,refuge,PlayablePublicScoutObjectiveRole.Relay,true)},
                 routeProofs:new[]{route},ownerId:"player-1",team:1,participants:roster,activeProfile:p,publicSites:new[]{relay,safe},
                 mapRelayControl:new[]{new KnownRelay(relay.Id,ownRelay?PlayableOwner.Player:PlayableOwner.Enemy),new KnownRelay(safe.Id,PlayableOwner.Third)},
@@ -89,6 +94,24 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableCommandKind.Attack,Decision(difficulty,hq:true)?.Kind);
             Assert.AreEqual(PlayableCommandKind.Attack,Decision(difficulty,deadline:true)?.Kind);
             Assert.AreEqual(PlayableCommandKind.Attack,Decision(difficulty,deadline:true,ownRelay:true)?.Kind);
+        }
+
+        [TestCase(AiDifficulty.Recruit,false)]
+        [TestCase(AiDifficulty.Fighter,false)]
+        [TestCase(AiDifficulty.Veteran,true)]
+        [TestCase(AiDifficulty.Expert,true)]
+        [TestCase(AiDifficulty.Cheater,false)]
+        public void OnlyVeteranAndExpertPreserveASafeLosingContest(AiDifficulty difficulty,bool holdsEdge)
+        {
+            var reserved=new HashSet<int>();
+            var action=Decision(difficulty,reserved:reserved,contested:true);
+            Assert.True(reserved.Contains(1));
+            if(holdsEdge)Assert.IsNull(action);
+            else
+            {
+                Assert.AreEqual(PlayableCommandKind.Move,action?.Kind);
+                Assert.AreEqual(61,action.SiteId);
+            }
         }
 
         [Test]

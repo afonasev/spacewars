@@ -1,0 +1,9 @@
+{
+  "id": "vehicle-motion-dust-v1",
+  "sampleTicks": 3,
+  "particleLimit": 384,
+  "lifetime": 0.62,
+  "opacity": 0.37,
+  "size": 1.28,
+  "lift": 0.12
+}

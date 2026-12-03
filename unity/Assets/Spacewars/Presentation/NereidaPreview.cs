@@ -11,14 +11,14 @@ namespace Spacewars.Presentation
         public NereidaMap Map { get; private set; }
         private readonly List<UnityEngine.Object> owned = new List<UnityEngine.Object>();
         private Material material;
-        private Material iceMaterial,snowMaterial,rockMaterial,steelMaterial,waterMaterial;
+        private Material iceMaterial,snowMaterial,rockMaterial,steelMaterial,rampMaterial,bridgeMaterial,waterMaterial;
         public NereidaArtProfile Art { get; private set; }
-        private static readonly Color Snow=new Color(.78f,.86f,.89f), Ice=new Color(.19f,.55f,.65f),
+        private static readonly Color Snow=new Color(.43f,.50f,.55f), Ice=new Color(.12f,.29f,.37f),
             Road=new Color(.17f,.23f,.28f), Water=new Color(.025f,.10f,.17f), Amber=new Color(1,.62f,.22f);
         public static NereidaProfileData LoadProfile() => JsonUtility.FromJson<NereidaProfileData>(Resources.Load<TextAsset>("NereidaProfile").text);
-        public void Build(NereidaProfileData data) => Build(new NereidaMap(data),data,true);
-        internal void BuildWorld(NereidaMap terrain) => Build(terrain,null,false);
-        private void Build(NereidaMap terrain,NereidaProfileData data,bool inspection)
+        public void Build(NereidaProfileData data) => Build(new NereidaMap(data),data,PlayableProfile.Default,true);
+        internal void BuildWorld(NereidaMap terrain,PlayableProfile profile) => Build(terrain,null,profile,false);
+        private void Build(NereidaMap terrain,NereidaProfileData data,PlayableProfile profile,bool inspection)
         {
             if(Map!=null)throw new InvalidOperationException("Create a fresh preview for each profile.");
             Map=terrain;
@@ -26,22 +26,35 @@ namespace Spacewars.Presentation
             string cacheKey=PreparedMapCache.Key(Map,null,new{relayLayout=1,data=JsonUtility.ToJson(data),art=JsonUtility.ToJson(Art)});bool cacheEligible=inspection&&transform.childCount==0;
             if(cacheEligible&&TryPrepared(cacheKey))return;
             if(cacheEligible)PreparedMapCache.PrimeResources("Preview-Nereida");
-            iceMaterial=Art.Material("Environment/NaturalFrontier/Rock",new Vector3(.13677501f,.13289979f,.14225178f),0);
+            iceMaterial=Art.Material("Environment/Nereida/ShelfIce",new Vector3(.16384195f,.16775060f,.16470395f),0);
             snowMaterial=Art.Material("Environment/NaturalFrontier/Concrete",new Vector3(.38497328f,.37142344f,.37949659f),1);
             rockMaterial=Art.Material("Environment/NaturalFrontier/Rock",new Vector3(.13677501f,.13289979f,.14225178f),2);
             steelMaterial=Art.Material("Environment/NaturalFrontier/Steel",new Vector3(.13237418f,.12266814f,.12128175f),3);
-            waterMaterial=Art.Material("Environment/NaturalFrontier/Rock",new Vector3(.13677501f,.13289979f,.14225178f),4);
-            foreach(var m in new[]{iceMaterial,snowMaterial,rockMaterial,steelMaterial,waterMaterial})owned.Add(m);
+            rampMaterial=new Material(steelMaterial);
+            rampMaterial.SetFloat("_Role",6);
+            bridgeMaterial=new Material(steelMaterial);
+            bridgeMaterial.SetFloat("_Role",7);
+            waterMaterial=new Material(Resources.Load<Shader>("NereidaSurface"));
+            waterMaterial.SetFloat("_Role",4);
+            var coast=NereidaCoast.Build(Map,out var projection);
+            owned.Add(coast);
+            foreach(var m in new[]{iceMaterial,snowMaterial,rockMaterial,steelMaterial,rampMaterial,bridgeMaterial,waterMaterial}) {
+                owned.Add(m);
+                m.SetTexture("_CoastDistance",coast);
+                m.SetVector("_CoastProjection",projection);
+            }
             material=new Material(Shader.Find("Universal Render Pipeline/Lit"));owned.Add(material);
             material.SetFloat("_Smoothness",.18f);
-            Prism("Open water (not traversable)",Map.Box(0,-144,-144,144,144),-Map.WaterDepth-.1,-Map.WaterDepth,Water);
+            Prism("Open water (not traversable)",Map.Box(0,-288,-288,288,288),-Map.WaterDepth-.1,-Map.WaterDepth,Water);
             foreach(var s in Map.VisibleSupports) {
                 bool ramp=System.Linq.Enumerable.Contains(Map.Ramps,s);
-                Color color=s.IsBridge?Road:s.Id.StartsWith("home")?Snow:s.Id.StartsWith("terrace")?new Color(.42f,.56f,.60f):Ice;
+                Color color=s.IsBridge?Road:s.Id.StartsWith("home")?Snow:s.Id.StartsWith("terrace")?new Color(.26f,.31f,.34f):Ice;
                 if(ramp)color=Road;
                 // Bridge bottom is the deck underside; never extrude a wall through the underpass.
                 double bottom=s.IsBridge?Map.MiddleHeight-Map.DeckThickness:-Map.WaterDepth;
-                Prism(s.Id,s.Bounds,bottom,s.Height,color,s.HeightAt);
+                bool shelf = s.SurfaceId == "ice";
+                var shoreMesh = shelf ? NereidaShelfMesh.Build(Map,s,(float)bottom) : null;
+                Prism(s.Id,s.Bounds,bottom,s.Height,color,s.HeightAt,ramp,shoreMesh);
             }
             for(int q=0;q<4;q++) {
                 foreach(double edge in new[]{29.0,55.0}) {
@@ -59,7 +72,8 @@ namespace Spacewars.Presentation
                     Bar("Road lamp head",q,32,z,1.3,1.3,.4,Map.MiddleHeight+4,Amber);
                 }
             }
-            var profile=PlayableProfile.Default;
+            BindDeckLandings();
+            BuildSiteYards(profile);
             if(inspection)foreach(var site in Map.Sites(profile)) {
                 if(site.Kind==PlayableBuildingKind.RelayTower){
                     Disc("Relay site "+site.Id,site.Position,.15,profile.RelayFootprintRadius,Road);
@@ -84,6 +98,60 @@ namespace Spacewars.Presentation
             }
             if(cacheEligible)SavePrepared(cacheKey);
         }
+        // A joint is painted in one world-space frame on both supporting meshes.
+        // Look up the receiving surface at the same elevation so the lower route
+        // under a bridge never inherits the finish of the bridge above it.
+        private void BindDeckLandings()
+        {
+            var bySurface = new Dictionary<string, List<Vector4>>();
+            foreach (var deck in Map.VisibleSupports)
+            {
+                bool ramp = deck.Gradient.X != 0 || deck.Gradient.Z != 0;
+                if (!deck.IsBridge && !ramp) continue;
+                var b = deck.Bounds;
+                double width = b.MaxX - b.MinX, depth = b.MaxZ - b.MinZ;
+                bool alongX = ramp ? deck.Gradient.X != 0 : width > depth;
+                foreach (int sign in new[] { -1, 1 })
+                {
+                    double dx = alongX ? sign : 0, dz = alongX ? 0 : sign;
+                    var edge = new NavPoint((b.MinX + b.MaxX + dx * width) / 2,
+                        (b.MinZ + b.MaxZ + dz * depth) / 2);
+                    var outside = new NavPoint(edge.X + dx * .1, edge.Z + dz * .1);
+                    float halfWidth = (float)(alongX ? depth : width) * .5f;
+                    var joint = new Vector4((float)edge.X, (float)edge.Z, (float)dx * halfWidth, (float)dz * halfWidth);
+                    foreach (var shelf in Map.VisibleSupports)
+                    {
+                        if (shelf == deck || !shelf.Contains(outside) ||
+                            Math.Abs(shelf.HeightAt(outside) - deck.HeightAt(edge)) > .001) continue;
+                        Add(deck.Id, joint);
+                        Add(shelf.Id, joint);
+                        break;
+                    }
+                }
+            }
+
+            var block = new MaterialPropertyBlock();
+            foreach (var renderer in GetComponentsInChildren<MeshRenderer>())
+            {
+                var id = renderer.name;
+                // These flush decals shade the same ice arm as the mesh below them.
+                if (id.StartsWith("Snow drift/") || id.StartsWith("Ice fracture/"))
+                    id = "ice-arm/" + id.Split('/')[1];
+                if (!bySurface.TryGetValue(id, out var joints)) continue;
+                renderer.GetPropertyBlock(block);
+                block.SetFloat("_LandingCount", joints.Count);
+                block.SetVectorArray("_DeckLandings", joints.ToArray());
+                renderer.SetPropertyBlock(block);
+            }
+
+            void Add(string id, Vector4 joint)
+            {
+                if (!bySurface.TryGetValue(id, out var joints))
+                    bySurface.Add(id, joints = new List<Vector4>());
+                joints.Add(joint);
+            }
+        }
+
         private void BuildStationComposition(int q)
         {
             // Distinct authored compounds; all modules stay inside the common home reserve
@@ -176,20 +244,29 @@ namespace Spacewars.Presentation
             }
             var points=new List<NavPoint>();
             for(int i=0;i<seam.Length;i+=2)points.Add(Map.Point(q,seam[i],seam[i+1]));
-            Prism("Ice fracture/"+q,new NavObstacle(new NavPolygon(points)),.06,.08,new Color(.30f,.66f,.73f));
+            Prism("Ice fracture/"+q,new NavObstacle(new NavPolygon(points)),.006,.012,Ice);
         }
-        private void Prism(string name,NavObstacle shape,double bottom,double top,Color color,Func<NavPoint,double> height=null)
+        private void Prism(string name,NavObstacle shape,double bottom,double top,Color color,Func<NavPoint,double> height=null,bool ramp=false,Mesh shoreMesh=null)
         {
-            var mesh=TerrainMesh.Prism(shape,bottom,top,height);FinalProceduralMesh.IndexOwned(mesh);owned.Add(mesh);
+            var mesh=shoreMesh ?? TerrainMesh.Prism(shape,bottom,top,height);FinalProceduralMesh.IndexOwned(mesh);owned.Add(mesh);
             var obj=new GameObject(name);obj.transform.SetParent(transform,false);obj.AddComponent<MeshFilter>().sharedMesh=mesh;
             var r=obj.AddComponent<MeshRenderer>();Paint(r,color);
             if(name=="Open water (not traversable)")r.sharedMaterial=waterMaterial;
+            else if(ramp || name.StartsWith("bridge/")) {
+                r.sharedMaterial=ramp ? rampMaterial : bridgeMaterial;
+                var block=new MaterialPropertyBlock();
+                r.GetPropertyBlock(block);
+                block.SetVector("_RampSpan",new Vector4((float)(shape.MinX+shape.MaxX)*.5f,(float)(shape.MinZ+shape.MaxZ)*.5f,
+                    (float)(shape.MaxX-shape.MinX)*.5f,(float)(shape.MaxZ-shape.MinZ)*.5f));
+                r.SetPropertyBlock(block);
+            }
             else if(name.StartsWith("home/"))r.sharedMaterial=snowMaterial;
             else if(name.StartsWith("terrace/"))r.sharedMaterial=rockMaterial;
-            else if(name.StartsWith("ice-")||name.StartsWith("Ice fracture/"))r.sharedMaterial=iceMaterial;
-            else if(name.StartsWith("Snow drift/")) {
+            else if(name.StartsWith("ice-"))r.sharedMaterial=iceMaterial;
+            else if(name.StartsWith("Snow drift/")||name.StartsWith("Ice fracture/")) {
                 // Exact same world albedo as underlying ice, fading only the authored snow mask.
-                var drift=new Material(iceMaterial);owned.Add(drift);drift.SetFloat("_Role",5);
+                var drift=new Material(iceMaterial);owned.Add(drift);
+                if(name.StartsWith("Snow drift/"))drift.SetFloat("_Role",5);
                 var v=shape.Footprint.Vertices;var points=new Vector4[16];
                 for(int i=0;i<v.Count;i++)points[i]=new Vector4((float)v[i].X,(float)v[i].Z,0,0);
                 drift.SetVectorArray("_DriftPoints",points);drift.SetFloat("_DriftCount",v.Count);r.sharedMaterial=drift;

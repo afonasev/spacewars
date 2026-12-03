@@ -76,53 +76,239 @@ namespace Spacewars.Runtime
             return pendingItems.OrderByDescending(Rank).ToArray();
         }
         private PlayableEntityKind? repeatDecision;
+        private PlayableEntityKind? nextGround, nextAir;
         private bool replaceScout;
+        private bool recoverGround, recoverAir;
+        private static bool OrdinarySuccessor(PlayableEntityKind kind)=>kind is PlayableEntityKind.Tank or
+            PlayableEntityKind.Explorer or PlayableEntityKind.Shkval or PlayableEntityKind.Hawk;
+
+        private int? productionProtection;
+        private long productionReviewUntil;
+        private int upgradeProducerWhenIdle;
+        internal void KeepProductionProtection(PlayableAiOwnerLoop previous)
+        {
+            if(productionProtection.HasValue)return;
+            productionProtection=previous.productionProtection;
+            productionReviewUntil=previous.productionReviewUntil;
+            upgradeProducerWhenIdle=previous.upgradeProducerWhenIdle;
+        }
+        private bool SeniorProduction => AiProfile.BehaviorDifficulty(Difficulty)==AiDifficulty.Veteran;
         internal void PrepareProductionRepeat(PlayableSnapshot snapshot)
         {
-            var observation=PlayableAiObservation.From(snapshot);
-            repeatDecision=RepeatKind(observation);
+            var observation=PlayableAiObservation.From(snapshot,Difficulty);
+            repeatDecision=null;
+            nextGround=null;
+            nextAir=null;
             replaceScout=ScoutReplacementNeeded(observation);
-        }
-        private PlayableEntityKind? RepeatKind(PlayableAiObservation observation)
-        {
-            if(!openingExecutor.Capture().InitialForceFulfilled||!doctrine.Ready)return null;
+            var openingState=openingExecutor.Capture();
+            bool recovering=SeniorProduction&&openingState.Phase==PlayableAiOpeningPhase.Aborted&&!openingState.InitialForceFulfilled;
+            recoverGround=recovering&&openingExecutor.Producer!=PlayableBuildingKind.Factory;
+            recoverAir=recovering&&openingExecutor.Producer!=PlayableBuildingKind.Hangar;
+            if(!openingState.InitialForceFulfilled||!doctrine.Ready)return;
             var targets=doctrine.ProductionTargets(observation,nativeProfile);
-            if(targets.Count(value=>value>0)!=1)return null;
-            if(targets[0]>0)return PlayableEntityKind.Tank;
-            if(targets[1]>0)return PlayableEntityKind.Explorer;
-            if(targets[2]>0)return PlayableEntityKind.Shkval;
-            return targets[3]>0?PlayableEntityKind.Hawk:(PlayableEntityKind?)null;
+            if(targets.Count(value=>value>0)==1)
+            {
+                if(targets[0]>0)repeatDecision=PlayableEntityKind.Tank;
+                else if(targets[1]>0)repeatDecision=PlayableEntityKind.Explorer;
+                else if(targets[2]>0)repeatDecision=PlayableEntityKind.Shkval;
+                else if(targets[3]>0)repeatDecision=PlayableEntityKind.Hawk;
+            }
+            if(!SeniorProduction)return;
+            if(targets[3]>0)nextAir=PlayableEntityKind.Hawk;
+            if(targets[0]+targets[1]+targets[2]>0)
+                nextGround=replaceScout?PlayableEntityKind.Explorer:doctrine.GroundProductionKind(observation,nativeProfile);
         }
-        bool RepeatMatchesDoctrine(PlayableAiObservation observation,PlayableEntityKind kind)
-            =>RepeatKind(observation)==kind;
         bool ScoutReplacementNeeded(PlayableAiObservation observation)=>ScoutBudget>0&&
             !observation.Entities.Any(u=>u.Owner==observation.Owner&&u.Kind==PlayableEntityKind.Explorer&&u.Health>0)&&
             !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.PrivateState?.Orders.Any(o=>o.Kind==PlayableEntityKind.Explorer)==true);
         void EnableRepeatProduction(PlayableDomain domain,Pending item)
         {
-            if(!openingExecutor.Capture().InitialForceFulfilled||!doctrine.Ready||launches.ReservationFor(item.Action)!=null)return;
+            if(launches.ReservationFor(item.Action)!=null)return;
             var kind=roster.Production(item.Action.Kind).kind;
-            if(domain.BackgroundDecisionProjections?repeatDecision==kind:RepeatMatchesDoctrine(RepeatObservation(domain),kind))
-                domain.SetAiProductionRepeat(item.Action.EntityIds.Single(),OwnerId,kind);
+            if(!domain.BackgroundDecisionProjections)PrepareProductionRepeat(RepeatSnapshot(domain));
+            bool series=repeatDecision==kind;
+            var successor=kind==PlayableEntityKind.Hawk?nextAir:nextGround;
+            // Enrol the paid line even while its next cycle is being saved for.
+            // Admission below prices that cycle again at the actual release tick.
+            bool recovery=kind==PlayableEntityKind.Hawk?recoverAir:recoverGround;
+            if(series||successor.HasValue||recovery)
+                domain.SetAiProductionRepeat(item.Action.EntityIds.Single(),OwnerId,kind,SeniorProduction&&(successor.HasValue||recovery));
         }
-        PlayableAiObservation RepeatObservation(PlayableDomain domain)=>PlayableAiObservation.From(
-            domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
-        internal bool? RepeatProductionAdmission(PlayableDomain domain,int producerId,PlayableEntityKind kind)
+        private int idleInvestmentProducer;
+        private PlayableAiAction idleCompositionOrder;
+        private long idleCompositionTick;
+        private long idleCompositionProtection;
+        private bool PendingOnLine(PlayableDomain domain,int id)=>pendingItems.Any(p=>p.Intent.ExpiresTick>=domain.Tick&&
+            (AiRosterCatalog.IsProduction(p.Action.Kind)||p.Action.Kind==PlayableCommandKind.UpgradeProducer)&&p.Action.EntityIds.Contains(id));
+        private bool LineHasCommitment(PlayableDomain domain,int id)
+            =>id==upgradeProducerWhenIdle&&domain.AiProducerCanStillUpgrade(id,OwnerId)||
+                PendingOnLine(domain,id);
+
+        // An established line may have no standing order after a restore, opening
+        // change or expired composition review. Price one unit from a fresh owner
+        // view; it never creates an unlimited series or consumes a startup hold.
+        internal PlayableEntityKind? FundIdleCycle(PlayableDomain domain,int id)
         {
-            if(!EconomyContinuity)return null;
-            if(pendingItems.Any(p=>(AiRosterCatalog.IsProduction(p.Action.Kind)||p.Action.Kind==PlayableCommandKind.UpgradeProducer)&&p.Action.EntityIds.Contains(producerId)))return false;
-            long free=(long)domain.AiLiquidCredits(OwnerId)-budget.SafetyReserve-budget.Reserved-budget.Unpaid;
-            // Preserve the price of another factory for later expansion or investment.
-            if(free<profile.FactoryCreditCost+PlayableUnitRules.Cost(profile,kind))return false;
-            bool ground=kind!=PlayableEntityKind.Hawk&&kind!=PlayableEntityKind.Explorer;
-            if(domain.BackgroundDecisionProjections)return repeatDecision==kind&&!(ground&&replaceScout)?true:(bool?)null;
-            var observation=RepeatObservation(domain);
-            return !(ground&&ScoutReplacementNeeded(observation))&&RepeatMatchesDoctrine(observation,kind)?true:(bool?)null;
+            if(!SeniorProduction||!EconomyContinuity||(domain.Tick+id)%Math.Max(1,DecisionIntervalTicks)!=0||
+                !domain.Authorizes(OwnerId)||PendingOnLine(domain,id))return null;
+            if(launches.ContainsProducer(id)||id==upgradeProducerWhenIdle&&domain.AiProducerCanStillUpgrade(id,OwnerId))
+            {
+                idleInvestmentProducer=id;
+                return null;
+            }
+            long free=FreeProductionCredits(domain);
+            // The ledger already excludes accepted projects. While restoring a
+            // plan keep one building affordable, plus any actual opening quote below.
+            long floor=productionProtection??profile.FactoryCreditCost;
+            if(domain.Tick>productionReviewUntil)floor=Math.Max(floor,profile.FactoryCreditCost);
+            if(free<floor)return null;
+            var state=openingExecutor.Capture();
+            bool openingForce=!state.InitialForceFulfilled;
+            bool activeOpening=openingForce&&state.Phase==PlayableAiOpeningPhase.Active;
+            if(openingForce&&!activeOpening&&state.Phase!=PlayableAiOpeningPhase.Aborted)return null;
+            var view=PlayableAiObservation.From(RepeatSnapshot(domain),Difficulty);
+            var building=view.Buildings.FirstOrDefault(b=>b.Owner==view.Owner&&b.Id==id);
+            if(building==null||activeOpening&&building.Kind!=openingExecutor.Producer)return null;
+            var ledger=budget.Capture();
+            if(openingExecutor.HasContinuationCommitment(nativeProfile)||openingForce)
+                floor=Math.Max(floor,openingExecutor.HomeEconomyFundingProtection(view,profile,nativeProfile,ledger));
+            // Each candidate below is priced against the reviewed protection.
+            // The opening's own producer may buy a unit that the opening still
+            // requests. Recovery can also use its other lines for ordinary composition.
+            var choices=openingForce&&building.Kind==openingExecutor.Producer?
+                openingExecutor.MacroRequests(view,profile,nativeProfile,Array.Empty<AiEconomyCandidate>()):
+                composition.Assess(view,profile,nativeProfile,ledger,ScoutBudget,
+                view.Buildings.Where(b=>b.Owner==view.Owner&&launches.ContainsProducer(b.Id)).Select(b=>b.Id),
+                usefulScoutDemand:ScoutReplacementNeeded(view),idleProducer:id).Candidates;
+            foreach(var c in choices)
+            {
+                if(!c.Legal||c.Policy!="production"||!c.Action.EntityIds.Contains(id)||
+                    launches.ReservationFor(c.Action)!=null)continue;
+                // A command still in flight on another line can already cover the opening deficit.
+                if(activeOpening&&ledger.Unpaid.Any(entry=>entry.Action.Kind==c.Action.Kind))continue;
+                if(state.Phase==PlayableAiOpeningPhase.Active&&!openingExecutor.AllowsNormalProductionFunding(view,profile,
+                    nativeProfile,c,openingExecutor.InitialGrowthCommitmentPending(view,nativeProfile)))continue;
+                int cost=PlayableUnitRules.Cost(profile,c.Action.UnitKind);
+                if(free<floor+cost)continue;
+                if(OrdinarySuccessor(c.Action.UnitKind))return c.Action.UnitKind;
+                // Support needs a fresh role deficit and cover. Submit a single
+                // normal command; never put the specialist on standing repeat.
+                if(!PlayableUnitRules.RequiresTierThree(c.Action.UnitKind))
+                {
+                    idleInvestmentProducer=id;
+                    idleCompositionOrder=c.Action;
+                    idleCompositionTick=domain.Tick;
+                    idleCompositionProtection=floor;
+                }
+                return null;
+            }
+            return null;
+        }
+        internal void ServiceIdleInvestment(PlayableDomain domain,long humanSequence)
+        {
+            int id=idleInvestmentProducer;
+            if(id==0)return;
+            idleInvestmentProducer=0;
+            var compositionOrder=idleCompositionOrder;
+            idleCompositionOrder=null;
+            bool specialist=compositionOrder!=null&&compositionOrder.EntityIds.Contains(id)&&
+                domain.Tick-idleCompositionTick<=DecisionIntervalTicks;
+            if(pendingItems.Count>=actionLimit||!domain.Authorizes(OwnerId)||PendingOnLine(domain,id))return;
+            bool startup=launches.ContainsProducer(id);
+            bool upgradeDue=id==upgradeProducerWhenIdle;
+            if(!startup&&!upgradeDue&&!specialist)return;
+            string policy=startup||!upgradeDue?"production":"economy";
+            if(pendingItems.Any(item=>item.PolicyName==policy)||policy=="economy"&&economy.HasPendingObligation)return;
+            var view=PlayableAiObservation.From(RepeatSnapshot(domain),Difficulty);
+            var line=view.Buildings.FirstOrDefault(b=>b.Owner==view.Owner&&b.Id==id&&b.Health>0&&
+                b.Phase==ConstructionPhase.Ready&&!b.SystemsDisabled&&b.QueueCount==0&&b.LaunchPhase==0&&b.PrivateState?.Lifecycle?.Selling!=true);
+            if(line==null)return;
+            var ledger=budget.Capture();
+            PlayableAiAction action;
+            Action commit;
+            Action<PlayableAiTraceRecord> feedback;
+            if(policy=="production")
+            {
+                if(production.HasPendingObligation)return;
+                var order=compositionOrder;
+                if(startup)
+                {
+                    var hold=ledger.Reserved.FirstOrDefault(e=>launches.IsStartup(e)&&e.ExpiresTick>=view.Tick&&e.Action.EntityIds.Contains(id));
+                    if(hold==null)return;
+                    var kind=hold.Action.UnitKind;
+                    order=new PlayableAiAction(1,OwnerId,view.ProfileId,view.ProfileRevision,Generation,view.SnapshotSequence,
+                        PlayableUnitRules.ProductionCommand(kind),new[]{id},unitKind:kind,seed:view.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+                }
+                else if(FreeProductionCredits(domain)<Math.Max(idleCompositionProtection,productionProtection??0)+
+                        PlayableUnitRules.Cost(profile,order.UnitKind))return;
+                if(AiEconomyAdmission.Reject(view,profile,order,true,roster,allowNextFactoryOrder:true)!=null)return;
+                var planner=production.Fork();
+                action=planner.Admit(view,order);commit=()=>production=planner;feedback=planner.ObserveReceipt;
+            }
+            else
+            {
+                long available=FreeProductionCredits(domain)-(productionProtection??0);
+                var kind=doctrine.Ready?doctrine.GroundProductionKind(view,nativeProfile):PlayableEntityKind.Tank;
+                var upgrade=AiEconomicInvestmentPlanner.BuildingUpgrade(view,profile,nativeProfile,kind,available,false);
+                if(upgrade?.Kind!=PlayableCommandKind.UpgradeProducer||!upgrade.EntityIds.Contains(id))
+                {
+                    upgradeProducerWhenIdle=0;
+                    return;
+                }
+                var planner=economy.Fork();
+                action=planner.Admit(view,upgrade);commit=()=>economy=planner;feedback=planner.ObserveReceipt;
+            }
+            if(action==null)return;
+            var intent=Proposal(policy,action,view,1);
+            if(intent==null||startup&&intent.ReservationId==null)return;
+            intent.Commit=commit;intent.Feedback=feedback;
+            int free=view.Population.Capacity-view.Population.Living-view.Population.Reserved;
+            if(arbiter.Select(new[]{intent},view.Tick,view.Credits,free,1,budget,armies,profile).Count==0)return;
+            CommitSelectedIntent(intent,new AiReceiptIdentity(Generation,OwnerId,++ordinal,1),view,humanSequence);
+        }
+        PlayableSnapshot RepeatSnapshot(PlayableDomain domain)=>domain.PlayerSnapshot(0,RuntimeStatus.Running,false,
+            new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId));
+        private long FreeProductionCredits(PlayableDomain domain)=>
+            (long)domain.AiLiquidCredits(OwnerId)-budget.SafetyReserve-budget.Reserved-budget.Unpaid;
+        private bool CanFundSuccessor(PlayableDomain domain,PlayableEntityKind kind)
+        {
+            if(!productionProtection.HasValue||domain.Tick>productionReviewUntil)return false;
+            int cost=PlayableUnitRules.Cost(profile,kind);
+            return FreeProductionCredits(domain)>=productionProtection.Value+cost;
+        }
+        internal AiProductionRefill RepeatProductionAdmission(PlayableDomain domain,int producerId,PlayableEntityKind previous)
+        {
+            if(!EconomyContinuity)return AiProductionRefill.Withdraw;
+            if(LineHasCommitment(domain,producerId))return AiProductionRefill.Wait;
+            long free=FreeProductionCredits(domain);
+            int reserve=SeniorProduction?productionProtection??profile.FactoryCreditCost:profile.FactoryCreditCost;
+            if(free<=reserve)return AiProductionRefill.Wait;
+            if(!domain.BackgroundDecisionProjections)PrepareProductionRepeat(RepeatSnapshot(domain));
+            if(repeatDecision==previous)
+            {
+                if(previous!=PlayableEntityKind.Hawk&&previous!=PlayableEntityKind.Explorer&&replaceScout)
+                    return SeniorProduction&&CanFundSuccessor(domain,PlayableEntityKind.Explorer)?
+                        AiProductionRefill.Once(PlayableEntityKind.Explorer):AiProductionRefill.Withdraw;
+                return free>=reserve+PlayableUnitRules.Cost(profile,previous)?AiProductionRefill.Series(previous):AiProductionRefill.Wait;
+            }
+            // Keep a funded line working between reviews. The latest composition and
+            // the next infrastructure quote expire with the measured income window.
+            var kind=previous==PlayableEntityKind.Hawk?nextAir:nextGround;
+            if(SeniorProduction&&(!productionProtection.HasValue||domain.Tick>productionReviewUntil))
+                return AiProductionRefill.Wait;
+            if(!kind.HasValue)
+            {
+                bool recovery=previous==PlayableEntityKind.Hawk?recoverAir:recoverGround;
+                if(!recovery||!OrdinarySuccessor(previous))return AiProductionRefill.Withdraw;
+                return CanFundSuccessor(domain,previous)?AiProductionRefill.Once(previous):AiProductionRefill.Wait;
+            }
+            return CanFundSuccessor(domain,kind.Value)?AiProductionRefill.Series(kind.Value):AiProductionRefill.Wait;
         }
         long IntentLifetime(PlayableAiAction action)
         {
             long ordinary=DecisionIntervalTicks+ObservationDelayTicks;
-            if(!EconomyContinuity||!EssentialEconomy(action))return ordinary;
+            bool fundedInvestment=SeniorProduction&&action.Kind is (PlayableCommandKind.QueueResearch or PlayableCommandKind.UpgradeProducer);
+            if(!EconomyContinuity||!EssentialEconomy(action)&&!fundedInvestment)return ordinary;
             long maxReaction=AiProfile.SecondsToTicks(nativeProfile.DifficultyValue(Difficulty,"control.reactionMaxSeconds"),30);
             long service=maxReaction+2*AiCombatMicroAttention.RefillTicks(nativeProfile,Difficulty);
             return Math.Max(ordinary,Math.Min(service,budget.ReservationLifetimeTicks));

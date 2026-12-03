@@ -101,7 +101,7 @@ namespace Spacewars.Runtime
                 int id=ordered[i].Id;
                 double amount=Amount(i);
                 if(amount<=0)continue;
-                if(units.TryGetValue(id,out var victim)&&!Frozen(victim)&&victim.Health<=amount&&TryActor(id,out var body))
+                if(units.TryGetValue(id,out var victim)&&!Frozen(victim)&&victim.Health<=MatrixDamage(id,amount)&&TryActor(id,out var body))
                     wrecksPrepared.Add(id,CreateUnitWreck(victim,body));
                 if(buildings.TryGetValue(id,out var structure)&&
                     structure.Health<=amount*(structure.Ready?1:profile.ConstructionDamageMultiplier))

@@ -12,7 +12,6 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableBootstrap
     {
         private OfflineMatchConfiguration campaignConfiguration;
-        private NativeMatchTelemetry pendingLobbyTelemetry;
         private Label campaignGoal,campaignHistory,campaignRadioText;
         private ScrollView campaignRadio;
         private Button campaignRetry;
@@ -57,24 +56,22 @@ namespace Spacewars.Presentation
                 loadingProfile.text = profileLabel;
                 loadingProfile.style.display = DisplayStyle.Flex;
             }
-            pendingLobbyTelemetry = null;
-            var config = next.MatchConfiguration;
-            if (lanHost == null && releaseProfile && NativeTelemetry.MatchEpoch >= 0 && !matchSetup.Spectator && !matchSetup.AiTestMap &&
-                config != null && config.Roster.Any(player => player.Control == OfflineControl.Human))
+            if (!preparing)
             {
-                pendingLobbyTelemetry = new NativeMatchTelemetry(config, next.LobbyConfiguration);
-                if (!preparing)
-                    ActivateLobbyTelemetry(next);
+                StartLocalReplayCapture(next);
+                ActivateLobbyTelemetry(next);
             }
             // Restart repeats this match's resolved corner layout; a new lobby launch may draw a new seed.
-            if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is NereidaMap)matchSetup=next.LobbyConfiguration;
+            if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is ThermalRiftMap || profile.AuthoredMap is NereidaMap)matchSetup=next.LobbyConfiguration;
             return next;
         }
         private void ActivateLobbyTelemetry(PlayableRuntime match)
         {
-            var telemetry = pendingLobbyTelemetry;
-            pendingLobbyTelemetry = null;
-            if (telemetry == null || match.IsStopped) return;
+            var config = match.MatchConfiguration;
+            if (RemoteMatch || match.IsStopped || config == null || NativeTelemetry.MatchEpoch < 0) return;
+            var releaseProfile = balanceStore.MatchesPackagedRelease(config.Profile, match.NativeAiProfile);
+            var telemetry = new NativeMatchTelemetry(config, match.LobbyConfiguration,
+                releaseProfile ? NativeBalanceStore.DefaultId : "custom");
             telemetry.Start();
             match.ObserveMatchTelemetry(telemetry.Finish, telemetry.Discard);
         }

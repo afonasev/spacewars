@@ -11,6 +11,43 @@ using UnityEngine.UIElements;
 
 public sealed class NativeCompactLabTests
 {
+    [UnityTest] public IEnumerator GuardianParametersHaveOwnBranchAndPersist()
+    {
+        var host=new GameObject("Guardian laboratory");var panel=ScriptableObject.CreateInstance<PanelSettings>();
+        panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");
+        var doc=host.AddComponent<UIDocument>();doc.panelSettings=panel;
+        var target=new RenderTexture(1280,800,24);target.Create();panel.targetTexture=target;
+        var root=doc.rootVisualElement;root.style.width=1280;root.style.height=800;OrbitalTheme.ConfigurePanel(panel,root);
+        var nav=new NativeMenuNavigation(root);
+        var directory=Path.Combine(Path.GetTempPath(),"spacewars-guardian-lab-"+Guid.NewGuid());
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var path=Path.Combine(directory,"balance.json");
+            var store=new NativeBalanceStore(PlayableProfile.Default,path);
+            var view=new NativeBalanceView(root,nav,store,()=>{});
+            yield return null;
+            if(view.Page.Q("lab-children-Юниты")==null)nav.ActivateElement(view.Page.Q<Button>("lab-section-Юниты"));
+            var guardians=view.Page.Q("lab-faction-Юниты-Стражи");
+            Assert.NotNull(guardians);var unit=guardians.Q<Button>("lab-object-Проломщик");
+            Assert.IsNull(guardians.Q("lab-object-Вепрь"));nav.ActivateElement(unit);
+            Assert.NotNull(view.Page.Q("lab-breacher-card").Q<ModelPortrait>().Texture);
+            var field=PlayableProfileMetadata.BreacherFields.Single(f=>f.FieldName=="breacherHealth");
+            Assert.IsTrue(NativeBalanceFields.LabEditable(field));
+            var control=view.Page.Q<TextField>("lab-field-breacherHealth");Assert.NotNull(control);
+            view.Page.Q<ScrollView>("lab-tree").ScrollTo(view.Page.Q<Button>("lab-object-Проломщик"));
+            for(int i=0;i<4;i++)yield return null;
+            if(Environment.GetEnvironmentVariable("SPACEWARS_LAB_EVIDENCE")!=null)Capture(target,"guardian");
+            control.value="610";nav.ActivateElement(view.Page.Q<Button>("lab-save"));
+            Assert.AreEqual(610,new NativeBalanceStore(PlayableProfile.Default,path).Active.BreacherHealth);
+            foreach(string section in new[]{"Здания","Исследования"})
+            {
+                nav.ActivateElement(view.Page.Q<Button>("lab-section-"+section));Assert.NotNull(view.Page.Q("lab-faction-"+section+"-Федерация"));
+            }
+            yield return null;
+        }
+        finally{panel.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(panel);Directory.Delete(directory,true);}
+    }
     [UnityTest] public IEnumerator CatalogSectionsUpgradesHelpAndResponsiveLayout()
     {
         var host=new GameObject("compact laboratory QA");var panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");
@@ -20,6 +57,8 @@ public sealed class NativeCompactLabTests
         try
         {
             var store=new NativeBalanceStore(PlayableProfile.Default,Path.Combine(directory,"balance.json"));var view=new NativeBalanceView(root,nav,store,()=>{});
+            bool ExpectedField(PlayableProfileField field)=>NativeBalanceFields.LabEditable(field)&&
+                (!store.Active.UsesCompactOrbitalProgression||field.FieldName!=nameof(PlayableProfileData.orbitalThreshold5));
             foreach(var size in new[]{new Vector2Int(1280,800),new Vector2Int(800,620)})
             {
                 texture=new RenderTexture(size.x,size.y,24);texture.Create();panel.targetTexture=texture;root.style.width=size.x;root.style.height=size.y;OrbitalTheme.ConfigurePanel(panel,root);
@@ -74,7 +113,7 @@ public sealed class NativeCompactLabTests
             view.Page.Q<TextField>("lab-field-scientificCenterUpgradeCost").value="301";
             Assert.True(view.Page.Q<Button>("lab-section-Исследования").ClassListContains("lab-dirty"));
             nav.ActivateElement(view.Page.Q<Button>("lab-section-Здания"));
-            foreach(var pair in new[]{new[]{"Гаусс-башня","gaussDamage"},new[]{"Ремонтная-вышка","repairTowerHealthPerSecond"}})
+            foreach(var pair in new[]{new[]{"Панцирь","gaussDamage"},new[]{"Ремонтная-вышка","repairTowerHealthPerSecond"}})
             {nav.ActivateElement(view.Page.Q<Button>("lab-object-"+pair[0]));Assert.NotNull(view.Page.Q("lab-field-"+pair[1]));}
             nav.ActivateElement(view.Page.Q<Button>("lab-object-Научный-центр"));nav.ActivateElement(view.Page.Q<Button>("lab-research-link-Улучшение-научного-центра"));Assert.AreEqual("301",view.Page.Q<TextField>("lab-field-scientificCenterUpgradeCost").value);
             nav.ActivateElement(view.Page.Q<Button>("lab-section-ИИ"));nav.ActivateElement(view.Page.Q<Button>("lab-object-Исследования"));
@@ -95,20 +134,26 @@ public sealed class NativeCompactLabTests
             {
                 panel.targetTexture=null;texture.Release();UnityEngine.Object.DestroyImmediate(texture);texture=new RenderTexture(size.x,size.y,24);texture.Create();panel.targetTexture=texture;root.style.width=size.x;root.style.height=size.y;
                 if(view.Page.Q("lab-children-Эскалация")==null)nav.ActivateElement(view.Page.Q<Button>("lab-section-Эскалация"));
-                CollectionAssert.AreEquivalent(new[]{"lab-object-Пороги-уровней","lab-object-Перезарядка","lab-object-Сбой-систем","lab-object-Мина-ловушка","lab-object-Взлом-управления","lab-object-Сканирование"},view.Page.Q("lab-children-Эскалация").Query<Button>().ToList().Select(b=>b.name));
                 var orbitalGroups=new[]{
                     (Name:"Пороги уровней",Prefix:"orbitalThreshold"),
                     (Name:"Перезарядка",Prefix:""),
                     (Name:"Сбой систем",Prefix:"orbitalSystemFailure"),
                     (Name:"Мина-ловушка",Prefix:"orbitalMine"),
                     (Name:"Взлом управления",Prefix:"orbitalHack"),
-                    (Name:"Сканирование",Prefix:"orbitalScan")
+                    (Name:"Сканирование",Prefix:"orbitalScan"),
+                    (Name:"Призыв подкрепления",Prefix:"orbitalReinforcement"),
+                    (Name:"Стазис",Prefix:"orbitalStasis"),
+                    (Name:"Ремонтные нанороботы",Prefix:"orbitalNanobots"),
+                    (Name:"Ускоренная выработка",Prefix:"orbitalBoost"),
+                    (Name:"Ядерный удар",Prefix:"orbitalNuclear"),
+                    (Name:"Защитная матрица",Prefix:"orbitalMatrix")
                 };
+                CollectionAssert.AreEquivalent(orbitalGroups.Select(g=>"lab-object-"+g.Name.Replace(' ','-')),view.Page.Q("lab-children-Эскалация").Query<Button>().ToList().Select(b=>b.name));
                 foreach(var group in orbitalGroups)
                 {
                     nav.ActivateElement(view.Page.Q<Button>("lab-object-"+group.Name.Replace(' ','-')));
                     var expected=PlayableProfileMetadata.Fields
-                        .Where(f=>f.Path.StartsWith("orbital.")&&NativeBalanceFields.LabEditable(f))
+                        .Where(f=>f.Path.StartsWith("orbital.")&&ExpectedField(f))
                         .Where(f=>group.Prefix.Length==0
                             ? !orbitalGroups.Any(g=>g.Prefix.Length>0&&f.FieldName.StartsWith(g.Prefix))
                             : f.FieldName.StartsWith(group.Prefix)).Select(f=>"lab-field-"+f.FieldName);
@@ -144,7 +189,7 @@ public sealed class NativeCompactLabTests
                 }
             }
             CollectionAssert.AreEquivalent(NativeBalanceFields.AiLabFields.Select(f=>"lab-ai-"+f.Path.Replace('.','-')),seenAi);
-            CollectionAssert.AreEquivalent(PlayableProfileMetadata.Fields.Where(NativeBalanceFields.LabEditable).Select(f=>"lab-field-"+f.FieldName),seen);
+            CollectionAssert.AreEquivalent(PlayableProfileMetadata.Fields.Where(ExpectedField).Select(f=>"lab-field-"+f.FieldName),seen);
             view.Page.Q<TextField>("lab-search").value="tankChassis";Assert.NotNull(view.Page.Q<TextField>("lab-field-tankChassisCost"));
             view.Page.Q<TextField>("lab-search").value="missing-parameter";Assert.AreEqual(0,view.Page.Query<TextField>().ToList().Count(f=>f.name.StartsWith("lab-field-")));
             Assert.IsNull(view.Page.Q<Button>("lab-section-Графика и эффекты"));

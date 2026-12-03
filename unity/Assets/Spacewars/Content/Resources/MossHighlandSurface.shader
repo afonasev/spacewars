@@ -29,10 +29,14 @@ Shader "Spacewars/MossHighlandSurface"
  HLSLPROGRAM
  #pragma vertex vert
  #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
  #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
+            #include "HighlandWeather.hlsl"
  #include "MapDetailProjection.hlsl"
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
  TEXTURE2D(_Transitions);SAMPLER(sampler_Transitions);
@@ -232,8 +236,11 @@ Shader "Spacewars/MossHighlandSurface"
  if(!any(slope!=slope)){slope=clamp(slope,-_NormalSlope,_NormalSlope);slope*=min(1,_NormalSlope/max(length(slope),.0001));n=normalize(n-slope);}
  float receiverOffset=_BorderSurface>.5&&_BorderSurface<1.5?_BorderSettings.w:_ReceiverBias;
  Light sun=GetMainLight(TransformWorldToShadowCoord(v.p+normalize(v.n)*receiverOffset));
- float3 lit=albedo*(SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);
- float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,mapUV).r;float grey=dot(lit,float3(.2126,.7152,.0722));lit=lerp(lit,grey.xxx,fog);
+                sun.color *= HighlandSunlight(v.p);
+ float3 lit=albedo*(FrontierLocalIrradiance(v.p,n)+SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);
+ lit=FrontierSurface(lit,n,v.p,sun,lerp(.08,.42,saturate(outcrop+a.y)),.38);
+ HighlandWetStone(lit,v.p,n,sun.direction);
+                float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,mapUV).r;float grey=dot(lit,float3(.2126,.7152,.0722));lit=lerp(lit,grey.xxx,fog);
  return half4(lerp(lit,_FogColor.rgb,fog),1);
  }
  ENDHLSL

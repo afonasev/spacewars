@@ -193,9 +193,10 @@ namespace Spacewars.Runtime
                 diagnosticPending="accepted-research-invoice";diagnosticOutcome="pending-research-return";
 #endif
                 return;}
+            var slot=AiTechnologyPlanner.ResearchSlot(AiTechnologyPlanner.ResearchSlots(o),p,plan.FundingGoal.Research);
             bool lostTarget=m!=null&&(m.Phase==Stage.Science?
                 AiEconomyAdmission.Reject(o,p,Desired(m,o,p)) is string reason&&reason!="insufficient credits":
-                center==null&&!pendingScience);
+                (center==null||m.Phase==Stage.Research&&slot!=null&&slot.Id!=center.Id)&&!pendingScience);
             bool replace=m!=null&&(m.Branch!=plan.FundingGoal.Research||lostTarget);
  #if UNITY_INCLUDE_TESTS
             diagnosticPending=pendingScience?"accepted-science-invoice":"none";diagnosticLostTarget=lostTarget.ToString();diagnosticReplace=replace.ToString();
@@ -222,7 +223,7 @@ namespace Spacewars.Runtime
                 return;}
             if(m==null||replace)
             {
-                center=o.Buildings.Where(x=>x.Owner==o.Owner&&x.Kind==PlayableBuildingKind.ScientificCenter&&(x.Health>0||x.Phase==ConstructionPhase.Pending||x.Phase==ConstructionPhase.Constructing&&x.Progress==0)&&x.PrivateState?.Lifecycle?.Selling!=true).OrderBy(x=>x.Id).FirstOrDefault();
+                center=slot??o.Buildings.Where(x=>x.Phase!=ConstructionPhase.Ready&&x.Owner==o.Owner&&x.Kind==PlayableBuildingKind.ScientificCenter&&(x.Health>0||x.Phase==ConstructionPhase.Pending||x.Phase==ConstructionPhase.Constructing&&x.Progress==0)&&x.PrivateState?.Lifecycle?.Selling!=true).OrderBy(x=>x.Id).FirstOrDefault();
                 var replacement=new Memo{Owner=owner,Generation=generation,Branch=plan.FundingGoal.Research,Created=o.Tick,Expires=checked(o.Tick+b.ReservationLifetimeTicks),Cash=o.Credits,Income=o.SettledIncome,Metadata=Metadata(p,ai)};
                 if(center!=null){replacement.Site=center.SiteId;replacement.Slot=center.SlotId;replacement.Parent=center.ParentId;replacement.Center=center.Id;replacement.Phase=Stage.Research;replacement.Progress=center.Progress;}
                 else

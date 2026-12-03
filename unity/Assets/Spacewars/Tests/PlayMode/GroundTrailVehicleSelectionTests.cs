@@ -34,17 +34,18 @@ namespace Spacewars.Tests.PlayMode
             var json=JsonConvert.SerializeObject(facts[0]);Assert.False(json.Contains("Source"));Assert.False(json.Contains("9123"));
             journal.RemoveMissing(new System.Collections.Generic.HashSet<int>());journal.Observe(9123,PlayableEntityKind.Tank,new NavPoint(3,0),new NavPoint(3.1,0),0,5);Assert.False(GroundTrailJournal.BySource.Equals(facts[0],journal.Visible(5).Last()),"reused actor ids are independent sources");
         }
-        [TestCase(19,1)][TestCase(20,2)][TestCase(39,2)][TestCase(40,4)] public void NamedGraphicsProfileControlsVehicleCohorts(int moving,int expected)
-        {Assert.AreEqual(expected,GroundTrailDensity.Divisor(Frame(PlayableProfile.ThreeCrossingsDefault,moving,1,Array.Empty<PlayableGroundTrail>()),new ModelDetailProfile()));}
+        [TestCase(19,1)][TestCase(20,1)][TestCase(39,1)][TestCase(40,4)][TestCase(50,4)] public void NamedGraphicsProfileControlsVehicleCohorts(int moving,int expected)
+        {Assert.AreEqual(expected,GroundTrailDensity.Divisor(Frame(PlayableProfile.ThreeCrossingsDefault,moving,1,Array.Empty<PlayableGroundTrail>()),ModelDetailProfile.Load()));}
         static byte[] MeshBytes(PlayableWorld world)=>(byte[])typeof(GroundTrailPresentationTests).GetMethod("TrailMeshBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{world});
-        [Test] public void RendererMatchesUnfilteredGeometryForSelectedWholeVehicles()
+        [TestCase(39,1)][TestCase(40,4)][TestCase(50,4)] public void RendererMatchesUnfilteredGeometryForSelectedWholeVehicles(int moving,int divisor)
         {
             var p=PlayableProfile.ThreeCrossingsDefault;var root=new GameObject("whole vehicle trails test");PlayableWorld reference=null,actual=null;bool enabled=NativeGraphicsSettings.GroundTrailsEnabled;var previous=ModelDetailProfile.Current.Copy();
             try{
-                ModelDetailProfile.UseSession(new ModelDetailProfile());NativeGraphicsSettings.GroundTrailsEnabled=true;reference=new PlayableWorld(root.transform,p,staged:true);actual=new PlayableWorld(root.transform,p,staged:true);reference.Fog.ShowPublic();actual.Fog.ShowPublic();
-                var facts=GroundTrailDensityRenderingTests.Facts();var selection=new GroundTrailVehicleSelection();selection.Begin(1,270,300);var selected=facts.Where(f=>selection.Keep(f,4)).ToArray();Assert.Less(selected.Length,facts.Length);
-                reference.RenderGroundTrails(Frame(p,0,1,selected));actual.RenderGroundTrails(Frame(p,50,1,facts));CollectionAssert.AreEqual(MeshBytes(reference),MeshBytes(actual),"kept vehicles retain exact original geometry, UVs, colours and indices");
-                actual.RenderGroundTrails(Frame(p,0,2,facts,271));CollectionAssert.AreEqual(MeshBytes(reference),MeshBytes(actual),"stopping adds no historical geometry");
+                ModelDetailProfile.UseSession(ModelDetailProfile.Load());NativeGraphicsSettings.GroundTrailsEnabled=true;reference=new PlayableWorld(root.transform,p,staged:true);actual=new PlayableWorld(root.transform,p,staged:true);reference.Fog.ShowPublic();actual.Fog.ShowPublic();
+                var facts=GroundTrailDensityRenderingTests.Facts();var selection=new GroundTrailVehicleSelection();selection.Begin(1,270,300);var selected=facts.Where(f=>selection.Keep(f,divisor)).ToArray();
+                if(divisor==1)Assert.AreEqual(facts.Length,selected.Length);else Assert.Less(selected.Length,facts.Length);
+                reference.RenderGroundTrails(Frame(p,0,1,selected));actual.RenderGroundTrails(Frame(p,moving,1,facts));CollectionAssert.AreEqual(MeshBytes(reference),MeshBytes(actual),"kept vehicles retain exact original geometry, UVs, colours and indices");
+                actual.RenderGroundTrails(Frame(p,39,2,facts,271));CollectionAssert.AreEqual(MeshBytes(reference),MeshBytes(actual),"falling below the threshold adds no historical geometry");
             }finally{ModelDetailProfile.UseSession(previous);NativeGraphicsSettings.GroundTrailsEnabled=enabled;reference?.Dispose();actual?.Dispose();UnityEngine.Object.DestroyImmediate(root);}
         }
     }

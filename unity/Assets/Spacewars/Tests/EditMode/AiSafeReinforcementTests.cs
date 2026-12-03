@@ -25,6 +25,65 @@ namespace Spacewars.Tests.EditMode
             var buildings=new[]{new PlayableBuildingSnapshot(50,PlayableOwner.Player,PlayableBuildingKind.Headquarters,home,p.HeadquartersHealth,1,0,0,default)};
             return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,original.Seed,tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,entities.ToArray(),buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:routes.ToArray(),activeProfile:p));
         }
+        [TestCase(PlayableBuildingKind.Refinery,false)]
+        [TestCase(PlayableBuildingKind.SentryTurret,true)]
+        public void SmallMarchWaitsForItsEscortAndRecognizesArmedContacts(PlayableBuildingKind contact,bool danger)
+        {
+            var p=PlayableProfile.Default;var basis=SafeWave();
+            var goal=new NavPoint(80,0);
+            var view=MarchView(0,40);
+            var army=new AiArmyState{Members=new[]{1,2},MinimumViableForce=2};
+            CollectionAssert.AreEquivalent(new[]{2},AiReinforcementPolicy.AdvanceScreen(view,army,goal,p,AiProfile.Initial,u=>true));
+            Assert.AreEqual(danger,AiReinforcementPolicy.IsolatedVanguard(view,army,p,AiProfile.Initial));
+            Assert.IsEmpty(AiReinforcementPolicy.AdvanceScreen(MarchView(36,40),army,goal,p,AiProfile.Initial,u=>true));
+            Assert.IsEmpty(AiReinforcementPolicy.AdvanceScreen(view,army,goal,p,AiProfile.Initial,u=>false));
+
+            PlayableAiObservation MarchView(double rear,double front)
+            {
+                var units=new[]{
+                    new PlayableEntitySnapshot(1,basis.Owner,PlayableEntityKind.Tank,new NavPoint(rear,0),100,true,0,0,0),
+                    new PlayableEntitySnapshot(2,basis.Owner,PlayableEntityKind.Explorer,new NavPoint(front,0),80,true,0,0,0)};
+                var buildings=new[]{new PlayableBuildingSnapshot(7,PlayableOwner.Enemy,contact,new NavPoint(55,0),100,1,0,0,default)};
+                return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,basis.Seed,100,100,
+                    RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),
+                    new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:basis.Vision,activeProfile:p));
+            }
+        }
+
+        [TestCase(false,false)][TestCase(true,false)][TestCase(true,true)]
+        public void RegroupReplansOnlyAfterTerminalFailure(bool failed,bool secondHome)
+        {
+            var p=PlayableProfile.Default;var basis=SafeWave("lost");var unit=basis.Entities.Single();
+            var home=basis.Buildings.Single();
+            var queued=new PlayableQueuedOrderSnapshot(1,1,7,1,PlayableCommandKind.Move,
+                new NavLocation(home.Position,NavLocation.FlatSurface),0,aiActionId:44);
+            var queue=new PlayableUnitQueueSnapshot(null,queued,Array.Empty<PlayableQueuedOrderSnapshot>(),null,
+                pendingAiRouteViable:!failed,pendingRouteFailed:failed);
+            var mover=new PlayableEntitySnapshot(unit.Id,unit.Owner,unit.Kind,unit.Position,unit.Health,false,0,0,0,queue:queue);
+            var buildings=basis.Buildings.ToList();var routes=basis.RouteProofs.ToList();
+            var alternate=new NavPoint(-35,14);
+            if(secondHome)
+            {
+                buildings.Add(new PlayableBuildingSnapshot(51,basis.Owner,PlayableBuildingKind.Factory,alternate,100,1,0,0,default));
+                routes.Add(new PlayableRouteProof(unit.Id,unit.Owner,71,100,1,unit.Position,PlayableUnitRules.Radius(p,unit.Kind),
+                    PlayableRouteTargetKind.FriendlyAnchor,51,alternate,alternate,new[]{alternate}));
+            }
+            var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,basis.Seed,100,100,
+                RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,new[]{mover},buildings.ToArray(),
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:basis.Vision,routeProofs:routes.ToArray(),activeProfile:p));
+            var army=new AiArmyState{Id=1,OwnerId=view.OwnerId,TacticalOwner=AiArmyPlanner.Policy,Members=new[]{unit.Id},MinimumViableForce=2};
+            var receipt=new PlayableAiTraceRecord(SafeWave(tick:90).Identity,44,90,7,90,PlayableAiDeliveryStatus.Applied,
+                PlayableCommandStatus.Applied,"regroup move",view.OwnerId,PlayableAiOpeningComposition.SourceIdentity,
+                new AiReceiptIdentity(71,view.OwnerId,1,1),AiArmyPlanner.Policy,PlayableCommandKind.Move);
+            var memory=new System.Collections.Generic.Dictionary<string,long>();
+            AiReinforcementPolicy.RememberFailedRegroupLegs(view,army,80,new[]{receipt},memory);
+            var next=AiReinforcementPolicy.Gather(view,army,p,99,new[]{receipt},regroupTick:80,memory:memory);
+            if(!failed){Assert.IsNull(next);Assert.IsEmpty(memory);return;}
+            Assert.AreEqual(PlayableCommandKind.Move,next.Kind);
+            Assert.AreNotEqual(home.Position,next.Target);
+            Assert.AreEqual(secondHome?alternate:new NavPoint((unit.Position.X+home.Position.X)/2,(unit.Position.Z+home.Position.Z)/2),next.Target);
+        }
+
         [TestCase("healthy",true)][TestCase("single",false)][TestCase("dispersed",false)][TestCase("wounded",false)][TestCase("overwhelmed",false)]
         public void SafeReinforcement_ReceiverRequiresLiveCompactHealthyCompatibleCore(string change,bool viable)
         {

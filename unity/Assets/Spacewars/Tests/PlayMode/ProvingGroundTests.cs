@@ -9,6 +9,154 @@ using UnityEngine;
 using UnityEngine.TestTools;
 public sealed class ProvingGroundTests
 {
+    [Test] public void FourTanksClearNarrowPassageWithoutCrossingWalls()
+    {
+        var baseline=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
+        var setup=new ProvingGroundSetup(new NativeBalanceStore(baseline,authoring:false,startOnRelease:true).Active,ProvingGroundLandscape.Narrow);
+        var profile=setup.Profile;
+        for(int i=0;i<4;i++)
+            Assert.IsNull(setup.PlaceUnit(0,PlayableEntityKind.Tank,new NavPoint(-30-3*(i%2),8+3*(i/2))));
+        using var runtime=new PlayableRuntime(setup.Configuration(),197);
+        using var host=new UnityHostRouteService();
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        void Service(){
+            host.Service(runtime,profile.NavigationRequestsPerFrame);
+            Assert.IsNull(runtime.Latest.Failure);
+            Assert.Less(clock.Elapsed.TotalSeconds,55,"Four tanks must clear the passage.");
+            System.Threading.Thread.Sleep(1);
+        }
+        while(!runtime.IsPrepared||runtime.Latest.Tick<1)Service();
+        var ids=runtime.Latest.Entities.Where(e=>e.Kind==PlayableEntityKind.Tank).Select(e=>e.Id).ToArray();
+        Assert.AreEqual(4,ids.Length);
+        Assert.True(runtime.TrySubmit(new PlayableCommand(197,1,"player-1",PlayableCommandKind.Move,ids,new NavPoint(30,0))).Accepted);
+        var terrain=profile.AuthoredMap;
+        var radius=PlayableUnitRules.Radius(profile,PlayableEntityKind.Tank);
+        long lastTick=-1;
+        while(true){
+            Service();
+            var view=runtime.Latest;
+            if(view.Tick==lastTick)continue;
+            lastTick=view.Tick;
+            var tanks=view.Entities.Where(e=>ids.Contains(e.Id)).ToArray();
+            Assert.AreEqual(4,tanks.Length);
+            Assert.True(tanks.All(e=>terrain.SupportsFootprint(e.Position,radius)),"A tank crossed a corridor wall.");
+            for(int i=0;i<tanks.Length;i++)
+                for(int j=0;j<i;j++){
+                    var a=tanks[i].Position;var b=tanks[j].Position;
+                    double dx=a.X-b.X,dz=a.Z-b.Z;
+                    Assert.GreaterOrEqual(dx*dx+dz*dz,4*radius*radius-1e-6,"Tank hulls overlapped.");
+                }
+            if(tanks.All(e=>e.Position.X>ProvingGroundMap.PassageLength/2))break;
+        }
+    }
+
+    [TestCase(1)]
+    [TestCase(4)]
+    public void FirstTankOrderUsesStartingTeamMap(int count)
+    {
+        var baseline = PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(
+            Resources.Load<TextAsset>("PlayableProfile").text));
+        var setup = new ProvingGroundSetup(new NativeBalanceStore(baseline, authoring:false, startOnRelease:true).Active);
+        for (int i = 0; i < count; i++)
+            Assert.IsNull(setup.PlaceUnit(0, PlayableEntityKind.Tank, new NavPoint(-12-3*(i%2), 10+3*(i/2))));
+
+        using var runtime = new PlayableRuntime(setup.Configuration(), 197, startPaused:true);
+        using var host = new UnityHostRouteService();
+        void Until(Func<bool> ready)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while (!ready() && timer.Elapsed.TotalSeconds < 20)
+            {
+                host.Service(runtime, setup.Profile.NavigationRequestsPerFrame);
+                Assert.IsNull(runtime.Latest.Failure);
+                System.Threading.Thread.Sleep(1);
+            }
+            Assert.True(ready());
+        }
+
+        Until(() => runtime.IsPrepared && host.CertifiedPublication?.RecastPublicStartupBuilds > 0);
+        long builds = host.CertifiedPublication.RecastColdBuilds;
+        Assert.AreEqual(host.CertifiedPublication.RecastPublicStartupBuilds, builds,
+            "Distant visible structures must reuse the prepared public grid.");
+        var tanks = runtime.Latest.Entities.Where(e => e.Kind == PlayableEntityKind.Tank).ToArray();
+        Assert.AreEqual(count, tanks.Length);
+        Assert.IsEmpty(runtime.ReceiptsAfter(0));
+        Assert.Zero(host.CertifiedPublication.RecastLongQueries);
+        CollectionAssert.AreEquivalent(Enumerable.Range(0,count).Select(i=>new NavPoint(-12-3*(i%2),10+3*(i/2))),
+            tanks.Select(t=>t.Position));
+
+        runtime.RequestPause(false);
+        Until(() => !runtime.Latest.Paused);
+        Assert.True(runtime.TrySubmit(new PlayableCommand(197, 1, "player-1", PlayableCommandKind.Move,
+            tanks.Select(e => e.Id).ToArray(), new NavPoint(-4, 10))).Accepted);
+        Until(() => host.CertifiedPublication.RecastLongQueries > 0 && tanks.All(start =>
+            runtime.Latest.Entities.Any(e => e.Id == start.Id && !e.Position.Equals(start.Position))));
+        Assert.AreEqual(builds, host.CertifiedPublication.RecastColdBuilds);
+    }
+
+    [TestCase(1)]
+    [TestCase(4)]
+    public void TanksApproachNewFoundation(int count)
+    {
+        var baseline = PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
+        var store = new NativeBalanceStore(baseline, authoring:false, startOnRelease:true);
+        var setup = new ProvingGroundSetup(store.Active);
+        var p = setup.Profile;
+        var site = p.AuthoredMap.Sites(p).Single(s => s.Id == 1);
+        var slot = site.Slots.OrderByDescending(s => s.Position.X).First();
+        var center = slot.Position;
+        double radius = TerritoryRules.Radius(p,PlayableBuildingKind.Refinery);
+        var footprint = new NavObstacle(center.X-radius,center.Z-radius,center.X+radius,center.Z+radius);
+        for (int i=0;i<count;i++)
+            Assert.IsNull(setup.PlaceUnit(0,PlayableEntityKind.Tank,new NavPoint(center.X+2*(i%2),center.Z-22-3*(i/2))));
+        using var runtime = new PlayableRuntime(setup.Configuration(),197);
+        using var host = new UnityHostRouteService();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        void Service()
+        {
+            host.Service(runtime,p.NavigationRequestsPerFrame);
+            Assert.IsNull(runtime.Latest.Failure);
+            Assert.Less(timer.Elapsed.TotalSeconds,40,"movement deadline");
+            System.Threading.Thread.Sleep(1);
+        }
+        while (!runtime.IsPrepared || runtime.Latest.Tick==0) Service();
+        var initial = runtime.ParticipantView("player-1");
+        var ids = initial.Entities.Where(e=>e.Kind==PlayableEntityKind.Tank).Select(e=>e.Id).ToArray();
+        int parent = initial.Buildings.Single(b=>b.SiteId==1 && b.SlotId==0).Id;
+        Assert.True(runtime.TrySubmit(new PlayableCommand(197,1,"player-1",PlayableCommandKind.Move,ids,new NavPoint(center.X,center.Z+11))).Accepted);
+        while (!runtime.ParticipantView("player-1").Entities.Where(e=>ids.Contains(e.Id)).All(e=>e.Moving)) Service();
+        long queries = host.CertifiedPublication.RecastLongQueries;
+        long builds = host.CertifiedPublication.RecastColdBuilds;
+        Assert.True(runtime.TrySubmit(new PlayableCommand(197,2,"player-1",PlayableCommandKind.BuildAt,Array.Empty<int>(),
+            siteId:1,slotId:slot.Id,buildingKind:PlayableBuildingKind.Refinery,parentId:parent)).Accepted);
+        bool observedFar = false;
+        long tick=-1;
+        double closest=double.MaxValue, firstReplanGap=double.NaN;
+        for (;;)
+        {
+            Service();
+            var view=runtime.ParticipantView("player-1");
+            if (tick==view.Tick) continue;
+            tick=view.Tick;
+            var tanks=view.Entities.Where(e=>ids.Contains(e.Id)).ToArray();
+            double gap=tanks.Min(e=>Math.Sqrt(footprint.DistanceSquared(e.Position))-p.TankCollisionRadius);
+            closest=Math.Min(closest,gap);
+            if (double.IsNaN(firstReplanGap) && host.CertifiedPublication.RecastLongQueries>queries) firstReplanGap=gap;
+            Assert.Greater(gap,-1e-6,"a tank entered the foundation");
+            if(view.Buildings.Any(b=>b.ParentId==parent && b.SlotId==slot.Id && b.Health>0) && gap>10.5 && tanks.All(e=>e.Position.Z<center.Z))
+            {
+                observedFar=true;
+                Assert.AreEqual(queries,host.CertifiedPublication.RecastLongQueries,"far foundation restarted search");
+                Assert.AreEqual(builds,host.CertifiedPublication.RecastColdBuilds,"far foundation rebuilt the grid");
+            }
+            if(tanks.All(e=>e.Completion?.Order.Sequence==1)) break;
+            Assert.Less(tick,650,$"queries={host.CertifiedPublication.RecastLongQueries}, gap={gap}, positions={string.Join(",",tanks.Select(e=>$"{e.Id}({e.Position.X:F2}/{e.Position.Z:F2}/{e.NavigationOutcome})"))}");
+        }
+        Assert.True(observedFar);
+        Assert.Greater(host.CertifiedPublication.RecastLongQueries,queries);
+        TestContext.WriteLine($"profile={store.ActiveIdentity} tanks={count} farQueries={queries} finalQueries={host.CertifiedPublication.RecastLongQueries} firstReplanGap={firstReplanGap:F3} minGap={closest:F3} arrivalTick={tick}");
+    }
+
     [TestCase("parked unit")]
     [TestCase("parked unit in the way")]
     [TestCase("building edge")]

@@ -1,17 +1,24 @@
 """Spacewars telemetry receiver. Run behind an HTTPS proxy with access logs disabled."""
 
 import argparse
+from contextlib import nullcontext
 import base64
 import gzip
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
+import sys
 import time
 import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+# Both services use the same locking and eviction logic against the shared archive.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "services" / "native-internet"))
+from replay_archive import ArchiveFull, ReplayArchive, fits
 
 DAY = 86400
 RETENTION = 30 * DAY
@@ -125,8 +132,7 @@ def valid_record(row):
     wins = ("Destruction", "Surrender", "Domination")
     unfinished = ("Left", "Disconnected", "Interrupted")
     return (
-        any(p["human"] for p in players)
-        and number(data["revision"], 1, 2**31 - 1)
+        number(data["revision"], 1, 2**31 - 1)
         and data["mode"] in ("Destruction", "Domination")
         and number(data["seconds"], 0, 2**31 - 1)
         and (
@@ -139,11 +145,13 @@ def valid_record(row):
 
 
 class Store:
-    def __init__(self, database, clock=time.time, disk_usage=shutil.disk_usage):
+    def __init__(self, database, clock=time.time, disk_usage=shutil.disk_usage, replay_db=None):
         self.clock = clock
         self.path = database.parent
         self.disk_usage = disk_usage
-        self.pressure = False
+        self.replay_db = Path(replay_db).resolve() if replay_db else None
+        if self.replay_db and self.replay_db.parent.stat().st_dev != self.path.stat().st_dev:
+            raise ValueError("telemetry and the replay archive must be on the same filesystem")
         self.db = sqlite3.connect(database)
         self.db.execute("PRAGMA auto_vacuum=FULL")
         self.db.execute("PRAGMA secure_delete=ON")
@@ -154,24 +162,9 @@ class Store:
         self.db.execute("CREATE INDEX IF NOT EXISTS records_age ON records(event_time, id)")
         self.db.commit()
 
-    def disk_fraction(self):
-        disk = self.disk_usage(self.path)
-        return disk.used / disk.total
-
     def rotate(self):
         with self.db:
             self.db.execute("DELETE FROM records WHERE event_time <= ?", (int(self.clock()) - RETENTION,))
-        if self.disk_fraction() >= 0.85:
-            self.pressure = True
-        while self.pressure and self.disk_fraction() > 0.80:
-            with self.db:
-                removed = self.db.execute(
-                    "DELETE FROM records WHERE id IN "
-                    "(SELECT id FROM records ORDER BY event_time, id LIMIT 128)"
-                ).rowcount
-            if not removed:
-                return
-        self.pressure = False
 
     def ingest(self, record):
         now = int(self.clock())
@@ -179,29 +172,41 @@ class Store:
         if at <= now - RETENTION:
             return 204
         self.rotate()
-        if self.pressure:
-            return 503
         record["at"] = at
         payload = json.dumps(record, separators=(",", ":"), ensure_ascii=True)
-        with self.db:
-            inserted = self.db.execute(
-                "INSERT OR IGNORE INTO records VALUES (?, ?, ?, ?)",
-                (record["id"], at, record["kind"], payload),
-            ).rowcount
-            if not inserted and record["kind"] == "error":
-                previous = self.db.execute(
-                    "SELECT payload FROM records WHERE id = ? AND kind = 'error'", (record["id"],)
-                ).fetchone()
-                if previous is not None:
-                    old = json.loads(previous[0])
-                    data, old_data = record["data"], old["data"]
-                    if (data["count"] > old_data["count"] and record["client"] == old["client"]
-                            and all(data[key] == old_data[key] for key in ("type", "os", "stack"))):
-                        old_data["count"] = data["count"]
-                        self.db.execute(
-                            "UPDATE records SET payload = ? WHERE id = ?",
-                            (json.dumps(old, separators=(",", ":"), ensure_ascii=True), record["id"]),
-                        )
+        previous = self.db.execute("SELECT kind, payload FROM records WHERE id = ?", (record["id"],)).fetchone()
+        if previous is not None:
+            if previous[0] != "error" or record["kind"] != "error":
+                return 204
+            old = json.loads(previous[1])
+            data, old_data = record["data"], old["data"]
+            if (data["count"] <= old_data["count"] or record["client"] != old["client"]
+                    or any(data[key] != old_data[key] for key in ("type", "os", "stack"))):
+                return 204
+            old_data["count"] = data["count"]
+            payload = json.dumps(old, separators=(",", ":"), ensure_ascii=True)
+
+        # The receiver serializes requests. The budget lock coordinates with
+        # the replay process and keeps the reclaimed space available until commit.
+        growth = 2 * len(payload) + 128 * 1024
+        archive = ReplayArchive(self.replay_db, self.clock, self.disk_usage, initialize=False) if self.replay_db else None
+        try:
+            with archive.budget() if archive else nullcontext():
+                if archive:
+                    archive.reserve(growth, volume=self.path)
+                elif not fits(self.path, growth, self.disk_usage):
+                    return 503
+                with self.db:
+                    if previous is None:
+                        self.db.execute("INSERT OR IGNORE INTO records VALUES (?, ?, ?, ?)",
+                                        (record["id"], at, record["kind"], payload))
+                    else:
+                        self.db.execute("UPDATE records SET payload = ? WHERE id = ?", (payload, record["id"]))
+        except ArchiveFull:
+            return 503
+        finally:
+            if archive:
+                archive.close()
         return 204
 
 
@@ -272,9 +277,10 @@ def main():
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8086)
     parser.add_argument("--database", required=True, type=Path)
+    parser.add_argument("--replay-db", default=os.environ.get("SPACEWARS_REPLAY_DB"), type=Path)
     args = parser.parse_args()
     args.database.parent.mkdir(parents=True, exist_ok=True)
-    store = Store(args.database)
+    store = Store(args.database, replay_db=args.replay_db)
     try:
         with Receiver((args.bind, args.port), store) as server:
             server.serve_forever()

@@ -15,6 +15,15 @@ namespace Spacewars.Tests.EditMode
             if(double.IsNaN(point.X)||double.IsInfinity(point.X)||double.IsNaN(point.Z)||double.IsInfinity(point.Z))return false;
             foreach(var s in current){double x=point.X-s.Position.X,z=point.Z-s.Position.Z;if(x*x+z*z<=(s.Radius+0.0001)*(s.Radius+0.0001))return true;}return false;
         }
+        [Test] public void VisibilityHintSurvivesLossOfVisionSources()
+        {
+            var point=new NavPoint(0,0);
+            int lastSource=0;
+            Assert.False(Snapshot(Array.Empty<VisionSource>()).IsVisible(point,ref lastSource));
+            lastSource=4;
+            Assert.True(Snapshot(new[]{new VisionSource(point,2)}).IsVisible(point,ref lastSource));
+            Assert.Zero(lastSource);
+        }
         [Test] public void StaticAndSnapshotKeepExactBoundariesNonfiniteAndSourceOrder()
         {
             var center=new VisionSource(new NavPoint(0,0),3);double edge=3.0001;double above=BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(edge)+1);

@@ -80,7 +80,7 @@ namespace Spacewars.Presentation
             if(!CanOrbital||!fromHud&&!orbitalOpen||fromHud&&(!SeatUsesKeyboard||orbitalOpen))return;
             if(choose?!view.Orbital.Options.Contains(id):view.Orbital.CommonRemaining>1e-9||!view.Orbital.Abilities.Any(a=>a.Id==id&&a.Remaining<=1e-9))return;
             if(!choose&&id==OrbitalAbilities.Reinforcement){BeginReinforcementTarget(!fromHud&&orbitalMenuPad);return;}
-            if(!choose&&(id==1||id==2||id==OrbitalAbilities.SystemFailure||id==OrbitalAbilities.ControlHack||id==OrbitalAbilities.Stasis||id==OrbitalAbilities.RepairNanobots||id==OrbitalAbilities.AcceleratedProduction||id==OrbitalAbilities.NuclearStrike)){BeginOrbitalTarget(!fromHud&&orbitalMenuPad,id);return;}
+            if(!choose&&(id==1||id==2||id==OrbitalAbilities.SystemFailure||id==OrbitalAbilities.ControlHack||id==OrbitalAbilities.Stasis||id==OrbitalAbilities.RepairNanobots||id==OrbitalAbilities.AcceleratedProduction||id==OrbitalAbilities.NuclearStrike||id==OrbitalAbilities.ProtectiveMatrix)){BeginOrbitalTarget(!fromHud&&orbitalMenuPad,id);return;}
             if(!choose&&ReinforcementTargeting)CancelScanTarget();
             var command=new PlayableCommand(generation,0,LocalOwnerId,choose?PlayableCommandKind.ChooseOrbital:PlayableCommandKind.UseOrbital,null,targetId:id);
             QueueHumanIntent(command,(sent,result)=>{noticeSequence=sent.Sequence;notice=result.Accepted?"":Friendly(result.Status);if(result.Accepted){if(orbitalOpen)CloseOrbital();else root.Focus();}});
@@ -230,7 +230,7 @@ namespace Spacewars.Presentation
         {
             bool cooling = wait > 1e-9;
             orbitalTooltipTitle.text = OrbitalAbilities.Name(id);
-            orbitalTooltipDescription.text = OrbitalChoiceCard.Description(id);
+            orbitalTooltipDescription.text = OrbitalChoiceCard.Description(id,OrbitalDisplayData());
             orbitalTooltipStats.text = string.Join("\n", OrbitalStatLines(id, OrbitalDisplayData()));
             orbitalTooltipStatus.text = targeting ? "Выбор цели" : cooling ? "Перезарядка" : "Готово";
             if(id==OrbitalAbilities.Reinforcement)orbitalTooltipStatus.text+=" · "+ReinforcementQuoteText();
@@ -304,7 +304,7 @@ namespace Spacewars.Presentation
                     string target=reinforcement?ReinforcementQuoteText():id==OrbitalAbilities.ControlHack?
                         "Выберите шахту или юнита":id==OrbitalAbilities.AcceleratedProduction?"Выберите здание":"Выберите точку";
                     string status=wait>1e-9?"До готовности "+Math.Ceiling(wait)+" с":"готова";
-                    string description=OrbitalChoiceCard.Description(id);
+                    string description=OrbitalChoiceCard.Description(id,data);
                     var stats=OrbitalStatLines(id,data).Append("Откат: "+ability.Duration.ToString("0.##")+" с").ToArray();
                     return new OfflinePadAction(id.ToString(),title,wait<=1e-9&&(!reinforcement||ReinforcementAffordable()),
                         description+"\n"+string.Join("\n",stats)+"\n"+target+" · "+status)
@@ -439,7 +439,7 @@ namespace Spacewars.Presentation
     internal sealed class OrbitalPlaceholderImage:VisualElement
     {
         private int id;private Texture2D abilityIcon;private static Texture2D scanIcon,hackIcon,mineIcon,systemFailureIcon;
-        private static Texture2D repairNanobotsIcon,acceleratedProductionIcon,stasisIcon,nuclearStrikeIcon;
+        private static Texture2D repairNanobotsIcon,acceleratedProductionIcon,stasisIcon,nuclearStrikeIcon,matrixIcon;
         private static Texture2D reinforcementExplorersIcon,reinforcementTanksIcon;
         private bool reinforcementTanks;
         internal const string ReinforcementTanksRadialKey="orbital:reinforcement-tanks";
@@ -464,6 +464,7 @@ namespace Spacewars.Presentation
             if(id==1)abilityIcon=scanIcon=scanIcon??Resources.Load<Texture2D>("OrbitalIcons/scan");
             else if(id==2)abilityIcon=mineIcon=mineIcon??Resources.Load<Texture2D>("OrbitalIcons/mine-trap");
             else if(id==OrbitalAbilities.ControlHack)abilityIcon=hackIcon=hackIcon??Resources.Load<Texture2D>("OrbitalIcons/control-hack");
+            else if(id==OrbitalAbilities.ProtectiveMatrix)abilityIcon=matrixIcon??(matrixIcon=Resources.Load<Texture2D>("OrbitalIcons/protective-matrix"));
             else if(id==OrbitalAbilities.NuclearStrike)abilityIcon=nuclearStrikeIcon=nuclearStrikeIcon??Resources.Load<Texture2D>("OrbitalIcons/nuclear-strike");
             else if(id==OrbitalAbilities.Reinforcement)
                 abilityIcon=reinforcementTanks

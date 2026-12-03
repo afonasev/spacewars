@@ -86,7 +86,7 @@ namespace Spacewars.Runtime
             var state = offline?.ProvingGround != null ? Orbital(owner) :
                 orbital.TryGetValue(owner,out var saved) ? saved : new OrbitalEscalationState(compact:profile.UsesCompactOrbitalProgression);
             var vision = Vision(owner);
-            return state.Snapshot(OrbitalData,ReinforcementQuote(owner),VisibleRepairRims(vision),VisibleRepairedUnits(vision),ProjectNuclearStrikes(owner,vision));
+            return state.Snapshot(OrbitalData,ReinforcementQuote(owner),VisibleRepairRims(vision),VisibleRepairedUnits(vision),ProjectNuclearStrikes(owner,vision),VisibleMatrixPulses(vision),VisibleMatrixUnits(vision));
         }
         private PlayableCommandStatus ChooseOrbital(PlayableOwner owner,int id)=>!eliminated.Contains(owner)&&Orbital(owner).Choose(id)?PlayableCommandStatus.Applied:PlayableCommandStatus.Rejected;
         private PlayableCommandStatus UseOrbital(PlayableOwner owner,int id,NavPoint target)
@@ -271,8 +271,10 @@ namespace Spacewars.Runtime
             bool stasis=frozen.Length!=0||orbital.Values.Any(state=>state.ProvingGroundStasisRecovery>0);
             bool nanobots=repairFields.Count>0||orbital.Values.Any(state=>state.ProvingGroundRepairRecovery>0);
             bool boost=boosts.Count>0||boostWear.Count>0||orbital.Values.Any(state=>state.ProvingGroundProductionRecovery>0);
-            bool nuclear=nuclearStrikes.Count>0||nuclearEvacuations.Keys.Any(id=>units.ContainsKey(id))||orbital.Values.Any(state=>state.ProvingGroundNuclearRecovery>0);
-            w.Write(nuclear?0x4f524239:boost?0x4f524238:nanobots?0x4f524237:stasis?0x4f524236:reinforcement?0x4f524235:0x4f524234);w.Write(orbital.Count);
+            bool matrix=nuclearStrikes.Any(strike=>strike.MatrixDecisions!=0)||matrixPulses.Count>0||matrixShields.Count>0||orbital.Values.Any(state=>state.MatrixRecovery>0);
+            bool nuclear=matrix||nuclearStrikes.Count>0||nuclearEvacuations.Keys.Any(id=>units.ContainsKey(id))||orbital.Values.Any(state=>state.ProvingGroundNuclearRecovery>0);
+            bool contacts=matrixShields.Any(pair=>units.ContainsKey(pair.Key) && pair.Value.Contacts.Count>0);
+            w.Write(contacts?0x4f52423b:matrix?0x4f52423a:nuclear?0x4f524239:boost?0x4f524238:nanobots?0x4f524237:stasis?0x4f524236:reinforcement?0x4f524235:0x4f524234);w.Write(orbital.Count);
             foreach(var pair in orbital.OrderBy(x=>(int)x.Key)){
                 w.Write((int)pair.Key);w.Write(pair.Value.Level);WorldWire.Number(w,pair.Value.Progress);WorldWire.Number(w,pair.Value.CommonRemaining);
                 for(int i=0;i<OrbitalEscalationState.StoredChoiceCount;i++){w.Write(pair.Value.Choice(i));WorldWire.Number(w,pair.Value.Recovery(i));}
@@ -287,10 +289,11 @@ namespace Spacewars.Runtime
             if(nuclear)w.Write(boost);
             if(boost)WriteBoosts(w);
             if(nuclear)WriteNuclearStrikes(w);
+            if(matrix)WriteMatrix(w,contacts);
         }
         private void ReadOrbital(BinaryReader r)
         {
-            int format=r.ReadInt32();if(format!=0x4f524233&&format!=0x4f524234&&format!=0x4f524235&&format!=0x4f524236&&format!=0x4f524237&&format!=0x4f524238&&format!=0x4f524239)throw new ArgumentException("Missing orbital state.");
+            int format=r.ReadInt32();if(format!=0x4f524233&&format!=0x4f524234&&format!=0x4f524235&&format!=0x4f524236&&format!=0x4f524237&&format!=0x4f524238&&format!=0x4f524239&&format!=0x4f52423a&&format!=0x4f52423b)throw new ArgumentException("Missing orbital state.");
             int count=r.ReadInt32();if(count<0||count>Owners.Count())throw new ArgumentException("Invalid orbital owner count.");
             for(int j=0;j<count;j++){
                 var owner=WorldWire.EnumValue<PlayableOwner>(r);if(!HasOwner(owner)||orbital.ContainsKey(owner))throw new ArgumentException("Invalid orbital owner.");
@@ -307,8 +310,9 @@ namespace Spacewars.Runtime
             if(format==0x4f524235||format>=0x4f524236&&WorldWire.Boolean(r))ReadReinforcement(r);
             if(format>=0x4f524236)ReadStasis(r);
             if(format==0x4f524237||format>=0x4f524238&&WorldWire.Boolean(r))ReadRepairNanobots(r);
-            if(format==0x4f524238||format==0x4f524239&&WorldWire.Boolean(r))ReadBoosts(r);
-            if(format==0x4f524239)ReadNuclearStrikes(r);
+            if(format==0x4f524238||format>=0x4f524239&&WorldWire.Boolean(r))ReadBoosts(r);
+            if(format>=0x4f524239)ReadNuclearStrikes(r);
+            if(format>=0x4f52423a)ReadMatrix(r,format==0x4f52423b);
             visionInputProfile=null;
         }
     }

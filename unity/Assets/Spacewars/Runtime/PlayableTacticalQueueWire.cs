@@ -11,17 +11,25 @@ namespace Spacewars.Runtime
         private const int TacticalQueueTag=0x54514631;
         private void WriteTacticalQueueExtension(BinaryWriter w)
         {
-            w.Write(TacticalQueueTag);w.Write(5);w.Write(queueSequence);
+            var observedAttacks = units.Values.Where(u => u.CurrentOrder?.Kind == PlayableTacticalOrderKind.Attack &&
+                u.CurrentOrder.DestinationLocation.HasValue).OrderBy(u => u.Id).ToArray();
+            w.Write(TacticalQueueTag);w.Write(observedAttacks.Length == 0 ? 5 : 6);w.Write(queueSequence);
             var issuances=tacticalQueues.Values.SelectMany(q=>q.Deferred.Concat(q.Active==null?Enumerable.Empty<QueueIssuance>():new[]{q.Active.Issuance}).Concat(q.Pending==null?Enumerable.Empty<QueueIssuance>():new[]{q.Pending.Issuance})).GroupBy(i=>i.Id).Select(g=>g.First()).OrderBy(i=>i.Id).ToArray();
             Array(w,issuances,i=>{w.Write(i.Id);w.Write(i.Revision);w.Write(i.Tick);w.Write(i.GroupId);var c=i.Command;w.Write(c.Generation);w.Write(c.Sequence);String(w,c.PlayerId);w.Write((int)c.Kind);w.Write((int)c.Mode);WorldWire.Write(w,c.Target);w.Write(c.Pad);w.Write(c.SiteId);w.Write(c.SlotId);w.Write((int)c.BuildingKind);w.Write(c.ParentId);w.Write(c.TargetId);w.Write(c.ProductionOrderId);w.Write((int)c.UnitKind);w.Write((int)c.ResearchKind);w.Write((int)c.Origin);String(w,c.Source);w.Write(c.JobId);w.Write(c.ActionId);GroupOrderWire.WriteLocation(w,c.TargetLocation);Array(w,c.CopyEntityIds(),id=>w.Write(id));});
             void Execution(QueueExecution e){w.Write(e!=null);if(e==null)return;w.Write(e.Issuance.Id);WriteOrderStamp(w,e.Stamp);GroupOrderWire.WriteLocation(w,e.Assigned);w.Write(e.Incarnation);w.Write(e.ActivationTick);w.Write(e.RouteRequest);w.Write(e.RouteOrder);w.Write(e.Arrived);w.Write(e.Suspended);w.Write(e.Failed);w.Write(e.AttemptRequest);w.Write(e.AttemptOrder);w.Write(e.Interrupted);GroupOrderWire.WriteLocation(w,e.OverrideLocation);GroupOrderWire.WriteLocation(w,e.AttemptLocation);var f=e.TerminalFailure;w.Write(f!=null);if(f!=null){w.Write(f.Request);w.Write(f.Order);w.Write(f.GroupId);w.Write(f.Revision);w.Write(f.Incarnation);w.Write(f.Tick);GroupOrderWire.WriteLocation(w,f.Location);w.Write((int)f.Outcome);}}
             Array(w,tacticalQueues.OrderBy(x=>x.Key).ToArray(),row=>{w.Write(row.Key);var q=row.Value;w.Write(q.OldMotionSuspended);Execution(q.Active);Execution(q.Pending);Array(w,q.Deferred.ToArray(),i=>w.Write(i.Id));w.Write(q.Completion!=null);if(q.Completion!=null){var c=q.Completion;WriteOrderStamp(w,c.Order);w.Write(c.IssuanceId);w.Write(c.GroupId);w.Write(c.Incarnation);w.Write(c.ActivationTick);w.Write(c.CompletionTick);GroupOrderWire.WriteLocation(w,c.OriginalLocation);GroupOrderWire.WriteLocation(w,c.AssignedLocation);w.Write(c.TargetId);}});
             WriteQueueMapLayout(w,spatialExecutions);WriteQueueMapLayout(w,spatialCompletions);WriteQueueMapLayout(w,tacticalQueues);
+            if (observedAttacks.Length == 0) return;
+            Array(w, observedAttacks, unit =>
+            {
+                w.Write(unit.Id);
+                GroupOrderWire.WriteLocation(w, unit.CurrentOrder.DestinationLocation);
+            });
         }
         private void ReadTacticalQueueExtension(BinaryReader r,bool legacy)
         {
             if(r.BaseStream.Position==r.BaseStream.Length){if(!legacy)throw new ArgumentException("Missing schema10 tactical queue extension.");return;} // Explicit absent extension never synthesizes execution/completion.
-            if(legacy||r.ReadInt32()!=TacticalQueueTag)throw new ArgumentException("Unsupported tactical queue extension.");var version=r.ReadInt32();if(version!=3&&version!=4&&version!=5)throw new ArgumentException("Unsupported tactical queue extension.");
+            if(legacy||r.ReadInt32()!=TacticalQueueTag)throw new ArgumentException("Unsupported tactical queue extension.");var version=r.ReadInt32();if(version!=3&&version!=4&&version!=5&&version!=6)throw new ArgumentException("Unsupported tactical queue extension.");
             queueSequence=r.ReadInt64();if(queueSequence<0)throw new ArgumentException("Invalid issuance allocator.");
             var issuances=new Dictionary<long,QueueIssuance>();
             foreach(var i in Array(r,()=>{
@@ -48,6 +56,20 @@ namespace Spacewars.Runtime
             var used=new HashSet<long>(tacticalQueues.Values.SelectMany(q=>q.Deferred.Concat(q.Active==null?Enumerable.Empty<QueueIssuance>():new[]{q.Active.Issuance}).Concat(q.Pending==null?Enumerable.Empty<QueueIssuance>():new[]{q.Pending.Issuance})).Select(i=>i.Id));
             if(used.Count!=issuances.Count)throw new ArgumentException("Unreferenced tactical issuance.");
             if(version>=5){ReadQueueMapLayout(r,spatialExecutions);ReadQueueMapLayout(r,spatialCompletions);ReadQueueMapLayout(r,tacticalQueues);}
+            if (version >= 6)
+            {
+                var seen = new HashSet<int>();
+                foreach (var row in Array(r, () => (Id: r.ReadInt32(), Location: GroupOrderWire.ReadLocation(r))))
+                {
+                    if (!seen.Add(row.Id) || !units.TryGetValue(row.Id, out var unit) ||
+                        unit.CurrentOrder?.Kind != PlayableTacticalOrderKind.Attack || !row.Location.HasValue ||
+                        !row.Location.Value.Position.Equals(unit.CurrentOrder.Destination) ||
+                        Math.Abs(unit.CurrentOrder.Destination.X) > profile.ArenaHalfExtent ||
+                        Math.Abs(unit.CurrentOrder.Destination.Z) > profile.ArenaHalfExtent)
+                        throw new ArgumentException("Invalid last visible direct attack location.");
+                    RememberDirectAttack(unit, row.Location.Value);
+                }
+            }
         }
         // Prior payloads sort keys. Preserve both occupied-row order and free-slot
         // stack in v5, so subsequent removals/additions survive detached restoration.
@@ -146,7 +168,7 @@ namespace Spacewars.Runtime
                     }
                     else if(!e.Interrupted&&(e.Failed||e.ActivationTick<i.Tick||e.ActivationTick>Tick||e.RouteRequest<0||e.RouteRequest>nav.RequestSequence||e.RouteOrder<0||e.Suspended&&actor.Moving||(c.Kind==PlayableCommandKind.AttackMove?!AttackMoveRouteBound(e)||e.Arrived&&!AtAssignedTacticalEndpoint(e,actor):c.Kind!=PlayableCommandKind.Attack&&(e.RouteRequest<1||actor.InstalledGroupId!=i.GroupId||actor.InstalledRevision!=e.Stamp.Revision||actor.InstalledRequest!=e.RouteRequest||actor.InstalledOrder!=e.RouteOrder||!actor.GoalLocation.Equals(e.Assigned)||e.Arrived&&(actor.Outcome!=NavigationOutcome.Arrived||!navigation.Crowd.CompatibleArrival(actor.Location,e.Assigned.Value,actor.Radius))))||
                         c.Kind==PlayableCommandKind.Attack&&!AttackAttemptBound(e,q.Pending,actor,pending,orders,nav.RequestSequence)||
-                        u.CurrentOrder==null||u.CurrentOrder.CommandSequence!=c.Sequence||u.CurrentOrder.Kind!=Order(u,i).Kind||!u.CurrentOrder.DestinationLocation.Equals(c.TargetLocation)))throw new ArgumentException("Invalid active queue execution. unit="+u.Id+" owner="+u.Owner+" tick="+Tick+" kind="+c.Kind+" seq="+c.Sequence+" failed="+e.Failed+" activation="+e.ActivationTick+" issued="+i.Tick+" suspended="+e.Suspended+" moving="+actor.Moving+" group="+i.GroupId+"/"+actor.InstalledGroupId+" revision="+e.Stamp.Revision+"/"+actor.InstalledRevision+" request="+e.RouteRequest+"/"+actor.InstalledRequest+" order="+e.RouteOrder+"/"+actor.InstalledOrder+" goalSame="+actor.GoalLocation.Equals(e.Assigned)+" arrived="+e.Arrived+" outcome="+actor.Outcome+" currentKind="+u.CurrentOrder?.Kind+" currentSeq="+u.CurrentOrder?.CommandSequence+" currentLocationSame="+(u.CurrentOrder!=null&&u.CurrentOrder.DestinationLocation.Equals(c.TargetLocation))+" pendingKind="+q.Pending?.Issuance.Command.Kind+" pendingGroup="+q.Pending?.Issuance.GroupId+" pendingRevision="+q.Pending?.Stamp.Revision+" pendingFailed="+q.Pending?.Failed+" pendingInterrupted="+q.Pending?.Interrupted+" pendingAssignedSame="+actor.GoalLocation.Equals(q.Pending?.Assigned)+" pendingAttempt="+q.Pending?.AttemptRequest+" terminal="+(e.TerminalFailure!=null)+" lastSeq="+u.LastOrder?.Sequence+" lastKind="+u.LastOrder?.Kind+" lastRevision="+u.LastOrder?.Revision+" nativeKind="+navigation.GroupFor(u.Id)?.Kind+" nativeSequence="+navigation.GroupFor(u.Id)?.CommandSequence+" nativeOrigin="+navigation.GroupFor(u.Id)?.Origin+" nativeSource="+navigation.GroupFor(u.Id)?.Source);
+                        u.CurrentOrder==null||u.CurrentOrder.CommandSequence!=c.Sequence||u.CurrentOrder.Kind!=Order(u,i).Kind||c.Kind!=PlayableCommandKind.Attack&&!u.CurrentOrder.DestinationLocation.Equals(c.TargetLocation)))throw new ArgumentException("Invalid active queue execution. unit="+u.Id+" owner="+u.Owner+" tick="+Tick+" kind="+c.Kind+" seq="+c.Sequence+" failed="+e.Failed+" activation="+e.ActivationTick+" issued="+i.Tick+" suspended="+e.Suspended+" moving="+actor.Moving+" group="+i.GroupId+"/"+actor.InstalledGroupId+" revision="+e.Stamp.Revision+"/"+actor.InstalledRevision+" request="+e.RouteRequest+"/"+actor.InstalledRequest+" order="+e.RouteOrder+"/"+actor.InstalledOrder+" goalSame="+actor.GoalLocation.Equals(e.Assigned)+" arrived="+e.Arrived+" outcome="+actor.Outcome+" currentKind="+u.CurrentOrder?.Kind+" currentSeq="+u.CurrentOrder?.CommandSequence+" currentLocationSame="+(u.CurrentOrder!=null&&u.CurrentOrder.DestinationLocation.Equals(c.TargetLocation))+" pendingKind="+q.Pending?.Issuance.Command.Kind+" pendingGroup="+q.Pending?.Issuance.GroupId+" pendingRevision="+q.Pending?.Stamp.Revision+" pendingFailed="+q.Pending?.Failed+" pendingInterrupted="+q.Pending?.Interrupted+" pendingAssignedSame="+actor.GoalLocation.Equals(q.Pending?.Assigned)+" pendingAttempt="+q.Pending?.AttemptRequest+" terminal="+(e.TerminalFailure!=null)+" lastSeq="+u.LastOrder?.Sequence+" lastKind="+u.LastOrder?.Kind+" lastRevision="+u.LastOrder?.Revision+" nativeKind="+navigation.GroupFor(u.Id)?.Kind+" nativeSequence="+navigation.GroupFor(u.Id)?.CommandSequence+" nativeOrigin="+navigation.GroupFor(u.Id)?.Origin+" nativeSource="+navigation.GroupFor(u.Id)?.Source);
                     if(e.Interrupted&&(!waiting&&(e.ActivationTick<i.Tick||e.ActivationTick>Tick)||e.OverrideLocation.Equals(e.Assigned)||e.Arrived||e.Suspended&&(waiting||actor.Moving)||!e.OverrideLocation.HasValue||!navigation.Crowd.ValidLocation(e.OverrideLocation.Value,actor.Radius)||e.AttemptRequest<1||e.AttemptRequest>nav.RequestSequence||e.AttemptOrder<1||!orders.TryGetValue(u.Id,out var interruptedOrder)||e.AttemptOrder>interruptedOrder||
                         (pending.TryGetValue(u.Id,out var overrideRequest)?overrideRequest.Request!=e.AttemptRequest||!overrideRequest.GoalLocation.Equals(e.OverrideLocation):(e.Failed&&FailureMatches(actor,e)?false:(actor.InstalledRequest!=e.AttemptRequest||actor.InstalledOrder!=e.AttemptOrder||actor.InstalledGroupId!=i.GroupId||actor.InstalledRevision!=e.Stamp.Revision||!actor.GoalLocation.Equals(e.OverrideLocation))))))throw new ArgumentException("Invalid interrupted execution proof.");
                 }

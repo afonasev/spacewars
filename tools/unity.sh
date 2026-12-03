@@ -45,6 +45,7 @@ case "${1:-}" in
     mode=${UNITY_RUN_MODE:-shared}
     [ "$mode" = shared ] || [ "$mode" = exclusive ] || exit 2
     [ "$#" -gt 0 ] || { echo "Provide direct Player executable" >&2; exit 2; }
+    export SPACEWARS_TELEMETRY_ENDPOINT=${SPACEWARS_TELEMETRY_ENDPOINT-off}
     exec "$runner" "--$mode" -- "$@" ;;
   *) echo "Usage: tools/unity.sh shared|exclusive [Editor arguments] | player EXECUTABLE [arguments]" >&2; exit 2 ;;
 esac

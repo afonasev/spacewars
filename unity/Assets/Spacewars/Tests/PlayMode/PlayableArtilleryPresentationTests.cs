@@ -101,17 +101,100 @@ public sealed class PlayableArtilleryPresentationTests
         var scale=circle.transform.localScale;Render(shots,new[]{hit},paused:true,tick:33);Assert.AreEqual(scale,circle.transform.localScale);
         Render(Array.Empty<PlayableProjectileSnapshot>());Assert.Zero(Get("impactEffects").Count);Assert.Zero(Get("shells").Count);
     }
-    [Test]public void FilledPredictionKeepsWebOpacityAndRadiusUntilImpact()
+    [Test]public void BracketsUseShooterPaintAndFreezeAtPredictedContactProgress()
     {
         var profile=PlayableProfile.Default;
-        PlayableProjectileSnapshot Shot(double radius)=>new PlayableProjectileSnapshot(8,1,2,new NavPoint(2,3),PlayableEntityKind.Shkval,marker:new PlayableImpactMarker(new NavPoint(3,4),radius,profile.ShkvalMarkerOpacity));
-        Render(new[]{Shot(profile.ShkvalMarkerStartRadius)});var marker=(GameObject)Get("impactMarkers")[8];
-        var mesh=marker.GetComponent<MeshFilter>().sharedMesh;Assert.AreEqual(Vector3.zero,mesh.vertices[0]);Assert.AreEqual(64*3,mesh.triangles.Length);Assert.Zero(mesh.bounds.size.y);Assert.IsNull(marker.GetComponent<Collider>());
+        var setup=new NativeLobbyConfiguration{HumanColor=4,AiColor=6};
+        Set("matchSetup",setup);
+        PlayableProjectileSnapshot Shot(double radius,double progress)=>new PlayableProjectileSnapshot(8,0,0,default,
+            PlayableEntityKind.Shkval,faction:PlayableOwner.Enemy,visible:false,
+            marker:new PlayableImpactMarker(new NavPoint(3,4),radius,profile.ShkvalMarkerOpacity,progress));
+        Render(new[]{Shot(profile.ShkvalMarkerStartRadius,0)});
+        var marker=(GameObject)Get("impactMarkers")[8];
+        var renderer=marker.GetComponent<Renderer>();
+        Assert.AreEqual("Spacewars/ShkvalImpactBrackets",renderer.sharedMaterial.shader.name);
+        Assert.IsTrue(renderer.sharedMaterial.shader.isSupported);
+        Assert.IsNull(marker.GetComponent<Collider>());
+        Assert.Zero(marker.GetComponent<MeshFilter>().sharedMesh.bounds.size.y);
         Assert.That(marker.transform.localScale.x,Is.EqualTo(profile.ShkvalMarkerStartRadius).Within(.00001));
-        var b=new MaterialPropertyBlock();marker.GetComponent<Renderer>().GetPropertyBlock(b);Assert.That(b.GetColor("_BaseColor").a,Is.EqualTo(profile.ShkvalMarkerOpacity).Within(.00001));
-        Render(new[]{Shot(profile.ShkvalBlastRadius)});Assert.That(marker.transform.localScale.x,Is.EqualTo(profile.ShkvalBlastRadius).Within(.00001));marker.GetComponent<Renderer>().GetPropertyBlock(b);Assert.That(b.GetColor("_BaseColor").a,Is.EqualTo(profile.ShkvalMarkerOpacity).Within(.00001));
-        var scale=marker.transform.localScale;Render(new[]{Shot(profile.ShkvalBlastRadius)},paused:true);Assert.AreEqual(scale,marker.transform.localScale);
-        Render(Array.Empty<PlayableProjectileSnapshot>(),new[]{new PlayableImpactSnapshot(8,PlayableOwner.Player,new BallisticPoint(3,0,4),profile.ShkvalBlastRadius,30,1)},tick:31);Assert.Zero(Get("impactMarkers").Count);Assert.AreEqual(1,Get("impactEffects").Count);
+        var b=new MaterialPropertyBlock();
+        ColorUtility.TryParseHtmlString(NativeLobbyConfiguration.ColorHex[setup.ParticipantColor((int)PlayableOwner.Enemy)],out var expected);
+        expected.a=(float)profile.ShkvalMarkerOpacity;
+        // SetColor performs the sRGB round trip in a linear-space project.
+        var expectedProperties=new MaterialPropertyBlock();
+        expectedProperties.SetColor("_BaseColor",expected);
+        expected=expectedProperties.GetColor("_BaseColor");
+        renderer.GetPropertyBlock(b);
+        Assert.AreEqual(expected,b.GetColor("_BaseColor"));
+        Assert.Zero(b.GetFloat("_ContactProgress"));
+        foreach(bool paused in new[]{false,true})
+        {
+            Render(new[]{Shot(profile.ShkvalBlastRadius,1)},paused:paused);
+            renderer.GetPropertyBlock(b);
+            Assert.AreEqual(1,b.GetFloat("_ContactProgress"));
+            Assert.AreEqual(expected,b.GetColor("_BaseColor"));
+            Assert.That(marker.transform.localScale.x,Is.EqualTo(profile.ShkvalBlastRadius).Within(.00001));
+        }
+        Render(Array.Empty<PlayableProjectileSnapshot>(),new[]{new PlayableImpactSnapshot(8,PlayableOwner.Enemy,new BallisticPoint(3,0,4),profile.ShkvalBlastRadius,30,1)},tick:31);
+        Assert.Zero(Get("impactMarkers").Count);Assert.AreEqual(1,Get("impactEffects").Count);
+    }
+
+    [Test]public void RenderBracketApproachOnDarkAndLightTerrain()
+    {
+        var balancePath=System.IO.Path.Combine(Application.temporaryCachePath,"bracket-qa-"+Guid.NewGuid()+".json");
+        var balance=new NativeBalanceStore(PlayableProfile.Default,balancePath,authoring:false,startOnRelease:true);
+        var release=balance.Selected;
+        Set("profile",release);
+        TestContext.WriteLine("Impact bracket capture: "+balance.SelectedId+" @"+balance.SelectedVersion);
+        const int layer=13;
+        world.SetPresentationLayer(layer);
+        var surface=GameObject.CreatePrimitive(PrimitiveType.Plane);
+        surface.transform.SetParent(host.transform,false);
+        surface.layer=layer;
+        surface.transform.localScale=Vector3.one*3;
+        var terrain=new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+        surface.GetComponent<Renderer>().sharedMaterial=terrain;
+        var cameraHost=new GameObject("Bracket evidence camera");
+        cameraHost.transform.SetParent(host.transform,false);
+        var camera=cameraHost.AddComponent<Camera>();
+        camera.cullingMask=1<<layer;camera.orthographic=true;camera.orthographicSize=2.8f;
+        camera.transform.position=new Vector3(0,8,-9);camera.transform.LookAt(Vector3.zero);
+        var texture=new RenderTexture(720,400,24);
+        camera.targetTexture=texture;
+        var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/qa/shkval-impact-brackets"));
+        System.IO.Directory.CreateDirectory(folder);
+        try
+        {
+            foreach(string ground in new[]{"Dark","Sand"})
+            {
+                var albedo=Resources.Load<Texture2D>("BasaltCrownArt/"+ground);
+                Assert.NotNull(albedo);
+                terrain.SetTexture("_BaseMap",albedo);
+                terrain.SetTextureScale("_BaseMap",Vector2.one*6);
+                var phases=Environment.GetEnvironmentVariable("SPACEWARS_CAPTURE_BRACKET_SEQUENCE")=="1"
+                    ?Enumerable.Range(0,51).Select(frame=>frame/50f)
+                    :new[]{0f,.65f,.92f};
+                foreach(float progress in phases)
+                {
+                    var shots=new PlayableProjectileSnapshot[2];
+                    double radius=release.ShkvalMarkerStartRadius+(PlayableUnitRules.ShkvalBlastRadius(release,false)-release.ShkvalMarkerStartRadius)*progress;
+                    for(int seat=0;seat<2;seat++)
+                    {
+                        var point=new NavPoint(seat==0?-2.3:2.3,0);
+                        shots[seat]=new PlayableProjectileSnapshot(90+seat,0,0,default,PlayableEntityKind.Shkval,
+                            faction:(PlayableOwner)seat,visible:false,marker:new PlayableImpactMarker(point,radius,release.ShkvalMarkerOpacity,progress));
+                    }
+                    Render(shots);
+                    camera.Render();
+                    Save(texture,System.IO.Path.Combine(folder,ground+"-"+Mathf.RoundToInt(progress*100).ToString("D3")+".png"));
+                }
+            }
+        }
+        finally
+        {
+            camera.targetTexture=null;texture.Release();
+            UnityEngine.Object.DestroyImmediate(texture);UnityEngine.Object.DestroyImmediate(terrain);
+        }
     }
     [UnityEngine.TestTools.UnityTest]public IEnumerator RenderWebProjectileEvidence()
     {
@@ -130,7 +213,7 @@ public sealed class PlayableArtilleryPresentationTests
             for(int tick=0;tick<=35;tick++){
                 if(tick==0)Render(shots,tick:tick);
                 else if(tick<30){float progress=tick/30f;var radius=PlayableProfile.Default.ShkvalMarkerStartRadius+(PlayableProfile.Default.ShkvalBlastRadius-PlayableProfile.Default.ShkvalMarkerStartRadius)*progress;
-                    var markerShot=new PlayableProjectileSnapshot(23,3,10,new NavPoint(3,-1),PlayableEntityKind.Shkval,-Math.PI/2,2,.25,age:progress,marker:new PlayableImpactMarker(new NavPoint(0,-3),radius,PlayableProfile.Default.ShkvalMarkerOpacity));Render(new[]{markerShot},tick:tick);}
+                    var markerShot=new PlayableProjectileSnapshot(23,3,10,new NavPoint(3,-1),PlayableEntityKind.Shkval,-Math.PI/2,2,.25,age:progress,marker:new PlayableImpactMarker(new NavPoint(0,-3),radius,PlayableProfile.Default.ShkvalMarkerOpacity,progress));Render(new[]{markerShot},tick:tick);}
                 else Render(Array.Empty<PlayableProjectileSnapshot>(),new[]{hit},tick:tick);
                 yield return null;camera.Render();Save(texture,System.IO.Path.Combine(folder,"web-tick-"+tick.ToString("D2")+".png"));
             }

@@ -70,11 +70,11 @@ namespace Spacewars.Presentation
         internal int TrailGeometryCreatedForQa,TrailCornerArraysCreatedForQa;
         internal long TrailTerrainQueriesForQa,TrailTerrainHitsForQa;
 #endif
-        GroundTrailSurfaceKind TrailTerrainKind(NavPoint point)
+        GroundTrailSurfaceKind TrailTerrainKind(NavPoint point, MapSupport support = null)
         {
             // Only this sealed map's immutable support/material queries are audited.
             // Building pads and fog are deliberately evaluated after this memo.
-            bool reuse=profile.AuthoredMap is ThreeCrossingsMap;
+            bool reuse=support==null && profile.AuthoredMap is ThreeCrossingsMap;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             reuse&=!DisableTrailTerrainReuseForQa;
 #endif
@@ -91,7 +91,7 @@ namespace Spacewars.Presentation
                 if(mirrorTrailPads==null)mirrorTrailPads=MirrorPads(mirror,profile);
                 foreach(var pad in mirrorTrailPads)if(pad.Outer.Contains(point))return GroundTrailSurfaceKind.Hard;
             }
-            var kind=OnRelayGround(point)?GroundTrailSurfaceKind.Hard:GroundTrailSurface.At(profile.AuthoredMap,point);
+            var kind=OnRelayGround(point)?GroundTrailSurfaceKind.Hard:GroundTrailSurface.At(profile.AuthoredMap,point,support);
             if(kind==GroundTrailSurfaceKind.Soil&&profile.AuthoredMap is ThreeCrossingsMap crossings&&OnCrossingsMineConcrete(crossings,point))
                 kind=GroundTrailSurfaceKind.Hard;
             if(reuse){if(trailTerrainKinds.Count==trailTerrainCapacity)trailTerrainKinds.Remove(trailTerrainOrder.Dequeue());trailTerrainKinds.Add(point,kind);trailTerrainOrder.Enqueue(point);}
@@ -158,6 +158,8 @@ namespace Spacewars.Presentation
         internal void RenderGroundTrails(PlayableSnapshot view,Camera camera,bool share,PlayableWorld source)
         {
             if(view==null)return;
+            RenderVehicleDust(view, camera);
+            RenderBattleMarks(view);
             if(!NativeGraphicsSettings.GroundTrailsEnabled){HideTrailMesh();return;}
             if(camera&&camera.orthographic&&camera.orthographicSize>=ModelDetailProfile.Current.trailHideZoom){
                 // Zoom can change while the simulation is paused on this same snapshot.
@@ -177,7 +179,15 @@ namespace Spacewars.Presentation
             trailSequence=view.Sequence;
             if(trailMaterial)trailMaterial.SetFloat("_Now",view.Tick/30f);
             var last=view.GroundTrails.Count==0?null:view.GroundTrails[view.GroundTrails.Count-1];long fog=view.Vision?.FogRevision??-1;
-            if(!lifetimeChanged&&trailGeneration==view.Generation&&trailCount==view.GroundTrails.Count&&ReferenceEquals(last,trailLast)&&trailFog==fog&&view.Tick<trailExpiry)return;
+            bool sameHistory=!lifetimeChanged&&trailGeneration==view.Generation&&trailCount==view.GroundTrails.Count
+                &&ReferenceEquals(last,trailLast)&&trailFog==fog&&view.Tick<trailExpiry;
+            if(sameHistory&&trailCount==0)return;
+            long previousPadRevision=trailPadRevision;
+            CaptureTrailPadQueries();
+            if(sameHistory&&trailPadMemoActive&&previousPadRevision==trailPadRevision){
+                trailPadQueriesActive=false;
+                return;
+            }
             trailGeneration=view.Generation;trailCount=view.GroundTrails.Count;trailLast=last;trailFog=fog;trailExpiry=view.GroundTrails.Count==0?long.MaxValue:view.GroundTrails[0].Tick+lifetimeTicks;
             if(!trailObject)
             {
@@ -188,9 +198,9 @@ namespace Spacewars.Presentation
             }
             RefreshTrailGeometryStyle();
             int vehicleDivisor=GroundTrailDensity.Divisor(view,ModelDetailProfile.Current);
-            CaptureTrailPadQueries();
             trailShareVision=null;
-            bool shareable=share&&view.Vision!=null&&trailPadMemoActive;
+            // Cross-world sharing also requires proven equality of both worlds' authored surfaces.
+            bool shareable=share&&view.Vision!=null&&trailPadMemoActive&&profile.AuthoredMap is ThreeCrossingsMap;
             try
             {
                 if(shareable)CollectTrailSamples(view,vehicleDivisor,lifetimeTicks);
@@ -209,7 +219,7 @@ namespace Spacewars.Presentation
             }
             finally{trailPadCandidates.Clear();trailPadQueriesActive=false;}
             trailMaterial.SetFloat("_Extent",(float)profile.ArenaHalfExtent);trailMaterial.SetFloat("_Now",view.Tick/30f);
-            trailMaterial.SetFloat("_Lifetime",lifetimeTicks/30f);trailMaterial.SetFloat("_Fade",Mathf.Min(TrailArt.fadeSeconds,lifetimeTicks/30f));trailMaterial.SetFloat("_Opacity",TrailArt.opacity);trailMaterial.SetFloat("_Edge",TrailArt.edgeSoftness);trailMaterial.SetFloat("_Grain",TrailArt.grain);
+            trailMaterial.SetFloat("_Lifetime",lifetimeTicks/30f);trailMaterial.SetFloat("_Fade",lifetimeTicks/30f);trailMaterial.SetFloat("_Opacity",TrailArt.opacity);trailMaterial.SetFloat("_Edge",TrailArt.edgeSoftness);trailMaterial.SetFloat("_Grain",TrailArt.grain);
         }
 
         void RebuildTrailMesh(PlayableSnapshot view,int vehicleDivisor,int lifetimeTicks,bool selected)
@@ -240,11 +250,9 @@ namespace Spacewars.Presentation
         }
         void AddTrail(PlayableGroundTrail s,PlayableSnapshot view)
         {
-            bool reuse=profile.AuthoredMap is ThreeCrossingsMap;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
-            reuse&=!DisableTrailTerrainReuseForQa&&!DisableTrailGeometryReuseForQa;
+            if(DisableTrailTerrainReuseForQa||DisableTrailGeometryReuseForQa){BuildTrail(s,view,null);return;}
 #endif
-            if(!reuse){BuildTrail(s,view,null);return;}
             if(!trailGeometry.TryGetValue(s,out var geometry)){
                 var delta=new Vector2((float)s.To.X-(float)s.From.X,(float)s.To.Z-(float)s.From.Z);
                 long potential=2L*Mathf.Max(1,Mathf.CeilToInt(delta.magnitude/.25f));
@@ -385,10 +393,10 @@ namespace Spacewars.Presentation
                 corners[1]=ca+side*width*.5f;
                 corners[2]=cb+side*width*.5f;
                 corners[3]=cb-side*width*.5f;
-                var kind=geometry==null?TrailSurface(new NavPoint(ca.x,ca.y)):TrailTerrainKind(new NavPoint(ca.x,ca.y));if(kind==GroundTrailSurfaceKind.Hard)continue;
-                bool valid=true;foreach(var p in corners){var n=new NavPoint(p.x,p.y);if((geometry==null?TrailSurface(n):TrailTerrainKind(n))!=kind||geometry==null&&view.Vision!=null&&!view.Vision.IsVisible(n)){valid=false;break;}}
+                var kind=geometry==null?TrailSurface(new NavPoint(ca.x,ca.y)):FixedTrailSurface(new NavPoint(ca.x,ca.y));if(kind==GroundTrailSurfaceKind.Hard)continue;
+                bool valid=true;foreach(var p in corners){var n=new NavPoint(p.x,p.y);if((geometry==null?TrailSurface(n):FixedTrailSurface(n))!=kind||geometry==null&&view.Vision!=null&&!view.Vision.IsVisible(n)){valid=false;break;}}
                 if(!valid)continue;
-                Color color=kind==GroundTrailSurfaceKind.Grass?new Color(.10f,.13f,.055f,TrailArt.grassStrength):kind==GroundTrailSurfaceKind.Soil?new Color(.16f,.12f,.085f,1):kind==GroundTrailSurfaceKind.Salt?new Color(.34f,.32f,.27f,.8f):new Color(.29f,.23f,.15f,.9f);
+                Color color=kind==GroundTrailSurfaceKind.Snow?new Color(.41f,.51f,.64f,.7f):kind==GroundTrailSurfaceKind.Grass?new Color(.10f,.13f,.055f,TrailArt.grassStrength):kind==GroundTrailSurfaceKind.Soil?new Color(.16f,.12f,.085f,1):kind==GroundTrailSurfaceKind.Salt?new Color(.34f,.32f,.27f,.8f):new Color(.29f,.23f,.15f,.9f);
                 int first=vertices.Count;
                 for(int k=0;k<4;k++)
                 {
@@ -411,7 +419,7 @@ namespace Spacewars.Presentation
                 }
             }
         }
-        public GroundTrailSurfaceKind TrailSurface(NavPoint p)
+        private GroundTrailSurfaceKind FixedTrailSurface(NavPoint p, MapSupport support = null)
         {
             if(!trailAreasInitialized){trailAreasInitialized=true;
                 if(profile.AuthoredMap is FoundryMap foundry){var art=FoundrySurfaceProfile.Load();foreach(var site in foundry.Sites(profile))if(site.Kind!=PlayableBuildingKind.Mine)trailHardAreas.Add(FoundryTerrainMesh.SitePad(site,profile,art));}
@@ -432,26 +440,17 @@ namespace Spacewars.Presentation
                 if(trailBasaltPlaza.SignedDistance((float)p.X,(float)p.Z)<=0)return GroundTrailSurfaceKind.Hard;
                 foreach(var pad in trailBasaltPads)if(BasaltCrownDetails.PadDistance(p,pad)<=0)return GroundTrailSurfaceKind.Hard;
             }
-            var kind=TrailTerrainKind(p);if(kind==GroundTrailSurfaceKind.Hard)return kind;
+            var kind=TrailTerrainKind(p,support);if(kind==GroundTrailSurfaceKind.Hard)return kind;
             if(profile.AuthoredMap is CrimsonGroveMap groveMap&&
                 (!groveSurfaceMask||CrimsonGroveSurfaces.HardGround(groveSurfaceMask,groveMap,p)))return GroundTrailSurfaceKind.Hard;
-            // Real construction apron geometry is elevated and depth-occludes impressions.
-            // Exclude its footprint too, so no ground marks appear later through the slab.
-            if(trailPadQueriesActive){
-                if(trailPadQueries.Count==0)return kind;
-                // Point/terrain height is independent of the pad being queried.
-                var point=Point(p);bool finite=FiniteTrailPoint(point);
-                foreach(var pad in trailPadQueries){
-                    // Deliberately loose broad phase, not a changed apron edge.
-                    // Within the certified coordinate/scale range its extra metre
-                    // also dominates float roundoff. Every nearby point, including
-                    // both sides of every edge, keeps the exact native predicate.
-                    if(pad.Axis&&finite&&(Mathf.Abs(point.x-pad.Center.x)>2*pad.Half.x+1||Mathf.Abs(point.z-pad.Center.z)>2*pad.Half.y+1))continue;
-                    var local=pad.Node.InverseTransformPoint(point);if(Mathf.Abs(local.x)<=pad.Half.x&&Mathf.Abs(local.z)<=pad.Half.y)return GroundTrailSurfaceKind.Hard;
-                }
-            }else foreach(var pad in territoryPads.Values)if(pad.Root)
-            {var local=pad.Root.transform.InverseTransformPoint(Point(p));if(Mathf.Abs(local.x)<=pad.Half.x&&Mathf.Abs(local.z)<=pad.Half.y)return GroundTrailSurfaceKind.Hard;}
             return kind;
+        }
+        public GroundTrailSurfaceKind TrailSurface(NavPoint p) => TrailSurface(p, null);
+        GroundTrailSurfaceKind TrailSurface(NavPoint p, MapSupport support)
+        {
+            var kind=FixedTrailSurface(p,support);
+            if(kind==GroundTrailSurfaceKind.Hard||territoryPads.Count==0)return kind;
+            return TrailPadAt(Point(p),null)?GroundTrailSurfaceKind.Hard:kind;
         }
         static bool FiniteTrailPoint(Vector3 p)=>!float.IsNaN(p.x)&&!float.IsInfinity(p.x)&&!float.IsNaN(p.y)&&!float.IsInfinity(p.y)&&!float.IsNaN(p.z)&&!float.IsInfinity(p.z)&&Mathf.Abs(p.x)<=1048576&&Mathf.Abs(p.z)<=1048576;
         void CaptureTrailPadQueries()
@@ -468,7 +467,7 @@ namespace Spacewars.Presentation
             // other orientation keep Unity's native inverse-transform predicate.
             bool identity=true;
             for(var node=root;node;node=node.parent)if(!node.localPosition.Equals(Vector3.zero)||!node.localRotation.Equals(Quaternion.identity)||!node.localScale.Equals(Vector3.one)){identity=false;break;}
-            bool memoizable=identity&&profile.AuthoredMap is ThreeCrossingsMap;
+            bool memoizable=identity;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             memoizable&=!DisableTrailPadMemoForQa&&!DisableTrailPadCandidateCullForQa;
 #endif
@@ -495,11 +494,20 @@ namespace Spacewars.Presentation
             }
             previousTrailPadQueries.Clear();
         }
+        // A staged world can already have impressions when its prepared surface masks
+        // and relay paving arrive. Keep the vehicle density history across preparation.
+        void InvalidateTrailTerrain()
+        {
+            trailAreasInitialized=false;trailHardAreas.Clear();trailBasaltPads=null;mirrorTrailPads=null;
+            trailMineAccesses=null;trailCrossingsArt=null;
+            trailTerrainKinds.Clear();trailTerrainOrder.Clear();trailTerrainCapacity=TrailTerrainCacheCapacity;
+            trailGeometry.Clear();trailGeometryQuads=0;trailGeometryStyleValid=false;
+            trailSequence=-1;trailCount=-1;trailShareVision=null;
+        }
         void ClearGroundTrails()
         {
-            trailAreasInitialized=false;trailHardAreas.Clear();trailBasaltPads=null;
-            trailMineAccesses=null;trailCrossingsArt=null;
+            InvalidateTrailTerrain();
             ClearTrailMeshLeases();
-            trailVehicles.Clear();trailGeometry.Clear();trailGeometryPool.Clear();trailGeometryRetired.Clear();trailGeometryQuads=0;trailGeometryStyleValid=false;trailTerrainKinds.Clear();trailTerrainOrder.Clear();trailTerrainCapacity=TrailTerrainCacheCapacity;if(trailObject)ReleaseWorldObject(trailObject);if(trailMaterial)ReleaseWorldObject(trailMaterial);trailObject=null;trailMaterial=null;trailSequence=-1;trailGeneration=-1;trailCount=-1;trailLast=null;trailVertices.Clear();trailIndices.Clear();trailPadQueries.Clear();previousTrailPadQueries.Clear();trailPadCandidates.Clear();trailPadQueriesActive=trailPadMemoActive=false;}
+            trailVehicles.Clear();trailGeometryPool.Clear();trailGeometryRetired.Clear();if(trailObject)ReleaseWorldObject(trailObject);if(trailMaterial)ReleaseWorldObject(trailMaterial);trailObject=null;trailMaterial=null;trailSequence=-1;trailGeneration=-1;trailCount=-1;trailLast=null;trailVertices.Clear();trailIndices.Clear();trailPadQueries.Clear();previousTrailPadQueries.Clear();trailPadCandidates.Clear();trailPadQueriesActive=trailPadMemoActive=false;}
     }
 }

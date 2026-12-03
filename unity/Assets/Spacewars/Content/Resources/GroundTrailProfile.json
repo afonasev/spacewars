@@ -1,8 +1,7 @@
 {
   "id": "ground-trails-readable-soft-v1",
-  "revision": 3,
+  "revision": 4,
   "opacity": 0.65,
-  "fadeSeconds": 2.5,
   "edgeSoftness": 0.14,
   "grassStrength": 1.0,
   "grain": 0.24,

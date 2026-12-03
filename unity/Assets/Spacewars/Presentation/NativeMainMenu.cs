@@ -13,7 +13,7 @@ namespace Spacewars.Presentation
     public sealed class NativeMainMenu : MonoBehaviour
     {
         [Serializable] private sealed class AdmissionState { public string state; }
-        public Action Play, Laboratory, Campaign, Network;
+        public Action Play, Laboratory, Campaign, Network, Replays;
         public UnityEngine.InputSystem.Gamepad EntryGamepad {get;private set;}
         public VisualElement HostRoot;
         public NativeMenuNavigation Navigation;
@@ -50,8 +50,12 @@ namespace Spacewars.Presentation
             var campaign=OrbitalTheme.Action("Кампания",OpenCampaign,"main-campaign");
             campaign.style.display=DisplayStyle.None;
             card.Add(campaign);
-            var network=OrbitalTheme.Action("Сетевая игра",()=>Network?.Invoke(),"main-network");network.SetEnabled(Network!=null);card.Add(network);
-            var settings=OrbitalTheme.Action("Настройки",()=>OpenSettings(),"main-settings");card.Add(settings);
+            var network = MenuActionIcon.Attach(OrbitalTheme.Action("Сетевая игра", () => Network?.Invoke(), "main-network"), MenuActionIcon.Kind.Network, TextAnchor.MiddleLeft);
+            network.SetEnabled(Network != null);
+            card.Add(network);
+            if (Replays != null)
+                card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Повторы", Replays, "main-replays"), MenuActionIcon.Kind.Film, TextAnchor.MiddleLeft));
+            card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Настройки", OpenSettings, "main-settings"), MenuActionIcon.Kind.Settings, TextAnchor.MiddleLeft));
             card.Add(OrbitalTheme.Action("Лаборатория геймдизайна",()=>Laboratory?.Invoke(),"main-laboratory"));
             card.Add(OrbitalTheme.Action("Выйти",()=>Application.Quit(),"main-exit"));
             launchStatus=OrbitalTheme.Text("","orbital-muted");launchStatus.name="main-launch-status";launchStatus.style.whiteSpace=WhiteSpace.Normal;launchStatus.style.display=DisplayStyle.None;card.Add(launchStatus);

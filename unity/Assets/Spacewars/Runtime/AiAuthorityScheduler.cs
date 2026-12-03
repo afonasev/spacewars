@@ -27,11 +27,12 @@ namespace Spacewars.Runtime
             set
             {
                 holdReviewForCapture=value;
-                if(value)retryReviewOwner=-1;
+                if(value){retryReviewOwner=-1;productionRetryUsed=false;}
             }
         }
         internal Action<string,long,long,string,AiReviewTiming> ReviewTelemetry;
         private int nextReviewOwner,retryReviewOwner=-1;
+        private bool productionRetryUsed;
         private readonly HashSet<string> relayShareDue=new HashSet<string>();
         private ReviewWork reviewWork;
         private sealed class ReviewWork
@@ -72,6 +73,7 @@ namespace Spacewars.Runtime
         private void InvalidateReview()
         {
             retryReviewOwner=-1;
+            productionRetryUsed=false;
             if(reviewWork!=null)reviewWork.Invalidated=true;
         }
         private bool Reviewing(PlayableAiOwnerLoop owner)=>reviewWork!=null&&owners[reviewWork.Index]==owner&&!reviewWork.Invalidated;
@@ -110,6 +112,7 @@ namespace Spacewars.Runtime
                 original.ReconcileReviewClocks(domain.Tick);
                 if(!candidate.MergeReviewBudget(work.Initial,original.Budget.Capture(),domain.Tick))return;
                 candidate.InheritCombatAttention(original);
+                candidate.KeepProductionProtection(original);
                 candidate.ReconcileReviewMembership(domain,domain.OwnerFor(original.OwnerId));
                 if(!candidate.ValidateReviewBudget(domain,work.Snapshot))
                 {
@@ -159,6 +162,13 @@ namespace Spacewars.Runtime
             foreach(var owner in owners)owner.BindExecutionDomain(domain);
             domain.BindCombatMotionAuthority(()=>owners);
             CompleteReview(domain,human,paused);
+            var orderLines = domain.DrainAlliedOrderLines();
+            if (orderLines.Length != 0)
+            {
+                foreach (var line in orderLines)
+                    communicationNarrator.PublishAlliedOrder(domain.Navigation.Generation, line);
+                System.Threading.Volatile.Write(ref communications, communicationNarrator.Snapshot);
+            }
             using var measured=PerformanceProfile.Measure(ProfileStage.Delivery);
             bool awaitingRouteBoundary=false;
             try{
@@ -168,23 +178,38 @@ namespace Spacewars.Runtime
                     if(Reviewing(owner)){owner.ReconcileBudget(domain);continue;}
                     bool ready=true;
                     if(!paused){
+                        if(!HoldReviewForCapture)owner.ServiceIdleInvestment(domain,human(owner.OwnerId));
                         if(!domain.BackgroundDecisionProjections)owner.InitializeOpeningProtection(domain);
                         if(!domain.BackgroundDecisionProjections||owner.NeedsDeliveryCheck(domain.Tick))
                             ready=owner.GuardDefenseReadiness(domain);
                     }
                     awaitingRouteBoundary|=owner.DeliverReady(domain,human(owner.OwnerId),paused,ready);
+                    if(backgroundReviews && owner.ProductionExpiredOnDelivery && !HoldReviewForCapture && retryReviewOwner<0 && !productionRetryUsed)
+                    {
+                        // One fresh review per ordinary turn. Preserve round-robin progress
+                        // when the worker is too slow even for the refreshed observation.
+                        productionRetryUsed=true;
+                        retryReviewOwner=Array.IndexOf(owners,owner);
+                    }
                 }
             }finally{
                 if(!awaitingRouteBoundary)domain.Navigation.RoutePort.CancelCommandPreparation(scheduledAi:true);
             }
             domain.BindCombatMotionAuthority(()=>owners);
         }
-        internal bool? AiProductionRepeat(PlayableDomain domain,PlayableOwner owner,int producerId,PlayableEntityKind kind)
+        internal PlayableEntityKind? FundIdleCycle(PlayableDomain domain,PlayableOwner owner,int producer)
+        {
+            var id=domain.FinancialOwnerId(owner);
+            foreach(var loop in owners)
+                if(loop.OwnerId==id)return loop.FundIdleCycle(domain,producer);
+            return null;
+        }
+        internal AiProductionRefill AiProductionRepeat(PlayableDomain domain,PlayableOwner owner,int producerId,PlayableEntityKind kind)
         {
             string id=domain.FinancialOwnerId(owner);
             foreach(var loop in owners)
                 if(loop.OwnerId==id)return loop.RepeatProductionAdmission(domain,producerId,kind);
-            return true;
+            return AiProductionRefill.Series(kind);
         }
         internal void ShareRelays(PlayableDomain domain)
         {
@@ -270,6 +295,7 @@ namespace Spacewars.Runtime
             bool retry=retryReviewOwner>=0&&domain.Authorizes(owners[retryReviewOwner].OwnerId);
             int index=retry?retryReviewOwner:nextReviewOwner;
             retryReviewOwner=-1;
+            if(!retry)productionRetryUsed=false;
             var selected=owners[index];
             if(!domain.Authorizes(selected.OwnerId))return;
             // No domain mutation occurs during these synchronous team projections.

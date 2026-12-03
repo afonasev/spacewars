@@ -128,7 +128,7 @@ namespace Spacewars.Presentation
         private void MapSelect(int kind,Vector2 a,Vector2 b,bool shift)
         {
             if(view==null)return;if(scanTargeting){ConfirmScan(MapGround(kind,b),kind==2);return;}confirmSaleBuilding=0;root.Focus();
-            if(matchSetup?.Spectator==true)
+            if(spectatorMode||matchSetup?.Spectator==true)
             {
                 var destination=MapGround(kind,b);var center=Ground(SeatScreenCenter);
                 PanCameraManually(new Vector3((float)(destination.X-center.X),0,(float)(destination.Z-center.Z)));
@@ -161,7 +161,7 @@ namespace Spacewars.Presentation
             // Each split-screen compact map is hidden behind the shared union map.
             // Its private terrain/markers are needed again immediately when Tab opens.
             if((localCoordinator??this).sharedMapFrame!=null&&!mapOpen){
-                if(paused&&!ProvingPreparation||restarting||view.Outcome!=PlayableMatchOutcome.Playing)CloseMap();
+                if(paused&&!ProvingPreparation&&!lanSignalMap||restarting||view.Outcome!=PlayableMatchOutcome.Playing)CloseMap();
                 SyncTacticalMapHud();return;
             }
             mapTerrain.Update(world.Fog);
@@ -172,7 +172,7 @@ namespace Spacewars.Presentation
             if(spectatorMode){compactMap.SetOrderMarkers(Array.Empty<PlayableQueueMarker>());tacticalMap.SetOrderMarkers(Array.Empty<PlayableQueueMarker>());}
             // Native runtime tick frequency is the fixed 30 Hz authority contract.
             long seconds=view.Tick/30;mapClock.text=(seconds/60).ToString("D2")+":"+(seconds%60).ToString("D2");
-            if(paused&&!ProvingPreparation||restarting||view.Outcome!=PlayableMatchOutcome.Playing)CloseMap();
+            if(paused&&!ProvingPreparation&&!lanSignalMap||restarting||view.Outcome!=PlayableMatchOutcome.Playing)CloseMap();
             SyncTacticalMapHud();
         }
     }

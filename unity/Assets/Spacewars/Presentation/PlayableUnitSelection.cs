@@ -11,7 +11,7 @@ namespace Spacewars.Presentation
             if (PlayableUnitRules.Aircraft(entity.Kind))
                 return HawkScreenBounds(camera, entity, out _);
 
-            var center = camera.WorldToScreenPoint(EntityPoint(entity));
+            var center = camera.WorldToScreenPoint(UnitPickPoint(entity));
             return center.z >= camera.nearClipPlane && center.z <= camera.farClipPlane &&
                 camera.pixelRect.Contains(new Vector2(center.x, center.y));
         }
@@ -52,7 +52,7 @@ namespace Spacewars.Presentation
                 }
                 else
                 {
-                    var position = EntityPoint(entity) + Vector3.up * .5f;
+                    var position = UnitPickPoint(entity) + Vector3.up * .5f;
                     var screen = camera.WorldToScreenPoint(position);
                     center = new Vector2(screen.x, screen.y);
                     if (screen.z < camera.nearClipPlane || screen.z > camera.farClipPlane ||

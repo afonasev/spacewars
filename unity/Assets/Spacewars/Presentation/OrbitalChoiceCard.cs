@@ -29,9 +29,10 @@ namespace Spacewars.Presentation
     }
     internal static class OrbitalChoiceCard
     {
-        internal static string Description(int id) => id switch
+        internal static string Description(int id,PlayableProfileData data=null) => id switch
         {
             OrbitalAbilities.AcceleratedProduction => "Когда срочно нужны кредиты, техника или исследование, форсируйте работу своего или союзного здания. На пределе оно изнашивается, а ремонт останавливается.",
+            OrbitalAbilities.ProtectiveMatrix => MatrixDescription(data??new PlayableProfileData()),
             OrbitalAbilities.NuclearStrike => "Запрашивайте удар по скоплению войск или укреплений. Держите цель в обзоре до спуска ракеты и выводите своих из зоны взрыва.",
             OrbitalAbilities.RepairNanobots => "Разверните ремонтное поле там, где подбитый отряд держит позицию. Нанороботы чинят союзную технику и готовые здания прямо под огнём.",
             OrbitalAbilities.Stasis => "Задержите рейд или спасите подбитый отряд. Поле останавливает ближайших бойцов с обеих сторон и защищает их от урона.",
@@ -42,6 +43,9 @@ namespace Spacewars.Presentation
             2 => "Оставьте мину на подступах к базе или на пути рейда. Она даёт обзор и взрывается под вражеской наземной машиной.",
             _ => "Эффект способности пока не задан."
         };
+
+        private static string MatrixDescription(PlayableProfileData data) =>
+            $"Через {data.orbitalMatrixDelay:0.##} с накладывает щит на свои и союзные войска в выбранной области. Щит снижает входящий урон на {data.orbitalMatrixAbsorption:0.#}% в течение {data.orbitalMatrixSeconds:0.##} с и сохраняется при движении.";
 
         internal static (string Label,string Value)[] Stats(int id,PlayableProfileData data)
         {
@@ -70,6 +74,7 @@ namespace Spacewars.Presentation
                 case OrbitalAbilities.AcceleratedProduction: return new[]{
                     ("Доход","×"+N(data.orbitalBoostIncomeMultiplier)),("Очередь","×"+N(data.orbitalBoostProductionMultiplier)),
                     ("Время",Seconds(data.orbitalBoostSeconds))};
+                case OrbitalAbilities.ProtectiveMatrix: return new[]{("Радиус",Meters(data.orbitalNuclearRadius)),("Подготовка",Seconds(data.orbitalMatrixDelay)),("Щит",Seconds(data.orbitalMatrixSeconds)),("Поглощение",N(data.orbitalMatrixAbsorption)+"%")};
                 case OrbitalAbilities.NuclearStrike: return new[]{
                     ("Радиус",Meters(data.orbitalNuclearRadius)),("Урон",Health(data.orbitalNuclearDamage)),
                     ("Наведение",Seconds(data.orbitalNuclearWarningSeconds)),("Спуск ракеты",Seconds(data.orbitalNuclearFlightSeconds))};
@@ -95,7 +100,7 @@ namespace Spacewars.Presentation
         {
             var art=RadialCardProfile.Load();
             panel.Clear();
-            var desc=new Label(Description(id)){name="orbital-choice-description",pickingMode=PickingMode.Ignore};
+            var desc=new Label(Description(id,data)){name="orbital-choice-description",pickingMode=PickingMode.Ignore};
             desc.style.whiteSpace=WhiteSpace.Normal;
             desc.style.color=OrbitalTheme.Ink;
             desc.style.marginLeft=desc.style.marginRight=desc.style.marginTop=desc.style.marginBottom=0;

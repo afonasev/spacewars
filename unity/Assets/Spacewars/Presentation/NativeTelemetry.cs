@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Spacewars.Runtime;
 using UnityEngine;
@@ -51,11 +52,10 @@ namespace Spacewars.Presentation
         static void Initialize()
         {
             if (Application.isBatchMode) return;
-#if UNITY_EDITOR
-            // Editor tests and developer automation must never fill the player queue.
-            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SPACEWARS_TELEMETRY_ENDPOINT")))
+            var endpointOverride = Environment.GetEnvironmentVariable("SPACEWARS_TELEMETRY_ENDPOINT");
+            var identityPath = Path.Combine(Application.streamingAssetsPath, "TestBuildIdentity.json");
+            if (!ShouldStart(Application.isEditor, Debug.isDebugBuild, endpointOverride, identityPath))
                 return;
-#endif
             var endpoint = ReadEndpoint();
 
             lock (Gate)
@@ -70,7 +70,8 @@ namespace Spacewars.Presentation
                 };
                 try
                 {
-                    queue = new NativeTelemetryQueue(Path.Combine(Application.persistentDataPath, "Telemetry"), endpoint);
+                    // The legacy queue may contain records from local and test builds.
+                    queue = new NativeTelemetryQueue(Path.Combine(Application.persistentDataPath, "ProductionTelemetry"), endpoint);
                     if (Enabled) Enable();
                     else queue.Disable();
                     PlayableRuntime.TelemetryRuntimeFailure = MatchFailure;
@@ -83,6 +84,22 @@ namespace Spacewars.Presentation
                     queue?.Dispose();
                     queue = null;
                 }
+            }
+        }
+
+        internal static bool ShouldStart(bool editor, bool development, string endpointOverride, string identityPath)
+        {
+            if (editor || development || endpointOverride == "off") return false;
+            try
+            {
+                var identity = JObject.Parse(File.ReadAllText(identityPath));
+                return identity["Channel"] is JValue { Value: "production" } &&
+                    identity["TestBuild"] is JValue { Value: false } &&
+                    identity["Development"] is JValue { Value: false };
+            }
+            catch (Exception error) when (StorageFault(error) || error is JsonException)
+            {
+                return false;
             }
         }
 

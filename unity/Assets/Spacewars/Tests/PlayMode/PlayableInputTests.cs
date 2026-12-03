@@ -247,6 +247,23 @@ namespace Spacewars.Input.Tests
             Assert.Zero(selected);Assert.Zero(ordered);Assert.AreEqual(1,mapFocused);Assert.AreEqual(1,toggled);Assert.Greater(panned,0);
         }
 
+        [Test] public void ObserverInspectionDispatchesClicksAndKeepsCommandsDisabled()
+        {
+            int selected=0,orders=0,sameType=0;
+            input.CommandInputEnabled=false;
+            input.InspectionInputEnabled=true;
+            input.Select=(a,b,shift)=>selected++;
+            input.SelectSameType=_=>sameType++;
+            input.Order=(p,a,append)=>orders++;
+            var point=new Vector2(180,80);
+            for(int i=0;i<2;i++){MouseState(point,1);MouseState(point,0);}
+            MouseState(point,1);MouseState(point+new Vector2(90,0),0);
+            MouseState(point,2);MouseState(point,0);
+            Assert.AreEqual(2,selected);
+            Assert.Zero(sameType);
+            Assert.Zero(orders);
+        }
+
         [Test] public void MixedButtonBatchPreservesPositionsAndDispatchOrder()
         {
             var calls = new System.Collections.Generic.List<string>();

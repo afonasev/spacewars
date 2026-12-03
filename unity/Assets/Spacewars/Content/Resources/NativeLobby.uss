@@ -41,9 +41,9 @@
     flex-direction: row;
     align-items: flex-start;
     flex-shrink: 0;
-    min-height: 56px;
-    margin-top: 7px;
-    padding: 8px;
+    min-height: 46px;
+    margin-top: 3px;
+    padding: 3px 6px;
     background-color: rgba(19, 38, 50, 0.75);
     border-width: 1px;
     border-color: #344d5a;
@@ -110,3 +110,27 @@
 .lobby-mode-switch--active .lobby-mode-switch__thumb {
     background-color: #70d9e8;
 }
+
+.match-menu-row {
+    height: 28px;
+    min-height: 28px;
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    margin: 0 0 1px 0;
+    padding: 0 5px;
+    background-color: #12222c;
+    border-width: 1px;
+    border-color: #314752;
+    border-radius: 0;
+}
+.match-menu-row.match-menu-selected { background-color: #183944; border-left-color: #70d9e8; }
+.lobby-spatial-navigation .match-menu-row:focus { border-color: #70d9e8; }
+.match-menu-row:hover { background-color: #19333e; }
+.match-menu-header { height: 24px; flex-direction: row; align-items: center; padding: 0 6px; }
+/* Shared map and replay details column. Stacked cards use the content width. */
+.match-menu-sidebar { width: 340px; min-width: 0; flex-shrink: 0; }
+.match-menu-sidebar--stacked { width: 100%; }
+
+.match-roster-actions > Button { margin-left: 0; margin-right: 12px; }
+.match-menu-actions > Button { margin-left: 12px; margin-right: 0; }

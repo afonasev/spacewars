@@ -21,16 +21,32 @@ namespace Spacewars.Tests.EditMode
         private static AiBudgetLedger Ledger(int bank=100){var x=new AiBudgetLedger("a",71);x.ObserveBank(bank);return x;}
         private static AiIntent Intent(string id,int cost,string claim)=>new AiIntent(id,"economy",Action(),100,cost,0,new[]{claim});
 
-        private static PlayableAiObservation EconomyObservation(int credits,bool full=false,bool populationFull=false,bool selling=false,bool busy=false,bool reachable=true)
+        private static PlayableAiObservation EconomyObservation(int credits,bool full=false,bool populationFull=false,bool selling=false,bool busy=false,bool reachable=true,AiDifficulty difficulty=AiDifficulty.Fighter,PlayableProductionOrderSnapshot[] orders=null)
         {
             var p=PlayableProfile.Default;var site=TerritoryRules.Sites(p).First(x=>x.Kind==PlayableBuildingKind.Headquarters);
             var buildings=new System.Collections.Generic.List<PlayableBuildingSnapshot>{new PlayableBuildingSnapshot(1,PlayableOwner.Player,PlayableBuildingKind.Headquarters,site.Position,100,1,0,0,default,siteId:site.Id)};
             var lifecycle=selling?new PlayableBuildingLifecycleSnapshot(true,0,false,false,0,0,null,null,1,0,false):null;
-            buildings.Add(new PlayableBuildingSnapshot(2,PlayableOwner.Player,PlayableBuildingKind.Factory,site.Slots[0].Position,100,1,busy?1:0,0,default,siteId:site.Id,slotId:site.Slots[0].Id,parentId:1,lifecycle:lifecycle));
+            buildings.Add(new PlayableBuildingSnapshot(2,PlayableOwner.Player,PlayableBuildingKind.Factory,site.Slots[0].Position,100,1,orders?.Length??(busy?1:0),0,default,siteId:site.Id,slotId:site.Slots[0].Id,parentId:1,lifecycle:lifecycle,orders:orders));
             if(full)foreach(var slot in site.Slots.Skip(1))buildings.Add(new PlayableBuildingSnapshot(10+slot.Id,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,slot.Position,100,1,0,0,default,siteId:site.Id,slotId:slot.Id,parentId:1));
             var snapshot=new PlayableSnapshot(p.ProfileId,p.Revision,71,19092026,1,45,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,credits,null,Array.Empty<PlayableEntitySnapshot>(),buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
                 sites:new[]{new TerritorySiteSnapshot(site,PlayableOwner.Player,PlayableOwner.Player,1,false,1,true)},population:new PlayablePopulationSnapshot(populationFull?p.ArmyCapacity:0,0,p.ArmyCapacity),publicScoutObjectives:new[]{new PlayablePublicScoutObjective(99,new NavPoint(5,5),PlayablePublicScoutObjectiveRole.PossibleEnemyStart,reachable)});
-            return PlayableAiObservation.From(snapshot);
+            return PlayableAiObservation.From(snapshot,difficulty);
+        }
+        [TestCase(AiDifficulty.Expert,1,false,null)]
+        [TestCase(AiDifficulty.Veteran,1,false,null)]
+        [TestCase(AiDifficulty.Fighter,1,false,"producer queue busy")]
+        [TestCase(AiDifficulty.Expert,2,false,"producer queue busy")]
+        [TestCase(AiDifficulty.Veteran,1,true,"producer queue busy")]
+        public void DoctrineCanFundOneSuccessorBehindAnOrdinaryFactoryOrder(AiDifficulty difficulty,int count,bool upgrade,string expected)
+        {
+            var profile=PlayableProfile.Default;
+            var orders=Enumerable.Range(1,count).Select(id=>new PlayableProductionOrderSnapshot(id,
+                PlayableEntityKind.Tank,profile.TankCreditCost,profile.TankPopulationCost,10,5,id==1,upgrade)).ToArray();
+            var view=EconomyObservation(10000,difficulty:difficulty,orders:orders);
+            var order=new PlayableAiAction(1,view.OwnerId,view.ProfileId,view.ProfileRevision,view.Generation,
+                view.SnapshotSequence,PlayableCommandKind.QueueTank,new[]{2});
+            Assert.AreEqual(expected,AiEconomyAdmission.Reject(view,profile,order,true,allowNextFactoryOrder:true));
+            Assert.AreEqual("producer queue busy",AiEconomyAdmission.Reject(view,profile,order,true));
         }
         [Test] public void AffordableFallbackReportsExpensiveBuildAndKeepsUnit()
         {

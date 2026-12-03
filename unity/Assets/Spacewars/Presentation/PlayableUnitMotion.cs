@@ -75,8 +75,11 @@ namespace Spacewars.Presentation
         private static PlayableDisplayPose At(Track track,double now,double duration)
         {
             double alpha=Math.Max(0,Math.Min(1,(now-track.Started)/duration));
-            if(alpha>=1)return track.To;
-            var a=track.From;var b=track.To;
+            return Blend(track.From,track.To,alpha);
+        }
+        internal static PlayableDisplayPose Blend(PlayableDisplayPose a,PlayableDisplayPose b,double alpha)
+        {
+            if(alpha>=1)return b;
             return new PlayableDisplayPose(new NavPoint(a.Position.X+(b.Position.X-a.Position.X)*alpha,
                 a.Position.Z+(b.Position.Z-a.Position.Z)*alpha),Angle(a.Hull,b.Hull,alpha),Angle(a.Turret,b.Turret,alpha),a.Altitude+(b.Altitude-a.Altitude)*alpha,a.Pitch+(b.Pitch-a.Pitch)*alpha,a.Roll+(b.Roll-a.Roll)*alpha,b.SurfaceId);
         }

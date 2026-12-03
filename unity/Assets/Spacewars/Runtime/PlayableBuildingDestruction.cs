@@ -20,6 +20,7 @@ namespace Spacewars.Runtime
             long end=Tick+(long)Math.Ceiling(profile.BuildingDestructionSeconds*30);
             var snapshot=new PlayableBuildingDestruction(b.Id,b.SiteId,b.SlotId,b.Owner,b.Kind,b.Position,b.Kind==PlayableBuildingKind.Factory&&b.LaunchPhase==FactoryReleaseRules.Closed?TerritoryRules.BuildingHeading:b.Heading,
                 b.Ready?1:b.Build/BuildingDuration(b),b.Upgrade?.Complete==true||Research(b.Owner).Any(o=>PlayableResearchRules.Local(o.Kind)&&o.CenterId==b.Id&&o.Complete),Tick,end);
+            MarkGround(BattleMarkKind.Building, b.Position, BuildingRadius(b.Kind)*1.25, snapshot.Heading);
             buildingDestructions.Add(new ObservedBuildingDestruction{Snapshot=snapshot,Mask=mask});
             Sound(PlayableSoundKind.Destroyed,b.Position,PlayableEntityKind.Tank,b.Owner,true);
         }

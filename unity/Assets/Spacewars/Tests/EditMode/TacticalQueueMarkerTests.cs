@@ -109,7 +109,7 @@ namespace Spacewars.Tests.EditMode
         }
 
         [Test]
-        public void ActiveAttackStopsBeforeTheNextStepWhenTheTargetLeavesFog()
+        public void ActiveAttackDropsHiddenTargetAndRoutesToLastVisiblePoint()
         {
             int attacker = Spawn(-14, -14);
             int target = Spawn(-10, -10, PlayableOwner.Enemy);
@@ -130,6 +130,9 @@ namespace Spacewars.Tests.EditMode
             Assert.False(tank.Moving);
             Assert.IsNull(View().Entities.Single(u => u.Id == attacker).CurrentOrder);
             Assert.IsNull(QueueOf(attacker).Active);
+            var continuation = QueueOf(attacker).Pending;
+            Assert.AreEqual(PlayableCommandKind.AttackMove, continuation.Kind);
+            Assert.AreEqual(new NavPoint(-10, -10), continuation.Anchor.Value.Position);
         }
 
         [Test]public void VectorTimingRequiresAppliedIssuanceAndDoesNotRenewOrReplayOnSelection()

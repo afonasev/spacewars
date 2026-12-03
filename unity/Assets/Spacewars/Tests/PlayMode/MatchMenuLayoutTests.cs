@@ -1,0 +1,356 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using NUnit.Framework;
+using Spacewars.Presentation;
+using Spacewars.Runtime;
+using Spacewars.Simulation;
+using UnityEngine;
+using UnityEngine.TestTools;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+public sealed class MatchMenuLayoutTests
+{
+    const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    PlayableBootstrap app;
+    GameObject host;
+    RenderTexture surface;
+    VisualElement root;
+    string directory;
+    Gamepad pad;
+    T Get<T>(string name) => (T)typeof(PlayableBootstrap).GetField(name, Private).GetValue(app);
+    void Set(string name, object value) => typeof(PlayableBootstrap).GetField(name, Private).SetValue(app, value);
+    void Call(string name, params object[] args) => typeof(PlayableBootstrap).GetMethod(name, Private).Invoke(app, args);
+
+    [SetUp] public void Setup()
+    {
+        directory = Path.Combine(Application.temporaryCachePath, "match-menus-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        pad = InputSystem.AddDevice<Gamepad>();
+        host = new GameObject("Match menu layout");
+        app = host.AddComponent<PlayableBootstrap>();
+        app.enabled = false;
+        Set("profile", PlayableProfile.ThreeCrossingsDefault);
+        Set("nativeMainMenuEnabled", true);
+        Set("replayLibrary", new MatchReplayLibrary(directory));
+        Call("CreateWorld");
+        Call("CreateHud");
+        Call("CreateSpectatorHud");
+        Set("input", host.AddComponent<Spacewars.Input.PlayableInput>());
+        Call("CreateLobby");
+        root = Get<VisualElement>("root");
+        root.style.width = 1280;
+        root.style.height = 800;
+        surface = new RenderTexture(1280, 800, 24);
+        surface.Create();
+        host.GetComponent<UIDocument>().panelSettings.targetTexture = surface;
+    }
+
+    [TearDown] public void Teardown()
+    {
+        host.GetComponent<UIDocument>().panelSettings.targetTexture = null;
+        UnityEngine.Object.DestroyImmediate(host);
+        surface.Release();
+        UnityEngine.Object.DestroyImmediate(surface);
+        if (pad?.added == true) InputSystem.RemoveDevice(pad);
+        Directory.Delete(directory, true);
+    }
+
+    IEnumerator Capture(string name)
+    {
+        for (int frame = 0; frame < 5; frame++) yield return null;
+        var output = Environment.GetEnvironmentVariable("SPACEWARS_MATCH_MENU_CAPTURE");
+        if (string.IsNullOrEmpty(output)) yield break;
+        Directory.CreateDirectory(output);
+        var previous = RenderTexture.active;
+        var image = new Texture2D(Mathf.RoundToInt(root.layout.width), surface.height, TextureFormat.RGB24, false);
+        try
+        {
+            RenderTexture.active = surface;
+            image.ReadPixels(new Rect(0, 0, image.width, image.height), 0, 0);
+            image.Apply();
+            File.WriteAllBytes(Path.Combine(output, name + ".png"), image.EncodeToPNG());
+        }
+        finally { RenderTexture.active = previous; UnityEngine.Object.Destroy(image); }
+    }
+
+    IEnumerator CheckSidebar(VisualElement page)
+    {
+        var sidebar = page.Q(className: "match-menu-sidebar");
+        Assert.NotNull(sidebar, page.name);
+        Assert.That(sidebar.layout.width, Is.EqualTo(340).Within(1), page.name);
+        root.style.width = 920;
+        yield return null;
+        yield return null;
+        Assert.That(sidebar.layout.width, Is.EqualTo(sidebar.parent.contentRect.width).Within(1), page.name);
+        root.style.width = 1280;
+        yield return null;
+        yield return null;
+        Assert.That(sidebar.layout.width, Is.EqualTo(340).Within(1), page.name);
+    }
+
+    static void CheckActionSlots(Button button, bool showPad)
+    {
+        var icon = button.Q("menu-action-icon");
+        Assert.NotNull(icon, button.name);
+        Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore), button.name);
+        Assert.That(icon.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), button.name);
+        var caption = button.Q<Label>("menu-action-caption");
+        Assert.NotNull(caption, button.name);
+        var captionWidth = caption.MeasureTextSize(caption.text, 0, VisualElement.MeasureMode.Undefined,
+            0, VisualElement.MeasureMode.Undefined).x;
+        var captionLeft = caption.resolvedStyle.unityTextAlign == TextAnchor.MiddleLeft
+            ? caption.worldBound.xMin : caption.worldBound.center.x - captionWidth / 2;
+        Assert.That(caption.worldBound.width + 1, Is.GreaterThanOrEqualTo(captionWidth), button.name);
+        Assert.That(icon.worldBound.xMax, Is.LessThan(captionLeft), button.name);
+        var glyph = button.Q<NativeControllerGlyph>();
+        if (glyph == null)
+        {
+            Assert.False(showPad, button.name);
+            return;
+        }
+        Assert.That(glyph.resolvedStyle.display, Is.EqualTo(showPad ? DisplayStyle.Flex : DisplayStyle.None), button.name);
+        if (showPad)
+            Assert.That(glyph.worldBound.xMin, Is.GreaterThan(captionLeft + captionWidth), button.name);
+    }
+
+    IEnumerator CheckControllerLayout(NativeMenuNavigation nav, string layout, string capture,
+        Button[] actions, string[] symbols)
+    {
+        InputSystem.RegisterLayout("{\"name\":\"" + layout + "\",\"extend\":\"Gamepad\"}");
+        var controller = (Gamepad)InputSystem.AddDevice(layout);
+        try
+        {
+            controller.MakeCurrent();
+            nav.UseGamepad();
+            yield return Capture(capture);
+            for (int i = 0; i < actions.Length; i++)
+            {
+                CheckActionSlots(actions[i], true);
+                var label = actions[i].Q<Label>("controller-glyph-symbol");
+                Assert.That(label.text, Is.EqualTo(symbols[i]));
+                Assert.That(label.resolvedStyle.visibility,
+                    Is.EqualTo(layout.StartsWith("Dual") ? Visibility.Hidden : Visibility.Visible));
+            }
+        }
+        finally
+        {
+            InputSystem.RemoveDevice(controller);
+            InputSystem.RemoveLayout(layout);
+            pad.MakeCurrent();
+            nav.UseGamepad();
+        }
+    }
+
+    [UnityTest] public IEnumerator MatchScreensShareCompactRowsAndPreserveSelection()
+    {
+        yield return null;
+        yield return Capture("main");
+        foreach (var id in new[] { "main-network", "main-replays", "main-settings" })
+            CheckActionSlots(root.Q<Button>(id), false);
+        Get<NativeMainMenu>("nativeMainMenu").ScreenRoot.style.display = DisplayStyle.None;
+        Call("ShowLobby");
+        yield return Capture("single");
+        yield return CheckSidebar(Get<VisualElement>("lobbyScreen"));
+        var seat = root.Q(className: "premium-participant");
+        Assert.That(seat.layout.height, Is.EqualTo(46).Within(1));
+        Call("ShowMainMenu");
+        Call("OpenLanGames");
+        Call("SetLanMode", true);
+        var first = new LanAnnouncement { RoomId = "00000000000000000000000000000001", Name = "Лира", Map = "Переправа (2)", Capacity = 2, Free = 1, RequiresPassword = true };
+        var full = new LanAnnouncement { RoomId = "00000000000000000000000000000002", Name = "Только свои", Map = MossHighlandMap.DisplayName, Capacity = 4, Free = 0 };
+        Call("ApplyInternetCatalog", new InternetCatalogSnapshot {
+            Rooms = new[] { first, full }, Activity = new InternetCatalogActivity { Waiting = 2, Playing = 1, Day = 18, Week = 106 }
+        }, 0d);
+        Assert.True(root.Q<Button>("lan-create").enabledInHierarchy);
+        root.Q<Button>("lan-join-" + first.RoomId).Focus();
+        yield return Capture("catalog");
+        var stats = root.Q("lan-catalog-stats");
+        var internetMode = root.Q<Button>("lan-mode-internet");
+        var playerName = root.Q<TextField>("lan-player-name");
+        void CheckCatalogHeader()
+        {
+            Assert.That(stats.parent, Is.SameAs(playerName.parent));
+            Assert.That(stats.worldBound.xMin, Is.GreaterThanOrEqualTo(internetMode.worldBound.xMax - 1));
+            Assert.That(stats.worldBound.xMax, Is.LessThanOrEqualTo(playerName.worldBound.xMin + 1));
+            Assert.That(stats.worldBound.center.y, Is.EqualTo(playerName.worldBound.center.y).Within(6));
+            Assert.That(stats.Query<Label>().ToList().Select(label => label.text),
+                Is.EqualTo(new[] { "2", "Ждут старта", "1", "Идут сейчас", "18", "Начались за 24 часа", "106", "Начались за 7 дней" }));
+        }
+        CheckCatalogHeader();
+        var catalogListTop = root.Q("lan-rooms").worldBound.yMin;
+        var create = root.Q<Button>("lan-create");
+        var join = root.Q<Button>("lan-join-selected");
+        var back = root.Q<Button>("lan-back");
+        CheckActionSlots(create, false);
+        CheckActionSlots(join, false);
+        CheckActionSlots(back, false);
+        Assert.That(internetMode.Q("menu-action-icon"), Is.Null);
+        Assert.That(root.Q<Button>("lan-mode-local").Q("menu-action-icon"), Is.Null);
+        Assert.That(join.worldBound.xMin - create.worldBound.xMax, Is.EqualTo(12).Within(1));
+        var catalog = Get<VisualElement>("lanScreen");
+        yield return CheckSidebar(catalog);
+        string[] keyboardHints = { "Esc", "Enter", "N", "Ctrl+←", "Ctrl+→" };
+        Assert.False(catalog.Query<TextElement>().ToList().Any(e => keyboardHints.Contains(e.text)));
+        var nav = Get<NativeMenuNavigation>("menuNavigation");
+        nav.UseGamepad();
+        yield return Capture("catalog-pad");
+        CheckActionSlots(create, true);
+        CheckActionSlots(join, true);
+        CheckActionSlots(back, true);
+        var catalogActions = new[] { back, create, join };
+        yield return CheckControllerLayout(nav, "DualMatchMenuPad", "catalog-playstation", catalogActions, new[] { "○", "□", "✕" });
+        yield return CheckControllerLayout(nav, "SwitchMatchMenuPad", "catalog-nintendo", catalogActions, new[] { "A", "Y", "B" });
+        Assert.That(root.Q<Button>("lan-create").Q<NativeControllerGlyph>().resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+        nav.UseKeyboardMouse();
+        Assert.That(root.Q<Button>("lan-create").Q<NativeControllerGlyph>().style.display.value, Is.EqualTo(DisplayStyle.None));
+        nav.UseGamepad();
+        var row = root.Q<Button>("lan-join-" + first.RoomId);
+        Assert.That(row.layout.height, Is.EqualTo(28).Within(1));
+        Assert.That(row.Query<Label>().ToList().Select(cell => cell.text), Does.Contain("1/2"));
+        Assert.NotNull(root.Q("lan-catalog-preview").Q<PlayableMapSurface>());
+        nav.Activate();
+        yield return Capture("join-password");
+        var password = root.Q<TextField>("lan-room-password");
+        Assert.That(password.isPasswordField, Is.True);
+        Assert.That(Get<NativeMenuNavigation>("menuNavigation").Scope.Contains(password), Is.True);
+        nav.Activate();
+        yield return Capture("keyboard");
+        nav.Back();
+        nav.Back();
+        root.Q<Button>("lan-join-" + full.RoomId).Focus();
+        Assert.False(root.Q<Button>("lan-join-selected").enabledSelf);
+        full.Name = first.Name;
+        Call("PaintLanCatalog");
+        Assert.AreEqual(full.RoomId, Get<string>("selectedCatalogRoom"), "Names can match, identities cannot");
+        full.Name = new string('А', 48);
+        Call("PaintLanCatalog");
+        Assert.AreEqual(full.RoomId, Get<string>("selectedCatalogRoom"));
+        root.style.width = 760;
+        yield return Capture("catalog-narrow");
+        CheckCatalogHeader();
+        CheckActionSlots(create, true);
+        CheckActionSlots(join, true);
+        CheckActionSlots(back, true);
+        Assert.That(root.Q("lan-catalog-preview").layout.height, Is.Positive);
+        root.style.width = 1280;
+        Call("ApplyInternetCatalog", new InternetCatalogSnapshot { Rooms = new[] { first } }, 1d);
+        Assert.IsNull(Get<string>("selectedCatalogRoom"));
+        Assert.False(root.Q<Button>("lan-join-selected").enabledSelf);
+        Call("SetCatalogOffline", true);
+        yield return Capture("internet-offline");
+        Assert.That(root.Q("lan-catalog-offline").resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+        Assert.That(stats.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+        Call("SetLanMode", false);
+        nav.UseKeyboardMouse();
+        yield return Capture("catalog-lan");
+        Assert.That(stats.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+        Assert.That(root.Q("lan-rooms").worldBound.yMin, Is.EqualTo(catalogListTop).Within(1));
+        Set("lanEvidence", directory);
+        root.Q<TextField>("lan-player-name").value = "Vega";
+        Call("ShowLanCreation");
+        yield return Capture("create");
+        var roomName = root.Q<TextField>("lan-room-name");
+        var roomPassword = root.Q<TextField>("lan-room-password");
+        Assert.AreEqual("Vega", roomName.value);
+        var allowObservers = root.Q<Toggle>("lan-allow-spectators");
+        Assert.IsTrue(allowObservers.value);
+        nav.UseGamepad();
+        allowObservers.Focus();
+        nav.Activate();
+        Assert.IsFalse(allowObservers.value);
+        nav.Activate();
+        Assert.IsTrue(allowObservers.value);
+        nav.UseKeyboardMouse();
+        void CheckCreateFieldEdges()
+        {
+            var nameInput = roomName.Q(className: "unity-base-field__input").worldBound;
+            var passwordInput = roomPassword.Q(className: "unity-base-field__input").worldBound;
+            Assert.That(nameInput.xMin, Is.EqualTo(passwordInput.xMin).Within(.5f), "Left input edges");
+            Assert.That(nameInput.xMax, Is.EqualTo(passwordInput.xMax).Within(.5f), "Right input edges");
+        }
+        CheckCreateFieldEdges();
+        root.style.width = 440;
+        yield return Capture("create-narrow");
+        CheckCreateFieldEdges();
+        root.style.width = 1280;
+        Call("CreateLanRoom", "Vega");
+        var lanHost = Get<LanRoomHost>("lanHost");
+        if (string.IsNullOrEmpty(PlayerPrefs.GetString("last-match-map")))
+            Assert.That(lanHost.Room.MapKey, Is.EqualTo("crossings"), "First available map on a fresh client");
+        Assert.That(lanHost.Room.Map, Does.EndWith("(" + lanHost.Room.Capacity + ")"));
+        Assert.True(lanHost.AddBot());
+        Call("PaintLanRoom", lanHost.Room, true);
+        yield return Capture("room");
+        int hostId = lanHost.Room.Roster.Single(row => row.LocalControl == 0).Id;
+        root.Q<DropdownField>("lan-team-" + hostId).value = "Зритель";
+        Call("PaintLanRoom", lanHost.Room, true);
+        Assert.IsTrue(lanHost.LocalSpectator);
+        Assert.AreEqual(hostId, lanHost.Room.Roster.Last().Id);
+        Assert.IsNull(root.Q("lan-color-" + hostId));
+        Assert.IsNull(root.Q("lan-health-" + hostId));
+        Assert.IsFalse(root.Q<Button>("lan-join-local").enabledSelf);
+        yield return Capture("room-observer");
+        var role = root.Q<DropdownField>("lan-team-" + hostId);
+        var roleLabel = role.Q<TextElement>(className: "unity-base-popup-field__text");
+        Assert.That(roleLabel.text, Is.EqualTo("Зритель"));
+        Assert.That(roleLabel.contentRect.width, Is.GreaterThanOrEqualTo(
+            roleLabel.MeasureTextSize(roleLabel.text, 0, VisualElement.MeasureMode.Undefined,
+                0, VisualElement.MeasureMode.Undefined).x), "Observer role must fit in the roster field.");
+        root.Q<DropdownField>("lan-team-" + hostId).value = "1";
+        Call("PaintLanRoom", lanHost.Room, true);
+        Assert.IsFalse(lanHost.LocalSpectator);
+        var addBot = root.Q<Button>("lan-add-bot");
+        var localJoin = root.Q<Button>("lan-join-local");
+        var toolbar = localJoin.parent;
+        Assert.That(addBot.worldBound.xMin - localJoin.worldBound.xMax, Is.EqualTo(12).Within(1));
+        Assert.That(toolbar.layout.yMax, Is.EqualTo(toolbar.parent.contentRect.yMax).Within(1));
+        var chat = root.Q("lan-room-chat");
+        void CheckChatGap() => Assert.That(localJoin.worldBound.yMin - chat.worldBound.yMax, Is.EqualTo(16).Within(1));
+        CheckChatGap();
+        var lines = Enumerable.Range(1, 50).Select(number => new LanChatLine
+            { Name = "Vega", Text = "Сообщение " + number + "." }).ToArray();
+        Call("ReceiveLanChat", (object)lines);
+        yield return (IEnumerator)typeof(PlayableBootstrap).GetMethod("CheckRoomChatClip", Private).Invoke(app, null);
+        CheckChatGap();
+        Assert.That(toolbar.layout.yMax, Is.EqualTo(toolbar.parent.contentRect.yMax).Within(1));
+        yield return CheckSidebar(Get<VisualElement>("lanScreen"));
+        Assert.That(root.Q("lan-roster-rows")?.Q(className: "premium-participant") ?? root.Q("native-lan-screen").Q(className: "premium-participant"), Is.Not.Null);
+        Call("ShowLanCatalog", "", false);
+        Call("BackFromLan");
+        var terrain = new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text));
+        var balance = PlayableProfile.Create(PlayableProfile.ThreeCrossingsDefault.CopyData(), terrain, "Основной");
+        var recording = new MatchReplayLibrary.Recording {
+            Id = Guid.NewGuid(), MapName = "Переправа (2)", MapId = balance.AuthoredMap.Id,
+            MapRevision = balance.AuthoredMap.Revision.ToString(), Balance = balance.CopyData(),
+            ProfileLabel = balance.DisplayName, StartedAt = DateTimeOffset.UtcNow, LastTick = 3840,
+            Players = new[] {new MatchReplayLibrary.Participant { Name = "Vega", Team = 1 },
+                new MatchReplayLibrary.Participant { Name = "Маяк", Team = 2, Color = 2 }}
+        };
+        var entry = new MatchReplayLibrary.Entry { Match = recording, Title = "Вечерняя дуэль" };
+        File.WriteAllBytes(Path.Combine(directory, "library.json"), ReplayMetadata.EncodeLibrary(new { Format = 1, Last = recording.Id, Entries = new[] {entry} }));
+        Call("ShowReplayLibrary");
+        nav.UseKeyboardMouse();
+        yield return Capture("replays");
+        var watch = root.Q<Button>("replay-watch");
+        CheckActionSlots(watch, false);
+        foreach (var caption in new[] { "Сохранить", "Переименовать", "Удалить" })
+            CheckActionSlots(root.Query<Button>().ToList().Single(button => button.Q<Label>("menu-action-caption")?.text == caption), false);
+        nav.UseGamepad();
+        yield return Capture("replays-pad");
+        CheckActionSlots(watch, true);
+        nav.UseKeyboardMouse();
+        yield return CheckSidebar(Get<VisualElement>("replayScreen"));
+        Assert.That(root.Q<Button>("replay-" + recording.Id.ToString("N")).layout.height, Is.EqualTo(28).Within(1));
+        Call("EditReplay", entry, false, false);
+        yield return Capture("rename");
+        nav.Back();
+        Call("EditReplay", entry, true, false);
+        yield return Capture("delete");
+    }
+}

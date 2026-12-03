@@ -1,0 +1,7 @@
+{
+  "mount": { "x": 1.14, "y": 2.094, "z": 0.91 },
+  "lens": { "x": 0, "y": 0.24, "z": 0.46 },
+  "pitch": 62, "yaw": 38, "sweep": 20,
+  "holdSeconds": 3.8, "turnSeconds": 2.1,
+  "intensity": 13.5, "range": 6.5, "innerAngle": 65, "outerAngle": 116
+}

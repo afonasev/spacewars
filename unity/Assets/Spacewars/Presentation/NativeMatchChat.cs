@@ -16,15 +16,17 @@ namespace Spacewars.Presentation
             public readonly int Color;
             public readonly double Created;
             public readonly bool IsAi;
+            public readonly bool IsAlliedOrder;
+            public readonly bool IsDeparture;
             internal readonly double MinimumReadableSeconds;
             public readonly NavPoint? Point;
-            internal Message(int author,int team,string name,int color,string text,double now,NavPoint? point,double minimumReadableSeconds=0)
-                :this(author,team,name,color,text,now){IsAi=true;Point=point;MinimumReadableSeconds=minimumReadableSeconds;}
+            internal Message(int author,int team,string name,int color,string text,double now,NavPoint? point,double minimumReadableSeconds=0,bool isAlliedOrder=false)
+                :this(author,team,name,color,text,now,minimumReadableSeconds:minimumReadableSeconds){IsAi=true;Point=point;IsAlliedOrder=isAlliedOrder;}
 
             internal double? Evicted;
             internal double EvictionOpacity;
-            internal Message(int author, int team, string name, int color, string text, double now)
-            { Author=author; Team=team; Name=name; Color=color; Text=text; Created=now; }
+            internal Message(int author, int team, string name, int color, string text, double now, bool isDeparture=false, double minimumReadableSeconds=0)
+            { Author=author; Team=team; Name=name; Color=color; Text=text; Created=now; IsDeparture=isDeparture; MinimumReadableSeconds=minimumReadableSeconds; }
         }
         // Channel tags stay outside the positive lobby-team namespace.
         public const int Public = -1, Spectators = -2;
@@ -32,6 +34,8 @@ namespace Spacewars.Presentation
         public const int TextLimit = 160; // Protocol/input invariant, not a designer parameter.
         readonly NativeLobbyConfiguration roster;
         readonly List<Message> messages = new List<Message>();
+        private const double FinalDepartureHoldSeconds = 2;
+        readonly Dictionary<int, double> departureReadDeadlines = new Dictionary<int, double>();
         long lastAiEventId;
         readonly Queue<double> ordinaryAiTimes=new Queue<double>();
         int observerAiLimit;
@@ -72,6 +76,23 @@ namespace Spacewars.Presentation
             Add(new Message(author,channel,observer?observerName:roster.ParticipantName(author),observer?-1:roster.ParticipantColor(author),text,now),now);
             return true;
         }
+        internal bool AnnounceDeparture(int slot, double now, string matchName = null)
+        {
+            if (slot < 0 || slot >= roster.Participants.Count ||
+                !departureReadDeadlines.TryAdd(slot, now + FinalDepartureHoldSeconds)) return false;
+            Add(new Message(slot, Public, matchName ?? roster.ParticipantName(slot), roster.ParticipantColor(slot),
+                "покинул матч", now, isDeparture: true,
+                minimumReadableSeconds: Math.Max(readable, FinalDepartureHoldSeconds)), now);
+            return true;
+        }
+
+        internal void AnnounceObserver(string name, string text, double now)
+        {
+            Add(new Message(-1, Public, name, -1, text, now, isDeparture: true), now);
+        }
+
+        internal double DepartureReadDeadline(int slot) => departureReadDeadlines.TryGetValue(slot, out var deadline) ? deadline : 0;
+
         public bool SendAi(int author,AiCommunication evt,double now)
         {
             if(evt==null||author<0||author>=roster.Participants.Count||roster.Participants[author].Human||roster.Participants[author].Team!=evt.Team)return false;
@@ -82,7 +103,7 @@ namespace Spacewars.Presentation
             while(ordinaryAiTimes.Count>0&&now-ordinaryAiTimes.Peek()>=readable)ordinaryAiTimes.Dequeue();
             if(roster.Spectator&&!evt.Critical&&ordinaryAiTimes.Count>=observerAiLimit)return false;
             if(!evt.Critical)ordinaryAiTimes.Enqueue(now);
-            Add(new Message(author,evt.Team,roster.ParticipantName(author),roster.ParticipantColor(author),text,now,evt.Point),now);
+            Add(new Message(author,evt.Team,roster.ParticipantName(author),roster.ParticipantColor(author),text,now,evt.Point,isAlliedOrder:evt.AlliedOrder),now);
             return true;
         }
         internal bool SendAiPublicLine(int author,string text,double now,double minimumReadableSeconds=0)
@@ -95,8 +116,8 @@ namespace Spacewars.Presentation
         private void Add(Message message,double now)
         {
             Advance(now);int channel=message.Team;
-            var active=messages.Where(m=>m.Team==channel&&!m.Evicted.HasValue&&!InFarewellWindow(m,now)).ToArray();
-            if(!InFarewellWindow(message,now)&&active.Length>=limit){var old=active[0];old.EvictionOpacity=Opacity(old,now);old.Evicted=now;}
+            var active=messages.Where(m=>m.Team==channel&&!m.Evicted.HasValue&&!InProtectedReadingWindow(m,now)).ToArray();
+            if(!InProtectedReadingWindow(message,now)&&active.Length>=limit){var old=active[0];old.EvictionOpacity=Opacity(old,now);old.Evicted=now;}
             messages.Add(message);
             var outgoing=messages.Where(m=>m.Team==channel&&m.Evicted.HasValue).ToArray();
             foreach(var old in outgoing.Take(Math.Max(0,outgoing.Length-limit)))messages.Remove(old);
@@ -104,18 +125,18 @@ namespace Spacewars.Presentation
         public double Opacity(Message message,double now)=>message.Evicted.HasValue?
             Math.Max(0,message.EvictionOpacity*(1-Math.Max(0,now-message.Evicted.Value)/evictionFade)):
             Math.Clamp(1-Math.Max(0,now-message.Created-Math.Max(readable,message.MinimumReadableSeconds))/fade,0,1);
-        private static bool InFarewellWindow(Message message,double now)
+        private static bool InProtectedReadingWindow(Message message,double now)
             =>message.MinimumReadableSeconds>0&&now-message.Created<message.MinimumReadableSeconds;
         public void Advance(double now)=>messages.RemoveAll(m=>Opacity(m,now)<=0);
         public Message[] Visible(int viewer,bool spectator,double now)
         {
             Advance(now);
             bool watching=spectator||spectators.ContainsKey(viewer);
-            bool Allowed(Message m)=>m.Team==Public||watching&&m.IsAi||(m.Team==Spectators?watching:
+            bool Allowed(Message m)=>m.Team==Public||watching&&m.IsAi&&!m.IsAlliedOrder||(m.Team==Spectators?watching:
                 !watching&&viewer>=0&&viewer<roster.Participants.Count&&m.Team==roster.Participants[viewer].Team);
-            var selected=new HashSet<Message>(messages.Where(Allowed).Where(m=>!m.Evicted.HasValue&&!InFarewellWindow(m,now)).TakeLast(limit)
+            var selected=new HashSet<Message>(messages.Where(Allowed).Where(m=>!m.Evicted.HasValue&&!InProtectedReadingWindow(m,now)).TakeLast(limit)
                 .Concat(messages.Where(Allowed).Where(m=>m.Evicted.HasValue).TakeLast(limit))
-                .Concat(messages.Where(Allowed).Where(m=>InFarewellWindow(m,now))));
+                .Concat(messages.Where(Allowed).Where(m=>InProtectedReadingWindow(m,now))));
             return messages.Where(selected.Contains).ToArray();
         }
     }

@@ -17,7 +17,7 @@ namespace Spacewars.Runtime
             var authored=CreateAuthored(profile,setup);
             // Only ordinary lobby matches replace authored pins. Campaigns and direct
             // diagnostic configurations keep their intentional start bindings.
-            if(profile.AuthoredMap is DeafMirrorMap || profile.AuthoredMap is NereidaMap)return authored;
+            if(profile.AuthoredMap is ThermalRiftMap || profile.AuthoredMap is DeafMirrorMap || profile.AuthoredMap is NereidaMap)return authored;
             var assignment=OfflineStartAssignment.ResolveLobby(authored.Starts,authored.Roster,authored.Seed);
             var starts=authored.Starts.Select((s,i)=>{
                 int player=Array.IndexOf(assignment,i);
@@ -33,6 +33,7 @@ namespace Spacewars.Runtime
         {
             int seed=setup.ResolveSeed();
             var roster=setup.Participants.Select((p,i)=>new OfflineParticipant(i==0?"player-1":"foundry-"+(i+1),i+1,p.Team,p.Human?OfflineControl.Human:OfflineControl.Ai,p.HealthBonusPercent)).ToArray();
+            if(profile.AuthoredMap is ThermalRiftMap rift) return rift.Configuration(profile,seed,roster,setup.Domination);
             if(profile.AuthoredMap is NereidaMap nereida){
                 var sectors=NereidaMap.AssignLobbyStarts(roster,unchecked((uint)seed));
                 var startsForMatch=roster.Select(player=>{

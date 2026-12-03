@@ -83,7 +83,7 @@ namespace Spacewars.Simulation
         internal bool IsVisible(NavPoint point,ref int lastSource)
         {
             if(!queryBounds.MayContain(point)||!VisionSource.Finite(point.X)||!VisionSource.Finite(point.Z))return false;
-            if(lastSource>=0 && Covers(sourceValues[lastSource],point))return true;
+            if((uint)lastSource<(uint)sourceValues.Length && Covers(sourceValues[lastSource],point))return true;
             for(int i=0;i<sourceValues.Length;i++){
                 if(!Covers(sourceValues[i],point))continue;
                 lastSource=i;return true;

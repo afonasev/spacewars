@@ -23,7 +23,7 @@ namespace Spacewars.Simulation
     {
         internal sealed class Entry:NavOwnedStorage
         {
-            internal Entry Next;internal IPlayableTerrain Terrain;internal NavGeometry Geometry;
+            internal bool StartingView; internal Entry Next;internal IPlayableTerrain Terrain;internal NavGeometry Geometry;
             internal double Radius,Grid;internal string Profile,Held;internal int Revision;
             internal RecastNavigationMap Map;private NavOwnedStorage geometryOwner;
             private Entry(long bytes):base(bytes){}
@@ -133,7 +133,7 @@ namespace Spacewars.Simulation
             for(int i=0;i<geometry.Obstacles.Count;i++)if(!geometry.Obstacles[i].GeometryEquals(publicGeometry.Obstacles[i]))return false;
             return true;
         }
-        internal Pin Acquire(IPlayableTerrain terrain,NavGeometry geometry,NavigationProfile profile,string held,INavStorageReservation r,Func<bool> cancelled=null){
+        internal Pin Acquire(IPlayableTerrain terrain,NavGeometry geometry,NavigationProfile profile,string held,INavStorageReservation r,Func<bool> cancelled=null,bool startingView=false){
             Check();if(r==null)throw new ArgumentNullException(nameof(r));if(foundationPayload!=null)NavStorageAdmission.RequireOwned(r,foundationPayload);
             if(cancelled?.Invoke()==true)throw new OperationCanceledException();
             // The cheap owner key precedes foundation work, clipping and digest.
@@ -169,6 +169,12 @@ namespace Spacewars.Simulation
                 if(reuseTiles)
                     for(var entry=first;entry!=null;entry=entry.Next)
                         if(entry.MatchesVariant(terrain,profile,held)){predecessor=entry;break;}
+                // An observed empty hold binding can borrow unchanged tiles from the public map.
+                // The two complete maps still retain their separate geometry keys.
+                if (reuseTiles && predecessor == null && held == string.Empty)
+                    for (var entry = first; entry != null; entry = entry.Next)
+                        if (entry.MatchesVariant(terrain, profile, null)) { predecessor = entry; break; }
+                next.StartingView = startingView;
                 using(var memory=RecastNative.Memory(r))
                     next.Map=new RecastNavigationMap(input,cancelled,payload,reuseTiles,predecessor?.Map);
                 payload.Dispose();payload=null;next.Next=first;first=next;next=null;ColdBuilds++;
@@ -182,7 +188,7 @@ namespace Spacewars.Simulation
             for(var entry=previous.Next;entry!=null;)
             {
                 var next=entry.Next;
-                if(entry.MatchesVariant(terrain,profile,held))
+                if(!entry.StartingView && entry.MatchesVariant(terrain,profile,held))
                 {
                     previous.Next=next;entry.Next=null;entry.Release();
                 }

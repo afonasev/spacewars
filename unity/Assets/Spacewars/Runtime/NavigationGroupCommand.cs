@@ -208,6 +208,16 @@ namespace Spacewars.Runtime
                 // tick, AI step or route credit has been replayed or advanced.
             }
         }
+        private static double InitialTurnSeconds(NavUnit actor,NavPoint goal)
+        {
+            double x=goal.X-actor.Position.X,z=goal.Z-actor.Position.Z;
+            if(actor.TurnSpeed<=0 || x==0&&z==0)return 0;
+            double error=Math.Abs(NavCrowdMotion.Angle(Math.Atan2(z,x)-actor.Heading));
+            if(actor.ReverseDistance>0 && x*x+z*z<=actor.ReverseDistance*actor.ReverseDistance &&
+                Math.PI-error<=actor.ReverseConeRadians)error=Math.PI-error;
+            return error/actor.TurnSpeed;
+        }
+
         private bool? TryPreparedOrdinaryMoveGroup(int[] ids,NavPoint[] goals,bool legacySingle=false,MovementReadSet sourceInputs=null,bool fixedEndpoint=false,NavLocation? continuationGoal=null)
         {
             NavigationRetentionBudget budget;NavigationHostRoot observedHost;NavigationAuthorityOwners observedAuthority;
@@ -305,11 +315,26 @@ namespace Spacewars.Runtime
                         candidate=NavigationGroupCommand.CreateOwned(Requests.InstanceCapacity,ids.Length,scope.OwnedReservation());
                         candidate.Groups=nextGroups;candidate.MemberGroups=nextMembers;candidate.Orders=nextOrders;candidate.Pending=nextPending;candidate.Allocating=nextAllocating;candidate.Reservations=nextReservations;candidate.Goals=nextGoals;candidate.Identities=nextIdentities;candidate.Failures=nextFailures;candidate.Ledger=nextLedger;candidate.OwnMaps();
                         PrepareCommandMailbox(candidate,mailboxRevision,mailboxCount,scope,CommandMailboxKind.Movement);
-                        long sequence=oldRequestSequence;int issued=0;
-                        foreach(int i in indices){int id=ids[i];Crowd.TryGet(id,out var actor);ResolveGoal(goals[i],actor.Radius,out var location);
+                        long sequence=oldRequestSequence;
+                        // Recipients stay in canonical entity order in the command. Within its FIFO
+                        // block, start long hull turns early enough to overlap route service for peers.
+                        int[] issueOrder=Enumerable.Range(0,indices.Length).ToArray();
+                        if(UsesRecastGroundRoutes && indices.Length>1){
+                            var byTurn=issueOrder.OrderByDescending(row=>{
+                                int index=indices[row];
+                                Crowd.TryGet(ids[index],out var unit);
+                                return InitialTurnSeconds(unit,goals[index]);
+                            }).ToArray();
+                            // Include a ready-to-roll vehicle in the first grant and overlap
+                            // the other vehicles' longer pivots with the remaining route work.
+                            issueOrder[0]=byTurn[byTurn.Length-1];
+                            Array.Copy(byTurn,0,issueOrder,1,byTurn.Length-1);
+                        }
+                        var groupView=legacySingle?null:GroupMovementGeometry?.Invoke(ids[0],navigationGeometry,ids);
+                        foreach(int issued in issueOrder){int i=indices[issued],id=ids[i];Crowd.TryGet(id,out var actor);ResolveGoal(goals[i],actor.Radius,out var location);
                             NavigationHostRequest requestOwner=null;var unitProfile=NavigationProfile.CreateForUnitOwned(profile,actor.Radius,actor.Speed,actor.TurnSpeed,scope.OwnedReservation());
-                            try{requestOwner=NavigationHostRequest.CreateOwned(Generation,checked(++sequence),id,nextOrders[id],unitProfile,MovementGeometry(id),actor.Position,goals[i],navigationGeometry,HeldIdentity(id),new NavigationMemberIdentity(actor.Incarnation,actor.MobilityRevision,groupId,legacySingle?next.Members.Single(m=>m.Entity==id).OrderRevision:context==null?groupId:commandActivationRevision,next.MembershipRevision),actor.Location,location,null,scope.OwnedReservation());
-                            try{var request=requestOwner.Request;if(arrival){nextPending.Remove(id);nextAllocating.SetPreparing(id,request,requestOwner);}else nextPending.SetPreparing(id,request,requestOwner);nextIdentities.SetPreparing(id,request.HeldIdentity,requestOwner.HeldOwner);if(!arrival)candidate.AppendMailbox(request);candidate.Actors[issued]=actor;using(EnterTransport()){if(operation!=authorityOperationIdentity)throw new NavigationCommandRefused("Installed observation source changed.");installedExecutions.TryGetValue(id,out var observedInstalled);candidate.ObserveInstalled(issued,observedInstalled,installedExecutions.IsDetached(id));}candidate.OwnIssued(issued,requestOwner);candidate.Issued[issued++]=request;}finally{requestOwner.ReleaseStorage();}
+                            try{requestOwner=NavigationHostRequest.CreateOwned(Generation,checked(++sequence),id,nextOrders[id],unitProfile,MovementGeometry(id,groupView),actor.Position,goals[i],navigationGeometry,HeldIdentity(id),new NavigationMemberIdentity(actor.Incarnation,actor.MobilityRevision,groupId,legacySingle?next.Members.Single(m=>m.Entity==id).OrderRevision:context==null?groupId:commandActivationRevision,next.MembershipRevision),actor.Location,location,null,scope.OwnedReservation());
+                            try{var request=requestOwner.Request;if(arrival){nextPending.Remove(id);nextAllocating.SetPreparing(id,request,requestOwner);}else nextPending.SetPreparing(id,request,requestOwner);nextIdentities.SetPreparing(id,request.HeldIdentity,requestOwner.HeldOwner);if(!arrival)candidate.AppendMailbox(request);candidate.Actors[issued]=actor;using(EnterTransport()){if(operation!=authorityOperationIdentity)throw new NavigationCommandRefused("Installed observation source changed.");installedExecutions.TryGetValue(id,out var observedInstalled);candidate.ObserveInstalled(issued,observedInstalled,installedExecutions.IsDetached(id));}candidate.OwnIssued(issued,requestOwner);candidate.Issued[issued]=request;}finally{requestOwner.ReleaseStorage();}
                             }finally{unitProfile.StorageRoot.Release();}
                         }
                         candidate.RequestSequence=sequence;candidate.GroupSequence=Math.Max(oldGroupSequence,groupId);candidate.Publication=checked(publication+1);

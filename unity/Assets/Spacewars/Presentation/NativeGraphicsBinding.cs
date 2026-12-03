@@ -16,6 +16,12 @@ namespace Spacewars.Presentation
         private void Refresh(string path)
         {
             if(!configured)return;
+            if(path=="*" || path==NativeGraphicsSettings.EnhancedMaterialsPath)
+            {
+                world.ApplyReflectionPreference();
+                world.ApplyCityMaterialPreference();
+                if (path == NativeGraphicsSettings.EnhancedMaterialsPath) world.ApplyActorFinish(ActorMaterialProfile.Load());
+            }
             if(path=="*"||path.StartsWith("visual.cameraAntialiasing."))
             {
                 var p=CameraAntialiasingProfile.Load();var target=view.targetTexture;

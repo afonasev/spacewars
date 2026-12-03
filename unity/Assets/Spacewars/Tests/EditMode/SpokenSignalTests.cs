@@ -57,6 +57,25 @@ namespace Spacewars.Tests.EditMode
             var enemy=new AiCommunication(2,1,2,"foundry-4",1,"Нужна защита!",default(NavPoint),TeamSignalKind.Defend,true,"ally-need-defense");
             p.Observe(new[]{Screen(View(2),new[]{enemy}),Screen(View(2,PlayableOwner.Enemy))},2,true);Assert.Zero(p.Pending,"An opposing team voice must not leak");
         }
+        [Test]
+        public void DirectedConfirmationsKeepEachActiveBotVoiceInOrder()
+        {
+            var plan = new NativeSpeechPlan(new GameplayAudioProfile { speechQueueLimit = 2 });
+            plan.Observe(new[] { Screen(View(0)) }, 0, true);
+            var orders = Enumerable.Range(1, 6).Select(id => new PlayableAlliedOrder(id, (PlayableOwner)id,
+                TeamSignalKind.Attack, AlliedOrderForces.All, AlliedDefenseDuration.Permanent, default, false, null)).ToArray();
+            var messages = orders.Select(order => new AiCommunication(order.Id, 1, 1, "foundry-" + (order.Id + 1),
+                0, "Выдвигаюсь", voiceKey: "ally-advance", alliedOrder: true, alliedOrderId: order.Id)).ToArray();
+            plan.Observe(new[] { Screen(View(1).WithAlliedOrders(orders), messages) }, 1, true);
+            Assert.AreEqual(6, plan.Pending);
+            Assert.Null(plan.Next(1, busy: true));
+            plan.Observe(new[] { Screen(View(100).WithAlliedOrders(orders.Skip(1).ToArray()), messages) }, 4, true);
+            Assert.AreEqual(5, plan.Pending);
+            foreach (var order in orders.Skip(1))
+                Assert.AreEqual(order.Id, plan.Next(4, busy: false).AlliedOrderId);
+            Assert.IsNull(plan.Next(4, busy: false));
+        }
+
         [Test] public void SpecificMineWarningSuppressesDuplicateGenericDamageAndKeepsFullVocabulary()
         {
             var n=new NativeMatchNotifications();n.Update(View(1,PlayableOwner.Player,Fact(1,1,MatchEventKind.UnitsAttacked),Fact(2,1,MatchEventKind.MineHit,PlayableOwner.Player,8)),false,1,PlayableProfile.Default);

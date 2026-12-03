@@ -12,6 +12,40 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class InternetRoomScenarioTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FullRoomAdmitsAViewerOverTheOrdinaryInternetConnection(bool relay)
+        {
+            var service = LocalService(relay);
+            var setup = new NativeLobbyConfiguration();
+            setup.InitializeParticipants();
+            string name = "Spectators " + Guid.NewGuid().ToString("N");
+            using var host = new LanRoomHost("Viewer QA", name, "Moss", setup.Participants.Count, setup, service: service, password: "pass");
+            var clock = Stopwatch.StartNew();
+            Wait(() => { host.Pump(clock.Elapsed.TotalSeconds); return host.Published; }, "room published");
+            var room = service.List(CancellationToken.None).GetAwaiter().GetResult().Single(item => item.Name == name);
+            Assert.AreEqual(0, room.Free);
+            Assert.True(room.SpectatorSpace);
+            using var viewer = new LanRoomGuest(null, room.RoomId, room.Version, "Viewer", service, "pass");
+            void Pump() { host.Pump(clock.Elapsed.TotalSeconds); viewer.Pump(); }
+            Wait(() => { Pump(); return viewer.Room != null; }, "viewer admitted");
+            Assert.AreEqual(relay ? "relay" : "direct", viewer.TransportPath);
+            var row = viewer.Room.Roster.Single(item => item.LocalControl == 0);
+            Assert.AreEqual(0, row.Player.Team);
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), new MossHighlandMap());
+            using var runtime = PlayableRuntime.CreateLobbyMatch(profile, 31, host.Setup, startPaused: true);
+            using var routes = new UnityHostRouteService();
+            host.Begin(runtime, profile);
+            host.MarkHostPrepared();
+            void Advance() { Pump(); routes.Service(runtime, profile.NavigationRequestsPerFrame); }
+            Wait(() => { Advance(); return viewer.ObserverFrame?.Overview.Tick > 0; }, "live spectator frame");
+            viewer.Ready();
+            Wait(() => { Advance(); return viewer.InternetCommunicationsReady; }, "viewer chat ready");
+            Assert.True(viewer.Chat(31, -row.Id - 1, -2, "hello viewers"));
+            Wait(() => { Advance(); return viewer.DrainChat().Any(line => line.Text == "hello viewers"); }, "viewer chat delivered");
+            Assert.False(host.DrainChat().Any(line => line.Text == "hello viewers"));
+        }
+
         [TestCase(false, "direct")]
         [TestCase(true, "relay")]
         public void LobbyCountdownArrivesOverInternetRoomLink(bool blockDirect, string path)
@@ -217,6 +251,10 @@ namespace Spacewars.Tests.EditMode
             Wait(() => { Tick(runtime); return second.Result != null; }, "ordinary match result");
             Assert.That(runtime.Result.Facts.Where(fact => fact.Kind == MatchFactKind.PlayerDisconnected)
                 .Select(fact => fact.Tick).Distinct().Count(), Is.EqualTo(1));
+            var departures = second.DrainChat().Where(line => line.DepartedSeat.HasValue).ToArray();
+            Assert.That(departures.Select(line => line.DepartedSeat.Value), Is.EqualTo(seats.Append(second.Start.Seat)));
+            Assert.That(departures.Select(line => line.Name),
+                Is.EqualTo(seats.Append(second.Start.Seat).Select(runtime.LobbyConfiguration.ParticipantName)));
             Assert.That(second.Return(), Is.True);
             Wait(() => { Tick(runtime); return host.ReturnRequested; }, "guest returns to room");
             runtime.RequestStop();
@@ -369,6 +407,9 @@ namespace Spacewars.Tests.EditMode
             Assert.That(result.Seed, Is.EqualTo(seed));
             Assert.That(result.Tick, Is.EqualTo(frozen.Tick));
             Assert.That(guest.Result.Tick, Is.EqualTo(result.Tick));
+            var departures = guest.DrainChat().Where(line => line.DepartedSeat.HasValue).ToArray();
+            Assert.That(departures.Select(line => line.DepartedSeat.Value), Is.EqualTo(new[] { guest.Start.Seat }));
+            Assert.That(departures.Single().Seat, Is.EqualTo(LanChatLine.SystemSeat));
             Assert.That(result.WinnerTeam, Is.EqualTo(roster[0].Team));
             Assert.That(result.VictoryReason, Is.EqualTo(MatchVictoryReason.Surrender));
             Assert.That(guest.Result.WinnerTeam, Is.EqualTo(result.WinnerTeam));

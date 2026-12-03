@@ -243,6 +243,7 @@ namespace Spacewars.Runtime
 
         private void FireFlame(Unit unit,NavUnit body,int side,ref FlameArm arm,bool ready,double dt,double allowance)
         {
+            bool beginning = arm.Length <= 0;
             arm.Length=0;
             if (!ready || arm.Locked || unit.FlameSync)
             {
@@ -281,6 +282,9 @@ namespace Spacewars.Runtime
                 for(int i=0;i<10;i++){double mid=(lo+hi)/2;if(ClearLength(mid))lo=mid;else hi=mid;}
                 clearRange=lo;
             }
+            if (clearRange > 0) MarkFlame(unit.Id,side,beginning,
+                Offset(muzzle,direction,clearRange*.5),clearRange*.5,direction,
+                OrbitalRepairNanobots.Height(profile.AuthoredMap,body.Location) + Slope(gradient,body.Position,Offset(muzzle,direction,clearRange*.5)));
             arm.Length = gradient.Equals(default) ? clearRange : profile.CerberusRange * (clearRange / range);
             targetSpatialIndex.Query(muzzle,range+BuildingRadius(PlayableBuildingKind.Factory),targetSpatialIndex.Candidates);
             foreach (var candidate in targetSpatialIndex.Candidates)

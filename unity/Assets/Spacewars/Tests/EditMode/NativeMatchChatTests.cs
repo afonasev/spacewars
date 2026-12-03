@@ -42,6 +42,25 @@ namespace Spacewars.Tests.EditMode
             CollectionAssert.AreEqual(new[]{"observer public","team secret","public"},chat.Visible(1,false,0).Select(m=>m.Text));
             CollectionAssert.AreEqual(new[]{"observer public","public"},chat.Visible(2,false,0).Select(m=>m.Text));
         }
+        [Test] public void DeparturesArePublicForHumanAndAiAndDeduplicatedAcrossExpiry()
+        {
+            var roster = Roster();
+            var chat = new NativeMatchChat(roster, PlayableProfile.Default);
+            Assert.That(chat.AnnounceDeparture(0, 0), Is.True);
+            Assert.That(chat.AnnounceDeparture(3, 0, "Вега"), Is.True);
+            foreach (var audience in new[] { (Seat: 2, Spectator: false), (Seat: -1, Spectator: true) })
+            {
+                var messages = chat.Visible(audience.Seat, audience.Spectator, 1);
+                Assert.That(messages.Select(m => (m.Name, m.Color)), Is.EqualTo(new[]
+                    { (roster.ParticipantName(0), 0), ("Вега", 3) }));
+                Assert.That(messages.All(m => m.IsDeparture && !m.IsAi && m.Text == "покинул матч"), Is.True);
+            }
+            Assert.That(chat.Visible(2, false, 10), Is.Empty);
+            Assert.That(chat.AnnounceDeparture(3, 11), Is.False);
+            Assert.That(chat.DepartureReadDeadline(3), Is.EqualTo(2));
+            Assert.That(chat.AnnounceDeparture(-1, 11), Is.False);
+            Assert.That(new NativeMatchChat(roster, PlayableProfile.Default).AnnounceDeparture(3, 0), Is.True);
+        }
         [Test] public void CompactLabelsAndV2ProfileHaveRequestedDefaults()
         {
             Assert.AreEqual("[All]",NativeMatchChat.AudienceLabel(NativeMatchChat.Public));Assert.AreEqual("[Obs]",NativeMatchChat.AudienceLabel(NativeMatchChat.Spectators));

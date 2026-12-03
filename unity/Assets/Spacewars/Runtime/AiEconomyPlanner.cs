@@ -33,14 +33,21 @@ namespace Spacewars.Runtime
             if(request==null)return Array.Empty<AiEconomyCandidate>();
             // A technology policy never chooses a physical build slot. S2 owns ordinary
             // macro legality/placement and the same economy callback/budget admission.
-            return o.Sites.Where(site=>site.Owner==o.Owner&&site.Ready&&!site.Contested).OrderBy(site=>site.Site.Id==o.HomeSiteId?0:1).ThenBy(site=>site.Site.Id)
-                .SelectMany(site=>site.Site.Slots.OrderBy(slot=>slot.Id).Select(slot=>{
-                    var a=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.BuildAt,siteId:site.Site.Id,slotId:slot.Id,parentId:site.CenterId,buildingKind:request.Building,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
-                    var reason=AiEconomyAdmission.Reject(o,p,a,true,catalog);
-                    if(reason==null||reason=="insufficient credits")
-                        reason=AiEconomicInvestmentPlanner.MixRejection(o,p,ai??AiProfile.Initial,a.BuildingKind,a.SiteId)??reason;
-                    return new AiEconomyCandidate("economy",a,reason);
-                })).ToArray();
+            var pads=from site in o.Sites
+                     where site.Owner==o.Owner&&site.Ready&&!site.Contested
+                     from slot in site.Site.Slots
+                     let occupied=o.Entities.Any(u=>u.Health>0&&TerritoryRules.InFootprint(slot.Position,
+                         TerritoryRules.Radius(p,request.Building),u.Position,PlayableUnitRules.Radius(p,u.Kind)))
+                     orderby occupied,site.Site.Id!=o.HomeSiteId,site.Site.Id,slot.Id
+                     select (site,slot);
+            return pads.Select(pad=>{
+                var (site,slot)=pad;
+                var a=new PlayableAiAction(1,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.BuildAt,siteId:site.Site.Id,slotId:slot.Id,parentId:site.CenterId,buildingKind:request.Building,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+                var reason=AiEconomyAdmission.Reject(o,p,a,true,catalog);
+                if(reason==null||reason=="insufficient credits")
+                    reason=AiEconomicInvestmentPlanner.MixRejection(o,p,ai??AiProfile.Initial,a.BuildingKind,a.SiteId)??reason;
+                return new AiEconomyCandidate("economy",a,reason);
+            }).ToArray();
         }
         public AiEconomyPlan Plan(PlayableAiObservation o,PlayableProfile profile,AiProductionDemand demand=null,AiProfile ai=null,long? available=null,bool recoveryExplorerDemand=false,PlayableEntityKind productionKind=PlayableEntityKind.Tank)
         {
@@ -192,7 +199,7 @@ namespace Spacewars.Runtime
             return IglaCoverAllowsOrder(cover, committed) ? null : "AI Igla requires more live ground cover";
         }
 
-        public static string Reject(PlayableAiObservation o,PlayableProfile profile,PlayableAiAction a,bool idleProducer=false,AiRosterCatalog catalog=null)
+        public static string Reject(PlayableAiObservation o,PlayableProfile profile,PlayableAiAction a,bool idleProducer=false,AiRosterCatalog catalog=null,bool allowNextFactoryOrder=false)
         {
             if(a.PlayerId!=o.OwnerId||a.Generation!=o.Generation||a.ProfileId!=profile.ProfileId||a.ProfileRevision!=profile.Revision||o.ProfileId!=profile.ProfileId||o.ProfileRevision!=profile.Revision)return "owner/generation/profile mismatch";
             if(a.Kind==PlayableCommandKind.BuildAt)
@@ -241,7 +248,12 @@ namespace Spacewars.Runtime
                     if (AiProductionDemand.Blocked(producer)) return "producer exit blocked";
                     // A special order can wait behind one ordinary paid order.
                     // A repeat line otherwise offers no idle review window.
-                    if (!PlayableUnitRules.RequiresTierThree(kind) || producer.PrivateState.QueueCount > 1)
+                    var head = producer.PrivateState.Orders.FirstOrDefault();
+                    bool nextOrdinary = allowNextFactoryOrder && producer.Kind == PlayableBuildingKind.Factory &&
+                        AiProfile.BehaviorDifficulty(o.Difficulty) == AiDifficulty.Veteran &&
+                        !producer.SystemsDisabled && !producer.PrivateState.Repeat && head?.IsUpgrade == false &&
+                        AiProductionDemand.Productive(producer);
+                    if (producer.PrivateState.QueueCount > 1 || !PlayableUnitRules.RequiresTierThree(kind) && !nextOrdinary)
                         return "producer queue busy";
                 }
                 if(o.Population==null||o.Population.Capacity-o.Population.Living-o.Population.Reserved<catalog.PopulationCost(kind,profile))return "population capacity";

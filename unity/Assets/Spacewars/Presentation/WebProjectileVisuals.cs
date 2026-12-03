@@ -257,17 +257,24 @@ namespace Spacewars.Presentation
             var exhaust=rocket.transform.Find("rocket-exhaust");
             for(int i=0;i<2;i++){var flame=exhaust.GetChild(i);float ratio=i==1?core:1;flame.localScale=new Vector3(length*ratio,radius*ratio,radius*ratio);flame.localPosition=Vector3.left*length*ratio/2;Opacity(flame.gameObject,opacity);}
         }
-        public GameObject GroundCircle(Transform parent,Color color)
+        public GameObject ImpactBrackets(Transform parent)
         {
-            const string key="web-ground-impact-disc";
-            if(!meshes.TryGetValue(key,out var mesh)){
-                // Web CircleGeometry(1,64): filled triangle fan, not an annulus.
-                const int segments=64;var v=new List<Vector3>{Vector3.zero};var t=new List<int>();
-                for(int i=0;i<=segments;i++){float a=i*2*Mathf.PI/segments;v.Add(new Vector3(Mathf.Cos(a),0,Mathf.Sin(a)));}
-                for(int i=0;i<segments;i++)t.AddRange(new[]{0,i+2,i+1});
-                mesh=new Mesh{name=key};mesh.SetVertices(v);mesh.SetTriangles(t,0);mesh.RecalculateNormals();mesh.RecalculateBounds();resources.Add(mesh);meshes.Add(key,mesh);
+            const string key="ShkvalImpactBrackets";
+            if(!meshes.TryGetValue(key,out var mesh))
+            {
+                mesh=new Mesh{name=key};
+                mesh.vertices=new[]{new Vector3(-1,0,-1),new Vector3(-1,0,1),new Vector3(1,0,1),new Vector3(1,0,-1)};
+                mesh.triangles=new[]{0,1,2,0,2,3};
+                meshes.Add(key,mesh);
+                resources.Add(mesh);
             }
-            var g=Part("Predicted filled impact",parent,mesh,Material("#"+ColorUtility.ToHtmlStringRGB(color),false,transparent:true));Opacity(g,color.a);return g;
+            if(!materials.TryGetValue(key,out var material))
+            {
+                material=new Material(Resources.Load<Shader>(key));
+                materials.Add(key,material);
+                resources.Add(material);
+            }
+            return Part("Shkval impact brackets",parent,mesh,material);
         }
         public GameObject ImpactFlash(Transform parent)
         {

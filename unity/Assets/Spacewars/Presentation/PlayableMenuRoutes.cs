@@ -68,7 +68,7 @@ namespace Spacewars.Presentation
             if(yardIndex>=0&&yardIndex+1<detailArgs.Length)path=System.IO.Path.Combine(detailArgs[yardIndex+1],"native-balance.json");
             if(detailIndex>=0&&detailIndex+1<detailArgs.Length)path=System.IO.Path.Combine(detailArgs[detailIndex+1],"native-balance.json");
             if(evidence!=null&&System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-hawkFlightEvidence")>=0)path=System.IO.Path.Combine(evidence,"native-balance.json");
-            if(evidence!=null&&System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-provingGroundEvidence")>=0)path=System.IO.Path.Combine(evidence,"native-balance.json");
+            if(evidence!=null&&(System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-provingGroundEvidence")>=0||System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-matrixVideo")>=0))path=System.IO.Path.Combine(evidence,"native-balance.json");
             if(evidence!=null&&System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-fleetFinishEvidence")>=0)path=System.IO.Path.Combine(evidence,"native-balance.json");
             if(orbitalEvidence!=null)path=System.IO.Path.Combine(orbitalEvidence,"native-balance.json");
             if(routePerformanceEvidence&&evidence!=null&&System.Array.IndexOf(System.Environment.GetCommandLineArgs(),"-sixPlayerPerformanceEvidence")>=0)path=System.IO.Path.Combine(evidence,"native-balance.json");

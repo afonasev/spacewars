@@ -5,6 +5,7 @@ namespace Spacewars.Runtime
 {
     public sealed partial class NavigationSession
     {
+        internal (NavGeometry Geometry, double Radius)[] StartingRouteViews;
         private readonly object recastStartupGate=new object();
         private RecastGroupPreparation recastStartup;
         internal RecastGroupPreparation PrepareRecastStartup(PlayableProfile playable,Func<bool> cancelled)
@@ -28,6 +29,16 @@ namespace Spacewars.Runtime
                         candidate.PreparePublic(terrain,input.Geometry,profile.ForUnit(playable.ExplorerCollisionRadius,profile.TankSpeed,profile.TankTurnSpeed),r,cancelled);
                         candidate.PreparePublic(terrain,input.Geometry,profile.ForUnit(playable.ShkvalCollisionRadius,profile.TankSpeed,profile.TankTurnSpeed),r,cancelled);
                     }
+                    candidate.PublicStartupBuilds = candidate.ColdBuilds;
+                    foreach (var view in StartingRouteViews ?? Array.Empty<(NavGeometry Geometry, double Radius)>())
+                    {
+                        if (cancelled?.Invoke() == true) throw new OperationCanceledException();
+                        var terms = playable.Navigation.ForUnit(view.Radius, playable.TankSpeed, playable.TankTurnSpeed);
+                        try { candidate.PrepareStartingView(terrain, view.Geometry, terms, scope.CapacityReservationOwned(), cancelled); }
+                        catch (NavigationRetentionBudget.CapacityRefused) { break; }
+                        catch (RecastNative.CapacityRefused) { break; }
+                    }
+                    StartingRouteViews = null;
                     if(cancelled?.Invoke()==true)throw new OperationCanceledException();
                     recastStartup=candidate;candidate=null;return recastStartup;
                 }finally{candidate?.Dispose();scope.Discard();}

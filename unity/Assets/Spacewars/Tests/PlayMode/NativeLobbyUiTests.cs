@@ -723,8 +723,9 @@ public sealed class NativeLobbyUiTests
         foreach(var field in lobby.Query<DropdownField>().ToList().Take(2))
             Assert.LessOrEqual(field.worldBound.yMax,bind.worldBound.yMin+.5f,"Settings overlap device assignment");
         Assert.LessOrEqual(Get<VisualElement>("rosterPanel").worldBound.yMax,Get<Label>("lobbyStatus").worldBound.yMin+.5f);
-        Assert.LessOrEqual(lobby.Q<Label>("lobby-mode-reason").worldBound.yMax,Get<VisualElement>("rosterPanel").worldBound.yMax+.5f,"Mode explanation must fit before footer, not overlap launch status.");
-        Assert.GreaterOrEqual(lobby.Q<Label>("lobby-mode-reason").worldBound.yMin,bind.worldBound.yMax-.5f,"Mode explanation must not overlap the participant toolbar");
+        Assert.IsNull(lobby.Q("lobby-mode-reason"), "An ordinary lobby needs no device-count explanation");
+        Assert.That(bind.parent.layout.yMax, Is.EqualTo(Get<VisualElement>("rosterPanel").contentRect.yMax).Within(1),
+            "Roster actions sit at the bottom of the panel at both window sizes");
         }
     }
     [UnityTest] public IEnumerator InstalledMenuOpensLobbyWithoutUpdaterOnReturn()
@@ -919,7 +920,11 @@ public sealed class NativeLobbyUiTests
             Assert.IsNull(Get<PostMatchResultsView>("postMatch"));
             var frozen=runtime.Result;
             yield return Wait(()=>{Call("UpdateFrame");return Get<PostMatchResultsView>("postMatch")!=null;},"farewell and results");
-            Assert.GreaterOrEqual(Time.unscaledTimeAsDouble-farewell.Created,AiDefeatLines.ReadingSeconds);
+            var quote = AiDefeatLines.Eligible(defeat).Single(line => line.Text == farewell.Text);
+            var clip = Resources.Load<AudioClip>("Sfx/Voice/" + quote.Key);
+            Assert.That(clip, Is.Not.Null);
+            Assert.That(Get<double>("defeatSpeechUntil"), Is.EqualTo(farewell.Created + clip.length));
+            Assert.GreaterOrEqual(Time.unscaledTimeAsDouble - farewell.Created, Math.Max(2, clip.length));
             Assert.AreSame(frozen,runtime.Result);
             Assert.AreEqual(DisplayStyle.Flex,Get<PostMatchResultsView>("postMatch").Root.style.display.value);
             Set("preparing",true);

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../unity/Assets/Spacewars/Runtime/MatchReplayDelta.cs" />
+    <Compile Include="../../unity/Assets/Spacewars/Runtime/ReplayNode.cs" />
+    <Compile Include="../../unity/Assets/Spacewars/Runtime/FieldDelta.cs" />
+    <Compile Include="../../unity/Assets/Spacewars/Runtime/TrailJournal.cs" />
+    <Compile Include="../../unity/Assets/Spacewars/Runtime/TrailVisibility.cs" />
+    <Compile Include="../../unity/Assets/Spacewars/Runtime/ReplayNumbers.cs" />
+  </ItemGroup>
+</Project>

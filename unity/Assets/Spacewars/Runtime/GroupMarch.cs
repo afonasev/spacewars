@@ -105,7 +105,10 @@ namespace Spacewars.Runtime
                 },reservation);
                 if(recast&&marching)
                     for(int i=0;i<count;i++)
-                        if(active[i]&&frame.RecastRoutes[rows[i]]!=null)frame.Formation[rows[i]].SingleMoveDirect=true;
+                        if(active[i]&&frame.RecastRoutes[rows[i]]!=null){
+                            frame.Formation[rows[i]].SingleMoveDirect=true;
+                            frame.Formation[rows[i]].CarriedRoute=installed[rows[i]].Certificate!=null;
+                        }
                 return next;
             }
         }

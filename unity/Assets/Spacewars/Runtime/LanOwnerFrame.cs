@@ -11,6 +11,23 @@ namespace Spacewars.Runtime
 {
     // This list is the wire boundary. Geometry, simulation snapshots, AI data,
     // debug failures and other owners' views have no field in this contract.
+    internal sealed class LanMarkReceipt
+    {
+        byte[] sent;
+        long version, acknowledged;
+        internal void Prepare(LanOwnerFrame frame)
+        {
+            if (!ReferenceEquals(sent, frame.BattleMarks))
+            {
+                sent=frame.BattleMarks; version=frame.Sequence; acknowledged=0;
+            }
+            if (sent == null) return;
+            frame.MarkVersion=version;
+            if (version == acknowledged) frame.BattleMarks=null;
+        }
+        internal void Acknowledge(long received) { if (version == received) acknowledged=received; }
+    }
+
     internal sealed class LanOwnerFrame
     {
         public long Generation, Sequence, Tick;
@@ -23,6 +40,7 @@ namespace Spacewars.Runtime
         public PlayableMatchOutcome Outcome;
         public LanVisionFrame Vision;
         public PlayableEntitySnapshot[] Entities;
+        public Dictionary<int, float[]> Motion;
         public JObject[] Buildings;
         public PlayableProjectileSnapshot[] Projectiles;
         public TerritorySiteSnapshot[] Sites;
@@ -35,6 +53,16 @@ namespace Spacewars.Runtime
         public PlayableImpactSnapshot[] Impacts;
         public PlayableSoundEvent[] Sounds;
         public PlayableIncomeEvent[] IncomeEvents;
+        public byte[] BattleMarks;
+        [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
+        public long MarkVersion;
+        BattleMarkView decodedMarks;
+        internal void ReuseBattleMarks(LanOwnerFrame previous)
+        {
+            BattleMarks=previous.BattleMarks; decodedMarks=previous.DecodeMarks();
+        }
+        internal void RestoreReplayMarks(BattleMarkView marks) { decodedMarks=marks; }
+        internal BattleMarkView DecodeMarks() => decodedMarks ??= BattleMarkView.Unpack(BattleMarks);
         public PlayableGroundTrail[] GroundTrails;
         public PlayableBuildingDestruction[] BuildingDestructions;
         public PlayableWreckSnapshot[] Wrecks;
@@ -46,10 +74,16 @@ namespace Spacewars.Runtime
         public OrbitalScanTriangle[] ScanTriangles;
         public OrbitalEscalationSnapshot Orbital;
         public PlayableTeamSignal[] Signals;
+        public PlayableAlliedOrder[] AlliedOrders;
         public PlayableDominationSnapshot? Domination;
         public Dictionary<PlayableOwner, double> RelayRecipientIncome;
 
-        internal static LanOwnerFrame Project(PlayableSnapshot view)
+        internal static LanOwnerFrame Project(PlayableSnapshot view) => Project(view, includeHeadquarters: false);
+
+        internal static LanOwnerFrame ProjectReplay(PlayableSnapshot view, bool includeBattleMarks=true) =>
+            Project(view, includeHeadquarters: true, includeSharedRows: false, includeBattleMarks: includeBattleMarks);
+
+        private static LanOwnerFrame Project(PlayableSnapshot view, bool includeHeadquarters, bool includeSharedRows = true, bool includeBattleMarks = true)
         {
             if (view.Vision == null) throw new ArgumentException("LAN needs a participant observation.", nameof(view));
             var serializer = LanJson.Serializer();
@@ -60,22 +94,22 @@ namespace Spacewars.Runtime
                 SettledIncome = view.SettledIncome, HomeSiteId = view.HomeSiteId, Team = view.Team,
                 OwnerId = view.OwnerId, Owner = view.Owner, OwnerEliminated = view.OwnerEliminated, Paused = view.Paused,
                 Status = view.Status, Outcome = view.Outcome, Failed = !string.IsNullOrEmpty(view.Failure),
-                Vision = LanVisionFrame.Project(view.Vision),
-                Entities = view.Entities.ToArray(),
+                Vision = includeSharedRows ? LanVisionFrame.Project(view.Vision) : null,
+                Entities = includeSharedRows ? view.Entities.ToArray() : null,
                 Buildings = view.Buildings.Select(b => EncodeBuilding(b, view.Owner, serializer)).ToArray(),
                 Projectiles = view.Projectiles.ToArray(), Sites = view.Sites.ToArray(),
                 // The authored positions are public, but which headquarters
                 // slots are active can depend on the host's private seed.
-                PublicSites = view.PublicSites.Where(site => site.Kind != PlayableBuildingKind.Headquarters).ToArray(),
+                PublicSites = view.PublicSites.Where(site => includeHeadquarters || site.Kind != PlayableBuildingKind.Headquarters).ToArray(),
                 DiscoveredSites = view.DiscoveredSites.ToArray(),
                 MapRelayControl = view.MapRelayControl.ToArray(), ResearchAvailability = view.ResearchAvailability.ToArray(),
                 Research = view.OwnerResearch.ToArray(), Population = view.Population,
                 Events = view.MatchEvents.ToArray(), Impacts = view.Impacts.ToArray(), Sounds = view.Sounds.ToArray(),
-                IncomeEvents = view.IncomeEvents.ToArray(), GroundTrails = view.GroundTrails.ToArray(),
+                IncomeEvents = view.IncomeEvents.ToArray(), GroundTrails = view.GroundTrails.ToArray(), BattleMarks = includeBattleMarks ? view.BattleMarks.Pack() : null,
                 BuildingDestructions = view.BuildingDestructions.ToArray(), Wrecks = view.Wrecks.ToArray(),
                 ArtillerySupport = view.ArtillerySupport.ToArray(), Mines = view.Mines.ToArray(), MineBlasts = view.MineBlasts.ToArray(),
                 Scans = view.OrbitalScans.ToArray(), ScanLines = view.ScanLines.ToArray(), ScanTriangles = view.ScanTriangles.ToArray(),
-                Orbital = view.Orbital, Signals = view.TeamSignals.ToArray(), Domination = view.Domination,
+                Orbital = view.Orbital, Signals = view.TeamSignals.ToArray(), AlliedOrders = view.AlliedOrders.ToArray(), Domination = view.Domination,
                 RelayTransferRecipients = view.RelayTransferRecipients,
                 RelayRecipientIncome = view.RelayRecipientIncome.ToDictionary(pair => pair.Key, pair => pair.Value)
             };
@@ -98,9 +132,15 @@ namespace Spacewars.Runtime
         }
 
         internal PlayableSnapshot Materialize(PlayableProfile profile, OfflineParticipant[] roster, NavGeometry publicGeometry = null)
+            => Materialize(profile, roster, publicGeometry, seed: 0);
+
+        internal PlayableSnapshot MaterializeReplay(PlayableProfile profile, OfflineParticipant[] roster, int seed)
+            => Materialize(profile, roster, null, seed);
+
+        private PlayableSnapshot Materialize(PlayableProfile profile, OfflineParticipant[] roster, NavGeometry publicGeometry, int seed)
         {
             var serializer = LanJson.Serializer();
-            return new PlayableSnapshot(profile.ProfileId, profile.Revision, Generation, 0, Sequence, Tick, Status,
+            return new PlayableSnapshot(profile.ProfileId, profile.Revision, Generation, seed, Sequence, Tick, Status,
                 Paused, Outcome, Credits, publicGeometry, Entities, Buildings.Select(row => row.ToObject<PlayableBuildingSnapshot>(serializer)).ToArray(),
                 Projectiles, new PlayableRuntimeMetrics(0, 0, 0, 0, Failed ? 1 : 0), Failed ? "Хост сообщил об ошибке матча." : null,
                 Sites, IncomePerSecond, Vision.Materialize(), DiscoveredSites, Population, Impacts,
@@ -110,8 +150,8 @@ namespace Spacewars.Runtime
                 groundTrails: GroundTrails, buildingDestructions: BuildingDestructions, wrecks: Wrecks, publicSites: PublicSites,
                 mapRelayControl: MapRelayControl, relayTransferRecipients: RelayTransferRecipients,
                 relayRecipientIncome: RelayRecipientIncome, domination: Domination)
-                .WithMines(Mines, MineBlasts).WithOrbital(Orbital).WithOrbitalScans(Scans).WithScanLines(ScanLines, ScanTriangles)
-                .WithMatchEvents(Events).WithTeamSignals(Signals);
+                .WithBattleMarks(DecodeMarks()).WithMines(Mines, MineBlasts).WithOrbital(Orbital).WithOrbitalScans(Scans).WithScanLines(ScanLines, ScanTriangles)
+                .WithMatchEvents(Events).WithTeamSignals(Signals).WithAlliedOrders(AlliedOrders);
         }
     }
 

@@ -140,7 +140,7 @@ namespace Spacewars.Simulation
     {
         internal NavCrowd(NavPreparedCrowdStep frame,NavCrowd source)
         {
-            preparedStep=frame;ProductionEscape=source.ProductionEscape;IsUnitImmobile=source.IsUnitImmobile;AllowsMovingTurn=source.AllowsMovingTurn;AllowsExplorerYield=source.AllowsExplorerYield;
+            preparedStep=frame;ProductionEscape=source.ProductionEscape;IsUnitImmobile=source.IsUnitImmobile;AllowsMovingTurn=source.AllowsMovingTurn;GroundTurnForOrder=source.GroundTurnForOrder;AllowsExplorerYield=source.AllowsExplorerYield;
             // Capture the owner input for synchronous motion-body construction.
             // Parallel steering reads only the populated bodies.
             OwnedShortReverseDistance=source.OwnedShortReverseDistance;

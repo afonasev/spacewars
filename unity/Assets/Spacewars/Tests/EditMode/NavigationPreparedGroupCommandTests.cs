@@ -8,6 +8,24 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class NavigationPreparedGroupCommandTests
     {
+        [Test] public void LargeFormationTranslatesAllRoleOffsetsBeyondTwoSearchRings()
+        {
+            const double pitch = 4;
+            var direction = new NavPoint(1, 0);
+            var members = Enumerable.Range(0, 25).Select(i => new NavFormationLayout.Member(i + 1,
+                i < 5 ? PlayableEntityKind.Explorer : i < 20 ? PlayableEntityKind.Tank : PlayableEntityKind.Shkval,
+                new NavPoint(i / 5 * pitch, i % 5 * pitch), 1)).ToArray();
+            var offsets = NavFormationLayout.Offsets(members, pitch, direction);
+            double shift = pitch * 1.5;
+            double clearEdge = offsets.Min(offset => offset.X) + shift;
+
+            var destinations = NavFormationLayout.Destinations(members, default, direction, pitch, 20,
+                (_, point) => point.X >= clearEdge,
+                (_, point, _, other) => NavFormationLayout.SquaredDistance(point, other) >= pitch * pitch);
+
+            Assert.That(destinations, Is.EqualTo(offsets.Select(offset => new NavPoint(offset.X + shift, offset.Z)).ToArray()));
+        }
+
         private sealed class EqualIdentityKey
         {
             public override bool Equals(object other)=>other is EqualIdentityKey;

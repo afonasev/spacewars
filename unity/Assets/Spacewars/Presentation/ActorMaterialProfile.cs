@@ -33,11 +33,26 @@ namespace Spacewars.Presentation
         }
         public void Validate()
         {
-            if(id!="actor-industrial-finish-v1"||revision<1||(variant!="restrained"&&variant!="luminous"))throw new ArgumentException("Invalid actor material identity");
+            if(id!="actor-industrial-finish-v1"||revision<1||(variant!="restrained"&&variant!="luminous"&&variant!="enhanced"))throw new ArgumentException("Invalid actor material identity");
             foreach(var p in Parameters())if(float.IsNaN(p.Read())||float.IsInfinity(p.Read())||p.Read()<p.Minimum||p.Read()>p.Maximum)throw new ArgumentException("Invalid actor finish: "+p.Path);
         }
-        public static ActorMaterialProfile Load(string variant="restrained")
-        {if(variant!="restrained"&&variant!="luminous")throw new ArgumentException("Unknown material variant");var asset=Resources.Load<TextAsset>(variant=="restrained"?"ActorMaterialProfile":"ActorMaterialLuminousProfile");if(!asset)throw new InvalidOperationException("Missing actor finish profile");var p=JsonUtility.FromJson<ActorMaterialProfile>(asset.text);NativeGraphicsSettings.Apply(p.Parameters());if(!NativeGraphicsSettings.BloomEnabled)p.bloomIntensity=0;p.Validate();return p;}
+        public static ActorMaterialProfile Load(string variant=null)
+        {
+            variant ??= NativeGraphicsSettings.EnhancedMaterialsEnabled ? "enhanced" : "restrained";
+            var resource = variant switch {
+                "restrained" => "ActorMaterialProfile",
+                "enhanced" => "ActorMaterialEnhancedProfile",
+                "luminous" => "ActorMaterialLuminousProfile",
+                _ => throw new ArgumentException("Unknown material variant")
+            };
+            var asset = Resources.Load<TextAsset>(resource);
+            if (!asset) throw new InvalidOperationException("Missing actor finish profile: " + resource);
+            var profile = JsonUtility.FromJson<ActorMaterialProfile>(asset.text);
+            NativeGraphicsSettings.Apply(profile.Parameters());
+            if (!NativeGraphicsSettings.BloomEnabled) profile.bloomIntensity = 0;
+            profile.Validate();
+            return profile;
+        }
         public void ApplyWreck(Renderer renderer,Color sun)
         {
             // Only counter a warm key light. The epsilon prevents division by zero;
@@ -82,6 +97,19 @@ namespace Spacewars.Presentation
             else if(role.Contains("neutral-metal")||role.EndsWith("copper-metal")||role.EndsWith("guidance-copper")){{RecordFloatInput(renderer,slot,"_Metallic",metalMetallic);block.SetFloat("_Metallic",metalMetallic);}{RecordFloatInput(renderer,slot,"_Smoothness",metalSmoothness);block.SetFloat("_Smoothness",metalSmoothness);}}
             else if(role.EndsWith("structure")||role.EndsWith("foundation-concrete"))
             {{RecordFloatInput(renderer,slot,"_Metallic",0);block.SetFloat("_Metallic",0);}{RecordFloatInput(renderer,slot,"_Smoothness",structureSmoothness);block.SetFloat("_Smoothness",structureSmoothness);}if(material.HasProperty("_BaseColor")){var color=material.GetColor("_BaseColor");var lifted=Color.Lerp(color,Color.gray,darkLift);lifted.a=color.a;{RecordColorInput(renderer,slot,"_BaseColor",lifted);block.SetColor("_BaseColor",lifted);}}}
+            else if (role.EndsWith("-canopy") || role.EndsWith("-armor") || role.EndsWith("-rubber") || role.EndsWith("-steel"))
+            {
+                // These slots normally inherit the authored Lit material. Restore its
+                // values when switching back after a live override.
+                if (variant == "enhanced" || block.HasFloat("_Smoothness"))
+                {
+                    bool glass = role.EndsWith("-canopy"), rubber = role.EndsWith("-rubber"), steel = role.EndsWith("-steel");
+                    float smoothness = glass ? .83f : rubber ? .13f : steel ? metalSmoothness : armorSmoothness;
+                    float metal = glass || rubber ? 0 : steel ? metalMetallic : armorMetallic;
+                    block.SetFloat("_Smoothness", variant == "enhanced" ? smoothness : material.GetFloat("_Smoothness"));
+                    block.SetFloat("_Metallic", variant == "enhanced" ? metal : material.GetFloat("_Metallic"));
+                }
+            }
             if(role=="hangar-platform-neutral-metal"){RecordColorInput(renderer,slot,"_BaseColor",new Color(hangarPlatformGray,hangarPlatformGray,hangarPlatformGray,1));block.SetColor("_BaseColor",new Color(hangarPlatformGray,hangarPlatformGray,hangarPlatformGray,1));}
             if(role.EndsWith("emissive")&&material.HasProperty("_EmissionColor")){RecordColorInput(renderer,slot,"_EmissionColor",material.GetColor("_EmissionColor")*emissionGain);block.SetColor("_EmissionColor",material.GetColor("_EmissionColor")*emissionGain);}
             if(owner.HasValue&&(role.EndsWith("team-primary")||role.EndsWith("team-emissive")))

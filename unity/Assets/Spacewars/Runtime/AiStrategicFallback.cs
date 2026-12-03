@@ -220,6 +220,7 @@ namespace Spacewars.Runtime
             var difficulty=AiProfile.BehaviorDifficulty(o.Difficulty);
             var threshold=ai.Value("armies.retreatThreatRatio");
             PlayableAiAction choice=null;
+            var contestedRelays=o.Sites.Where(s=>s.Contested&&s.Site.Kind==PlayableBuildingKind.RelayTower).ToArray();
             foreach(var unit in friends.Where(u=>committedAssault?.Contains(u.Id)!=true&&AiRelayObjectives.Available(o,u)&&!u.Departing).OrderBy(u=>u.Id))
             {
                 var close=enemies.Where(e=>CanHit(e,unit)&&Distance(e.Position,unit.Position)<=
@@ -239,13 +240,40 @@ namespace Spacewars.Runtime
                     if((unit.ExactHealth??unit.Health)>volley+inbound && !LastStand(o,p,unit,close,travelTime))
                     {reserved.Add(unit.Id);continue;}
                 }
+                var relay=PlayableUnitRules.Aircraft(unit.Kind)?null:contestedRelays.FirstOrDefault(s=>
+                    Distance(s.Site.Position,unit.Position)<=p.RelayCaptureRadius);
+                var blockers=relay==null?Array.Empty<PlayableEntitySnapshot>():enemies.Where(e=>
+                    !PlayableUnitRules.Aircraft(e.Kind)&&Distance(e.Position,relay.Site.Position)<=p.RelayCaptureRadius).ToArray();
+                bool contested=blockers.Length>0;
+                if(contested)close=close.Concat(blockers).Distinct().ToArray();
                 if(close.Length==0){if(retreating&&unit.Moving)reserved.Add(unit.Id);continue;}
                 var local=friends.Where(a=>Distance(a.Position,unit.Position)<=p.ExplorerVision).ToArray();
-                bool losing=Strength(p,close,local)+Cover(o,p,true,local)>threshold*(Strength(p,local,close)+Cover(o,p,false,close));
+                double friendlyForce=Strength(p,local,close)+Cover(o,p,false,close);
+                double hostileForce=Strength(p,close,local)+Cover(o,p,true,local);
+                bool losing=hostileForce>(contested?1:threshold)*friendlyForce;
+                if(contested&&!losing&&!retreating)
+                {
+                    var attack=AiRelayObjectives.Combat(o,p,new[]{unit},relay.Site.Id,1);
+                    if(attack==null)continue;
+                    reserved.Add(unit.Id);
+                    if(unit.CurrentOrder?.Kind!=PlayableTacticalOrderKind.Attack||unit.CurrentOrder.TargetId!=attack.TargetId)
+                        choice??=attack;
+                    continue;
+                }
                 if(!losing&&!retreating)continue;
-                if(difficulty==AiDifficulty.Recruit && (local.Length>1||PlayableUnitRules.HealthRatio(p,unit)>=ai.Value("positionDevelopment.repairHealth")))continue;
-                if(difficulty==AiDifficulty.Fighter && unit.Health>=unit.MaxHealth)continue;
-                var routes=o.RouteProofs.Where(r=>r.UnitId==unit.Id);
+                if(contested&&losing&&!retreating&&o.Difficulty is (AiDifficulty.Veteran or AiDifficulty.Expert)&&
+                    !unit.Moving&&unit.Queue?.Pending==null&&unit.CurrentOrder==null&&
+                    Distance(relay.Site.Position,unit.Position)>=p.RelayCaptureRadius/2&&Cover(o,p,true,new[]{unit})==0&&
+                    close.All(e=>!CanHit(e,unit)||Distance(e.Position,unit.Position)>
+                        Weapon(p,e,unit).Range+PlayableUnitRules.Radius(p,unit.Kind)+PlayableUnitRules.Radius(p,e.Kind)))
+                {
+                    reserved.Add(unit.Id);
+                    continue;
+                }
+                if(!contested&&difficulty==AiDifficulty.Recruit && (local.Length>1||PlayableUnitRules.HealthRatio(p,unit)>=ai.Value("positionDevelopment.repairHealth")))continue;
+                if(!contested&&difficulty==AiDifficulty.Fighter && unit.Health>=unit.MaxHealth)continue;
+                var routes=o.RouteProofs.Where(r=>r.UnitId==unit.Id&&
+                    (!contested||Distance(r.Goal,relay.Site.Position)>p.RelayCaptureRadius));
                 var ranked=routes.Select(r=>(Route:r,Rank:Rank(o,p,unit,r,friends,enemies)))
                     .Where(x=>x.Rank>0).OrderByDescending(x=>x.Rank).ThenBy(x=>AiExpansionPlanner.RouteLength(x.Route))
                     .ThenBy(x=>x.Route.TargetId);

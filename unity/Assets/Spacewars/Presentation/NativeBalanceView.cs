@@ -217,6 +217,20 @@ namespace Spacewars.Presentation
             icon.pickingMode=PickingMode.Ignore;icon.style.width=24;icon.style.height=24;icon.style.flexShrink=0;icon.style.marginRight=6;
             return icon;
         }
+        // A field may assign its object to a faction in any section, including new effects.
+        // Existing faction content belongs to the Federation; shared match settings have no owner.
+        private static readonly Dictionary<(string section,string item),string> ObjectFactions =
+            PlayableProfileMetadata.Fields.GroupBy(f=>(section:NativeBalanceLabels.Section(f),item:NativeBalanceLabels.Entity(f)))
+                .ToDictionary(g=>g.Key,g=>{
+                    var owner=g.Select(f=>f.Faction).FirstOrDefault(f=>f.HasValue);
+                    if(owner.HasValue)return PlayableFactions.Name(owner.Value);
+                    string section=g.Key.section;
+                    return section is "Юниты" or "Здания" || section==NativeBalanceLabels.Research || section==NativeBalanceLabels.Escalation
+                        ? PlayableFactions.Name(PlayableFaction.Federation):null;
+                });
+
+        private static string ContentFaction(string category,string item)=>
+            ObjectFactions.TryGetValue((category,item),out var owner)?owner:null;
         private void RenderTree()
         {
             var dirtyObjects=new HashSet<(string,string)>();
@@ -240,12 +254,22 @@ namespace Spacewars.Presentation
                 header.tooltip=choice==Changes?"Все отличия черновика от выбранной сохранённой версии, включая название.":"Открыть раздел. Остальные ветви дерева свернутся.";groups.Add(header);
                 if(!branch||expanded!=choice)continue;
                 var children=new VisualElement(){name="lab-children-"+choice};children.AddToClassList("lab-tree-children");groups.Add(children);
-                foreach(var item in Objects(choice))
+                foreach(var faction in Objects(choice).GroupBy(item=>ContentFaction(choice,item)))
                 {
-                    string obj=item;var action=OrbitalTheme.Action("",()=>OpenObject(choice,obj),"lab-object-"+obj.Replace('/','-').Replace(' ','-'),obj==entity&&choice==section);
-                    string glyph=NativeBalanceLabels.Glyph(obj);
-                    if(glyph!=null)action.Add(ObjectIcon(glyph,choice=="Юниты"));
-                    action.style.height=StyleKeyword.Auto;var label=new Label(obj){pickingMode=PickingMode.Ignore};label.AddToClassList("lab-tree-label");label.style.fontSize=14;label.style.flexShrink=1;label.style.whiteSpace=WhiteSpace.Normal;action.Add(label);action.EnableInClassList("lab-dirty",dirtyObjects.Contains((choice,obj)));children.Add(action);
+                    var container=children;
+                    if(faction.Key!=null)
+                    {
+                        container=new VisualElement{name="lab-faction-"+choice+"-"+faction.Key};children.Add(container);
+                        var title=OrbitalTheme.Text(faction.Key,"orbital-muted");
+                        title.style.marginTop=6;title.style.marginBottom=3;container.Add(title);
+                    }
+                    foreach(var item in faction)
+                    {
+                        string obj=item;var action=OrbitalTheme.Action("",()=>OpenObject(choice,obj),"lab-object-"+obj.Replace('/','-').Replace(' ','-'),obj==entity&&choice==section);
+                        string glyph=NativeBalanceLabels.Glyph(obj);
+                        if(glyph!=null)action.Add(ObjectIcon(glyph,choice=="Юниты"));
+                        action.style.height=StyleKeyword.Auto;var label=new Label(obj){pickingMode=PickingMode.Ignore};label.AddToClassList("lab-tree-label");label.style.fontSize=14;label.style.flexShrink=1;label.style.whiteSpace=WhiteSpace.Normal;action.Add(label);action.EnableInClassList("lab-dirty",dirtyObjects.Contains((choice,obj)));container.Add(action);
+                    }
 
                 }
             }
@@ -255,7 +279,7 @@ namespace Spacewars.Presentation
             if(draft==null){grid.Clear();return;}
             var available=PlayableProfileMetadata.Fields.Where(VisibleGameplayField).OrderBy(NativeBalanceLabels.Order).ToArray();var aiAvailable=NativeBalanceFields.AiLabFields;RenderTree();
             grid.Clear();fields.scrollOffset=Vector2.zero;string query=search.value?.Trim()??"";
-            var visible=available.Where(f=>query.Length==0?(section==Changes?Changed(f):NativeBalanceLabels.Section(f)==section&&NativeBalanceLabels.Entity(f)==entity):(NativeBalanceLabels.Section(f)+" "+f.Path+" "+GameplayLabel(f)+" "+GameplayHelp(f)+" "+NativeBalanceLabels.Entity(f)).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+            var visible=available.Where(f=>query.Length==0?(section==Changes?Changed(f):NativeBalanceLabels.Section(f)==section&&NativeBalanceLabels.Entity(f)==entity):(ContentFaction(NativeBalanceLabels.Section(f),NativeBalanceLabels.Entity(f))+" "+NativeBalanceLabels.Section(f)+" "+f.Path+" "+GameplayLabel(f)+" "+GameplayHelp(f)+" "+NativeBalanceLabels.Entity(f)).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).ToArray();
             context.style.display=section==Changes&&query.Length==0?DisplayStyle.None:DisplayStyle.Flex;
             context.text=query.Length>0?"Поиск по всем разделам · "+visible.Length+" параметров":section==Changes?Changes+" · "+ChangeCount:section+" / "+entity+" · "+visible.Length+" параметров";
             var aiVisible=aiAvailable.Where(f=>query.Length==0?(section=="ИИ"&&NativeBalanceLabels.AiEntity(f)==entity||section==Changes&&Changed(f)):("ИИ "+f.Group+" "+f.Path+" "+f.Label+" "+f.Description).IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0).ToArray();

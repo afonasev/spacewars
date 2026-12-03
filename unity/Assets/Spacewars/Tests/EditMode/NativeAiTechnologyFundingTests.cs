@@ -28,6 +28,23 @@ namespace Spacewars.Tests.EditMode
         {p=p??PlayableProfile.Default;b.ObserveBank(o.Credits);b.Expire(o.Tick,e=>!AiTechnologyFunding.IsFunding(e)||f.Valid(e,o,p,b,a));f.Reconcile(o,b,a);var plan=new AiTechnologyPlanner().Plan(o,p,AiProfile.Initial,b.Capture(),preferredFunding:f.Preferred(a));f.Observe(o,p,AiProfile.Initial,b,a,plan,allowed,protect);}
         private static (AiTechnologyFunding f,AiBudgetLedger b,AiDecisionArbiter a) Start(int cash=176)
         {var o=View(0,cash);var b=new AiBudgetLedger(o.OwnerId,71);return(new AiTechnologyFunding(o.OwnerId,71),b,new AiDecisionArbiter(AiProfile.Initial));}
+        [Test] public void SciencePrefersAnEmptyFootprintWhenAnotherLegalPadNeedsEvacuation()
+        {
+            var p=PlayableProfile.Default;
+            var basis=View(0,2000);
+            var site=basis.Sites.Single();
+            var occupied=site.Site.Slots[1];
+            var unit=new PlayableEntitySnapshot(501,basis.Owner,PlayableEntityKind.Tank,occupied.Position,
+                PlayableUnitRules.Health(p,PlayableEntityKind.Tank),false,0,0,0);
+            var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,basis.Generation,basis.Seed,0,0,
+                RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,2000,null,new[]{unit},basis.Buildings.ToArray(),
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:basis.Sites.ToArray()));
+            var candidates=new AiEconomyPlanner().InfrastructureRequests(view,p,new InfrastructureRequest(PlayableResearchKind.TankChassis,1))
+                .Where(c=>c.Legal).ToArray();
+            Assert.True(candidates.Any(c=>c.Action.SlotId==occupied.Id),"Occupied ground remains a legal fallback.");
+            Assert.AreNotEqual(occupied.Id,candidates.First().Action.SlotId);
+        }
+
         [Test] public void ScienceWithoutProducerHasNoInfrastructureOrFundingEvenForHeadquartersCompatibleResearch()
         {
             var p=PlayableProfile.Default;var o=View(0,10000,prerequisite:false,unit:PlayableEntityKind.Explorer,unitCount:50);

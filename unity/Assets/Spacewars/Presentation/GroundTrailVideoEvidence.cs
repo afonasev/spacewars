@@ -11,7 +11,7 @@ namespace Spacewars.Presentation
 {
  // Native Player evidence: supported scenario genesis, normal Move ingress and threaded
  // authority. No teleports, synthetic trail samples, synchronous Pump or hidden unit reveal.
- public sealed class GroundTrailVideoEvidence:MonoBehaviour
+ public sealed partial class GroundTrailVideoEvidence:MonoBehaviour
  {
   PlayableRuntime runtime;UnityHostRouteService routes;PlayableWorld world;Camera cam;GameObject scene;
   RenderTexture target;Texture2D pixels;string output;float started;long sequence;StreamWriter frames;
@@ -29,7 +29,18 @@ namespace Spacewars.Presentation
    IPlayableTerrain map=name=="moss"?(IPlayableTerrain)new MossHighlandMap():name=="meridian"?new WhiteMeridianMap():name=="basalt"?new BasaltCrownMap():name=="foundry"?new FoundryMap(new FoundryProfileData()):ThreeCrossingsMap.Default;
    var p=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),map);
    int actorCount=int.Parse(Environment.GetEnvironmentVariable("SPACEWARS_TRAIL_PROFILE_ACTORS")??"3");
-   if(actorCount!=3&&(!profileOnly||!(map is ThreeCrossingsMap)||(actorCount!=30&&actorCount!=50)))throw new InvalidOperationException("Scaled profile requires ThreeCrossings, profile mode and30 or50 actors");
+   bool dustComparison = Environment.GetEnvironmentVariable("SPACEWARS_DUST_COMPARISON") == "1";
+   if (dustComparison)
+   {
+    if (!(map is WhiteMeridianMap) || !profileOnly || actorCount != 30) throw new InvalidOperationException("Dust comparison requires the 30-vehicle Meridian profile scenario");
+    var store = NativeBalanceStore.ForApplication(PlayableBootstrap.LoadNormalProfile(), Path.Combine(output,"qa-balance.json"));
+    p = PlayableBootstrap.ComposeLobbyProfile(store.Active, new NativeLobbyConfiguration { WhiteMeridian = true });
+    map = p.AuthoredMap;
+    File.WriteAllText(Path.Combine(output,"profile.txt"), store.ActiveIdentity + " lifetime=" + p.GroundTrailLifetimeSeconds + " GPU=" + SystemInfo.graphicsDeviceName + " screen=" + Screen.width + "x" + Screen.height);
+    QualitySettings.vSyncCount = 0;
+    Application.targetFrameRate = -1;
+   }
+   if(!dustComparison&&actorCount!=3&&(!profileOnly||!(map is ThreeCrossingsMap)||(actorCount!=30&&actorCount!=50)))throw new InvalidOperationException("Scaled profile requires ThreeCrossings, profile mode and30 or50 actors");
    var roster=map is WhiteMeridianMap?new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("player-2",2,1,OfflineControl.Human),new OfflineParticipant("player-3",3,2,OfflineControl.Human),new OfflineParticipant("player-4",4,2,OfflineControl.Human)}:new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("player-2",2,2,OfflineControl.Human)};
    OfflineMatchConfiguration authored;
    if(map is MossHighlandMap moss)authored=moss.Configuration(p,7319,roster);
@@ -38,18 +49,18 @@ namespace Spacewars.Presentation
    else if(map is FoundryMap foundry){var a=foundry.Configuration(p,7319);authored=new OfflineMatchConfiguration(p,a.SourceIdentity,a.MapIdentity,a.RouteProvenance,7319,roster,a.Starts.ToArray(),a.Sites.ToArray(),a.Obstacles.ToArray(),Costs(a),terrain:map.Id);}
    else{var sites=map.Sites(p);var starts=sites.Where(s=>s.Kind==PlayableBuildingKind.Headquarters).Select((s,i)=>new OfflineStart("start-"+i,s.Id,s.Position,new NavPoint(s.Position.X+(i==0?10:-10),s.Position.Z),0,i+1)).ToArray();authored=new OfflineMatchConfiguration(p,"trail-video-genesis",map.Id,"authored-terrain",7319,roster,starts,sites,map.MovementBlockers.ToArray(),new double[starts.Length,starts.Length],terrain:map.Id);}
    var origin=FindLane(p,authored,name);if(double.IsNaN(origin.X)){Fail("No safe three-lane film location on "+name);yield break;}
-   var origins=actorCount==3?new[]{new NavPoint(origin.X,origin.Z-5),origin,new NavPoint(origin.X,origin.Z+5)}:FindGroupLanes(p,authored,actorCount);
+   var origins=actorCount==3?new[]{new NavPoint(origin.X,origin.Z-5),origin,new NavPoint(origin.X,origin.Z+5)}:(dustComparison ? DustComparisonLanes(p, authored, actorCount) : FindGroupLanes(p,authored,actorCount));
    if(origins==null){Fail("No safe separated group lanes for "+actorCount);yield break;}
    var kinds=new[]{PlayableEntityKind.Explorer,PlayableEntityKind.Tank,PlayableEntityKind.Shkval};
    var assigned=authored.Assignments[0];var starts2=authored.Starts.Select((s,i)=>new OfflineStart(s.Id,s.SiteId,s.Position,i==assigned?origins[0]:s.ExplorerAnchor,s.Heading,s.PinnedLogicalPlayer)).ToArray();
    var scenario=Enumerable.Range(1,actorCount-1).Select(i=>new OfflineScenarioUnit(1,kinds[i%3],origins[i])).ToArray();
    var config=new OfflineMatchConfiguration(p,"ground-trail-video-v1",map.Id,authored.RouteProvenance,7319,roster,starts2,authored.Sites.ToArray(),authored.Obstacles.ToArray(),Costs(authored),scenario:scenario,terrain:map.Id);
-   File.WriteAllText(Path.Combine(output,"scenario.txt"),"Native Player; normal threaded Move; seed=7319; map="+map.Id+"; genesis="+origin.X+","+origin.Z+"; lanes Explorer,Tank,Shkval; distance=14m; expiry=300ticks; local review, not human/device acceptance\n");
+   File.WriteAllText(Path.Combine(output,"scenario.txt"),"Native Player; normal threaded Move; seed=7319; map="+map.Id+"; genesis="+origin.X+","+origin.Z+"; lanes Explorer,Tank,Shkval; distance=14m; expiry="+p.GroundTrailLifetimeTicks+"ticks; local review, not human/device acceptance\n");
    scene=new GameObject("Ground trail native video");world=new PlayableWorld(scene.transform,p,staged:true);yield return world.Preparation;
    var light=new GameObject("Map sun").AddComponent<Light>();light.transform.SetParent(scene.transform);var lighting=IndustrialLightingProfile.Load(map.Id);lighting.ApplyScene(light);
    cam=new GameObject("Native video camera").AddComponent<Camera>();cam.transform.SetParent(scene.transform);cam.orthographic=true;cam.orthographicSize=9;cam.nearClipPlane=.1f;cam.farClipPlane=700;
    var focus=world.Point(new NavPoint(origin.X+7,origin.Z));cam.transform.position=focus+new Vector3(9,25,-21);cam.transform.LookAt(focus);cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=new Color(.10f,.12f,.14f);
-   if(actorCount!=3){focus=world.Point(new NavPoint(origins.Average(v=>v.X)+7,origins.Average(v=>v.Z)));cam.orthographicSize=25;cam.transform.position=focus+new Vector3(9,25,-21);cam.transform.LookAt(focus);}
+   if(actorCount!=3){focus=world.Point(new NavPoint(origins.Average(v=>v.X)+7,origins.Average(v=>v.Z)));cam.orthographicSize=dustComparison?16:25;cam.transform.position=focus+new Vector3(9,25,-21);cam.transform.LookAt(focus);}
    File.AppendAllText(Path.Combine(output,"scenario.txt"),"actors="+actorCount+"; origins="+string.Join(";",origins.Select(v=>v.X+","+v.Z))+"\n");
    cam.gameObject.AddComponent<VisibleShadowCoverage>().Configure(scene.transform,lighting);cam.gameObject.AddComponent<ContactOcclusionCamera>().Configure(ContactOcclusionProfile.Load());cam.gameObject.AddComponent<ActorGlowCamera>().Configure(ActorMaterialProfile.Load());cam.gameObject.AddComponent<CameraAntialiasing>().Configure(CameraAntialiasingProfile.Load());
    if(!profileOnly){target=new RenderTexture(1600,900,24){antiAliasing=CameraAntialiasingProfile.Load().Samples};target.Create();cam.targetTexture=target;pixels=new Texture2D(1600,900,TextureFormat.RGB24,false);}
@@ -66,6 +77,12 @@ namespace Spacewars.Presentation
    if(movers.Length!=actorCount){Fail("Expected "+actorCount+" owned movers; got "+movers.Length);yield break;}
    if(actorCount!=3)foreach(var e in movers)foreach(double offset in new[]{0d,14d}){var v=cam.WorldToViewportPoint(world.Point(new NavPoint(e.Position.X+offset,e.Position.Z)));if(v.z<=0||v.x<.03f||v.x>.97f||v.y<.03f||v.y>.97f){Fail("Group movement outside measured camera");yield break;}}
    foreach(var e in movers){var submit=runtime.TrySubmit(new PlayableCommand(runtime.Generation,++sequence,"player-1",PlayableCommandKind.Move,new[]{e.Id},new NavPoint(e.Position.X+14,e.Position.Z)));Debug.Log("TRAIL_MOVE "+e.Kind+" "+submit.Status);}
+   if (dustComparison)
+   {
+    var replay = CompareDust(cam, p);
+    while (replay.MoveNext()) yield return replay.Current;
+    yield break;
+   }
    var initialPositions=movers.ToDictionary(e=>e.Id,e=>e.Position);long commandTick=initial.Tick,firstMotion=-1,arrivalTick=-1,lastCapture=-10;int count=0,maxQuads=0;bool toggleOff=false,toggleOn=false;
    var startedKinds=new HashSet<PlayableEntityKind>();
    deadline=Time.realtimeSinceStartup+120;frames=new StreamWriter(Path.Combine(output,"frames.csv"));frames.WriteLine("frame,tick,quads,enabled");
@@ -87,17 +104,17 @@ namespace Spacewars.Presentation
     // One short preference demonstration after arrival; normal enabled state returns.
     if(!profileOnly&&arrivalTick>=0&&view.Tick>=arrivalTick+30&&!toggleOff){NativeGraphicsSettings.GroundTrailsEnabled=false;toggleOff=true;}
     if(!profileOnly&&arrivalTick>=0&&view.Tick>=arrivalTick+60&&!toggleOn){NativeGraphicsSettings.GroundTrailsEnabled=true;toggleOn=true;}
-    world.RenderGroundTrails(view);maxQuads=Math.Max(maxQuads,world.GroundTrailQuadCount);
+    world.RenderGroundTrails(view,cam);maxQuads=Math.Max(maxQuads,world.GroundTrailQuadCount);
     if(profileOnly){var sample=new NativeRouteFrameSample{Frame=++profileFrame,Generation=view.Generation,Tick=view.Tick,Sequence=view.Sequence,Elapsed=Time.realtimeSinceStartup-started,FrameMs=Time.unscaledDeltaTime*1000d,Units=view.Entities.Count,RouteServiceMs=routeMs,RenderMs=(System.Diagnostics.Stopwatch.GetTimestamp()-renderStart)*1000d/System.Diagnostics.Stopwatch.Frequency,UpdateMs=(System.Diagnostics.Stopwatch.GetTimestamp()-frameStart)*1000d/System.Diagnostics.Stopwatch.Frequency,MotionActor=selected.Any(e=>e.Moving)?selected[0].Id:0};frameProbe.Read(ref sample);profileFrames.TryWrite(sample);}
     if(!profileOnly&&view.Tick-lastCapture>=3)
     {
      lastCapture=view.Tick;yield return new WaitForEndOfFrame();cam.Render();var prior=RenderTexture.active;RenderTexture.active=target;pixels.ReadPixels(new Rect(0,0,1600,900),0,0);pixels.Apply();RenderTexture.active=prior;
      File.WriteAllBytes(Path.Combine(output,"frame-"+count.ToString("D5")+".png"),pixels.EncodeToPNG());if(count==10)Debug.Log("TRAIL_NATIVE_AA samples="+CameraAntialiasingDiagnostics.Samples(cam));frames.WriteLine(count+","+view.Tick+","+world.GroundTrailQuadCount+","+NativeGraphicsSettings.GroundTrailsEnabled);frames.Flush();count++;
     }
-    if(arrivalTick>=0&&view.Tick>=arrivalTick+330){
+    if(arrivalTick>=0&&view.Tick>=arrivalTick+p.GroundTrailLifetimeTicks+30){
      if(name!="foundry"&&maxQuads==0){Fail("No visible soft-surface trails");yield break;}
      if(name=="foundry"&&maxQuads!=0){Fail("Hard Foundry acquired trails");yield break;}
-     if(world.GroundTrailQuadCount!=0){Fail("Trails survived ten seconds after arrival");yield break;}
+     if(world.GroundTrailQuadCount!=0){Fail("Trails survived configured lifetime after arrival");yield break;}
      File.WriteAllText(Path.Combine(output,"PASS.txt"),"firstMotion="+firstMotion+" arrival="+arrivalTick+" final="+view.Tick+" maxQuads="+maxQuads+" frames="+count+"\n");frames.Dispose();frames=null;
      if(profileOnly){profileFrames.Dispose();float flushUntil=Time.realtimeSinceStartup+2;while(!profileFrames.IsStopped&&Time.realtimeSinceStartup<flushUntil)yield return null;if(!profileFrames.IsStopped||profileFrames.Failure!=null||profileFrames.Dropped!=0){Fail("Frame telemetry did not flush cleanly");yield break;}}
      Application.Quit(0);yield break;

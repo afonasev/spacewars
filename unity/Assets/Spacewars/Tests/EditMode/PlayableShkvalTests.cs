@@ -283,6 +283,10 @@ namespace Spacewars.Tests.EditMode
             // The assigned target is the neighbor: contact identity must come from physical collision.
             var shot=InjectRocket(source,neighbor,new BallisticFlight(new BallisticPoint(-8,.5,0),new BallisticPoint(0,.5,0),0,10));
             Assert.True((bool)Call("AdvanceRocket",shot,2d));
+            var marks=View().BattleMarks;
+            Assert.That(marks[0].Kind,Is.EqualTo(BattleMarkKind.Splash));
+            Assert.That(marks.Count,Is.EqualTo(lethal ? 2 : 1));
+            if(lethal) Assert.That(marks[1].Kind,Is.EqualTo(BattleMarkKind.Vehicle));
             if(lethal){Assert.False(Units.Contains(contact));var wrecks=(IDictionary)Domain.GetField("wrecks",Flags).GetValue(domain);Assert.True(wrecks.Contains(contact));}
             else Assert.AreEqual(p.TankHealth-20,Get<double>(contact,"Health"));
             Assert.AreEqual(p.TankHealth-10,Get<double>(neighbor,"Health"));
@@ -292,6 +296,9 @@ namespace Spacewars.Tests.EditMode
             int source=Spawn(PlayableOwner.Player,PlayableEntityKind.Shkval,-12,0),near=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Tank,-4,1.2),far=Spawn(PlayableOwner.Enemy,PlayableEntityKind.Tank,-4,-1.2);
             var shot=InjectRocket(source,near,new BallisticFlight(new BallisticPoint(-8,4,0),new BallisticPoint(-4,0,0),0,10));
             Assert.True((bool)Call("AdvanceRocket",shot,2d));Assert.AreEqual(p.TankHealth-10,Get<double>(near,"Health"));Assert.AreEqual(p.TankHealth-10,Get<double>(far,"Health"));
+            var marks=View().BattleMarks;
+            Assert.That(marks.Count,Is.EqualTo(1));
+            Assert.That(marks[0].Kind,Is.EqualTo(BattleMarkKind.Shell));
         }
         [Test]public void CenterPrerequisitePreservesPaidQueueAndBlocksRepeatPayment()
         {
@@ -368,6 +375,7 @@ namespace Spacewars.Tests.EditMode
             double expected=initiallyGuided?1.4:1.12;Assert.AreEqual(expected,(double)FieldObject(rocket,"BlastRadius"),1e-12);Assert.AreEqual(initiallyGuided,((ShkvalLaunchSnapshot)FieldObject(rocket,"Launch")).Upgraded);
             var marker=View().Projectiles.Single().Marker;Assert.NotNull(marker);var flight=(BallisticFlight)FieldObject(rocket,"Flight");double progress=Math.Min(1,(double)FieldObject(rocket,"Elapsed")/flight.Duration/Math.Max(1e-5,((BallisticContact)FieldObject(rocket,"Predicted")).Progress));
             Assert.AreEqual(p.ShkvalMarkerStartRadius+(expected-p.ShkvalMarkerStartRadius)*progress,marker.Radius,1e-12);
+            Assert.AreEqual(progress,marker.ContactProgress,1e-12);
             if(!initiallyGuided)CompleteGuidance(center);
             var data=p.CopyData();data.revision++;data.shkvalBaseBlastRadiusMultiplier=.6;data.shkvalBlastRadius=1.8;var changed=PlayableProfile.Create(data);Call("ApplyBalance",changed);
             byte[] bytes=(byte[])Call("CaptureWorldBytes",7,"blast");var restored=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,changed,7,"blast"});

@@ -107,7 +107,7 @@ namespace Spacewars.Runtime
         private void RecordArmy(PlayableOwner owner)
         {
             Fact(owner,MatchFactKind.Army,units.Values.Where(x=>x.Owner==owner).Sum(x=>PlayableUnitRules.Population(profile,x.Kind)));
-            foreach(PlayableEntityKind kind in Enum.GetValues(typeof(PlayableEntityKind)))Fact(owner,MatchFactKind.UnitCount,units.Values.Count(x=>x.Owner==owner&&x.Kind==kind),(int)kind);
+            foreach(PlayableEntityKind kind in Enum.GetValues(typeof(PlayableEntityKind)))if(kind!=PlayableEntityKind.Breacher||offline?.ProvingGround!=null)Fact(owner,MatchFactKind.UnitCount,units.Values.Count(x=>x.Owner==owner&&x.Kind==kind),(int)kind);
         }
         private void RecordBuildingCount(PlayableOwner owner,PlayableBuildingKind kind)=>Fact(owner,MatchFactKind.BuildingCount,buildings.Values.Count(b=>b.Owner==owner&&b.Kind==kind&&b.Ready&&b.Sale==null),(int)kind);
         private void RecordBuildingComplete(Building b){Fact(b.Owner,MatchFactKind.BuildingCompleted,TerritoryRules.Cost(profile,b.Kind),(int)b.Kind,b.Kind.ToString());RecordBuildingCount(b.Owner,b.Kind);}

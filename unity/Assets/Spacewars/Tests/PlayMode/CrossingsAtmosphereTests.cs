@@ -6,6 +6,71 @@ namespace Spacewars.Tests.PlayMode
 {
     public sealed class CrossingsAtmosphereTests
     {
+        [Test] public void NereidaHasMorningDriftAndEveningSnowWithClearIntervals()
+        {
+            var profile = CrossingsAtmosphereProfile.Load(polar: true);
+            for (int seed = 0; seed < 8; seed++)
+            {
+                var sky = new CrossingsAtmosphere(profile, seed);
+                bool drift = false, snow = false;
+                for (int t = 0; t < profile.cycleMinutes * 60; t += 5)
+                {
+                    float minute = (sky.StartMinute + t/60f) % profile.cycleMinutes;
+                    var weather = sky.Weather(t);
+                    if (minute >= 13 && minute <= 95) Assert.Zero(weather.y);
+                    if (minute <= 38 || minute >= 60) Assert.Zero(weather.x);
+                    Assert.Zero(weather.x * weather.y + weather.z);
+                    drift |= weather.y > .25f;
+                    snow |= weather.x > .25f;
+                }
+                Assert.IsTrue(drift && snow, "Both spells in cycle for seed " + seed);
+            }
+        }
+
+        [Test] public void HighlandShowersAreShortAndSlateDriesAfterEachShower()
+        {
+            var profile = CrossingsAtmosphereProfile.Load(highland: true);
+            Assert.IsTrue(profile.IsHighland);
+            var sky = new CrossingsAtmosphere(profile, 12);
+            int streak = 0, showers = 0;
+            for (int t = 0; t < profile.cycleMinutes * 60; t++)
+            {
+                var weather = sky.Weather(t);
+                Assert.Zero(weather.y + weather.z);
+                if (weather.x > 0) { streak++; continue; }
+                if (streak == 0) continue;
+                Assert.LessOrEqual(streak, profile.showerSeconds[1]);
+                Assert.Greater(sky.RoadWetness(t, 0), 0);
+                Assert.Zero(sky.RoadWetness(t + 42, 0));
+                streak = 0;
+                showers++;
+            }
+            Assert.Greater(showers, 2);
+        }
+
+        [Test] public void BasaltMistAndAshStayInTheirOwnLightWindows()
+        {
+            var profile = CrossingsAtmosphereProfile.Load(basalt: true);
+            for (int seed = 0; seed < 8; seed++)
+            {
+                var sky = new CrossingsAtmosphere(profile, seed);
+                bool mist = false, ash = false;
+                for (int seconds = 0; seconds < profile.cycleMinutes * 60; seconds += 3)
+                {
+                    float minute = (sky.StartMinute + seconds / 60f) % profile.cycleMinutes;
+                    var weather = sky.Weather(seconds);
+                    Assert.Zero(weather.x);
+                    if (minute >= 13 && minute <= 95) Assert.Zero(weather.z);
+                    if (minute <= 38 || minute >= 60) Assert.Zero(weather.y);
+                    mist |= weather.z > .25f;
+                    ash |= weather.y > .25f;
+                    Assert.AreEqual(Vector3.zero, sky.Weather(seconds, (26 - sky.StartMinute + profile.cycleMinutes) * 60),
+                        "Holding the lighting at midday keeps the road clear.");
+                }
+                Assert.IsTrue(mist && ash, "Both effects occur during a full cycle, seed " + seed);
+            }
+        }
+
         [TestCase(false), TestCase(true)] public void MatchClockAndWeatherAreRepeatableAndMostlyClear(bool city)
         {
             var profile = CrossingsAtmosphereProfile.Load(city);
@@ -126,6 +191,58 @@ namespace Spacewars.Tests.PlayMode
             }
             Assert.Greater(showers,0);
             Assert.Greater(drizzle,0);
+        }
+
+        [TestCase(false),TestCase(true)]
+        public void DryCloudSpellsLeavePrecipitationAndGroundDry(bool city)
+        {
+            var sky=new CrossingsAtmosphere(CrossingsAtmosphereProfile.Load(city),12);
+            int cloudSamples=0;
+            for (int t=0;t<86400;t+=11)
+            {
+                if (sky.DryCloudCover(t)<=0) continue;
+                Assert.AreEqual(Vector3.zero,sky.Weather(t));
+                Assert.Zero(sky.RoadWetness(t,0));
+                cloudSamples++;
+            }
+            Assert.Greater(cloudSamples,0);
+        }
+
+        [TestCase("GroveAtmosphere",true),TestCase("RangeAtmosphere",false)]
+        public void ValleyAndRangeHaveOccasionalDryClouds(string resource,bool expectDrizzle)
+        {
+            var sky=new CrossingsAtmosphere(CrossingsAtmosphereProfile.LoadResource(resource),12);
+            int clouds=0, drizzle=0;
+            for (int t=0;t<86400;t+=11)
+            {
+                var weather=sky.Weather(t);
+                Assert.Zero(weather.y+weather.z);
+                Assert.Less(weather.x,.45f);
+                if (weather.x>0) drizzle++;
+                if (sky.DryCloudCover(t)>0) { Assert.Zero(weather.x); clouds++; }
+            }
+            Assert.That(clouds,Is.InRange(1,86400/44));
+            Assert.AreEqual(expectDrizzle,drizzle>0);
+        }
+
+        [Test] public void LunarSunTurnsWithoutChangingBrightnessOrWeather()
+        {
+            var sky=new CrossingsAtmosphere(CrossingsAtmosphereProfile.LoadResource("LunarAtmosphere"),12);
+            var host=new GameObject("Lunar sun");
+            try
+            {
+                var sun=host.AddComponent<Light>();
+                sky.Illuminate(sun,0,0);
+                var rotation=sun.transform.rotation;
+                float power=sun.intensity;
+                double halfOrbit=sky.Profile.cycleMinutes*30;
+                sky.Illuminate(sun,halfOrbit,0);
+                Assert.AreEqual(31,sun.transform.eulerAngles.x,.01);
+                Assert.AreEqual(180,Quaternion.Angle(rotation,sun.transform.rotation),.01);
+                Assert.AreEqual(power,sun.intensity);
+                Assert.AreEqual(Vector3.zero,sky.Weather(halfOrbit));
+            }
+            finally { Object.DestroyImmediate(host); }
         }
 
         [Test] public void WeatherAssetsLoad()

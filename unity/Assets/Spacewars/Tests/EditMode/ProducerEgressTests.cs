@@ -20,12 +20,12 @@ namespace Spacewars.Tests.EditMode
             if(d.Navigation.Crowd.TryGet(id,out var actor))return actor;
             var u=Units[id];var air=u.GetType().GetField("Air").GetValue(u);return (NavUnit)air.GetType().GetField("Actor").GetValue(air);
         }
-        void Setup(PlayableBuildingKind building)
+        void Setup(PlayableBuildingKind building,PlayableOwner owner=PlayableOwner.Player)
         {
-            config=OfflineParticipantAuthorityTests.Config(3,true,seed:7);p=config.Profile;d=new PlayableDomain(p,1,config);
-            var hq=View.Buildings.Single(b=>b.Owner==PlayableOwner.Player&&b.Kind==PlayableBuildingKind.Headquarters);
-            Call("AddCredits",PlayableOwner.Player,10000d);
-            Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",hq.SiteId,1,building,hq.Id,PlayableOwner.Player,null));
+            config=OfflineParticipantAuthorityTests.Config(owner==PlayableOwner.Player?3:5,true,seed:7);p=config.Profile;d=new PlayableDomain(p,1,config);
+            var hq=View.Buildings.Single(b=>b.Owner==owner&&b.Kind==PlayableBuildingKind.Headquarters);
+            Call("AddCredits",owner,10000d);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",hq.SiteId,1,building,hq.Id,owner,null));
             Call("AdvanceFoundations");Call("AdvanceBuildings",100d);producer=View.Buildings.Single(b=>b.Kind==building).Id;
         }
         [TearDown] public void Cleanup(){if(d!=null){d.Navigation.ReleaseCommittedHostRoot();d.DestroyOwnedNavigation();d=null;}}
@@ -37,10 +37,10 @@ namespace Spacewars.Tests.EditMode
         {
             int id=(int)Call("SpawnUnit",position,owner,kind);Actor(id).Held=true;Actor(id).Outcome=NavigationOutcome.Held;return id;
         }
-        void Order(PlayableEntityKind kind)
+        void Order(PlayableEntityKind kind,PlayableOwner owner=PlayableOwner.Player)
         {
             var command=kind==PlayableEntityKind.Hawk?PlayableCommandKind.QueueHawk:kind==PlayableEntityKind.Explorer?PlayableCommandKind.QueueExplorer:kind==PlayableEntityKind.Shkval?PlayableCommandKind.QueueShkval:PlayableCommandKind.QueueTank;
-            Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(1,++sequence,config.Roster[0].Id,command,new[]{producer}),out _));
+            Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(1,++sequence,config.Roster[(int)owner].Id,command,new[]{producer}),out _));
         }
         void Safe()
         {
@@ -71,7 +71,59 @@ namespace Spacewars.Tests.EditMode
             for(int i=0;i<1800&&View.Entities.Count==initial;i++){Advance();Safe();moved|=!Actor(blocker).Position.Equals(origin);}
             Assert.AreEqual(initial+1,View.Entities.Count);Assert.True(moved);Assert.True(Actor(blocker).Held);Assert.False(Actor(blocker).Moving);
             Assert.AreEqual(health,View.Entities.Single(e=>e.Id==blocker).Health);Assert.IsEmpty(Producer.PrivateState.Orders);
+            if(kind!=PlayableEntityKind.Hawk)Assert.AreEqual(0,ExitWarnings());
         }
+        [TestCase(PlayableOwner.Player,OfflineControl.Human)]
+        [TestCase(PlayableOwner.Fifth,OfflineControl.Ai)]
+        public void LastReleasedUnitParksToTheSideWithoutAnotherOrder(PlayableOwner owner,OfflineControl control)
+        {
+            Setup(PlayableBuildingKind.Factory,owner);
+            Assert.AreEqual(control,config.Roster[(int)owner].Control);
+            var factory=Producer;
+            var exit=FactoryReleaseRules.Exit(p,factory.Position,factory.Heading,PlayableEntityKind.Tank);
+            var original=View.Entities.Select(e=>e.Id).ToArray();
+            Order(PlayableEntityKind.Tank,owner);
+            for(int i=0;i<1800&&Producer.PrivateState.Orders.Count>0;i++)Advance();
+            int id=View.Entities.Single(e=>!original.Contains(e.Id)).Id;
+            Assert.AreEqual(exit,Actor(id).Position,"The unit becomes independent at the normal release point");
+            Assert.IsEmpty(Producer.PrivateState.Orders);
+            Advance(120);
+            Safe();
+            double corridorGap=2*p.TankCollisionRadius+p.FactoryAssemblyGap;
+            Assert.GreaterOrEqual(Math.Abs(Actor(id).Position.X-exit.X),corridorGap-1e-8);
+            Assert.IsEmpty(Producer.PrivateState.Orders);
+            Assert.False(Actor(id).Moving);
+            var settled=Actor(id).Position;
+            Advance(120);
+            Assert.AreEqual(settled,Actor(id).Position);
+            Assert.AreEqual(0,ExitWarnings());
+        }
+
+        [Test] public void FactorySignalsOnceOnlyAfterItsHeldBlockerStopsClearance()
+        {
+            Setup(PlayableBuildingKind.Factory);
+            var exit=FactoryReleaseRules.Exit(p,Producer.Position,Producer.Heading,PlayableEntityKind.Tank);
+            int blocker=Spawn(exit,PlayableOwner.Enemy,PlayableEntityKind.Tank);
+            d.Navigation.Crowd.IsUnitImmobile=id=>id==blocker;
+            Order(PlayableEntityKind.Tank);
+            for(int i=0;i<1800&&Producer.PrivateState.Orders[0].Remaining>0;i++)Advance();
+            Assert.AreEqual(0,Producer.PrivateState.Orders[0].Remaining);
+            Assert.AreEqual(0,ExitWarnings());
+            Advance(30);
+            Assert.AreEqual(0,ExitWarnings());
+            Advance(300);
+            Assert.AreEqual(1,ExitWarnings());
+            Assert.AreEqual(FactoryReleaseRules.Closed,Producer.LaunchPhase);
+            Assert.AreEqual(exit,Actor(blocker).Position);
+
+            d.Navigation.Crowd.IsUnitImmobile=null;
+            for(int i=0;i<300&&Producer.PrivateState.Orders.Count>0;i++)Advance();
+            Assert.IsEmpty(Producer.PrivateState.Orders);
+            Assert.AreNotEqual(exit,Actor(blocker).Position);
+            Assert.AreEqual(1,ExitWarnings());
+        }
+        int ExitWarnings()=>View.MatchEvents.Count(e=>e.Kind==MatchEventKind.ProductionExit);
+
         [TestCase(false)][TestCase(true)] public void DenseMixedOwnerChainClearsWithoutOverlapAndHoldStaysAtNewSpot(bool air)
         {
             Setup(air?PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory);

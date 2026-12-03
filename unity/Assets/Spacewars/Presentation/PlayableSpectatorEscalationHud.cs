@@ -65,8 +65,20 @@ namespace Spacewars.Presentation
             float visibleRowsHeight=spectatorRows.Children()
                 .Where(row=>row.style.display.value!=DisplayStyle.None)
                 .Sum(row=>row.style.height.value.value);
-            spectatorTableScroll.style.height=spectatorHead.style.height.value.value+visibleRowsHeight+
+            float totalHeight=spectatorHead.style.height.value.value+visibleRowsHeight+
                 (overflow?spectatorTableScroll.horizontalScroller.style.height.value.value:0);
+            float bottom=root.resolvedStyle.height;
+            var mapFrame=compactMap?.parent;
+            if(mapFrame!=null&&mapFrame.resolvedStyle.display!=DisplayStyle.None&&mapFrame.worldBound.height>0)
+            {
+                var mapTop=root.WorldToLocal(mapFrame.worldBound.min);
+                if(mapTop.y>tableTop&&mapTop.x<Mathf.Min(maxWidth,spectatorPanel.style.width.value.value)+gutter)
+                    bottom=Mathf.Min(bottom,mapTop.y);
+            }
+            float availableHeight=bottom-tableTop-spectatorPrimaryControls.style.height.value.value-
+                (spectatorColorControls.style.display.value==DisplayStyle.Flex?spectatorColorControls.resolvedStyle.height:0)-gutter;
+            spectatorTableScroll.style.height=Mathf.Min(totalHeight,Mathf.Max(0,availableHeight));
+            spectatorTableScroll.verticalScrollerVisibility=ScrollerVisibility.Auto;
         }
         private void RegisterSpectatorTooltip(VisualElement element)
         {
@@ -113,7 +125,7 @@ namespace Spacewars.Presentation
                 var art=tile.Q<OrbitalPlaceholderImage>("ability-artwork");
                 art.SetId(ability.Id,state.ReinforcementQuote.Kind);
                 art.style.opacity=cooling?(float)data.orbitalUiCoolingArtworkOpacity:1;
-                var seconds=tile.Q<Label>("seconds");seconds.text=cooling?Math.Ceiling(wait).ToString():"✓";seconds.style.unityTextAlign=cooling?TextAnchor.MiddleCenter:TextAnchor.LowerRight;seconds.style.fontSize=cooling?11:8;seconds.style.color=cooling?Ink:Cyan;
+                tile.Q<Label>("seconds").text=cooling?Math.Ceiling(wait).ToString():string.Empty;
                 var edge=cooling?OrbitalTheme.Line:Cyan;tile.style.borderLeftColor=tile.style.borderRightColor=tile.style.borderTopColor=tile.style.borderBottomColor=edge;
                 tile.tooltip=OrbitalAbilities.Name(ability.Id)+(cooling?" · перезарядка · "+Math.Ceiling(wait)+" с":" · готово");
             }

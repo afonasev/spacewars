@@ -47,6 +47,14 @@ namespace Spacewars.Runtime
             if (choice != 0)
                 return Action(o, source, PlayableCommandKind.ChooseOrbital, choice);
 
+            if(Ready(o,OrbitalAbilities.ProtectiveMatrix))
+            {
+                var group=o.Entities.Where(unit=>!o.IsHostile(unit.Owner) && unit.TargetId!=0 && Visible(o,unit.Position));
+                var center=group.Select(unit=>(unit.Position,Count:MatrixBattleGroup(o,p,unit.Position)))
+                    .Where(candidate=>candidate.Count>0).OrderByDescending(candidate=>candidate.Count)
+                    .Select(candidate=>(NavPoint?)candidate.Position).FirstOrDefault();
+                if(center.HasValue)return Action(o,source,PlayableCommandKind.UseOrbital,OrbitalAbilities.ProtectiveMatrix,point:center.Value);
+            }
             if (Ready(o, OrbitalAbilities.NuclearStrike))
             {
                 var terms = Data(p);
@@ -112,6 +120,22 @@ namespace Spacewars.Runtime
             var home=o.Buildings.Where(b=>b.Owner==o.Owner&&b.Health>0&&(b.Kind==PlayableBuildingKind.Headquarters||b.Kind==PlayableBuildingKind.Outpost)).OrderBy(b=>D(b.Position,acquired.Position)).FirstOrDefault();
             return home==null?null:Action(o,source,PlayableCommandKind.Move,ids:new[]{acquired.Id},point:home.Rally);
         }
+        internal static bool MatrixCounterSucceeds(PlayableProfileData data,AiDifficulty difficulty,int seed,string owner,long strikeId)
+        {
+            double percent=difficulty switch {AiDifficulty.Expert=>data.orbitalMatrixExpertCounterPercent,
+                AiDifficulty.Veteran=>data.orbitalMatrixVeteranCounterPercent,_=>0};
+            return percent>0 && AiRandom.Key(seed,owner,"protective-matrix","counter-nuclear",strikeId)<(1UL<<32)*percent/100;
+        }
+
+        private static int MatrixBattleGroup(PlayableAiObservation o,PlayableProfile profile,NavPoint point)
+        {
+            var data=Data(profile);
+            if(!Visible(o,point)||!OrbitalRepairNanobots.TryLocate(profile,point,null,out var center))return 0;
+            int fighting=o.Entities.Count(unit=>!o.IsHostile(unit.Owner) && unit.TargetId!=0 && unit.Health>0 &&
+                OrbitalRepairNanobots.Contains(profile,center,data.orbitalNuclearRadius,unit));
+            return fighting>=data.orbitalMatrixBattleGroup?fighting:0;
+        }
+
         internal static int NuclearTargetCount(PlayableAiObservation observation, PlayableProfile profile,
             PlayableProfileData terms, NavPoint point)
         {
@@ -257,6 +281,7 @@ namespace Spacewars.Runtime
         {
             if(action.Kind==PlayableCommandKind.ChooseOrbital)return o.Orbital.Options.Contains(action.TargetId);
             if(!Ready(o,action.TargetId))return false;
+            if(action.TargetId==OrbitalAbilities.ProtectiveMatrix)return MatrixBattleGroup(o,p,action.Target)>0;
             if(action.TargetId==OrbitalAbilities.NuclearStrike)
                 return NuclearTargetCount(o,p,Data(p),action.Target)>=Data(p).orbitalNuclearMinimumTargets;
             if(action.TargetId==OrbitalAbilities.RepairNanobots)

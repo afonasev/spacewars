@@ -26,7 +26,7 @@ public sealed class PlayableSpectatorHudTests
         int Team(int index)=>index%2==0?firstTeam:secondTeam;
         Set("matchSetup",new NativeLobbyConfiguration{Participants=Enumerable.Range(0,count).Select(i=>new NativeLobbyParticipant{Name="Игрок "+(i+1),Team=Team(i),Color=i,Human=false}).ToList()});
         var players=Enumerable.Range(0,count).Select(i=>{
-            var owner=(PlayableOwner)i;var units=new[]{new PlayableEntitySnapshot(100+i,owner,hawks?PlayableEntityKind.Hawk:PlayableEntityKind.Tank,new NavPoint(i*4,0),150,false,0,0,0)};
+            var owner=(PlayableOwner)i;var units=new[]{new PlayableEntitySnapshot(100+i,owner,hawks?PlayableEntityKind.Hawk:PlayableEntityKind.Tank,new NavPoint(i*4,0),150,false,0,0,0,weaponSystemsLevel:1)};
             var research=new[]{new PlayableResearchOrderSnapshot(1,PlayableResearchKind.TankChassis,10+i,300,30,30,false,true),new PlayableResearchOrderSnapshot(2,PlayableResearchKind.ExplorerAssaultGuns,10+i,300,12,30,true,false),new PlayableResearchOrderSnapshot(3,PlayableResearchKind.ShkvalGuidance,10+i,0,0,30,false,false)};
             if(i==0)research=new[]{new PlayableResearchOrderSnapshot(1,PlayableResearchKind.TankChassis,70+i,300,12,30,true,false),new PlayableResearchOrderSnapshot(2,PlayableResearchKind.ExplorerAssaultGuns,70+i,0,0,30,false,false),new PlayableResearchOrderSnapshot(3,PlayableResearchKind.ShkvalGuidance,70+i,0,0,30,false,false)};
             if(armySystems)research=i==0?new[]{
@@ -339,6 +339,20 @@ public sealed class PlayableSpectatorHudTests
         Assert.AreEqual("+0/с",((Label)total[1]).text);
         Assert.AreEqual("0/0",((Label)total[2]).text);
     }
+    [Test] public void SplitFlagStaysAboveDividerWhenDiagnosticsReorder()
+    {
+        var panel=Get<VisualElement>("panelRoot");
+        Set("view",Fixture(2,domination:new PlayableDominationSnapshot(1,1,57,143)).Overview);
+        Call("UpdateDominationFlag");
+        var flag=panel.Q("domination-flag");
+        Assert.NotNull(flag);
+        panel.AddToClassList("local-split-screen");
+        var divider=new SplitScreenDividers();
+        panel.Add(divider);
+        OrbitalTheme.LayoutDeviceDiagnostics(panel);
+        Assert.Greater(panel.IndexOf(flag),panel.IndexOf(divider));
+    }
+
     [UnityTest] public IEnumerator FlagAndSpectatorTableKeepClearanceAcrossViewportWidths()
     {
         var root=Get<VisualElement>("root");
@@ -521,14 +535,14 @@ public sealed class PlayableSpectatorHudTests
         var frame=(PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null);Show(frame);
         var rows=Get<Dictionary<string,VisualElement>>("spectatorRowCache");var a=rows["Игрок 1"][6];var b=rows["Игрок 2"][6];var max=rows["Игрок 8"][6];
         Assert.AreEqual("2",a.Q<Label>("spectator-escalation-number").text);Assert.AreEqual(.5f,a.Q<OrbitalProgressRing>().Fraction);
-        Assert.That(a.Q("spectator-ability-1").tooltip,Does.Contain("готово"));Assert.AreEqual("✓",a.Q<Label>("seconds").text);Assert.IsEmpty(a.Query<Button>().ToList(),"Read-only observer abilities must never expose commands");
+        Assert.That(a.Q("spectator-ability-1").tooltip,Does.Contain("готово"));Assert.IsEmpty(a.Q<Label>("seconds").text);Assert.IsEmpty(a.Query<Button>().ToList(),"Read-only observer abilities must never expose commands");
         Assert.AreEqual("2",b.Q("spectator-ability-1").Q<Label>("seconds").text,"Common cooldown also gates an otherwise ready ability");
         Assert.AreEqual("5",b.Q("spectator-ability-"+secondAbility).Q<Label>("seconds").text,"Use speed-adjusted personal remaining time, rounded upward");
         Assert.True(b.Q<OrbitalProgressRing>().Pending);Assert.That(b[0].tooltip,Does.Contain("Ожидается выбор"));
         Assert.AreEqual("MAX",max.Q<Label>("spectator-escalation-number").text);Assert.AreEqual(1,max.Q<OrbitalProgressRing>().Fraction);Assert.AreEqual(compact?4:5,max[1].childCount,"All selected abilities remain visible even for an eliminated player");
         Assert.AreEqual(0,rows["Игрок 3"][6][1].childCount);Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateSpectatorHud");
         Assert.AreEqual("2",a.Q<Label>("spectator-escalation-number").text);Assert.AreEqual("5",b.Q("spectator-ability-"+secondAbility).Q<Label>("seconds").text);
-        Call("UpdateSpectatorEscalation",b,ready);Assert.AreEqual(1,b[1].childCount);Assert.AreEqual("✓",b.Q<Label>("seconds").text);Assert.AreEqual(DisplayStyle.None,b.Q<OrbitalCooldownSweep>().style.display.value);
+        Call("UpdateSpectatorEscalation",b,ready);Assert.AreEqual(1,b[1].childCount);Assert.IsEmpty(b.Q<Label>("seconds").text);Assert.AreEqual(DisplayStyle.None,b.Q<OrbitalCooldownSweep>().style.display.value);
     }
     [UnityTest] public IEnumerator EscalationColumnStaysAccessibleInNarrowPerspective()
     {
@@ -603,15 +617,21 @@ public sealed class PlayableSpectatorHudTests
             Assert.That(production[3].tooltip,Does.Contain(item.tooltip));
         Assert.That(production[3].tooltip,Does.Contain("Шквал").And.Not.Contain("Исследователь"));
 
-        Assert.AreEqual(4,upgrades.childCount);
-        Assert.That(upgrades.Query<OrbitalGlyph>().ToList().Select(g=>g.Kind),
+    }
+
+    [Test] public void CrowdedResearchShowsEveryFamilyWithIndividualIconAndTooltip()
+    {
+        Show(Fixture(2,allCompleted:true,crowded:true));
+        var upgrades=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][5];
+        Assert.Greater(upgrades.childCount,4);
+        var researchIcons=upgrades.Query<OrbitalGlyph>().ToList();
+        Assert.AreEqual(upgrades.childCount,researchIcons.Count,"Every displayed upgrade has its own artwork.");
+        Assert.That(researchIcons.Take(3).Select(g=>g.Kind),
             Is.EqualTo(new[]{"weapon-systems-3","defensive-systems-3","reinforced-concrete-2"}));
-        Assert.That(upgrades[3].Q<Label>().text,Is.EqualTo("…"));
-        foreach(var item in upgrades.Children().Take(3))
-            Assert.That(upgrades[3].tooltip,Does.Contain(item.tooltip.Split('\n')[0]));
-        Assert.That(upgrades[3].tooltip,Does.Not.Contain("Передовые оружейные системы"));
-        Assert.That(upgrades[3].tooltip,Does.Contain(PlayableResearchRules.Name(PlayableResearchKind.ExplorerRocketLauncher))
-            .And.Not.Contain(PlayableResearchRules.Name(PlayableResearchKind.ExplorerAssaultGuns)));
+        Assert.That(upgrades.Children().Select(tile=>tile.tooltip.Split('\n')[0]),
+            Does.Contain(PlayableResearchRules.Name(PlayableResearchKind.ExplorerRocketLauncher))
+                .And.Not.Contain(PlayableResearchRules.Name(PlayableResearchKind.ImprovedWeaponSystems)));
+        Assert.AreEqual(Wrap.Wrap,upgrades.style.flexWrap.value);
     }
     [Test] public void RepeatedPublicationsReuseArtworkAndRefreshUnitAndQueueKinds()
     {
@@ -654,6 +674,10 @@ public sealed class PlayableSpectatorHudTests
         Set("inspectionEntityId",11);Call("UpdateHud");Assert.False(root.Q<Button>("production-slot-0").enabledSelf);Assert.False(root.Q<Button>("production-slot-0").tooltip.Contains("отмен"));Assert.AreEqual(DisplayStyle.None,Get<OrbitalBattleRing>("battleRing").style.display.value);
         Call("ResearchClick",PlayableResearchKind.TankChassis);Call("ExecuteBattleAction","tank",false,false);Assert.AreEqual(0,Get<long>("sequence"));
         Call("SetSpectatorPerspective",PlayableOwner.Enemy);Assert.IsNull(Get<PlayableOwner?>("spectatorPerspective"));
+        Assert.AreEqual(0,Get<System.Collections.Generic.HashSet<int>>("selection").Count);
+        Call("InspectAsSpectator",100);Call("UpdateHud");
+        Assert.AreEqual(DisplayStyle.Flex,root.Q("selection-stats").style.display.value);
+        Assert.Greater(root.Q("applied-upgrades").childCount,0);
         Assert.AreEqual(0,Get<System.Collections.Generic.HashSet<int>>("selection").Count);
         }finally{
             var camera=Get<Camera>("cameraView");if(camera!=null)UnityEngine.Object.DestroyImmediate(camera.gameObject);Set("cameraView",null);
@@ -754,6 +778,13 @@ public sealed class PlayableSpectatorHudTests
             {
                 var raw=Fixture(count);var seeded=raw.Players.Select((player,i)=>player.WithOrbital(new OrbitalEscalationSnapshot(i==0?3:6,i==0?125:0,i==0?250:0,0,0,Enumerable.Range(1,i==0?3:5).Select(id=>new OrbitalAbilitySnapshot(id,id==2?17:id==3?42:0,60,1)).ToArray(),Array.Empty<int>()))).ToArray();var frame=(PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{seeded[0],seeded},null);Get<System.Collections.Generic.Dictionary<string,VisualElement>>("spectatorRowCache").Clear();Get<VisualElement>("spectatorRows").Clear();Set("spectatorSequence",-1L);Show(frame);Call("SetSpectatorPerspective",PlayableOwner.Player);Set("inspectionEntityId",10);Call("ApplyResponsiveHud",1600/scale);Call("UpdateHud");Call("UpdateSpectatorHud");yield return null;yield return null;
                 Assert.AreEqual(count,Get<Dictionary<string,VisualElement>>("spectatorRowCache").Count);var rows=Get<VisualElement>("spectatorRows");Assert.LessOrEqual(rows.worldBound.xMax,root.worldBound.xMax);var firstPlayer=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"];Assert.AreEqual(7,firstPlayer.childCount);Assert.Less(rows.worldBound.yMax,500);
+                Assert.Greater(firstPlayer.resolvedStyle.backgroundColor.a,0,"The player row supplies the background.");
+                foreach(int column in new[]{3,4,5})
+                {
+                    Assert.Greater(firstPlayer[column].childCount,0);
+                    foreach(var tile in firstPlayer[column].Children())
+                        Assert.Zero(tile.resolvedStyle.backgroundColor.a,$"Icon background in column {column}");
+                }
                 Capture(texture,System.IO.Path.Combine(folder,"r7-"+count+"-players.png"));
                 if(count==8)
                 {
@@ -794,7 +825,7 @@ public sealed class PlayableSpectatorHudTests
                     yield return null;yield return null;
                     Capture(texture,System.IO.Path.Combine(folder,"compact-columns.png"));
                     foreach(var (column,tile,file) in new[]{
-                        (3,2,"units-overflow.png"),(4,3,"production-overflow.png"),(5,3,"upgrades-overflow.png")})
+                        (3,2,"units-overflow.png"),(4,3,"production-overflow.png"),(5,3,"upgrade-icon-tooltip.png")})
                     {
                         firstPlayer[column][tile].Focus();
                         yield return null;yield return null;

@@ -360,11 +360,14 @@ namespace Spacewars.Runtime
         internal static PlayableAiAction Combat(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot[] units,int site,long actionId)
         {
             var relay=o.Sites.FirstOrDefault(s=>s.Site.Id==site);if(relay==null)return null;
-            var enemy=Enemies(o,p,relay.Site.Position).OrderByDescending(e=>Distance(e.Position,relay.Site.Position)<=p.RelayCaptureRadius)
+            bool CanAttack(PlayableEntitySnapshot unit,PlayableEntitySnapshot target)=>
+                PlayableUnitRules.CanDamage(unit.Kind,PlayableUnitRules.TargetFor(target.Kind))&&
+                o.RouteProofs.Any(r=>r.UnitId==unit.Id&&r.Kind==PlayableRouteTargetKind.VisibleEnemy&&r.TargetId==target.Id);
+            var enemy=Enemies(o,p,relay.Site.Position).OrderByDescending(e=>!PlayableUnitRules.Aircraft(e.Kind)&&Distance(e.Position,relay.Site.Position)<=p.RelayCaptureRadius)
                 .ThenBy(e=>units.Select(u=>Distance(u.Position,e.Position)).DefaultIfEmpty(double.MaxValue).Min()).ThenBy(e=>e.Id)
-                .FirstOrDefault(e=>units.Any(u=>o.RouteProofs.Any(r=>r.UnitId==u.Id&&r.Kind==PlayableRouteTargetKind.VisibleEnemy&&r.TargetId==e.Id)));
+                .FirstOrDefault(e=>units.Any(u=>CanAttack(u,e)));
             if(enemy==null)return null;
-            var ids=units.Where(u=>o.RouteProofs.Any(r=>r.UnitId==u.Id&&r.Kind==PlayableRouteTargetKind.VisibleEnemy&&r.TargetId==enemy.Id)).Select(u=>u.Id).ToArray();
+            var ids=units.Where(u=>CanAttack(u,enemy)).Select(u=>u.Id).ToArray();
             return new PlayableAiAction(actionId,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.Attack,ids,enemy.Position,
                 siteId:site,targetId:enemy.Id,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
         }

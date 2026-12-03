@@ -8,7 +8,6 @@ namespace Spacewars.Presentation
     {
         public string id="ground-trails-readable-soft-v1";public int revision=2;
         [SurfaceSetting("Appearance","Opacity","Strength of soft-ground impressions.","ratio",0,1,.02f)] public float opacity=.65f;
-        [SurfaceSetting("Appearance","Fade","Final fade duration, capped by the lifetime selected in Balance Lab.","s",.1f,10,.1f)] public float fadeSeconds=2.5f;
         [SurfaceSetting("Appearance","Soft edges","Feathered width of each contact strip.","ratio",.01f,.45f,.01f)] public float edgeSoftness=.14f;
         [SurfaceSetting("Appearance","Grass strength","Relative contrast on compressed moss and grass.","ratio",0,1,.02f)] public float grassStrength=1f;
         [SurfaceSetting("Appearance","Grain","Broken organic impression grain.","ratio",0,1,.02f)] public float grain=.24f;

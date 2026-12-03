@@ -21,8 +21,11 @@ Shader "Spacewars/ConstructionApron"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
             TEXTURE2D(_ConcreteTex); SAMPLER(sampler_ConcreteTex);
             TEXTURE2D(_FogMask); SAMPLER(sampler_FogMask);
             CBUFFER_START(UnityPerMaterial)
@@ -41,7 +44,8 @@ Shader "Spacewars/ConstructionApron"
                 // The authored concrete family's measured mean is calibration, not a tuning value.
                 half3 grain=clamp(SAMPLE_TEXTURE2D(_ConcreteTex,sampler_ConcreteTex,i.uv).rgb/.385,.65,1.35);
                 half3 surface=i.color.rgb*_BaseColor.rgb*lerp(grain,half3(1,1,1),i.color.a);
-                Light light=GetMainLight();half3 lit=surface*(SampleSH(normalize(i.normalWS))+light.color*saturate(dot(normalize(i.normalWS),light.direction)));
+                Light light=GetMainLight();half3 lit=surface*(FrontierLocalIrradiance(i.positionWS,normalize(i.normalWS))+SampleSH(normalize(i.normalWS))+light.color*saturate(dot(normalize(i.normalWS),light.direction)));
+                lit=FrontierSurface(lit,normalize(i.normalWS),i.positionWS,light,.23,1);
                 half fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,i.positionWS.xz/(2*_FogBounds.xy)+.5).r;
                 half grey=dot(lit,half3(.2126,.7152,.0722));lit=lerp(lit,grey.xxx,fog);
                 return half4(lerp(lit,_FogColor.rgb,fog),_BaseColor.a);

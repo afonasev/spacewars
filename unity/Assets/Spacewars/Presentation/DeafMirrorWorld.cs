@@ -81,6 +81,7 @@ namespace Spacewars.Presentation
                 cityMaterial.SetTexture("_Steel"+suffix,Resources.Load<Texture2D>("Environment/NullDock/Steel"+variant));
             }
             cityMaterial.SetTexture("_MirrorDistricts",MirrorDistricts);
+            cityMaterial.SetTexture("_CityFinishMap",Resources.Load<Texture2D>("Environment/WesternLunarRidge"));
             cityMaterial.SetTexture("_LunarPad",Resources.Load<Texture2D>("Environment/NaturalFrontier/Concrete"));
             cityMaterial.SetTexture("_LunarPadB",Resources.Load<Texture2D>("Environment/NaturalFrontier/Concrete-b"));
             cityMaterial.SetTexture("_LunarPadC",Resources.Load<Texture2D>("Environment/NaturalFrontier/Concrete-c"));
@@ -105,16 +106,19 @@ namespace Spacewars.Presentation
                 MirrorTalus(field,trench);
             }
             foreach(var bridge in map.Bridges) MirrorBridge(field,bridge);
-            EmitMirrorMesh(field,"Реголит и мосты");
-            foreach(var trench in map.Cuts)
-                EmitMirrorDetail("Слоистые борта разлома",level=>MirrorBanks(trench,level));
+            EmitCityMesh(field,"Реголит и мосты");
+            foreach(var trench in map.Cuts){
+                bool besideDeck=map.Bridges.Any(b=>(b.MinX==trench.MaxX || b.MaxX==trench.MinX)
+                    && b.MinZ<trench.MaxZ && b.MaxZ>trench.MinZ);
+                EmitCityDetail("Слоистые борта разлома",level=>MirrorBanks(trench,level,besideDeck));
+            }
             for(int i=0;i<map.Rocks.Count;i++){
                 var rock=map.Rocks[i];
                 int shape=(i/2+i%2)%3;
-                EmitMirrorDetail("Обнажение породы",level=>MirrorRock(rock,shape,level));
+                EmitCityDetail("Обнажение породы",level=>MirrorRock(rock,shape,level));
             }
             foreach(var site in map.Facilities)
-                EmitMirrorDetail("Оборудование обсерватории",level=>MirrorFacility(site,metal,level));
+                EmitCityDetail("Оборудование обсерватории",level=>MirrorFacility(site,metal,level));
         }
 
         // Scenery only. The inner loop meets the four actual edges of the playable ground.
@@ -210,13 +214,14 @@ namespace Spacewars.Presentation
             }
         }
 
-        static CityMesh MirrorBanks(NavObstacle trench,int level)
+        static CityMesh MirrorBanks(NavObstacle trench,int level,bool besideDeck)
         {
             var mesh=new CityMesh();
             var points=trench.Footprint.Vertices;
             var west=points.Where(p=>p.X==trench.MinX).OrderBy(p=>p.Z).ToArray();
             var east=points.Where(p=>p.X==trench.MaxX).OrderBy(p=>p.Z).ToArray();
             var shale=new Color(.32f,.32f,.37f);
+            int faceRole=besideDeck?MirrorAbutmentRole:0;
             var dust=new Color(.51f,.49f,.49f);
             int spans=Mathf.Max(1,Mathf.CeilToInt((float)(trench.MaxX-trench.MinX)/(level==0?2.8f:level==1?4.8f:8f)));
             foreach(int side in new[]{-1,1}){
@@ -248,7 +253,7 @@ namespace Spacewars.Presentation
                         var normal=Vector3.Cross(a[j]-a[j-1],b[j-1]-a[j-1]).normalized;
                         if(normal.z*side>0)normal=-normal;
                         var tint=j==1?dust:Color.Lerp(shale,dust,j%2==0?.28f:.08f);
-                        mesh.Quad(a[j-1],a[j],b[j],b[j-1],normal,tint,0);
+                        mesh.Quad(a[j-1],a[j],b[j],b[j-1],normal,tint,faceRole,side);
                     }
                     a=b;
                 }
@@ -273,10 +278,10 @@ namespace Spacewars.Presentation
                         var toeA=Vector3.Lerp(a[2],b[2],.25f);
                         var toeB=Vector3.Lerp(a[2],b[2],.79f)+Vector3.down*.58f;
                         var normal=Vector3.forward*(-side);
-                        mesh.Quad(upperA,upperB,crestB,crestA,Vector3.up,dust,0);
-                        mesh.Quad(crestA,crestB,toeB,toeA,normal,shale*.84f,0);
-                        mesh.Triangle(upperB,toeB,crestB,(normal+Vector3.right).normalized,shale,0);
-                        mesh.Triangle(upperA,crestA,toeA,(normal-Vector3.right).normalized,shale,0);
+                        mesh.Quad(upperA,upperB,crestB,crestA,Vector3.up,dust,faceRole,side);
+                        mesh.Quad(crestA,crestB,toeB,toeA,normal,shale*.84f,faceRole,side);
+                        mesh.Triangle(upperB,toeB,crestB,(normal+Vector3.right).normalized,shale,faceRole,side);
+                        mesh.Triangle(upperA,crestA,toeA,(normal-Vector3.right).normalized,shale,faceRole,side);
                         if(k==0 && clearance>6f){
                             var slab=Vector3.Lerp(a[0],b[0],.55f)+normal*(clearance*.29f);
                             slab.y=-7.98f;
@@ -298,12 +303,15 @@ namespace Spacewars.Presentation
             return mesh;
         }
 
+        // Surface roles shared with AntennaCitySurface.shader.
+        const int MirrorDeckRole=-3, MirrorAbutmentRole=-4;
+
         static void MirrorBridge(CityMesh field,NavObstacle bridge)
         {
             var deck=new Color(.42f,.46f,.49f);
             var edge=new Color(.28f,.31f,.33f);
             var collar=new Color(.59f,.50f,.38f);
-            field.Add(TerrainMesh.Prism(bridge,-1.2,.02),deck,2);
+            field.Add(TerrainMesh.Prism(bridge,-1.2,.05),deck,MirrorDeckRole);
             // Interpolate along the actual skewed banks, including on the rotated bridge.
             var corners=bridge.Footprint.Vertices.OrderBy(p=>p.X).ThenBy(p=>p.Z).ToArray();
             Vector3 DeckCorner(NavPoint point,float height)=>new Vector3((float)point.X,height,(float)point.Z);
@@ -312,14 +320,28 @@ namespace Spacewars.Presentation
                 var north=Vector3.Lerp(DeckCorner(corners[1],height),DeckCorner(corners[3],height),across);
                 return Vector3.Lerp(south,north,along);
             }
-            foreach(float side in new[]{.027f,.973f}){
-                field.Strip(DeckPoint(side,0,.06f),DeckPoint(side,1,.06f),1.25f,edge,4);
-                field.Strip(DeckPoint(side,.04f,.09f),DeckPoint(side,.96f,.09f),.32f,collar,4);
-                foreach(float along in new[]{.12f,.5f,.88f})
-                    field.Box(DeckPoint(side,along,.12f),new Vector3(.83f,.18f,.44f),collar,2);
+            // The shoe rests on undisturbed ground beyond the skewed lip.
+            foreach(int bank in new[]{0,1}){
+                var outward=Vector3.forward*(bank==0?-1:1);
+                Vector3 Toe(float across){
+                    float corner=Mathf.Clamp01(Mathf.Min(across,1-across)/.05f);
+                    return DeckPoint(across,bank,.018f)+outward*Mathf.Lerp(2,3.4f,corner);
+                }
+                float previous=0;
+                foreach(float across in new[]{.05f,.95f,1f}){
+                    field.Quad(DeckPoint(previous,bank,.05f),Toe(previous),Toe(across),
+                        DeckPoint(across,bank,.05f),Vector3.up,deck,MirrorDeckRole);
+                    previous=across;
+                }
             }
-            foreach(float along in new[]{.045f,.955f})
-                field.Strip(DeckPoint(.052f,along,.055f),DeckPoint(.948f,along,.055f),.66f,collar,4);
+            foreach(float side in new[]{.027f,.973f}){
+                var start=DeckPoint(side,0,.074f)-Vector3.forward*1.9f;
+                var end=DeckPoint(side,1,.074f)+Vector3.forward*1.9f;
+                field.Strip(start,end,1.08f,edge,4);
+                field.Strip(start+Vector3.up*.016f,end+Vector3.up*.016f,.30f,collar,4);
+                foreach(var shoe in new[]{start,DeckPoint(side,.5f,.074f),end})
+                    field.Box(shoe+Vector3.up*.055f,new Vector3(.86f,.12f,.46f),deck,2);
+            }
             foreach(float across in new[]{.22f,.78f}){
                 var hatch=DeckPoint(across,.26f,.065f);
                 field.FlatRect(hatch,2.45f,1.68f,edge,4);
@@ -412,51 +434,143 @@ namespace Spacewars.Presentation
             }
         }
 
-        static CityMesh MirrorRock(NavObstacle rock,int shape,int level){
+        // Theme -1 uses the subdued fractured-rock finish of the lunar surface shader.
+        const int OutcropTheme=-1;
+
+        static void RockTriangle(CityMesh mesh,Vector3 a,Vector3 b,Vector3 c,Vector3 outward,Color tint){
+            var n=Vector3.Cross(b-a,c-a);
+            if(n.sqrMagnitude<.0000001f)return;
+            n.Normalize();
+            mesh.Triangle(a,b,c,Vector3.Dot(n,outward)<0?-n:n,tint,0,OutcropTheme);
+        }
+
+        static CityMesh MirrorBoulder(NavObstacle rock){
             var mesh=new CityMesh();
             var points=rock.Footprint.Vertices;
-            int sides=level==0?points.Count:level==1?7:6;
-            var outline=Enumerable.Range(0,sides).Select(i=>{
-                var p=points[i*points.Count/sides];
+            Vector3 Corner(int i){
+                var p=points[i%points.Count];
                 return new Vector3((float)p.X,0,(float)p.Z);
-            }).ToArray();
-            var center=outline.Aggregate(Vector3.zero,(sum,p)=>sum+p)/sides;
-            var axis=new Vector3(shape==1?-.22f:.59f,0,1).normalized;
-            float Across(Vector3 p)=>Vector3.Dot(p-center,axis);
-            // Clip the same footprint into two plates. A narrow seam divides the
-            // low slab; the ridge meets along a single inclined crest.
-            int halves=shape==2?1:2;
-            for(int h=0;h<halves;h++){
-                var ring=new List<Vector3>();
-                float sign=h==0?-1:1, gap=shape==0?.16f:0;
-                for(int i=0;i<sides;i++){
-                    var p=outline[i];var q=outline[(i+1)%sides];
-                    if(halves==1){ring.Add(p);continue;}
-                    float dp=sign*Across(p)-gap,dq=sign*Across(q)-gap;
-                    if(dp>=0)ring.Add(p);
-                    if((dp<0)!=(dq<0))ring.Add(Vector3.Lerp(p,q,dp/(dp-dq)));
+            }
+            var middle=new Vector3((float)rock.CircleCenter.X,0,(float)rock.CircleCenter.Z);
+            // Put the cut where the nose turns into the long flank. Weight its
+            // position as well as its normal so it cannot migrate to mid-flank.
+            int scar=0;
+            float best=float.NegativeInfinity;
+            for(int i=0;i<points.Count;i++){
+                var a=Corner(i);var b=Corner(i+1);
+                var edge=b-a;
+                var normal=new Vector3(edge.z,0,-edge.x).normalized;
+                var offset=(a+b)*.5f-middle;
+                if(Vector3.Dot(normal,offset)<0)normal=-normal;
+                float score=Vector3.Dot(normal,new Vector3(-.48f,0,-.88f))-.095f*offset.x+.018f*edge.magnitude;
+                if(score>best){best=score;scar=i;}
+            }
+            var stone=new Color(.385f,.365f,.375f);
+            var fresh=new Color(.50f,.515f,.545f);
+            var crown=middle+new Vector3(2.75f,3.96f,.80f);
+            var scarNose=Corner(scar).x<Corner(scar+1).x?Corner(scar):Corner(scar+1);
+            Vector3 Shoulder(Vector3 p){
+                var d=p-middle;
+                var inset=Vector3.Lerp(p,middle,.12f+.025f*d.z);
+                float height=p==scarNose?2.45f:1.93f+.10f*d.x+.08f*d.z;
+                return inset+Vector3.up*height;
+            }
+            for(int i=0;i<points.Count;i++){
+                var a=Corner(i);var b=Corner(i+1);
+                var u=Shoulder(a);var v=Shoulder(b);
+                var outward=(a+b)*.5f-middle;
+                if(i==scar){
+                    // One oblique fracture runs from the high shoulder at the nose
+                    // to the foot of the adjoining face. The opposite half is intact.
+                    if(a.x>b.x){(a,b)=(b,a);(u,v)=(v,u);}
+                    RockTriangle(mesh,a,b,u,outward,fresh);
+                    RockTriangle(mesh,b,v,u,outward,stone*.92f);
+                }else{
+                    RockTriangle(mesh,a,b,v,outward,stone*.89f);
+                    RockTriangle(mesh,a,v,u,outward,stone*.89f);
                 }
-                var core=ring.Aggregate(Vector3.zero,(sum,p)=>sum+p)/ring.Count;
-                Vector3 Shoulder(Vector3 p){
-                    float along=(p.x-center.x)*.07f;
-                    float height=shape==0?1.03f+.34f*h+along:shape==1?
-                        Mathf.Max(.56f,2.95f-.64f*Mathf.Abs(Across(p))+along):1.92f+along;
-                    var v=Vector3.Lerp(p,core,shape==2?.21f:.10f);
-                    if(shape==1 && Mathf.Abs(Across(p))<.001f)v=p;
-                    return v+Vector3.up*height;
+                float faceTone=.96f+.09f*Mathf.Clamp(outward.x*.22f+outward.z*.16f,-1,1);
+                RockTriangle(mesh,u,v,crown,Vector3.up,stone*faceTone);
+            }
+            return mesh;
+        }
+
+        static CityMesh MirrorRock(NavObstacle rock,int shape,int level){
+            if(shape==2)return MirrorBoulder(rock);
+            var mesh=new CityMesh();
+            var points=rock.Footprint.Vertices;
+            var cuts=new SortedSet<double>(points.Select(p=>p.X));
+            float xmin=(float)cuts.Min,length=(float)(cuts.Max-cuts.Min);
+            if(level==0){
+                cuts.Add(cuts.Min+length*.43);
+                cuts.Add(cuts.Min+length*.70);
+            }
+            var stone=shape==0?new Color(.40f,.372f,.36f):new Color(.376f,.358f,.369f);
+            var vein=new Color(.65f,.60f,.56f);
+            var center=new Vector3((float)rock.CircleCenter.X,0,(float)rock.CircleCenter.Z);
+            // Slice at every footprint corner, including the inward notch. Loft
+            // only between neighbouring cuts so all tiers respect the same base.
+            var previous=new List<Vector3>(16);
+            var section=new List<Vector3>(16);
+            var tints=new List<Color>(16);
+            var previousTints=new List<Color>(16);
+            foreach(double cut in cuts){
+                double near=double.PositiveInfinity,far=double.NegativeInfinity;
+                for(int i=0;i<points.Count;i++){
+                    var a=points[i];var b=points[(i+1)%points.Count];
+                    if(cut==a.X){near=Math.Min(near,a.Z);far=Math.Max(far,a.Z);}
+                    if((a.X<cut)==(b.X<cut) || a.X==b.X)continue;
+                    double z=a.Z+(b.Z-a.Z)*(cut-a.X)/(b.X-a.X);
+                    near=Math.Min(near,z);far=Math.Max(far,z);
                 }
-                var crown=Shoulder(core)+Vector3.up*(shape==2?1.9f:shape==1?.05f:.10f);
-                var stone=shape==0?new Color(.48f,.44f,.43f):shape==1?new Color(.40f,.39f,.43f):new Color(.46f,.44f,.45f);
-                for(int i=0;i<ring.Count;i++){
-                    var p=ring[i];var q=ring[(i+1)%ring.Count];
-                    var u=Shoulder(p);var v=Shoulder(q);
-                    var wall=Vector3.Cross(q-p,u-p).normalized;
-                    if(Vector3.Dot(wall,p-core)<0)wall=-wall;
-                    if(shape!=1 || Mathf.Abs(Across(p))+Mathf.Abs(Across(q))>.001f)
-                        mesh.Quad(p,q,v,u,wall,stone*.78f,0);
-                    var n=Vector3.Cross(v-u,crown-u).normalized;
-                    mesh.Triangle(u,v,crown,n.y<0?-n:n,stone,0);
+                float x=(float)cut,t=(x-xmin)/length;
+                // Two lenses have separate ends. Their outer lips overhang a
+                // dark recess, while the top of each shelf draws back into stone.
+                float lower=Mathf.Max(0,1-Mathf.Abs((t-.43f)/.30f));
+                float upper=Mathf.Max(0,1-Mathf.Abs((t-.70f)/.35f));
+                float rough=Mathf.Sin(t*10.4f+.55f);
+                float height=(shape==1?3.05f:2.05f)*(.66f+.32f*t+.18f*Mathf.Sin(t*2.9f));
+                height*=1-.26f*Mathf.SmoothStep(0,1,(t-.78f)/.22f);
+                float endBevel=.16f*Mathf.Pow(Mathf.Abs(2*t-1),3);
+                float low=.20f+.055f*rough,high=.54f+.09f*Mathf.Sin(t*8.3f-.9f);
+                section.Clear();tints.Clear();
+                void Point(float across,float rise,Color surface){
+                    var foot=new Vector3(x,0,Mathf.Lerp((float)near,(float)far,across));
+                    section.Add(Vector3.Lerp(foot,center,endBevel*rise)+Vector3.up*(height*rise));
+                    tints.Add(surface);
                 }
+                Point(0,0,stone);
+                if(level<2){
+                    Point(.055f,low,stone*.76f);
+                    Point(.055f-.018f*lower,low+.09f*lower,Color.Lerp(stone*.82f,vein,lower));
+                    Point(.055f+.035f*lower,low+.115f*lower,Color.Lerp(stone,vein,Mathf.Sqrt(lower)));
+                    Point(.055f+.135f*lower,low+.14f*lower,stone*1.04f);
+                }
+                Point(.105f,high,stone*.78f);
+                Point(.105f-.025f*upper,high+.11f*upper,Color.Lerp(stone*.86f,vein,upper));
+                Point(.105f+.03f*upper,high+.13f*upper,Color.Lerp(stone,vein,Mathf.Sqrt(upper)));
+                Point(.105f+.15f*upper,high+.16f*upper,stone*1.06f);
+                Point(.21f+.09f*upper,.82f+.07f*rough,stone*.85f);
+                if(shape==0){
+                    Point(.47f,.94f,stone);
+                    Point(.50f,.74f,stone*.71f);
+                    Point(.54f,.78f,stone*.78f);
+                }
+                Point(.63f+.08f*rough,1.04f+.065f*Mathf.Sin(t*6f),stone*1.05f);
+                Point(.90f,.65f+.10f*t,stone*.91f);
+                Point(1,0,stone*.76f);
+                if(previous.Count!=0){
+                    for(int i=1;i<section.Count;i++){
+                        var a=previous[i-1];var b=section[i-1];var c=section[i];var d=previous[i];
+                        // Both triangles have the outward winding of the profile,
+                        // even where a mineral lip projects beyond the bed below.
+                        var n=Vector3.Cross(d-a,b-a)+Vector3.Cross(c-b,b-a);
+                        if(n.sqrMagnitude<.0000001f)continue;
+                        mesh.GradientQuad(a,d,c,b,n.normalized,previousTints[i],tints[i],0,OutcropTheme);
+                    }
+                }
+                (previous,section)=(section,previous);
+                (previousTints,tints)=(tints,previousTints);
             }
             return mesh;
         }
@@ -526,11 +640,33 @@ namespace Spacewars.Presentation
             mesh.Box(receiver,new Vector3(.55f,.52f,.64f),new Color(.66f,.55f,.40f),2);
         }
 
+        static void MirrorGlass(CityMesh mesh,Vector3 low,Vector3 high,Vector3 edge,Vector3 normal,int panel){
+            var blue=new Color(.27f,.35f,.45f);
+            var silver=new Color(.69f,.77f,.83f);
+            // The crest rises from left to right across all three tilted faces.
+            // Interpolate the reflection in vertex colour at every detail level.
+            float crest=.5f+.24f*panel;
+            var left=low-edge;
+            var right=low+edge;
+            void Band(float leftHeight,float rightHeight,Color from,Color to){
+                var nextLeft=Vector3.Lerp(low,high,leftHeight)-edge;
+                var nextRight=Vector3.Lerp(low,high,rightHeight)+edge;
+                mesh.GradientQuad(left,right,nextRight,nextLeft,normal,from,to,2);
+                left=nextLeft;
+                right=nextRight;
+            }
+            Band(crest-.25f,crest-.10f,blue,blue);
+            Band(crest-.075f,crest+.075f,blue,silver);
+            Band(crest+.10f,crest+.25f,silver,blue);
+            Band(1,1,blue,blue);
+        }
+
         static void MirrorReflectors(CityMesh mesh,Vector3 at,Color metal,int level){
             var steel=new Color(.28f,.31f,.34f);
-            var glass=new Color(.21f,.26f,.34f);
-            mesh.Box(at+new Vector3(0,.40f,-3.57f),new Vector3(11.95f,.8f,1.66f),metal,1);
-            mesh.Box(at+new Vector3(0,1.05f,-3.57f),new Vector3(11.6f,.50f,1.37f),new Color(.36f,.40f,.43f),2);
+            var deck=new Color(.32f,.36f,.39f);
+            mesh.Box(at+new Vector3(0,.40f,-3.57f),new Vector3(11.95f,.8f,1.66f),new Color(.44f,.46f,.46f),2);
+            for(int plate=-1;plate<=1;plate++)
+                mesh.Box(at+new Vector3(3.86f*plate,1.05f,-3.57f),new Vector3(3.77f,.5f,1.37f),deck,2);
             if(level<2){
                 foreach(float x in new[]{-5.55f,0,5.55f})
                     MirrorBeam(mesh,at+new Vector3(x,1.3f,-4.16f),at+new Vector3(x,2.12f,-4.16f),.12f,steel);
@@ -551,7 +687,7 @@ namespace Spacewars.Presentation
                 var high=baseAt+new Vector3(0,6.42f,2.2f);
                 var edge=Vector3.right*1.16f;
                 var face=Vector3.Cross(high-low,edge).normalized;
-                mesh.Quad(low-edge,low+edge,high+edge,high-edge,face,glass,2);
+                MirrorGlass(mesh,low,high,edge,face,i);
                 mesh.Quad(low-edge,high-edge,high+edge,low+edge,-face,steel,2);
                 if(level<2)foreach(int side in new[]{-1,1})
                     MirrorBeam(mesh,low+edge*side,high+edge*side,.12f,metal);
@@ -561,8 +697,8 @@ namespace Spacewars.Presentation
                 }
             }
         }
-        void EmitMirrorDetail(string label,System.Func<int,CityMesh> build){
-            var renderer=EmitMirrorMesh(build(0),label);
+        void EmitCityDetail(string label,System.Func<int,CityMesh> build){
+            var renderer=EmitCityMesh(build(0),label);
             var close=renderer.GetComponent<MeshFilter>().sharedMesh;
             var normal=build(1).Finish(label);
             var far=build(2).Finish(label);
@@ -572,7 +708,7 @@ namespace Spacewars.Presentation
             renderer.gameObject.AddComponent<CrossingSceneryDetail>().Bind(detail);
             sceneryDetail.Add(detail);
         }
-        MeshRenderer EmitMirrorMesh(CityMesh batch,string label){
+        MeshRenderer EmitCityMesh(CityMesh batch,string label){
             var mesh=batch.Finish(label);
             terrainMeshes.Add(mesh);
             var node=new GameObject(label);

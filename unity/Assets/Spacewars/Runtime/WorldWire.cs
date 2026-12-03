@@ -839,7 +839,7 @@ namespace Spacewars.Runtime
             WriteObstacleView(w,m.MovementBlockers);
             WriteObstacleView(w,m.Solids);
             WriteObstacleView(w,crossings.Water);
-            }else if(m is FoundryMap foundry){Number(w,foundry.Scale);Number(w,foundry.UpperHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is BasaltCrownMap basalt){String(w,basalt.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is MossHighlandMap moss){String(w,moss.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is WhiteMeridianMap meridian){Number(w,meridian.Scale);Number(w,meridian.TerraceHeight);Number(w,meridian.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is CrimsonGroveMap grove){Number(w,grove.Scale);Number(w,grove.TerraceHeight);Number(w,grove.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is AntennaCityMap city){Number(w,city.Scale);Number(w,city.PlazaHeight);Number(w,city.BlockHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NullDockMap dock){Number(w,dock.TerraceHeight);Number(w,dock.ModuleHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NereidaMap nereida){Number(w,nereida.WaterDepth);Number(w,nereida.DeckThickness);Number(w,m.DirectFireHeight);}else if(m is DeafMirrorMap||m is StackedRampQualificationMap||m is AiTestMap||m is CampaignOpeningMap||m is ProvingGroundMap){Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else throw new ArgumentException("Unsupported native terrain binding.");
+            }else if(m is FoundryMap foundry){Number(w,foundry.Scale);Number(w,foundry.UpperHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is BasaltCrownMap basalt){String(w,basalt.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is MossHighlandMap moss){String(w,moss.SourceSha256);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is WhiteMeridianMap meridian){Number(w,meridian.Scale);Number(w,meridian.TerraceHeight);Number(w,meridian.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is CrimsonGroveMap grove){Number(w,grove.Scale);Number(w,grove.TerraceHeight);Number(w,grove.RidgeHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is AntennaCityMap city){Number(w,city.Scale);Number(w,city.PlazaHeight);Number(w,city.BlockHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NullDockMap dock){Number(w,dock.TerraceHeight);Number(w,dock.ModuleHeight);Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else if(m is NereidaMap nereida){Number(w,nereida.WaterDepth);Number(w,nereida.DeckThickness);Number(w,m.DirectFireHeight);}else if(m is ThermalRiftMap||m is DeafMirrorMap||m is StackedRampQualificationMap||m is AiTestMap||m is CampaignOpeningMap||m is ProvingGroundMap){Number(w,m.DirectFireHeight);WriteObstacleView(w,m.MovementBlockers);WriteObstacleView(w,m.Solids);}else throw new ArgumentException("Unsupported native terrain binding.");
             if(m is IRecastPhysicalTerrain physical)String(w,physical.LayeredNavigation.Binding);
             w.Write(m.Supports.Count);
             foreach(var s in m.Supports){String(w,s.Id);
@@ -888,6 +888,11 @@ namespace Spacewars.Runtime
                 foreach(var field in OrbitalProfileMetadata.BoostFields)Number(w,field.Read(profileData));
             }
             var nuclearDefaults = new PlayableProfileData();
+            if(OrbitalProfileMetadata.MatrixFields.Any(field=>field.Read(profileData)!=field.Read(nuclearDefaults)))
+            {
+                w.Write(0x4d415431);
+                foreach(var field in OrbitalProfileMetadata.MatrixFields)Number(w,field.Read(profileData));
+            }
             if(OrbitalNuclearRules.Fields.Any(field => field.Read(profileData) != field.Read(nuclearDefaults)))
             {
                 w.Write(0x4e554b31);
@@ -973,6 +978,7 @@ namespace Spacewars.Runtime
                 var data=p.CopyData();
                 foreach(var field in PlayableProfileMetadata.NewUnitTermFields)Number(w,field.Read(data));
             }
+            if(p.HasCustomBreacherTerms){w.Write(0x42524541);var terms=p.CopyData();foreach(var field in PlayableProfileMetadata.BreacherFields)Number(w,field.Read(terms));}
             if(p.HasCustomLeviathanTerms){w.Write(0x4C455649);var terms=p.CopyData();foreach(var field in PlayableProfileMetadata.LeviathanFields)Number(w,field.Read(terms));}
             if(p.HasCustomIglaTerms){w.Write(0x49474c41);var igla=p.CopyData();foreach(var field in PlayableProfileMetadata.IglaFields)Number(w,field.Read(igla));}
             if(p.HasCustomCerberusEngagementRange){w.Write(0x43455245);Number(w,p.CopyData().cerberusEngagementRange);}

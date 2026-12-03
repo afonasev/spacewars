@@ -966,7 +966,7 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableCommandStatus.Accepted,Send(a,1,PlayableCommandKind.SetRally,f,target:new NavPoint(-8,10)));Call(a,"AdvanceRally");Assert.True(Nav(a).Requests.TryDequeue(out var first));
             Nav(a).Answers.TryEnqueue(new NavigationAnswer(first,new NavPoint[0]));Nav(a).ApplyResults();
             var b=Restore(Bytes(a),p);Equal(a,b,-1);Call(a,"AdvanceRally");Call(b,"AdvanceRally");Equal(a,b,0);
-            var work=((IDictionary)D.GetField("rallyWork",F).GetValue(a))[f];Assert.AreEqual(1,work.GetType().GetField("Candidate").GetValue(work));
+            var work=((IDictionary)D.GetField("rallyWork",F).GetValue(a))[f];var lanes=(PlayableDomain.RallyLane[])work.GetType().GetField("Lanes").GetValue(work);Assert.AreEqual(1,lanes[0].Candidate);
             b=Restore(Bytes(b),p);for(int tick=0;tick<600;tick++){Deliver(a,tick);Deliver(b,tick);Call(a,"Step",1d/30);Call(b,"Step",1d/30);Equal(a,b,tick);}
             var receiptsA=(PlayableCommandReceipt[])Call(a,"DrainRallyReceipts");var receiptsB=(PlayableCommandReceipt[])Call(b,"DrainRallyReceipts");Assert.IsNotEmpty(receiptsA);Assert.AreEqual(Facts(receiptsA),Facts(receiptsB));Equal(a,Restore(Bytes(b),p),600);
         }

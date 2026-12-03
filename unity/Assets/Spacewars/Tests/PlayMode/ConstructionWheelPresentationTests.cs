@@ -1,14 +1,111 @@
 using System;
+using System.Collections;
+using System.IO;
+using System.Net;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using Spacewars.Input;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Spacewars.Presentation;
+using Spacewars.Runtime;
 using Spacewars.Simulation;
 using UnityEngine.UIElements;
 
 public sealed class ConstructionWheelPresentationTests
 {
+    [UnityTest]
+    public IEnumerator GuestConstructionCardSendsBuildToHost()
+    {
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        const int generation = 7;
+        var setup = new NativeLobbyConfiguration { MossHighland = true, NetworkRoom = true };
+        setup.InitializeParticipants();
+        setup.Participants.RemoveRange(1, setup.Participants.Count - 1);
+        var balance = new NativeBalanceStore(PlayableProfile.Default,
+            Path.GetFullPath(Path.Combine(Application.dataPath, "../Temp/guest-construction-balance.json")),
+            authoring: false);
+        var profile = PlayableBootstrap.ComposeLobbyProfile(balance.ReleasedProfile, setup);
+        using var host = new LanRoomHost("construction-fixture", "Construction fixture", "Moss", 4, setup);
+        var listing = (LanAnnouncement)typeof(LanRoomHost).GetField("announcement", fields).GetValue(host);
+        using var guest = new LanRoomGuest(new IPEndPoint(IPAddress.Loopback, listing.Port),
+            listing.RoomId, listing.Version, "Guest");
+        using var routes = new UnityHostRouteService();
+
+        IEnumerator WaitFor(Func<bool> ready, string step, PlayableRuntime match = null)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 20;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                host.Pump(Time.realtimeSinceStartupAsDouble);
+                guest.Pump();
+                if (match != null) routes.Service(match, profile.NavigationRequestsPerFrame);
+                if (ready()) yield break;
+                yield return null;
+            }
+            Assert.Fail("Timed out waiting for " + step);
+        }
+
+        yield return WaitFor(() => guest.Room?.Roster.Length == 2, "guest to join");
+        using var authority = PlayableRuntime.CreateLobbyMatch(profile, generation, host.Setup, startPaused: true);
+        host.Begin(authority, profile);
+        host.MarkHostPrepared();
+        yield return WaitFor(() => guest.Start != null && guest.Frame != null, "initial guest frame", authority);
+        guest.Ready();
+        yield return WaitFor(() => guest.Frame.Tick > 0, "running guest match", authority);
+
+        var gameObject = new GameObject("guest construction HUD");
+        try
+        {
+            var hud = gameObject.AddComponent<PlayableBootstrap>();
+            hud.enabled = false;
+            var type = typeof(PlayableBootstrap);
+            void Set(string name, object value) => type.GetField(name, fields).SetValue(hud, value);
+            object Get(string name) => type.GetField(name, fields).GetValue(hud);
+            object Call(string name) => type.GetMethod(name, fields).Invoke(hud, null);
+            PlayableSnapshot GuestView() => guest.Frame.Materialize(profile, Array.Empty<OfflineParticipant>());
+
+            int seat = guest.Start.Seats.Single();
+            var view = GuestView();
+            var home = view.Buildings.Single(b => b.Owner == view.Owner && b.Kind == PlayableBuildingKind.Headquarters);
+            var site = view.Sites.Single(s => s.Site.Id == home.SiteId);
+            int slot = site.Site.Slots.First().Id;
+            Set("profile", profile);
+            Set("view", view);
+            Set("generation", (long)generation);
+            Set("lanGuest", guest);
+            Set("localRosterIndex", seat);
+            Set("localBinding", new NativeLobbyParticipant { Human = true, DeviceId = 0 });
+            Set("selectedSite", home.SiteId);
+            Set("selectedSlot", slot);
+            Call("CreateHud");
+            Assert.That(Get("runtime"), Is.Null, "the guest has no local authority");
+            TestContext.WriteLine($"LAN construction profile {profile.ProfileId}@{profile.Revision}");
+
+            var ring = (OrbitalBattleRing)Get("battleRing");
+            var actions = (OfflinePadAction[])Call("CurrentBattleActions");
+            ring.ConfigureInput(false);
+            ring.Set(actions, "Строительство");
+            var factory = actions.Single(a => a.Command?.Building == PlayableBuildingKind.Factory);
+            Assert.That(ring.Q<Button>("radial-" + factory.Sector.Id).enabledSelf, Is.True);
+            ring.InvokeAction(factory.Sector.Id, false);
+            Assert.That(Get("sequence"), Is.EqualTo(1L), "the card submitted one guest command");
+
+            PlayableCommandReceipt receipt = null;
+            yield return WaitFor(() => (receipt = guest.DrainReceipts().SingleOrDefault(r =>
+                r.OwnerId == LanRoomHost.OwnerId(seat) && r.Sequence == 1)) != null, "host build receipt", authority);
+            Assert.That(receipt.Status, Is.EqualTo(PlayableCommandStatus.Applied));
+            yield return WaitFor(() => GuestView().Buildings.Any(b => b.Owner == view.Owner &&
+                b.SiteId == home.SiteId && b.SlotId == slot && b.Kind == PlayableBuildingKind.Factory),
+                "guest factory in the replicated frame", authority);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(gameObject);
+        }
+    }
+
     [TestCase(true)] [TestCase(false)]
     public void CapturedMineStartsFocusedAndARespectsAvailability(bool affordable)
     {
@@ -113,7 +210,7 @@ public sealed class ConstructionWheelPresentationTests
     [Test] public void ConstructionLabelsAndLocksUpdateWithoutChangingOtherMenus()
     {
         var ring=new OrbitalBattleRing();ring.ConfigureInput(false);var locked=Actions(150,"none");ring.Set(locked,"Строительство",locked[2].Sector.Id);
-        CollectionAssert.AreEqual(new[]{"Пулемётная","Ремонтная","Гаусс-башня"},ring.Query<Label>("radial-sector-title").ToList().Select(t=>t.text));
+        CollectionAssert.AreEqual(new[]{"Пулемётная","Ремонтная","Панцирь"},ring.Query<Label>("radial-sector-title").ToList().Select(t=>t.text));
         Assert.AreEqual(1,ring.Query<VisualElement>("radial-sector-lock").ToList().Count(v=>v.style.display.value==DisplayStyle.Flex));
         var available=Actions(0,"ready");ring.Set(available,"Строительство",available[2].Sector.Id);
         Assert.True(ring.Query<VisualElement>("radial-sector-lock").ToList().All(v=>v.style.display.value==DisplayStyle.None));

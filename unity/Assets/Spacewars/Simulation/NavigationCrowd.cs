@@ -126,6 +126,7 @@ namespace Spacewars.Simulation
             return true;
         }
         internal Func<int,bool> IsUnitImmobile {get;set;}
+        internal Func<int,NavGroundTurn> GroundTurnForOrder {get;set;}
         internal Func<int,bool> AllowsMovingTurn {get;set;}
         // Derived from the playable unit kind for the current frame.
         internal Func<int,bool> LeadsFormation {get;set;}
@@ -484,7 +485,7 @@ namespace Spacewars.Simulation
                     motion[i]=new NavMotionBody{Id=unit.Id,Position=unit.Position,Target=unit.Position,Heading=unit.Heading,Radius=unit.Radius};
                     continue;
                 }
-                int ownRouteIndex=unit.routeIndex,ownLocalIndex=unit.localIndex;bool ownMoving=unit.Moving;var ownOutcome=unit.Outcome;bool active=unit.Moving&&!unit.Held&&unit.routeIndex<unit.route.Length;var target=unit.Position;double speed=unit.Speed;bool missingTypedTarget=false;
+                int ownRouteIndex=unit.routeIndex,ownLocalIndex=unit.localIndex;bool ownMoving=unit.Moving;var ownOutcome=unit.Outcome;bool active=unit.Moving&&!unit.Held&&unit.routeIndex<unit.route.Length;var target=unit.Position;double speed=unit.Speed;bool missingTypedTarget=false; NavPoint? approachGuide=null;
                 if(active){
                     if (TryResumeDirectArrival(i)) { ownLocalIndex = unit.localIndex; ownRouteIndex = unit.routeIndex; }
                     else if(TryRetireInvalidRecastLocal(i))ownLocalIndex=unit.localIndex;
@@ -506,7 +507,30 @@ namespace Spacewars.Simulation
                             for(int candidate=unit.route.Length-1;candidate>=first;candidate--){
                                 var point=unit.route[candidate];
                                 if(recovering&&!RecastFormationMotion.DirectionalAllows(hint,typed,unit.Position,point))continue;
-                                if(!NavRecastIntervals.CanTarget(typed,preparedStep.RecastStates[i],origin,candidate,preparedStep.Reservation,out var swept,this,unit.Id,hint.SingleMoveDirect))continue;
+                                if(!NavRecastIntervals.CanTarget(typed,preparedStep.RecastStates[i],origin,candidate,preparedStep.Reservation,out var swept,this,unit.Id,hint.SingleMoveDirect))
+                                {
+                                    // A newly built solid can obstruct the end of a long leg.
+                                    // Keep following its clear part until the obstacle enters the local route view.
+                                    if (hint.CarriedRoute && point.Equals(unit.Goal) && unit.GoalLocation?.SurfaceId==origin.SurfaceId &&
+                                        NavRecastIntervals.NextPortal(typed,preparedStep.RecastStates[i].Cursor)==typed.Legs.Count &&
+                                        !PhysicalSweep(origin,point,unit.Radius))
+                                    {
+                                        double length=Distance(origin.Position,point);
+                                        double reach=profile.LocalDetourDistance;
+                                        if (length>reach && reach>profile.ArrivalTolerance)
+                                        {
+                                            var guide=new NavPoint(origin.Position.X+(point.X-origin.Position.X)*reach/length,
+                                                origin.Position.Z+(point.Z-origin.Position.Z)*reach/length);
+                                            if (PhysicalSweep(origin,guide,unit.Radius) &&
+                                                HeldSegmentFree(unit,unit.Position,guide) &&
+                                                NavRecastIntervals.Advance(typed,preparedStep.RecastStates[i],origin,guide,
+                                                    preparedStep.Reservation,out _,this,unit.Id) &&
+                                                TerrainClear(unit,unit.Position,guide))
+                                                approachGuide=guide;
+                                        }
+                                    }
+                                    continue;
+                                }
                                 // CanTarget already called this crowd's physical and HOLD
                                 // checks for the typed target. Keep the terrain traversal
                                 // and repeat the live checks when any input differs.
@@ -521,6 +545,14 @@ namespace Spacewars.Simulation
                                 if(recovering&&(!unit.GoalLocation.HasValue||!NavRecastIntervals.TryContinuationRejoin(typed,preparedStep.RecastStates[i],unit.Location,Array.Empty<NavPoint>(),0,unit.route,candidate,unit.GoalLocation.Value,preparedStep.Reservation,out int same,this,unit.Id,true)||same!=candidate))continue;
                                 selected=candidate;break;
                             }
+                            // Use the short approach only when the installed path has
+                            // no usable next waypoint. On a curved route the straight
+                            // endpoint can be blocked even while the next corner is clear.
+                            if (approachGuide.HasValue && (selected<0 ||
+                                selected+1<unit.route.Length && Distance(unit.Position,unit.route[selected])<=profile.ArrivalTolerance))
+                                selected=unit.route.Length-1;
+                            else
+                                approachGuide=null;
                             if(selected>=0)unit.routeIndex=selected;
                             else if(!recovering){active=false;missingTypedTarget=true;}
                             // A rejected straight bank connector is not a HOLD
@@ -541,7 +573,7 @@ namespace Spacewars.Simulation
                         // facing the destination may lead away from its ramp.
                         if(!local&&hint.Flags==NavFormationFrameHint.Guide&&hint.TargetLeg<0&&
                             !ClosesOnMotor(unit.Position,hint.Target,target))hint=default;
-                        target=CurrentMotionTarget(unit,hint);
+                        target=approachGuide ?? CurrentMotionTarget(unit,hint);
                     }
                     if(TryPreferredSpeed(unit.Id,out var preferred)){speed=Math.Min(speed,preferred);if(speed<=0){active=false;missingTypedTarget=false;}}
                 }else if(unit.routeIndex>=unit.route.Length)unit.Moving=false;
@@ -554,7 +586,8 @@ namespace Spacewars.Simulation
                 var arrivalHint=preparedStep?.Formation[i]??default;
                 bool directArrival = active && (arrivalHint.DirectArrival||arrivalHint.SingleMoveDirect) &&
                     target.Equals(unit.Goal) && unit.localIndex >= unit.localRoute.Length;
-                motion[i]=new NavMotionBody{DirectArrival=directArrival,LocalLookaheadSeconds=active&&preparedStep?.RecastRoutes[i]!=null&&unit.localIndex<unit.localRoute.Length&&speed>0?Math.Max(dt,Distance(unit.Position,target)/speed):0,OwnPaceCap=ownPaceCap,Id=unit.Id,Position=unit.Position,Target=target,Heading=unit.Heading,Radius=unit.Radius,Speed=speed,TurnSpeed=unit.TurnSpeed,ReverseDistance=unit.ReverseDistance,OwnedShortReverseDistance=ownedReverse,ReverseSpeedRatio=unit.ReverseSpeedRatio,ReverseConeRadians=unit.ReverseConeRadians,ExplorerMayYield=explorerMayYield,MovingTurn=active&&unit.localIndex>=unit.localRoute.Length&&AllowsMovingTurn?.Invoke(unit.Id)==true,Active=active,MissingTypedTarget=missingTypedTarget,OwnRouteIndex=ownRouteIndex,OwnLocalIndex=ownLocalIndex,OwnMoving=ownMoving,OwnOutcome=ownOutcome,TerminalSeed=preparedStep!=null&&preparedStep.TerminalSeeds[i]};
+                var turn=active?GroundTurnForOrder?.Invoke(unit.Id)??NavGroundTurn.None:NavGroundTurn.None;
+                motion[i]=new NavMotionBody{DirectArrival=directArrival,LocalLookaheadSeconds=active&&preparedStep?.RecastRoutes[i]!=null&&unit.localIndex<unit.localRoute.Length&&speed>0?Math.Max(dt,Distance(unit.Position,target)/speed):0,OwnPaceCap=ownPaceCap,Id=unit.Id,Position=unit.Position,Target=target,Heading=unit.Heading,Radius=unit.Radius,Speed=speed,TurnSpeed=unit.TurnSpeed,ReverseDistance=unit.ReverseDistance,OwnedShortReverseDistance=ownedReverse,ReverseSpeedRatio=unit.ReverseSpeedRatio,ReverseConeRadians=unit.ReverseConeRadians,ExplorerMayYield=explorerMayYield,GroundOrderArc=turn==NavGroundTurn.Open,TightFormationTurn=turn==NavGroundTurn.Formation,MovingTurn=active&&unit.localIndex>=unit.localRoute.Length&&AllowsMovingTurn?.Invoke(unit.Id)==true,Active=active,MissingTypedTarget=missingTypedTarget,OwnRouteIndex=ownRouteIndex,OwnLocalIndex=ownLocalIndex,OwnMoving=ownMoving,OwnOutcome=ownOutcome,TerminalSeed=preparedStep!=null&&preparedStep.TerminalSeeds[i]};
             }
             using(PerformanceProfile.Measure(ProfileStage.CrowdYield))PrepareProductionClearance(dt,motion,yieldQueue,yieldLabels);
             if(preparedStep!=null)RedirectOccupiedExitGuides(motion);
@@ -660,15 +693,15 @@ namespace Spacewars.Simulation
                     MarkNoProgress(unit);unit.blockedSeconds+=dt;
                     if(unit.noProgressTicks*dt>=profile.BlockedTimeoutSeconds){
                         // A body still on an intermediate segment can move away.
-                        // Keep the accepted route and keep sweeping the next step.
+                        // Keep the route and continue the bounded repair cadence.
                         // Terminal obstruction can ask for a replacement place.
                         if(unit.GoalLocation.HasValue && !NearArrivalSlot(unit, unit.GoalLocation.Value) &&
-                            CurrentMotorObstruction(i, false)){
+                            CurrentMotorObstruction(i, false))
                             unit.noProgressTicks=previousNoProgress;
+                        else{
+                            RejectMovingUnit(unit,NavigationOutcome.Blocked);
                             continue;
                         }
-                        RejectMovingUnit(unit,NavigationOutcome.Blocked);
-                        continue;
                     }
                     // A formation guide is temporary and may face an occupied lane.
                     // Repair toward accepted route intent;

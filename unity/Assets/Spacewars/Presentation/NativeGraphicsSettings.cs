@@ -21,8 +21,40 @@ namespace Spacewars.Presentation
             .Concat(Raw<ContactOcclusionProfile>("ContactOcclusionProfile").Parameters()).Concat(Raw<ActorMaterialProfile>("ActorMaterialProfile").Parameters())
             .Concat(Raw<TankMechanismProfile>("TankMechanismProfile").Parameters().Where(p=>p.Path=="visual.tankMechanism.modelScale"))
             .Concat(Raw<IndustrialLightingProfile>("IndustrialLightingProfile").Parameters()).Concat(Raw<IndustrialLightingProfile>("ThreeCrossingsLightingProfile").Parameters()).ToArray());
-        public static IEnumerable<string> PreferenceKeys=>Parameters.Select(p=>Key(p.Path)).Concat(new[]{Key("bloomEnabled"),Key("occlusionEnabled"),Key("groundTrailsEnabled"),Key("unitWrecksEnabled")});
+        internal static IEnumerable<string> ToggleKeys => new[] { Key("bloomEnabled"), Key("occlusionEnabled"), Key("groundTrailsEnabled"), Key("vehicleDustEnabled"), Key("unitWrecksEnabled"), Key("battleMarksMode"), Key("enhancedMaterialsEnabled") };
+        public static IEnumerable<string> PreferenceKeys => Parameters.Select(p => Key(p.Path)).Concat(ToggleKeys);
+        static int? battleMarksMode;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+        internal static int? BattleMarkBenchmarkMode;
+#endif
+        public static int BattleMarksMode
+        {
+            get
+            {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                if (BattleMarkBenchmarkMode.HasValue) return BattleMarkBenchmarkMode.Value;
+#endif
+                return battleMarksMode ??= Mathf.Clamp(PlayerPrefs.GetInt(Key("battleMarksMode"), 3), 0, 3);
+            }
+            set { battleMarksMode = Mathf.Clamp(value, 0, 3); NativePreferenceWriter.SetInt(Key("battleMarksMode"), battleMarksMode.Value); Changed?.Invoke("visual.battleMarks"); }
+        }
+        internal const string EnhancedMaterialsPath = "visual.enhancedMaterials.enabled";
+        public static bool EnhancedMaterialsEnabled
+        {
+            get => PlayerPrefs.GetInt(Key("enhancedMaterialsEnabled"), 0) != 0;
+            set
+            {
+                NativePreferenceWriter.SetInt(Key("enhancedMaterialsEnabled"), value ? 1 : 0);
+                ApplySurfaceKeyword(value);
+                Changed?.Invoke(EnhancedMaterialsPath);
+            }
+        }
         public static bool UnitWrecksEnabled{get=>PlayerPrefs.GetInt(Key("unitWrecksEnabled"),1)!=0;set{NativePreferenceWriter.SetInt(Key("unitWrecksEnabled"),value?1:0);Changed?.Invoke("visual.unitWrecks.enabled");}}
+        public static bool VehicleDustEnabled
+        {
+            get => PlayerPrefs.GetInt(Key("vehicleDustEnabled"), 1) != 0;
+            set { NativePreferenceWriter.SetInt(Key("vehicleDustEnabled"), value ? 1 : 0); Changed?.Invoke("visual.vehicleDust.enabled"); }
+        }
         public static bool GroundTrailsEnabled{get=>PlayerPrefs.GetInt(Key("groundTrailsEnabled"),1)!=0;set{NativePreferenceWriter.SetInt(Key("groundTrailsEnabled"),value?1:0);Changed?.Invoke("visual.groundTrails.enabled");}}
         public static bool BloomEnabled{get=>PlayerPrefs.GetInt(Key("bloomEnabled"),1)!=0;set{NativePreferenceWriter.SetInt(Key("bloomEnabled"),value?1:0);Changed?.Invoke("visual.actorFinish.bloomEnabled");}}
         public static bool OcclusionEnabled{get=>PlayerPrefs.GetInt(Key("occlusionEnabled"),1)!=0;set{NativePreferenceWriter.SetInt(Key("occlusionEnabled"),value?1:0);Changed?.Invoke("visual.contactOcclusion.enabled");}}
@@ -43,8 +75,17 @@ namespace Spacewars.Presentation
         public static void Apply(IEnumerable<SurfaceParameter> parameters){foreach(var p in parameters)p.Write(Read(p));}
         public static float RenderScale=>Read(Parameters.Single(p=>p.Path==RenderScalePath));
         public static void ApplyRenderScale(){var pipeline=UniversalRenderPipeline.asset;if(pipeline)pipeline.renderScale=RenderScale;}
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)] private static void InitializeRenderScale()=>ApplyRenderScale();
-        public static void Refresh(){ApplyRenderScale();Changed?.Invoke("*");}
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)] private static void InitializeGraphics()
+        {
+            ApplyRenderScale();
+            ApplySurfaceKeyword(EnhancedMaterialsEnabled);
+        }
+        private static void ApplySurfaceKeyword(bool enabled)
+        {
+            const string keyword = "SPACEWARS_ENHANCED_SURFACES";
+            if (enabled) Shader.EnableKeyword(keyword); else Shader.DisableKeyword(keyword);
+        }
+        public static void Refresh(){battleMarksMode=null;InitializeGraphics();Changed?.Invoke("*");}
         public static void Reset(){NativePreferenceWriter.Apply(()=>{foreach(var key in PreferenceKeys)PlayerPrefs.DeleteKey(key);});Refresh();}
         public static string Group(SurfaceParameter p)
         {

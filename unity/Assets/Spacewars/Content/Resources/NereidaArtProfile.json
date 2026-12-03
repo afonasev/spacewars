@@ -1,15 +1,15 @@
 {
   "id": "nereida-polar-shelf-v1",
-  "revision": 1,
-  "detailTile": 7,
+  "revision": 2,
+  "detailTile": 13,
   "variantScale": 24,
   "variantBlend": 0.06,
-  "detailContrast": 0.45,
+  "detailContrast": 0.75,
   "normalSlope": 0.15,
   "snowScale": 27,
-  "snowCoverage": 0.35,
+  "snowCoverage": 0.25,
   "strataSpacing": 0.8,
-  "strataContrast": 0.12,
-  "snowValue": 0.6,
-  "driftFeather": 2
+  "strataContrast": 0.28,
+  "snowValue": 0.48,
+  "driftFeather": 3
 }

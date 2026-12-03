@@ -56,7 +56,7 @@ namespace Spacewars.Tests.PlayMode
             try{
                 runtime=new PlayableRuntime(config,Generation,startPaused:true);host=new UnityHostRouteService();yield return Until(()=>runtime.IsPrepared&&host.CertifiedPublication?.RecastFoundationBuilds==1,"startup public native foundation");
                 Assert.Zero(runtime.Latest.Tick,"preparation did not advance live clock");Assert.True(runtime.Latest.Paused);
-                Assert.AreEqual(2,host.CertifiedPublication.RecastColdBuilds,"two distinct public ground clearances");
+                Assert.AreEqual(2,host.CertifiedPublication.RecastPublicStartupBuilds,"two distinct public ground clearances");
                 domain=Domain(runtime);ids=runtime.Latest.Entities.Where(e=>e.Owner==PlayableOwner.Player&&scenario.Any(s=>s.Kind==e.Kind&&s.Position.Equals(e.Position))).Select(e=>e.Id).OrderBy(x=>x).ToArray();Assert.AreEqual(8,ids.Length);
                 var kinds=ids.Select(id=>runtime.Latest.Entities.Single(e=>e.Id==id).Kind).ToArray();for(int i=0;i<8;i++)Assert.AreEqual(i%2==0?PlayableEntityKind.Tank:PlayableEntityKind.Explorer,kinds[i],"actual ingress actor order alternates clearance");
                 Assert.AreEqual(10,domain.Navigation.Crowd.Units.Count,"eight movers plus two default parked Explorers");

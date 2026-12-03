@@ -87,7 +87,7 @@ namespace Spacewars.Tests.PlayMode
             try{
                 runtime=new PlayableRuntime(config,Generation,startPaused:true);host=new UnityHostRouteService();yield return Until(()=>runtime.IsPrepared&&runtime.Latest.Paused&&host.CertifiedPublication?.RecastFoundationBuilds==1,"startup public native foundation");ThrowAwaited();
                 Assert.Zero(runtime.Latest.Tick,"preparation did not advance live clock");Assert.True(runtime.Latest.Paused);
-                Assert.AreEqual(2,host.CertifiedPublication.RecastColdBuilds,"two distinct public ground clearances");
+                Assert.AreEqual(2,host.CertifiedPublication.RecastPublicStartupBuilds,"two distinct public ground clearances");
                 domain=Domain(runtime);ids=runtime.Latest.Entities.Where(e=>e.Owner==PlayableOwner.Player&&scenario.Any(s=>s.Kind==e.Kind&&s.Position.Equals(e.Position))).Select(e=>e.Id).OrderBy(x=>x).ToArray();Assert.AreEqual(2,ids.Length);
                 Assert.True(ids.All(id=>runtime.Latest.Entities.Single(e=>e.Id==id).Kind==PlayableEntityKind.Explorer),"two source-validated small ground actors");
                 Assert.AreEqual(4,domain.Navigation.Crowd.Units.Count,"two movers plus two default parked Explorers");

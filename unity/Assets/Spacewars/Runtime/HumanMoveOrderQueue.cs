@@ -60,7 +60,12 @@ namespace Spacewars.Runtime
             // The legacy XZ flood cannot cross a semantic connector or retain a picked floor.
             if (head.Profile.AuthoredMap is IRecastPhysicalTerrain && head.RelaySiteId == 0) project=false;
             if(project&&HumanMoveDestination.CanPrepareInBackground(head.Profile,head.RelaySiteId)){
-                if(head.Preparation==null)head.Preparation=HumanMoveDestination.Prepare(head.Profile,head.View,head.Recipients,head.Intent.Target,head.RelaySiteId);
+                if(head.Preparation==null){
+                    if (head.RelaySiteId==0)
+                        destinations=HumanMoveDestination.TryResolveDirect(head.Profile,head.View,head.Recipients,head.Intent.Target);
+                    if (destinations!=null){pending.Dequeue();intent=head.Intent;return true;}
+                    head.Preparation=HumanMoveDestination.Prepare(head.Profile,head.View,head.Recipients,head.Intent.Target,head.RelaySiteId);
+                }
                 if(!head.Preparation.IsCompleted)return false;
                 // Always retire a failed preparation as well; it cannot wedge
                 // the queue or silently turn into an unprojected destination.

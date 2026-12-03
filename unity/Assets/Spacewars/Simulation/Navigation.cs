@@ -224,6 +224,9 @@ namespace Spacewars.Simulation
             }else for(int i=0;i<obstacles.Length;i++)if(Hit(i)){blocker=i;return false;}
             return true;
         }
+        internal static bool SweepsObstacle(NavObstacle obstacle, NavPoint from, NavPoint to, double radius, int physicalLayer)
+            => SweepHits(obstacle,from,to,radius,Math.Min(from.X,to.X)-radius,Math.Min(from.Z,to.Z)-radius,
+                Math.Max(from.X,to.X)+radius,Math.Max(from.Z,to.Z)+radius,physicalLayer);
         private static bool SweepHits(NavObstacle obstacle,NavPoint from,NavPoint to,double radius,
             double minX,double minZ,double maxX,double maxZ,int physicalLayer)
         {
@@ -294,6 +297,8 @@ namespace Spacewars.Simulation
         // future new-match defaults change.
         public const int CrowdV1HeadingIntervals=16,CrowdV1SpeedBands=2,CrowdV1NeighborCap=8;
         public const double CrowdV1LookaheadSeconds=1.2;
+        // Distance from the hull to a dynamic solid at which route planning includes it.
+        internal const double LocalObstacleRange = 10;
         internal const int LegacyWireValueCount=14,CrowdWireValueCount=18,CrowdBindingMarker=0x43524D31;
         public int CrowdHeadingIntervals {get;private set;} public int CrowdSpeedBands {get;private set;} public int CrowdNeighborCap {get;private set;} public double CrowdLookaheadSeconds {get;private set;}
         public bool HasCrowdV1Defaults=>CrowdHeadingIntervals==CrowdV1HeadingIntervals&&CrowdSpeedBands==CrowdV1SpeedBands&&CrowdLookaheadSeconds==CrowdV1LookaheadSeconds&&CrowdNeighborCap==CrowdV1NeighborCap;

@@ -229,6 +229,8 @@ namespace Spacewars.Runtime
                     buildings.TryGetValue(hit,out var building)&&Hostile(building.Owner,p.Faction);
                 if((hostile||wrecks.ContainsKey(hit))&&!TryDamageWithOwner(hit,ProjectileDamage(p,hit,p.Damage),p.Owner,p.Faction,incoming:new NavPoint(to.X-from.X,to.Z-from.Z)))
                 {if(before!=null)p.Hawk=HawkRocketFlight.Restore(p.Target,from,oldDirection,before.Speed,before.TurnSpeed,oldLife);return false;}
+                if (hit == 0 && p.Hawk != null) MarkGround(BattleMarkKind.Rocket, contact.Ground, .42,
+                    Math.Atan2(to.Z-from.Z,to.X-from.X), contact.Y);
                 bool damagedUnit=unit!=null&&unit.Health<healthBefore;
                 var fact=new PlayableDirectContact(p.Id,hit,from,contact,rocket:p.Hawk!=null,damagedUnit:damagedUnit);
                 PublishSound(new PlayableSoundEvent(++nextSoundEvent,Tick,PlayableSoundKind.Impact,contact.Ground,p.Kind,buildings.ContainsKey(hit),contact:fact),null);return true;

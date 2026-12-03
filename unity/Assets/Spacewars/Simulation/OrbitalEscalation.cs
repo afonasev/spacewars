@@ -8,10 +8,10 @@ namespace Spacewars.Simulation
     public static class OrbitalAbilities
     {
         public const int CompactProgressionVersion=1;
-        public const int ControlHack=8,SystemFailure=3,Reinforcement=4,Stasis=5,RepairNanobots=9,AcceleratedProduction=10,NuclearStrike=6;
-        public static readonly IReadOnlyList<int> Implemented=Array.AsReadOnly(new[]{1,2,ControlHack,SystemFailure,Reinforcement,Stasis,RepairNanobots,AcceleratedProduction,NuclearStrike});
-        public static int Tier(int id)=>id==ControlHack||id>=1&&id<=2?1:(id>=3&&id<=5||id==RepairNanobots||id==AcceleratedProduction)?2:id>=6&&id<=7?3:0;
-        public static string Name(int id)=>id==NuclearStrike?"Ядерный удар":id==AcceleratedProduction?"Ускоренная выработка":id==RepairNanobots?"Ремонтные нанороботы":id==Stasis?"Стазис":id==Reinforcement?"Призыв подкрепления":id==SystemFailure?"Сбой систем":id==ControlHack?"Взлом управления":id==1?"Сканирование":id==2?"Мина-ловушка":"Поддержка "+(Tier(id)==1?"I":Tier(id)==2?"II":"III")+" · "+(id==1||id==3||id==6?"А":id==5?"В":"Б");
+        public const int ControlHack=8,SystemFailure=3,Reinforcement=4,Stasis=5,RepairNanobots=9,AcceleratedProduction=10,NuclearStrike=6,ProtectiveMatrix=11;
+        public static readonly IReadOnlyList<int> Implemented=Array.AsReadOnly(new[]{1,2,ControlHack,SystemFailure,Reinforcement,Stasis,RepairNanobots,AcceleratedProduction,NuclearStrike,ProtectiveMatrix});
+        public static int Tier(int id)=>id==ControlHack||id>=1&&id<=2?1:(id>=3&&id<=5||id==RepairNanobots||id==AcceleratedProduction)?2:(id>=6&&id<=7||id==ProtectiveMatrix)?3:0;
+        public static string Name(int id)=>id==ProtectiveMatrix?"Защитная матрица":id==NuclearStrike?"Ядерный удар":id==AcceleratedProduction?"Ускоренная выработка":id==RepairNanobots?"Ремонтные нанороботы":id==Stasis?"Стазис":id==Reinforcement?"Призыв подкрепления":id==SystemFailure?"Сбой систем":id==ControlHack?"Взлом управления":id==1?"Сканирование":id==2?"Мина-ловушка":"Поддержка "+(Tier(id)==1?"I":Tier(id)==2?"II":"III")+" · "+(id==1||id==3||id==6?"А":id==5?"В":"Б");
         public static double Duration(int id,PlayableProfileData p)=>id==ControlHack?p.orbitalHackSeconds:Tier(id)==1?p.orbitalBasicSeconds:Tier(id)==2?p.orbitalAdvancedSeconds:p.orbitalUltimateSeconds;
         public static double Threshold(int level,PlayableProfileData p)=>level switch
         {
@@ -46,11 +46,13 @@ namespace Spacewars.Simulation
         public readonly int Level,PendingLevel;public readonly double Progress,Threshold,CommonRemaining;
         public OrbitalReinforcementQuote ReinforcementQuote {get;}
         public IReadOnlyList<OrbitalRepairRim> RepairRims { get; }
+        public IReadOnlyList<MatrixPulseView> MatrixPulses {get;}
+        public IReadOnlyList<MatrixUnitView> MatrixUnits {get;}
         public IReadOnlyList<int> RepairedUnits { get; }
         public IReadOnlyList<OrbitalNuclearSnapshot> NuclearStrikes { get; }
         public readonly IReadOnlyList<OrbitalAbilitySnapshot> Abilities;public readonly IReadOnlyList<int> Options;
-        public OrbitalEscalationSnapshot(int level,double progress,double threshold,int pending,double common,OrbitalAbilitySnapshot[] abilities,int[] options,OrbitalReinforcementQuote reinforcementQuote=default, OrbitalRepairRim[] repairRims=null, int[] repairedUnits=null, OrbitalNuclearSnapshot[] nuclearStrikes=null)
-        {NuclearStrikes=Array.AsReadOnly(nuclearStrikes??Array.Empty<OrbitalNuclearSnapshot>());RepairRims=Array.AsReadOnly(repairRims??Array.Empty<OrbitalRepairRim>());RepairedUnits=Array.AsReadOnly(repairedUnits??Array.Empty<int>());ReinforcementQuote=reinforcementQuote;Level=level;Progress=progress;Threshold=threshold;PendingLevel=pending;CommonRemaining=common;Abilities=Array.AsReadOnly(abilities);Options=Array.AsReadOnly(options);}
+        public OrbitalEscalationSnapshot(int level,double progress,double threshold,int pending,double common,OrbitalAbilitySnapshot[] abilities,int[] options,OrbitalReinforcementQuote reinforcementQuote=default, OrbitalRepairRim[] repairRims=null, int[] repairedUnits=null, OrbitalNuclearSnapshot[] nuclearStrikes=null, MatrixPulseView[] matrixPulses=null, MatrixUnitView[] matrixUnits=null)
+        {MatrixPulses=Array.AsReadOnly(matrixPulses??Array.Empty<MatrixPulseView>());MatrixUnits=Array.AsReadOnly(matrixUnits??Array.Empty<MatrixUnitView>());NuclearStrikes=Array.AsReadOnly(nuclearStrikes??Array.Empty<OrbitalNuclearSnapshot>());RepairRims=Array.AsReadOnly(repairRims??Array.Empty<OrbitalRepairRim>());RepairedUnits=Array.AsReadOnly(repairedUnits??Array.Empty<int>());ReinforcementQuote=reinforcementQuote;Level=level;Progress=progress;Threshold=threshold;PendingLevel=pending;CommonRemaining=common;Abilities=Array.AsReadOnly(abilities);Options=Array.AsReadOnly(options);}
     }
     public sealed class OrbitalEscalationState
     {
@@ -71,6 +73,12 @@ namespace Spacewars.Simulation
         private double Speed(PlayableProfileData p)=>!provingGround&&Level==MaxLevel?p.orbitalFinalSpeed:1;
         private double Duration(int id,PlayableProfileData p)=>provingGround?p.provingGroundOrbitalSeconds:OrbitalAbilities.Duration(id,p);
         private readonly int[] choices;private readonly double[] remaining;
+        public double MatrixRecovery => provingGround ? remaining[Array.IndexOf(choices,OrbitalAbilities.ProtectiveMatrix)] : 0;
+        public void RestoreMatrixRecovery(double seconds)
+        {
+            if(!Finite(seconds)||seconds<0||!provingGround&&seconds!=0)throw new ArgumentException("Invalid matrix recovery.");
+            if(provingGround)remaining[Array.IndexOf(choices,OrbitalAbilities.ProtectiveMatrix)]=seconds;
+        }
         public double ProvingGroundNuclearRecovery=>provingGround?remaining[StoredChoiceCount+3]:0;
         public void RestoreProvingGroundNuclear(double seconds)
         {
@@ -121,8 +129,8 @@ namespace Spacewars.Simulation
         }
         public void Advance(double dt,PlayableProfileData p)
         {if(dt<=0)return;CommonRemaining=Math.Max(0,CommonRemaining-dt);for(int i=0;i<remaining.Length;i++)remaining[i]=Math.Max(0,remaining[i]-dt*Speed(p));}
-        public OrbitalEscalationSnapshot Snapshot(PlayableProfileData p,OrbitalReinforcementQuote reinforcementQuote=default, OrbitalRepairRim[] repairRims=null, int[] repairedUnits=null, OrbitalNuclearSnapshot[] nuclearStrikes=null)=>new OrbitalEscalationSnapshot(Level,Progress,OrbitalAbilities.Threshold(Level,p),PendingLevel,CommonRemaining,
-            Enumerable.Range(0,choices.Length).Where(i=>choices[i]!=0).Select(i=>new OrbitalAbilitySnapshot(choices[i],remaining[i],Duration(choices[i],p),Speed(p))).ToArray(),Options(),reinforcementQuote,repairRims,repairedUnits,nuclearStrikes);
+        public OrbitalEscalationSnapshot Snapshot(PlayableProfileData p,OrbitalReinforcementQuote reinforcementQuote=default, OrbitalRepairRim[] repairRims=null, int[] repairedUnits=null, OrbitalNuclearSnapshot[] nuclearStrikes=null, MatrixPulseView[] matrixPulses=null, MatrixUnitView[] matrixUnits=null)=>new OrbitalEscalationSnapshot(Level,Progress,OrbitalAbilities.Threshold(Level,p),PendingLevel,CommonRemaining,
+            Enumerable.Range(0,choices.Length).Where(i=>choices[i]!=0).Select(i=>new OrbitalAbilitySnapshot(choices[i],remaining[i],Duration(choices[i],p),Speed(p))).ToArray(),Options(),reinforcementQuote,repairRims,repairedUnits,nuclearStrikes,matrixPulses,matrixUnits);
         public static OrbitalEscalationState Restore(int level,double progress,double common,int[] ids,double[] cooldowns,PlayableProfileData p,bool provingGround=false)
         {
             bool compact=p.orbitalProgressionVersion==OrbitalAbilities.CompactProgressionVersion;
@@ -202,6 +210,14 @@ namespace Spacewars.Simulation
             V(nameof(PlayableProfileData.orbitalBoostProductionMultiplier),"Множитель работы очереди","Множитель прогресса оплаченного заказа.","×",1,10,.1,p=>p.orbitalBoostProductionMultiplier),
             V(nameof(PlayableProfileData.orbitalBoostMineHealthPercent),"Порог HP шахты","Минимальное здоровье от износа; боевой урон может опустить его ниже.","%",1,99,1,p=>p.orbitalBoostMineHealthPercent),
             V(nameof(PlayableProfileData.orbitalBoostBuildingHealthPercent),"Порог HP остальных зданий","Минимальное здоровье от износа; боевой урон может опустить его ниже.","%",1,99,1,p=>p.orbitalBoostBuildingHealthPercent)
+        };
+        public static readonly IReadOnlyList<PlayableProfileField> MatrixFields=new[]{
+            V(nameof(PlayableProfileData.orbitalMatrixVeteranCounterPercent),"Защита от удара · ветеран","Шанс прикрыть войска при одном ядерном предупреждении.","%",0,100,1,p=>p.orbitalMatrixVeteranCounterPercent),
+            V(nameof(PlayableProfileData.orbitalMatrixExpertCounterPercent),"Защита от удара · эксперт","Шанс прикрыть войска при одном ядерном предупреждении.","%",0,100,1,p=>p.orbitalMatrixExpertCounterPercent),
+            V(nameof(PlayableProfileData.orbitalMatrixBattleGroup),"Воюющих юнитов для ИИ","Минимум союзных юнитов с боевой целью в области импульса.","шт",1,30,1,p=>p.orbitalMatrixBattleGroup),
+            V(nameof(PlayableProfileData.orbitalMatrixDelay),"Подготовка импульса","Время от предупреждения до выдачи щита.","с",.1,10,.1,p=>p.orbitalMatrixDelay),
+            V(nameof(PlayableProfileData.orbitalMatrixSeconds),"Длительность щита","Время защиты юнита после импульса.","с",.1,60,.1,p=>p.orbitalMatrixSeconds),
+            V(nameof(PlayableProfileData.orbitalMatrixAbsorption),"Поглощение урона","Доля каждого попадания, которую поглощает щит.","%",1,99,1,p=>p.orbitalMatrixAbsorption)
         };
         public static readonly IReadOnlyList<PlayableProfileField> StasisFields=new[]{
             V(nameof(PlayableProfileData.orbitalStasisRadius),"Радиус","Горизонтальный радиус наземной цели и радиус сферы при наведении на Ястреба.","м",.1,20,.1,p=>p.orbitalStasisRadius),

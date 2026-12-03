@@ -30,7 +30,7 @@ namespace Spacewars.Presentation
         readonly JObject summary;
         readonly int epoch = NativeTelemetry.MatchEpoch;
 
-        internal NativeMatchTelemetry(OfflineMatchConfiguration config, NativeLobbyConfiguration lobby)
+        internal NativeMatchTelemetry(OfflineMatchConfiguration config, NativeLobbyConfiguration lobby, string profile)
         {
             var players = new JArray();
             for (int i = 0; i < config.Roster.Count; i++)
@@ -47,7 +47,7 @@ namespace Spacewars.Presentation
             }
             summary = new JObject
             {
-                ["map"] = config.MapIdentity, ["profile"] = NativeBalanceStore.DefaultId, ["revision"] = config.Profile.Revision,
+                ["map"] = config.MapIdentity, ["profile"] = profile, ["revision"] = config.Profile.Revision,
                 ["mode"] = config.Domination ? "Domination" : "Destruction", ["seconds"] = 0,
                 ["winner"] = null, ["reason"] = "Interrupted", ["players"] = players, ["timeline"] = null
             };
@@ -61,6 +61,11 @@ namespace Spacewars.Presentation
         internal void Discard() => NativeTelemetry.DiscardMatch(id, epoch);
 
         internal void Finish(MatchResult result, IReadOnlyList<MatchFact> facts, double seconds, Exception failure)
+        {
+            Finish(result?.WinnerTeam, result?.VictoryReason, facts, seconds, failure != null);
+        }
+
+        private void Finish(int? winner, MatchVictoryReason? reason, IReadOnlyList<MatchFact> facts, double seconds, bool interrupted)
         {
             if (epoch < 0 || NativeTelemetry.MatchEpoch != epoch) return;
             var players = (JArray)summary["players"];
@@ -78,9 +83,9 @@ namespace Spacewars.Presentation
                 data["players"][i]["units"] = JObject.FromObject(counts[i]);
 
             data["seconds"] = (int)Math.Floor(seconds);
-            data["winner"] = result?.WinnerTeam.HasValue == true ? new JValue(result.WinnerTeam.Value) : JValue.CreateNull();
-            data["reason"] = result?.WinnerTeam.HasValue == true && result.VictoryReason.HasValue
-                ? result.VictoryReason.Value.ToString() : failure == null ? "Left" : "Interrupted";
+            data["winner"] = winner.HasValue ? new JValue(winner.Value) : JValue.CreateNull();
+            data["reason"] = winner.HasValue && reason.HasValue
+                ? reason.Value.ToString() : interrupted ? "Interrupted" : "Left";
             data["timeline"] = EncodeTimeline(facts, players.Count);
             NativeTelemetry.Put(Record(data), epoch);
         }

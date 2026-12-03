@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -13,6 +14,20 @@ using Newtonsoft.Json.Linq;
 
 namespace Spacewars.Runtime
 {
+    internal sealed class InternetCatalogActivity
+    {
+        public int Waiting { get; set; }
+        public int Playing { get; set; }
+        public int Day { get; set; }
+        public int Week { get; set; }
+    }
+
+    internal sealed class InternetCatalogSnapshot
+    {
+        public LanAnnouncement[] Rooms;
+        public InternetCatalogActivity Activity;
+    }
+
     internal sealed class InternetRoomService
     {
         private readonly string host, pin;
@@ -49,14 +64,20 @@ namespace Spacewars.Runtime
             catch { wire.Dispose(); throw; }
         }
 
-        internal async Task<LanAnnouncement[]> List(CancellationToken cancellation)
+        internal async Task<LanAnnouncement[]> List(CancellationToken cancellation) =>
+            (await ReadCatalog(cancellation).ConfigureAwait(false)).Rooms;
+
+        internal async Task<InternetCatalogSnapshot> ReadCatalog(CancellationToken cancellation)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             deadline.CancelAfter(ServiceDeadline);
             using var wire = await Open(new { op = "list" }, deadline.Token).ConfigureAwait(false);
             using var abort = deadline.Token.Register(wire.Dispose);
             var response = await wire.ReadControl(deadline.Token).ConfigureAwait(false);
-            return response["rooms"]?.ToObject<LanAnnouncement[]>() ?? throw new InvalidDataException("Internet room directory");
+            return new InternetCatalogSnapshot {
+                Rooms = response["rooms"]?.ToObject<LanAnnouncement[]>() ?? throw new InvalidDataException("Internet room directory"),
+                Activity = response["activity"]?.ToObject<InternetCatalogActivity>()
+            };
         }
 
         internal ILanRoomConnection Connect(string id, bool resume) => new InternetRoomConnection(async cancellation =>
@@ -144,6 +165,8 @@ namespace Spacewars.Runtime
         internal InternetRoomCommunications Messages { get; } = new();
         private bool closing;
         internal int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
+        internal InternetRoomService ReplayService => service;
+        internal string ReplaySecret => secret;
         internal bool Published { get; private set; }
 
         internal InternetRoomPublisher(InternetRoomService service)
@@ -189,11 +212,22 @@ namespace Spacewars.Runtime
             using var abort = deadline.Token.Register(wire.Dispose);
             try
             {
-                if ((bool?)(await wire.ReadControl(deadline.Token).ConfigureAwait(false))["ready"] != true)
-                    throw new IOException("Internet room publication failed");
+                var reply = await wire.ReadControl(deadline.Token).ConfigureAwait(false);
+                if ((bool?)reply["ready"] != true) throw new IOException("Internet room publication failed");
                 return wire;
             }
             catch { wire.Dispose(); throw; }
+        }
+
+        private readonly System.Collections.Generic.Dictionary<string, long> pendingStarts = new();
+
+        internal void RecordStart()
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (var id in pendingStarts.Where(pair => pair.Value <= now - 604800).Select(pair => pair.Key).ToArray())
+                pendingStarts.Remove(id);
+            pendingStarts.Add(Guid.NewGuid().ToString("N"), now);
+            Changed();
         }
 
         internal void Changed() => publishDirty = true;
@@ -240,7 +274,8 @@ namespace Spacewars.Runtime
                     {
                         nextUpdate = now + 0.75;
                         publishDirty = false;
-                        writing = control.SendControl(new { op = "publish", room, rights = rightsSnapshot() }, lifetime.Token);
+                        var starts = pendingStarts.Take(32).Select(pair => new { Id = pair.Key, At = pair.Value }).ToArray();
+                        writing = control.SendControl(new { op = "publish", room, rights = rightsSnapshot(), starts }, lifetime.Token);
                     }
                     else if (communications.Count > 0)
                         writing = control.SendControl(communications.Dequeue(), lifetime.Token);
@@ -251,6 +286,12 @@ namespace Spacewars.Runtime
                     if (!reading.IsCompleted) break;
                     var message = reading.GetAwaiter().GetResult();
                     reading = null;
+                    if (message["confirmedStarts"] is JArray confirmed)
+                    {
+                        foreach (string id in confirmed.Values<string>()) pendingStarts.Remove(id);
+                        continue;
+                    }
+                    if ((bool?)message["replayLease"] == true) continue;
                     string offer = (string)message["offer"];
                     if (Guid.TryParseExact(offer, "N", out _))
                         relay(service.Attach(room.RoomId, secret, offer));

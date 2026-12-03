@@ -21,7 +21,7 @@ namespace Spacewars.Tests.PlayMode
 {
     public sealed class NavigationCorridorActivationTests
     {
-        private const int CurrentDefaultRevision=27;
+        private const int CurrentDefaultRevision=28;
         private const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
         private string directory;
         private static PlayableProfile Baseline()=>PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text)));

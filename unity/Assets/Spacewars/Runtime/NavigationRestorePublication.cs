@@ -89,7 +89,7 @@ namespace Spacewars.Runtime
             geometry=candidate.geometry;
             navigationGeometry=candidate.navigationGeometry;
             profile=candidate.profile;
-            candidate.Crowd.AllowsMovingTurn=Crowd.AllowsMovingTurn;
+            candidate.Crowd.AllowsMovingTurn=Crowd.AllowsMovingTurn;candidate.Crowd.GroundTurnForOrder=Crowd.GroundTurnForOrder;
             candidate.Crowd.AllowsExplorerYield=Crowd.AllowsExplorerYield;
             candidate.Crowd.LeadsFormation=Crowd.LeadsFormation;
             Crowd=candidate.Crowd;Crowd.StorageSource=this;

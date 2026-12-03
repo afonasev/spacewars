@@ -27,9 +27,13 @@ namespace Spacewars.Input.Tests
         {InputSystem.QueueStateEvent(Keyboard.current,new KeyboardState(keys));InputSystem.Update();Get<PlayableInput>(seat,"input").Poll();}
         IEnumerator DeviceChatKey(params Key[] keys)
         {
+            // Drive the fixture's input runtime even when batch mode skips a
+            // native input update. PlayableInput still handles both edges on its frame loop.
             InputSystem.QueueStateEvent(Keyboard.current,new KeyboardState(keys));
+            InputSystem.Update();
             yield return null;
             InputSystem.QueueStateEvent(Keyboard.current,new KeyboardState());
+            InputSystem.Update();
             yield return null;
         }
         void TypeChatText(PlayableBootstrap seat,string text)
@@ -47,6 +51,44 @@ namespace Spacewars.Input.Tests
             }
             Assert.AreEqual(text,field.value,"The focused field receives typed text");
         }
+        [UnityTest] public IEnumerator FinalDepartureStaysOnFieldForTwoSeconds()
+        {
+            yield return StartOrdinary(2, configureRoster: roster =>
+            {
+                for (int i = 0; i < roster.Participants.Count; i++)
+                    roster.Participants[i].Team = i == 1 ? 2 : 1;
+            });
+            var leaving = Get<PlayableSnapshot>(Seats[1], "view");
+            var roster = Get<NativeLobbyConfiguration>(app, "matchSetup");
+            Assert.That(Runtime.RequestSurrender(leaving.OwnerId), Is.True);
+            yield return Wait(() => Runtime.Result != null &&
+                Runtime.OfflineFrame.EliminatedOwners.Contains(leaving.OwnerId), "confirmed match departure");
+            Call(app, "UpdateFrame");
+
+            var chat = Get<NativeMatchChat>(app, "matchChat");
+            var departure = chat.Visible(-1, true, Time.unscaledTimeAsDouble).Single(m => m.IsDeparture);
+            Assert.That(Get<double?>(app, "finalDepartureReadDeadline"), Is.EqualTo(departure.Created + 2));
+            Assert.That(departure.Name, Is.EqualTo(roster.ParticipantName((int)leaving.Owner)));
+            string color = NativeLobbyConfiguration.ColorHex[roster.ParticipantColor((int)leaving.Owner)].TrimStart('#');
+            var root = Get<VisualElement>(app, "root");
+            var panel = root.Q("match-chat");
+            var row = panel.Query<Label>("chat-message").ToList()
+                .Single(label => label.text.EndsWith("покинул матч", StringComparison.Ordinal));
+            Assert.That(row.text, Is.EqualTo($"<color=#{color.ToUpperInvariant()}><b>{departure.Name}</b></color> покинул матч"));
+            Assert.That(root.Q("post-match-results"), Is.Null);
+
+            yield return Capture("last-departure-on-field", refreshWorld: false, captureChecks: () =>
+            {
+                Assert.That(root.Q("post-match-results"), Is.Null);
+                Assert.That(row.worldBound.height, Is.GreaterThan(0));
+            });
+            yield return Wait(() => root.Q("post-match-results") != null, "results after the departure");
+            Assert.That(Time.unscaledTimeAsDouble - departure.Created, Is.GreaterThanOrEqualTo(2));
+            Call(app, "UpdateFrame");
+            Assert.That(root.Q("post-match-results").Q("chat-message"), Is.Null);
+            Assert.That(panel.style.display.value, Is.EqualTo(DisplayStyle.None));
+        }
+
         [UnityTest] public IEnumerator SpectatorChatThroughKeyboardAfterHudFocus()
         {
             yield return StartOrdinary(0,configureRoster:setup=>{foreach(var participant in setup.Participants)participant.Human=false;});

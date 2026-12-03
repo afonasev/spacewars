@@ -78,7 +78,12 @@ namespace Spacewars.Runtime
             i.Command.Kind==PlayableCommandKind.Move?PlayableTacticalOrderKind.Move:i.Command.Kind==PlayableCommandKind.AttackMove?PlayableTacticalOrderKind.AttackMove:PlayableTacticalOrderKind.Attack,i.Command.Target,i.Command.TargetId,i.Command.TargetLocation);
         private void InstallExecution(Unit u,QueueExecution e)
         {
-            InterruptBurst(u);u.CurrentOrder=Order(u,e.Issuance);u.Target=e.Issuance.Command.Kind==PlayableCommandKind.Attack?e.Issuance.Command.TargetId:0;
+            var previous = u.CurrentOrder;
+            InterruptBurst(u);u.CurrentOrder=Order(u,e.Issuance);
+            if (previous?.Kind == PlayableTacticalOrderKind.Attack && u.CurrentOrder.Kind == previous.Kind &&
+                previous.CommandSequence == u.CurrentOrder.CommandSequence && previous.DestinationLocation.HasValue)
+                RememberDirectAttack(u, previous.DestinationLocation.Value);
+            u.Target=e.Issuance.Command.Kind==PlayableCommandKind.Attack?e.Issuance.Command.TargetId:0;
             u.ExplicitTarget=e.Issuance.Command.Kind==PlayableCommandKind.Attack;u.HasAttackMove=e.Issuance.Command.Kind==PlayableCommandKind.AttackMove;
             u.AttackMove=e.Assigned?.Position??e.Issuance.Command.Target;u.Repath=0;u.StoppedSeconds=0;
         }
@@ -120,7 +125,8 @@ namespace Spacewars.Runtime
                 if(eligible.Length==0)return;bool skipped=false;
                 foreach(var cohort in eligible.GroupBy(x=>x.Value.Deferred[0].Id)){
                     var i=cohort.First().Value.Deferred[0];var ids=cohort.Select(x=>x.Key).ToArray();
-                    if(i.Command.Kind==PlayableCommandKind.Attack&&!TargetAlive(i.Command.TargetId)){
+                    if(i.Command.Kind==PlayableCommandKind.Attack&&
+                        (!TargetAlive(i.Command.TargetId)||!VisibleTarget(OwnerFor(i.Command.PlayerId),i.Command.TargetId))){
                         if(CommitInternalTactical(i,ids,InternalTacticalKind.Skipped))skipped=true;
                         continue;
                     }
@@ -130,7 +136,7 @@ namespace Spacewars.Runtime
             }
         }
         private static PlayableCommand RecipientCommand(PlayableCommand c,int[] ids)
-        {var copy=new PlayableCommand(c.Generation,c.Sequence,c.PlayerId,c.Kind,ids,c.Target,siteId:c.SiteId,targetId:c.TargetId,origin:c.Origin,source:c.Source,jobId:c.JobId,actionId:c.ActionId);return c.TargetLocation.HasValue?copy.WithResolvedLocation(c.TargetLocation.Value):copy;}
+        {var copy=new PlayableCommand(c.Generation,c.Sequence,c.PlayerId,c.Kind,ids,c.Target,siteId:c.SiteId,slotId:c.SlotId,targetId:c.TargetId,origin:c.Origin,source:c.Source,jobId:c.JobId,actionId:c.ActionId);return c.TargetLocation.HasValue?copy.WithResolvedLocation(c.TargetLocation.Value):copy;}
         private void InstallActivatedExecution(Unit u,QueueExecution e)
         {
             InstallExecution(u,e);
@@ -300,6 +306,96 @@ namespace Spacewars.Runtime
             // Release the queue head without issuing a completion receipt.
             ClearActiveTacticalOrder(unit,queue);
         }
+        private bool TryObserveDirectAttack(PlayableOwner owner, int target, out NavLocation location)
+        {
+            location = default;
+            if (wrecks.ContainsKey(target) || !VisibleTarget(owner, target) ||
+                !Target(target, out var point, out int health) || health <= 0) return false;
+            if (units.TryGetValue(target, out var unit) && unit.Air == null && TryActor(target, out var actor))
+            {
+                location = actor.Location.Detached();
+                return true;
+            }
+            if (!navigation.Crowd.Locate(point, 0, out location))
+                location = new NavLocation(point, NavLocation.FlatSurface);
+            location = location.Detached();
+            return true;
+        }
+
+        private static void RememberDirectAttack(Unit unit, NavLocation location)
+        {
+            var order = unit.CurrentOrder;
+            if (order.DestinationLocation.Equals(location)) return;
+            unit.CurrentOrder = new PlayableTacticalOrderSnapshot(order.UnitId, order.Owner, order.Generation,
+                order.CommandSequence, order.IssuedTick, order.Kind, location.Position, order.TargetId, location);
+        }
+
+        // Internal slot value persists with the ordinary AttackMove issuance.
+        private const int DirectAttackContinuationSlot = -1;
+
+        private void ContinueDirectAttacks()
+        {
+            var attacks = units.Values.Where(u => !Frozen(u) &&
+                u.CurrentOrder?.Kind == PlayableTacticalOrderKind.Attack && u.LastOrder?.Kind == PlayableCommandKind.Attack);
+            foreach (var group in attacks.GroupBy(u => (u.Owner, u.LastOrder.Generation, u.LastOrder.Sequence,
+                u.LastOrder.Origin, u.LastOrder.Source, u.LastOrder.JobId, u.LastOrder.ActionId, u.CurrentOrder.TargetId)))
+            {
+                if (TryObserveDirectAttack(group.Key.Owner, group.Key.TargetId, out var visible))
+                {
+                    foreach (var unit in group) RememberDirectAttack(unit, visible);
+                    continue;
+                }
+
+                var members = group.Where(u => u.CurrentOrder.DestinationLocation.HasValue &&
+                    (!tacticalQueues.TryGetValue(u.Id, out var q) || q.Pending == null)).OrderBy(u => u.Id).ToArray();
+                if (members.Length == 0) continue;
+                var destination = members[0].CurrentOrder.DestinationLocation.Value;
+                var stamp = members[0].LastOrder;
+                var ground = members.Where(u => u.Air == null && tacticalQueues.TryGetValue(u.Id, out var q) &&
+                    q.Active?.Issuance.Command.Kind == PlayableCommandKind.Attack).Select(u => u.Id).ToArray();
+                var air = members.Where(u => u.Air != null).Select(u => u.Id).ToArray();
+                var command = new PlayableCommand(stamp.Generation, stamp.Sequence, FinancialOwnerId(stamp.Owner),
+                    PlayableCommandKind.AttackMove, members.Select(u => u.Id).ToArray(), destination.Position,
+                    slotId: DirectAttackContinuationSlot, origin: stamp.Origin, source: stamp.Source, jobId: stamp.JobId, actionId: stamp.ActionId);
+                var airSlots = air.Length == 0 || !AirInside(destination.Position) ? null :
+                    ResolveAirOrderDestinations(command, ground, air);
+                if (ground.Length != 0)
+                {
+                    bool invalid = !navigation.Crowd.ValidLocation(destination, 0);
+                    if (!invalid)
+                    {
+                        var issuance = tacticalQueues[ground[0]].Active.Issuance;
+                        if (CommitInternalTactical(issuance, ground, InternalTacticalKind.ContinueAttack,
+                            default, 0, null, RecipientCommand(command, ground).WithResolvedLocation(destination), out invalid))
+                            foreach (int id in ground)
+                                if (navigation.IsPending(id)) navigation.Crowd.Suspend(id);
+                    }
+                    if (invalid)
+                        foreach (int id in ground)
+                            ClearLostAttackLocation(units[id]);
+                }
+                if (airSlots == null) continue;
+                for (int i = 0; i < air.Length; i++)
+                {
+                    var unit = units[air[i]];
+                    unit.Target = 0;
+                    SetAirOrder(unit, command, airSlots[i]);
+                }
+            }
+        }
+
+        private static void ClearLostAttackLocation(Unit unit)
+        {
+            var order = unit.CurrentOrder;
+            unit.CurrentOrder = new PlayableTacticalOrderSnapshot(order.UnitId, order.Owner, order.Generation,
+                order.CommandSequence, order.IssuedTick, order.Kind, order.Destination, order.TargetId);
+        }
+
+        private bool WaitingForAttackContinuation(Unit unit, TacticalQueue queue)
+            => unit.Air == null && unit.LastOrder?.Kind == PlayableCommandKind.Attack &&
+                unit.CurrentOrder?.DestinationLocation.HasValue == true && queue?.Pending == null &&
+                queue?.Active?.Issuance.Command.Kind == PlayableCommandKind.Attack;
+
         private bool RetireLostTargetOrder(Unit unit)
         {
             var order = unit.CurrentOrder;
@@ -307,18 +403,21 @@ namespace Spacewars.Runtime
 
             tacticalQueues.TryGetValue(unit.Id, out var queue);
             bool activeQueueOrder = queue?.Active?.Issuance.Command.Sequence == order.CommandSequence;
-            bool waitingForTarget = false;
             switch (order.Kind)
             {
                 case PlayableTacticalOrderKind.Attack:
-                    if (VisibleTarget(unit.Owner, order.TargetId)) return false;
-                    if (activeQueueOrder && queue.Active.Stamp.Origin == PlayableOrderOrigin.Human)
+                    if (VisibleTarget(unit.Owner, order.TargetId) &&
+                        (!order.DestinationLocation.HasValue || !wrecks.ContainsKey(order.TargetId))) return false;
+                    if (activeQueueOrder && WaitingForAttackContinuation(unit, queue))
                     {
-                        // Player queues own completion and the failed replacement's
-                        // navigation binding. AI continues to replan unseen targets.
-                        if (!TargetAlive(order.TargetId)) return true;
-                        waitingForTarget = true;
+                        // A busy route host can refuse admission. Hold the old head
+                        // without pursuing an unseen target until it can be replaced.
+                        InterruptBurst(unit);
+                        if (TryActor(unit.Id, out var actor) && (actor.Moving || navigation.IsPending(unit.Id)))
+                            CombatStop(unit.Id);
+                        return true;
                     }
+                    if (activeQueueOrder && !TargetAlive(order.TargetId)) return true;
                     break;
                 case PlayableTacticalOrderKind.Follow:
                     if (units.TryGetValue(order.TargetId, out var leader) && leader.Health > 0 &&
@@ -332,9 +431,7 @@ namespace Spacewars.Runtime
                     return false;
             }
 
-            if (waitingForTarget)
-                InterruptBurst(unit);
-            else if (activeQueueOrder)
+            if (activeQueueOrder)
                 ClearActiveTacticalOrder(unit, queue);
             else
             {
@@ -355,8 +452,6 @@ namespace Spacewars.Runtime
                 air.Escape = false;
                 unit.DroneRepair = default;
             }
-            else if (waitingForTarget)
-                CombatStop(unit.Id);
             else if (queue?.Pending != null)
             {
                 // The unavailable target belongs to the old execution.
@@ -378,6 +473,15 @@ namespace Spacewars.Runtime
                 var e = q.Active;
                 if (e == null)
                 {
+                    if (q.Pending is { Failed: true, TerminalFailure: not null } &&
+                        q.Pending.Issuance.Command.Kind == PlayableCommandKind.AttackMove &&
+                        q.Pending.Issuance.Command.SlotId == DirectAttackContinuationSlot && !navigation.IsPending(u.Id))
+                    {
+                        q.Pending = null;
+                        q.OldMotionSuspended = false;
+                        CancelSpatialExecution(u.Id, false);
+                        continue;
+                    }
                     // Follow is a live order outside the tactical FIFO. A
                     // terminal replacement must release its pending slot so
                     // the previous follower can request a path again.
@@ -415,7 +519,8 @@ namespace Spacewars.Runtime
                 // Ground combat already drops attacks on air targets. Retire the
                 // same queue execution even while its unsupported target is alive.
                 bool complete=kind==PlayableCommandKind.Attack?(!TargetAlive(e.Issuance.Command.TargetId)||u.Kind!=PlayableEntityKind.Explorer&&u.Kind!=PlayableEntityKind.Hawk&&AirTarget(e.Issuance.Command.TargetId)):e.Arrived&&(kind==PlayableCommandKind.Move||!AnchorOccupied(u,e));
-                if(!complete)continue;
+                if(!complete || kind == PlayableCommandKind.Attack &&
+                    !TargetAlive(e.Issuance.Command.TargetId) && WaitingForAttackContinuation(u, q)) continue;
                 if(q.Pending?.Failed==true&&q.Pending.TerminalFailure!=null&&kind==PlayableCommandKind.Attack){ParkFailedReplacement(u,q);continue;}
                 if(q.Pending==null){
                     q.Completion=new PlayableTacticalCompletion(e.Stamp,e.Issuance.Id,e.Issuance.GroupId,e.Incarnation,e.ActivationTick,Tick,e.Issuance.Command.TargetLocation,e.Assigned,e.Issuance.Command.TargetId);
@@ -505,7 +610,7 @@ namespace Spacewars.Runtime
             private readonly long issuance, group, sequence, revision, action;
             private readonly PlayableCommandKind kind;
             private readonly NavLocation? anchor;
-            private readonly int target, objective, site;
+            private readonly int target, objective, site, slot;
 
             internal QueuedOrderFrame(QueueIssuance order, long revision, int visibleTarget, int publicObjective)
             {
@@ -519,12 +624,13 @@ namespace Spacewars.Runtime
                 target = visibleTarget;
                 objective = publicObjective;
                 site = command.SiteId;
+                slot = command.SlotId;
                 action = command.Origin == PlayableOrderOrigin.Ai && command.Source == PlayableAiOpeningComposition.SourceIdentity
                     ? command.ActionId : 0;
             }
 
             internal PlayableQueuedOrderSnapshot Build() => new PlayableQueuedOrderSnapshot(
-                issuance, group, sequence, revision, kind, anchor, target, objective, action, site);
+                issuance, group, sequence, revision, kind, anchor, target, objective, action, site, slot);
         }
 
         private readonly struct UnitQueueFrame
@@ -532,10 +638,10 @@ namespace Spacewars.Runtime
             private readonly QueuedOrderFrame? active, pending;
             private readonly QueuedOrderFrame[] deferred;
             private readonly PlayableTacticalCompletion completion;
-            private readonly bool pendingViable, activeViable;
+            private readonly bool pendingViable, activeViable, pendingFailed;
 
             internal UnitQueueFrame(QueuedOrderFrame? active, QueuedOrderFrame? pending, QueuedOrderFrame[] deferred,
-                PlayableTacticalCompletion completion, bool pendingViable, bool activeViable)
+                PlayableTacticalCompletion completion, bool pendingViable, bool activeViable, bool pendingFailed)
             {
                 this.active = active;
                 this.pending = pending;
@@ -543,11 +649,12 @@ namespace Spacewars.Runtime
                 this.completion = completion;
                 this.pendingViable = pendingViable;
                 this.activeViable = activeViable;
+                this.pendingFailed = pendingFailed;
             }
 
             internal PlayableUnitQueueSnapshot Build() => deferred == null ? null : new PlayableUnitQueueSnapshot(
                 active?.Build(), pending?.Build(), System.Array.ConvertAll(deferred, row => row.Build()),
-                completion, pendingViable, activeViable);
+                completion, pendingViable, activeViable, pendingFailed);
         }
 
         internal PlayableUnitQueueSnapshot TacticalQueueProjection(int id, PlayableOwner observer)
@@ -561,7 +668,7 @@ namespace Spacewars.Runtime
             QueuedOrderFrame Capture(QueueIssuance order, long revision)
             {
                 var command = order.Command;
-                int target = command.Kind == PlayableCommandKind.Attack && VisibleTarget(observer, command.TargetId)
+                int target = (command.Kind == PlayableCommandKind.Attack || command.Kind==PlayableCommandKind.Move && command.SlotId==AiExplorerRaid.RaidSlot) && VisibleTarget(observer, command.TargetId)
                     ? command.TargetId : 0;
                 int objective = command.Kind == PlayableCommandKind.AttackMove ||
                     command.Kind == PlayableCommandKind.Move && command.SiteId > 0 && sites.ContainsKey(command.SiteId)
@@ -573,7 +680,8 @@ namespace Spacewars.Runtime
                 queue.Active == null ? (QueuedOrderFrame?)null : Capture(queue.Active.Issuance, queue.Active.Stamp.Revision),
                 queue.Pending == null ? (QueuedOrderFrame?)null : Capture(queue.Pending.Issuance, queue.Pending.Stamp.Revision),
                 queue.Deferred.Select(order => Capture(order, 0)).ToArray(), queue.Completion,
-                PendingAiRouteViable(id, queue.Pending), ActiveAiOrderViable(unit, queue.Active));
+                PendingAiRouteViable(id, queue.Pending), ActiveAiOrderViable(unit, queue.Active),
+                queue.Pending?.TerminalFailure != null && !WaitingForWreck(id));
         }
     }
 }

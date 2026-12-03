@@ -260,6 +260,56 @@ public sealed class PostMatchResultsUiTests
         }finally{runtime.RequestStop();}
         while(!runtime.IsStopped)yield return null;
     }
+    [UnityTest]public IEnumerator FooterActionsShareCompactStyleAndKeepReplayFeedback()
+    {
+        Button save = null;
+        int saveCalls = 0;
+        Action saveReplay = () =>
+        {
+            saveCalls++;
+            save.text = "Запись сохранена";
+            save.SetEnabled(false);
+        };
+        save = (Button)typeof(PostMatchResultsView).GetMethod("AddReplaySaveAction", F).Invoke(ui, new object[] { saveReplay });
+        var target = new RenderTexture(1280, 720, 24);
+        target.Create();
+        panel.targetTexture = target;
+        try
+        {
+            for (int i = 0; i < 8; i++) yield return null;
+            var actions = ui.Root.Q("result-actions").Children().Cast<Button>().ToArray();
+            Assert.That(actions.Select(button => button.name),
+                Is.EqualTo(new[] { "result-save-replay", "result-overview", "result-menu", "result-repeat" }));
+            foreach (var button in actions)
+            {
+                Assert.That(button.worldBound.height, Is.EqualTo(32).Within(.5f), button.name);
+                Assert.That(button.worldBound.yMin, Is.EqualTo(save.worldBound.yMin).Within(.5f), button.name);
+                Assert.That(button.resolvedStyle.fontSize, Is.EqualTo(14), button.name);
+                var icon = button.Q("result-action-icon");
+                Assert.NotNull(icon, button.name);
+                Assert.That(icon.worldBound.width, Is.EqualTo(16).Within(.5f), button.name);
+                Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore), button.name);
+            }
+            Assert.That(actions.Where(button => button.ClassListContains("orbital-primary")).Select(button => button.name),
+                Is.EqualTo(new[] { "result-repeat" }));
+            SaveCapture(target, "result-actions.png");
+            save.Focus();
+            navigation.Activate();
+            Assert.That(saveCalls, Is.EqualTo(1));
+            Assert.That(save.text, Is.EqualTo("Запись сохранена"));
+            Assert.That(save.enabledSelf, Is.False);
+            Assert.NotNull(save.Q("result-action-icon"));
+            for (int i = 0; i < 3; i++) yield return null;
+            SaveCapture(target, "result-actions-saved.png");
+        }
+        finally
+        {
+            panel.targetTexture = null;
+            target.Release();
+            UnityEngine.Object.Destroy(target);
+        }
+    }
+
     [UnityTest]public IEnumerator EightSlotResultsAndScrollableGraphsFit720p()
     {
         var profile=PlayableProfile.Default;var basis=SourceFlatFixture.Load(Resources.Load<TextAsset>("OfflineFlatFixture").text,profile);var roster=Enumerable.Range(1,8).Select(i=>new OfflineParticipant("slot-"+i,i,i,i<=4?OfflineControl.Human:OfflineControl.Ai)).ToArray();var costs=new double[8,8];for(int a=0;a<8;a++)for(int b=0;b<8;b++)costs[a,b]=basis.RouteCost(a,b);

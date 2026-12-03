@@ -41,27 +41,18 @@ public sealed class MapTextureInspectionTests
             var sun = new GameObject("Map sun");
             sun.transform.SetParent(host.transform);
             lighting.ApplyScene(sun.AddComponent<Light>());
-            if (key == "Nereida")
-            {
-                var preview = new GameObject("Nereida preview");
-                preview.transform.SetParent(host.transform);
-                preview.AddComponent<NereidaPreview>().Build(NereidaPreview.LoadProfile());
-            }
-            else
-            {
-                world = new PlayableWorld(host.transform, p, staged:true);
-                yield return world.Preparation;
-                if (p.AuthoredMap == null)
-                    foreach (var obstacle in PlayableMap.SolidObstacles(p)) world.Obstacle(obstacle);
-                world.ApplyGraphics(ActorMaterialProfile.Load(),lighting);
-                var view = new PlayableSnapshot(p.ProfileId,p.Revision,1,3112026,1,0,RuntimeStatus.Running,false,
-                    PlayableMatchOutcome.Playing,0,null,Array.Empty<PlayableEntitySnapshot>(),
-                    Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),default,null,
-                    activeProfile:p,publicSites:p.AuthoredMap?.Sites(p).ToArray());
-                world.UpdateMatchAnimation(view,overview:true);
-                world.RenderSites(view);
-                world.Fog.ShowPublic();
-            }
+            world = new PlayableWorld(host.transform, p, staged:true);
+            yield return world.Preparation;
+            if (p.AuthoredMap == null)
+                foreach (var obstacle in PlayableMap.SolidObstacles(p)) world.Obstacle(obstacle);
+            world.ApplyGraphics(ActorMaterialProfile.Load(),lighting);
+            var view = new PlayableSnapshot(p.ProfileId,p.Revision,1,3112026,1,0,RuntimeStatus.Running,false,
+                PlayableMatchOutcome.Playing,0,null,Array.Empty<PlayableEntitySnapshot>(),
+                Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),default,null,
+                activeProfile:p,publicSites:p.AuthoredMap?.Sites(p).ToArray());
+            world.UpdateMatchAnimation(view,overview:true);
+            world.RenderSites(view);
+            world.Fog.ShowPublic();
 
             var camera = new GameObject("Gameplay zoom camera").AddComponent<Camera>();
             camera.transform.SetParent(host.transform);

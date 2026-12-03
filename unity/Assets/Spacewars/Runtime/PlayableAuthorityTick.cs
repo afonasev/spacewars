@@ -42,6 +42,7 @@ namespace Spacewars.Runtime
         private void SetRouteDeliveryPolicy(bool asynchronous)
         {
             domain.ConfigureCombatExecutionOwners(()=>scheduler.Owners);
+            domain.ConfigureAiIdleCycle((owner,id)=>scheduler.FundIdleCycle(domain,owner,id));
             domain.ConfigureAiProductionRepeat((owner,producer,kind)=>scheduler.AiProductionRepeat(domain,owner,producer,kind));
             if(scheduler.Owners.Any(owner=>AiProfile.UsesExpertPolicy(owner.Difficulty)))domain.ConfigureAiIncome(scheduler.IncomeMultiplier);
             asynchronousRoutes=asynchronous;domain.NonblockingNavigationPreparation=asynchronous;domain.Navigation.SuspendPendingMovement=asynchronous||tickQuanta;domain.Navigation.TickQuantaEnabled=tickQuanta;
@@ -104,6 +105,59 @@ namespace Spacewars.Runtime
             return detached.Tick;
             }finally{try{detachedRoutes?.Clear();}finally{try{detached?.Stop();}finally{detachedDomain.Navigation.DestroyNavigationAuthority();}}}
         }
+#if ENABLE_MONO
+        private static int movementCodePrepared;
+
+        // Mono compiles command admission, physical route publication and installation
+        // on first execution. Exercise those paths once, outside the live match clock.
+        internal static void PrepareMovementCode(Func<bool> stopping)
+        {
+            if (System.Threading.Interlocked.CompareExchange(ref movementCodePrepared,1,0)!=0) return;
+            bool installed=false;
+            try
+            {
+                if (stopping()) return;
+                var setup=new ProvingGroundSetup(PlayableProfile.Default);
+                var origin=new NavPoint(-12,10);
+                var target=new NavPoint(-4,10);
+                if (setup.PlaceUnit(0,PlayableEntityKind.Tank,origin)!=null) return;
+                var configuration=setup.Configuration();
+                var warm=new PlayableAuthorityTick(configuration,1,asynchronousRoutes:true);
+                var kernel=new CertifiedRouteKernel{Continue=()=>!stopping()};
+                try
+                {
+                    warm.EnableAccruedCredits();
+                    var unit=warm.Latest.Entities.First(e=>e.Kind==PlayableEntityKind.Tank);
+                    var command=new PlayableCommand(1,1,PlayableDomain.PlayerId,PlayableCommandKind.Move,new[]{unit.Id},target);
+                    var queue=new HumanMoveOrderQueue();
+                    try
+                    {
+                        queue.Enqueue(configuration.Profile,warm.Latest,command);
+                        if (!queue.TryTake(out _,out _)) return;
+                    }
+                    finally { queue.Cancel(); }
+                    var binding=warm.NavigationBinding;
+                    kernel.Attach(binding.RoutePort);
+                    warm.Apply(command);
+                    warm.domain.Navigation.RouteActivated+=_=>installed=true;
+                    for (int step=0;step<8 && !installed && !stopping();step++)
+                    {
+                        warm.TryAdvance();
+                        kernel.Pump(warm.NavigationBinding,configuration.Profile.NavigationRequestsPerFrame);
+                    }
+                }
+                finally
+                {
+                    try { kernel.Clear(); }
+                    finally { try { warm.Stop(); } finally { warm.domain.Navigation.DestroyNavigationAuthority(); } }
+                }
+            }
+            finally
+            {
+                if (!installed) System.Threading.Volatile.Write(ref movementCodePrepared,0);
+            }
+        }
+#endif
         internal void PrepareNavigationViews(Func<bool> stopping=null)=>scheduler.PrepareNavigationViews(domain,seed,stopping);
         public NavMailbox<NavigationRequest> Requests=>domain.Navigation.Requests;
         public NavMailbox<NavigationAnswer> Answers=>domain.Navigation.Answers;

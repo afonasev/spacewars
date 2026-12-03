@@ -79,6 +79,12 @@ namespace Spacewars.Presentation
             signals.IntersectWith(currentSignals);
             foreach(var p in pending.OrderBy(e=>e.tick).ThenBy(e=>e.source).ThenBy(e=>e.id)){
                 if(p.fact!=null){var e=p.fact;
+                    if(e.Kind==MatchEventKind.MatrixActivated)
+                    {
+                        var key=SpokenSignalCatalog.Key(e.Kind);
+                        Admit(SpokenSignalCatalog.Phrases[key],default,now,false,key,"matrix:"+e.CauseId,e.Tick,0,SpokenSignalCatalog.Priority(e.Kind),false);
+                        continue;
+                    }
                     if(e.Kind==MatchEventKind.NuclearLaunch)
                     {
                         long id=e.CauseId-1;

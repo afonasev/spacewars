@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Newtonsoft.Json.Linq;
 using Spacewars.Presentation;
 using Spacewars.Simulation;
 using UnityEngine;
@@ -47,14 +48,29 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
+        [Test] public void LegacyTrailSettingsLoadWithCustomLargeGroupValues()
+        {
+            var package=(JObject)Store(Path.Combine(directory,"source.json")).Document.DeepClone();
+            var profile=package["profiles"].Single(p=>(string)p["id"]==(string)package["defaultId"]);
+            int release=profile["release"].Max(v=>(int)v);
+            var row=profile["versions"].Single(v=>(int)v["revision"]==release);
+            row["modelDetail"]=new JObject {
+                ["trailCrowdThreshold"]=20, ["trailCrowdDivisor"]=2,
+                ["trailLargeCrowdThreshold"]=48, ["trailLargeCrowdDivisor"]=6
+            };
+            var store=new NativeBalanceStore(PlayableProfile.Default,Path.Combine(directory,"legacy.json"),package:package,startOnRelease:true);
+            Assert.AreEqual(48,store.ActiveModelDetail.trailLargeCrowdThreshold);
+            Assert.AreEqual(6,store.ActiveModelDetail.trailLargeCrowdDivisor);
+        }
+
         [Test] public void WholeVehicleTrailControlsPersistWithoutChangingGameplay()
         {
             string path=Path.Combine(directory,"vehicle-trails.json");var store=Store(path);store.Copy("Vehicle trail cohort");var data=store.Selected.CopyData();var detail=store.SelectedModelDetail;
-            detail.trailHideZoom=22;detail.trailCrowdThreshold=24;detail.trailLargeCrowdThreshold=48;detail.trailCrowdDivisor=3;detail.trailLargeCrowdDivisor=6;
-            Assert.AreEqual(5,detail.Parameters().Count(f=>f.Group=="Следы техники"));store.Save(data,store.SelectedAudio,modelDetail:detail);
-            var restored=Store(path).SelectedModelDetail;Assert.AreEqual(22,restored.trailHideZoom);Assert.AreEqual(24,restored.trailCrowdThreshold);Assert.AreEqual(48,restored.trailLargeCrowdThreshold);Assert.AreEqual(3,restored.trailCrowdDivisor);Assert.AreEqual(6,restored.trailLargeCrowdDivisor);
+            detail.trailHideZoom=22;detail.trailLargeCrowdThreshold=48;detail.trailLargeCrowdDivisor=6;
+            Assert.AreEqual(3,detail.Parameters().Count(f=>f.Group=="Следы техники"));store.Save(data,store.SelectedAudio,modelDetail:detail);
+            var restored=Store(path).SelectedModelDetail;Assert.AreEqual(22,restored.trailHideZoom);Assert.AreEqual(48,restored.trailLargeCrowdThreshold);Assert.AreEqual(6,restored.trailLargeCrowdDivisor);
             foreach(var field in PlayableProfileMetadata.Fields.Where(NativeBalanceFields.Editable))Assert.AreEqual(field.Read(data),field.Read(store.Active.CopyData()),field.Path);
-            var bytes=File.ReadAllBytes(path);detail=store.SelectedModelDetail;detail.trailCrowdDivisor=2.5f;Assert.Throws<ArgumentException>(()=>store.Save(data,store.SelectedAudio,modelDetail:detail));CollectionAssert.AreEqual(bytes,File.ReadAllBytes(path));
+            var bytes=File.ReadAllBytes(path);detail=store.SelectedModelDetail;detail.trailLargeCrowdDivisor=2.5f;Assert.Throws<ArgumentException>(()=>store.Save(data,store.SelectedAudio,modelDetail:detail));CollectionAssert.AreEqual(bytes,File.ReadAllBytes(path));
         }
 
     }

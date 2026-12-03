@@ -86,6 +86,26 @@ namespace Spacewars.Tests.EditMode
             Frames(150,true);Assert.AreNotEqual(ConstructionPhase.Pending,View().Buildings.Last().Phase);
             Assert.Greater(View().Geometry.Revision,revision);Assert.IsFalse(Nav.Crowd.Units.Single(x=>x.Id==unit).Held);
         }
+        [Test] public void FoundationRetriesWhenADistantOrderReplacesItsPendingEvacuation()
+        {
+            var home=View().Sites.First(s=>s.Owner==PlayableOwner.Player&&s.Site.Kind==PlayableBuildingKind.Headquarters);
+            var pad=home.Site.Slots.First();
+            var pos=pad.Position;
+            int unit=Spawn(pos);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Apply(PlayableCommandKind.BuildAt,home.Site.Id,pad.Id,
+                PlayableBuildingKind.Refinery,home.CenterId));
+            Frames(1);
+            var local=Nav.PendingRequestFor(unit);
+            Assert.NotNull(local);
+            var distant=new NavPoint(pos.X+12,pos.Z);
+            Assert.True(Nav.MoveGroup(new[]{unit},new[]{distant}));
+            Assert.AreEqual(distant,Nav.PendingRequestFor(unit).Goal);
+            Frames((int)Math.Ceiling(p.EvacuationRetrySeconds*30)+3);
+            var retried=Nav.PendingRequestFor(unit);
+            Assert.NotNull(retried);
+            Assert.AreNotEqual(distant,retried.Goal);
+            Assert.AreEqual(local.Goal,retried.Goal);
+        }
         [TestCase(false)] [TestCase(true)] public void FoundationEvacuationReplacesArrivedCommonPointGroup(bool held)
         {
             var pos=View().Sites[2].Site.Position;int unit=Spawn(pos);Frames(152);

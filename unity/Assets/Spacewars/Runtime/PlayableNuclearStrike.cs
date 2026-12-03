@@ -15,6 +15,7 @@ namespace Spacewars.Runtime
             internal NavLocation Center;
             internal double Start, WarningEnd, ImpactDue, ImpactTime = -1, EffectSeconds, Radius, Damage;
             internal bool Committed;
+            internal int MatrixDecisions;
             internal OrbitalRepairRim[] Rim;
             internal readonly Dictionary<PlayableOwner,double> FirstObserved = new Dictionary<PlayableOwner,double>();
         }
@@ -116,7 +117,7 @@ namespace Spacewars.Runtime
             {
                 if (!NuclearUnitInside(strike, unit, out var actor)) continue;
                 victims.Add(unit.Id);
-                if (unit.Health <= strike.Damage) prospective.Add(unit.Id, CreateUnitWreck(unit, actor));
+                if (unit.Health <= MatrixDamage(unit.Id,strike.Damage)) prospective.Add(unit.Id, CreateUnitWreck(unit, actor));
             }
             foreach (var building in buildings.Values.OrderBy(building => building.Id))
             {
@@ -134,8 +135,11 @@ namespace Spacewars.Runtime
                     removedActors:removedActors.Length == 0 ? null : removedActors))
                     return false;
             }
+            MarkGround(BattleMarkKind.Nuclear, strike.Center.Position, strike.Radius,
+                height:OrbitalRepairNanobots.Height(profile.AuthoredMap,strike.Center));
+            var blastCenter=new BallisticPoint(strike.Center.Position.X,OrbitalRepairNanobots.Height(profile.AuthoredMap,strike.Center),strike.Center.Position.Z);
             foreach (int id in victims)
-                TryDamagePrepared(id, strike.Damage, 0, strike.Owner, null, default, null, prospective, uniformDamage:true);
+                TryDamagePrepared(id, strike.Damage, 0, strike.Owner, null, default, null, prospective, uniformDamage:true,matrixOrigin:blastCenter);
             Sound(PlayableSoundKind.OrbitalNuclearImpact, strike.Center.Position, PlayableEntityKind.Shkval);
             if (geometryChange) { ReconcileWreckRoutes(); RetryWreckWaits(); }
             return true;

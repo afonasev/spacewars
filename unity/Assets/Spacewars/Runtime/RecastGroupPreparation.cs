@@ -140,6 +140,15 @@ namespace Spacewars.Runtime
         internal bool HasTransientWork=>first!=null;
         internal void PreparePublic(IPlayableTerrain terrain,NavigationProfile profile,INavStorageReservation r,Func<bool> cancelled){AdmitOwner(r);cache.PreparePublic(terrain,profile,r,cancelled);}
         internal void PreparePublic(IPlayableTerrain terrain,NavGeometry geometry,NavigationProfile profile,INavStorageReservation r,Func<bool> cancelled){AdmitOwner(r);cache.PreparePublic(terrain,geometry,profile,r,cancelled);}
+        internal long PublicStartupBuilds { get; set; }
+        internal void PrepareStartingView(IPlayableTerrain terrain, NavGeometry geometry, NavigationProfile profile,
+            INavStorageReservation reservation, Func<bool> cancelled)
+        {
+            AdmitOwner(reservation);
+            var owned = NavGeometry.CopyOwned(geometry, reservation);
+            try { using var pin = cache.Acquire(terrain, owned, profile, string.Empty, reservation, cancelled, startingView:true); }
+            finally { owned.StorageRoot.ReleaseOwner(); }
+        }
         internal void RetireUnusedMaps()=>cache.RetireUnused();
         internal void Prune(NavigationAdmission current){Context previous=null,at=first;while(at!=null){var next=at.Next;bool live=false;foreach(var member in at.Members)if(current.Contains(member)){live=true;break;}
             if(!live){if(previous==null)first=next;else previous.Next=next;at.Next=null;at.Release();}else previous=at;at=next;}}

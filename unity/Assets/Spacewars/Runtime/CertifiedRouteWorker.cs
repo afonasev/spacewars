@@ -10,13 +10,14 @@ namespace Spacewars.Runtime
     public sealed class CertifiedRoutePublication
     {
         internal CertifiedRoutePublication(CertifiedRouteKernel kernel,long pumps,double elapsed,string failure=null,long allocated=0)
-        {RecastFoundationBuilds=kernel.RecastFoundationBuilds;RecastFoundationReuses=kernel.RecastFoundationReuses;RecastPrepareCount=kernel.RecastPrepareCount;RecastGeometryDigests=kernel.RecastGeometryDigests;RecastColdBuilds=kernel.RecastColdBuilds;RecastWarmHits=kernel.RecastWarmHits;RecastLongQueries=kernel.RecastLongQueries;RecastAttachments=kernel.RecastAttachments;RecastIterations=kernel.RecastIterations;Counters=kernel.Counters;Epoch=kernel.SolverEpoch;RetainedBytes=kernel.RetainedBytes;
+        {RecastPublicStartupBuilds=kernel.RecastPublicStartupBuilds;RecastFoundationBuilds=kernel.RecastFoundationBuilds;RecastFoundationReuses=kernel.RecastFoundationReuses;RecastPrepareCount=kernel.RecastPrepareCount;RecastGeometryDigests=kernel.RecastGeometryDigests;RecastColdBuilds=kernel.RecastColdBuilds;RecastWarmHits=kernel.RecastWarmHits;RecastLongQueries=kernel.RecastLongQueries;RecastAttachments=kernel.RecastAttachments;RecastIterations=kernel.RecastIterations;Counters=kernel.Counters;Epoch=kernel.SolverEpoch;RetainedBytes=kernel.RetainedBytes;
             PeakRetainedBytes=kernel.PeakRetainedBytes;ProjectionFailure=kernel.LastProjectionFailure;
             Pumps=pumps;PumpElapsedMilliseconds=elapsed;Failure=failure;AllocatedBytes=allocated;
             PreparationElapsedMilliseconds=kernel.PreparationElapsedMilliseconds;ProviderElapsedMilliseconds=kernel.ProviderElapsedMilliseconds;
             SolveElapsedMilliseconds=kernel.SolveElapsedMilliseconds;ProjectionElapsedMilliseconds=kernel.ProjectionElapsedMilliseconds;
             TransportWaitMilliseconds=kernel.TransportWaitMilliseconds;TransportHoldMilliseconds=kernel.TransportHoldMilliseconds;}
         public long RecastFoundationBuilds{get;}public long RecastFoundationReuses{get;}public long RecastPrepareCount{get;}public long RecastGeometryDigests{get;}
+        public long RecastPublicStartupBuilds {get;}
         public long RecastColdBuilds{get;}public long RecastWarmHits{get;}
         public long RecastLongQueries{get;} public long RecastAttachments{get;} public long RecastIterations{get;}
         public NavSchedulerCounters Counters {get;}

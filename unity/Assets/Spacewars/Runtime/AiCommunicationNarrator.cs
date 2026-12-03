@@ -8,9 +8,11 @@ namespace Spacewars.Runtime
     // Detached, immutable presentation event. Never a gameplay command or save payload.
     public sealed class AiCommunication
     {
-        public AiCommunication(long id,long generation,long tick,string author,int team,string text,NavPoint? point=null,TeamSignalKind kind=TeamSignalKind.Recon,bool critical=false,string voiceKey=null)
-        {VoiceKey=voiceKey;Id=id;Generation=generation;Tick=tick;Author=author;Team=team;Text=text;Point=point;Kind=kind;Critical=critical;}
+        public AiCommunication(long id,long generation,long tick,string author,int team,string text,NavPoint? point=null,TeamSignalKind kind=TeamSignalKind.Recon,bool critical=false,string voiceKey=null,bool alliedOrder=false,long alliedOrderId=0)
+        {VoiceKey=voiceKey;AlliedOrder=alliedOrder;AlliedOrderId=alliedOrderId;Id=id;Generation=generation;Tick=tick;Author=author;Team=team;Text=text;Point=point;Kind=kind;Critical=critical;}
         public string VoiceKey{get;}
+        public bool AlliedOrder { get; }
+        public long AlliedOrderId { get; }
         public long Id{get;} public long Generation{get;} public long Tick{get;}
         public string Author{get;} public int Team{get;} public string Text{get;}
         public NavPoint? Point{get;} public TeamSignalKind Kind{get;} public bool Critical{get;}
@@ -39,6 +41,11 @@ namespace Spacewars.Runtime
         private PlayableProfile boundProfile;
         private PlayableProfileData tuning;
         internal AiCommunication[] Snapshot=>events.ToArray();
+        internal void PublishAlliedOrder(long generation, PlayableDomain.AlliedOrderLine line)
+        {
+            events.Add(new AiCommunication(++next, generation, line.Tick, line.Author, line.Team,
+                line.Text, voiceKey: line.VoiceKey, alliedOrder: true, alliedOrderId: line.OrderId));
+        }
         internal void Observe(PlayableSnapshot snapshot,PlayableAiOwnerCheckpoint ai,PlayableProfile profile)
         {
             if(snapshot.Paused||snapshot.Outcome!=PlayableMatchOutcome.Playing||ai==null||ai.OwnerId!=snapshot.OwnerId||ai.Generation!=snapshot.Generation)return;

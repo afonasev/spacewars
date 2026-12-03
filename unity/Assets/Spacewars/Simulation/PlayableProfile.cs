@@ -30,6 +30,8 @@ namespace Spacewars.Simulation
         public const int DefaultStasisTargets=4;
         public double orbitalStasisRadius=DefaultStasisRadius,orbitalStasisSeconds=DefaultStasisSeconds;
         public int orbitalStasisTargets=DefaultStasisTargets;
+        public double orbitalMatrixDelay=1, orbitalMatrixSeconds=5, orbitalMatrixAbsorption=75, orbitalMatrixBattleGroup=3;
+        public double orbitalMatrixVeteranCounterPercent=25, orbitalMatrixExpertCounterPercent=50;
         public double orbitalNuclearRadius=6, orbitalNuclearDamage=85.5, orbitalNuclearWarningSeconds=3, orbitalNuclearFlightSeconds=.5;
         public double orbitalNuclearMinimumTargets=5, orbitalNuclearVeteranReaction=1, orbitalNuclearExpertReaction=1, orbitalNuclearFighterReaction=2, orbitalNuclearCadetReaction=-1;
         public double orbitalNuclearRocketScale=2.5, orbitalNuclearDropHeight=23, orbitalNuclearReticleWidth=2.5, orbitalNuclearEffectSeconds=1.25, orbitalNuclearFlashStrength=1, orbitalNuclearWaveScale=1, orbitalNuclearSmokeOpacity=.4, orbitalNuclearVoiceGain=1;
@@ -168,6 +170,17 @@ namespace Spacewars.Simulation
         public double leviathanWidth = 6.0;
         public double leviathanBlast = 1.0;
         public double leviathanShellSpeed = 16.0;
+        public int breacherHealth = 520;
+        public int breacherCreditCost = 360;
+        public int breacherPopulation = 8;
+        public double breacherSpeed = 1.6;
+        public double breacherChargeSpeed = 4.2;
+        public double breacherChargeDistance = 3.2;
+        public double breacherReach = 0.4;
+        public double breacherDamage = 46;
+        public double breacherRamDamage = 85;
+        public double breacherReload = 1.6;
+        public double breacherVision = 13;
         public int cerberusHealth = 400;
         public int cerberusCreditCost = 400;
         public int cerberusPopulation = 10;
@@ -244,7 +257,7 @@ namespace Spacewars.Simulation
         // tower-range-zone-v1: purely visual defaults for profiles saved before the overlay existed.
         public double towerRangeFillOpacity=.08,towerRangeBorderOpacity=.75,towerRangeBorderWidth=.10,towerRangeEdgeFeather=.10,towerRangeLift=.045;
         public double towerRangeInnerFade=.6,towerRangeRepairHue=.36,towerRangeCombatHue=.12,towerRangeSaturation=.75,towerRangeBrightness=1;
-        public double groundTrailLifetimeSeconds=10;
+        public double groundTrailLifetimeSeconds=PlayableGroundTrail.DefaultLifetimeSeconds;
         // tactical-selection-a-v1: presentation only, not selection membership.
         public double selectionFrameRed=.39,selectionFrameGreen=.9,selectionFrameBlue=.65;
         public double selectionFrameLineWidth=1,selectionFrameCornerWidth=2,selectionFrameCornerLength=18;
@@ -752,6 +765,18 @@ public double HawkDebrisCount {get; private set;}
         public double LeviathanWidth => sourceData.leviathanWidth;
         public double LeviathanBlast => sourceData.leviathanBlast;
         public double LeviathanShellSpeed => sourceData.leviathanShellSpeed;
+        public int BreacherHealth => sourceData.breacherHealth;
+        public int BreacherCreditCost => sourceData.breacherCreditCost;
+        public int BreacherPopulation => sourceData.breacherPopulation;
+        public double BreacherSpeed => sourceData.breacherSpeed;
+        public double BreacherChargeSpeed => sourceData.breacherChargeSpeed;
+        public double BreacherChargeDistance => sourceData.breacherChargeDistance;
+        public double BreacherReach => sourceData.breacherReach;
+        public double BreacherDamage => sourceData.breacherDamage;
+        public double BreacherRamDamage => sourceData.breacherRamDamage;
+        public double BreacherReload => sourceData.breacherReload;
+        public double BreacherVision => sourceData.breacherVision;
+        internal bool HasCustomBreacherTerms => PlayableProfileMetadata.BreacherFields.Any(f => f.Read(sourceData) != f.Read(CruiserDefaults));
         public int CerberusHealth => sourceData.cerberusHealth;
         public int CerberusCreditCost => sourceData.cerberusCreditCost;
         public int CerberusPopulation => sourceData.cerberusPopulation;
@@ -1384,6 +1409,7 @@ HawkMissileRadius=data.hawkMissileRadius;
             if (data != null && data.matchScoreEarnedCreditsDivisor<1) throw new ArgumentException("Score divisor must be positive.");
             if(data!=null&&data.navigationMaxAccruedCredits<0)throw new ArgumentException("Invalid accrued credit extension.");
             if (data == null) throw new ArgumentNullException("data");
+            if(data.orbitalMatrixBattleGroup!=Math.Truncate(data.orbitalMatrixBattleGroup))throw new ArgumentException("Matrix group size must be integral.");
             if(data.orbitalNuclearMinimumTargets!=Math.Truncate(data.orbitalNuclearMinimumTargets))throw new ArgumentException("Nuclear target count must be integral.");
             if(data.orbitalMineCapacity!=Math.Truncate(data.orbitalMineCapacity)||data.orbitalMineFragmentCount!=Math.Truncate(data.orbitalMineFragmentCount))throw new ArgumentException("Mine counts must be integral.");
             if(data.independentLabStatsVersion is <0 or >1)throw new ArgumentException("Unknown independent lab stats version.");
@@ -1524,7 +1550,8 @@ HawkMissileRadius=data.hawkMissileRadius;
     public sealed class PlayableProfileField
     {
         private readonly Func<PlayableProfileData, double> read;
-        public PlayableProfileField(string path, string group, string label, string description, string unit, double minimum, double maximum, double step, Func<PlayableProfileData, double> read, string fieldName=null) { FieldName=fieldName; Path=path; Group=group; Label=label; Description=description; Unit=unit; Minimum=minimum; Maximum=maximum; Step=step; this.read=read; }
+        public PlayableFaction? Faction {get;}
+        public PlayableProfileField(string path, string group, string label, string description, string unit, double minimum, double maximum, double step, Func<PlayableProfileData, double> read, string fieldName=null, PlayableFaction? faction=null) { Faction=faction; FieldName=fieldName; Path=path; Group=group; Label=label; Description=description; Unit=unit; Minimum=minimum; Maximum=maximum; Step=step; this.read=read; }
         public string Path { get; private set; } public string Group { get; private set; } public string Label { get; private set; } public string Description { get; private set; } public string Unit { get; private set; } public double Minimum { get; private set; } public double Maximum { get; private set; } public double Step { get; private set; }
         public string FieldName {get;}
         public void Write(PlayableProfileData data,double value) { NativeBalanceFields.Write(this,data,value); }
@@ -1822,8 +1849,8 @@ HawkMissileRadius=data.hawkMissileRadius;
             new PlayableProfileField("artillery.projectileSpeed", "Юниты · Шквал", "Скорость снаряда", "Скорость физического снаряда; определяет время до попадания.", "м/с", 0.1, 200, 0.1, p=>p.shkvalProjectileSpeed,nameof(PlayableProfileData.shkvalProjectileSpeed)),
             new PlayableProfileField("artillery.arcHeight", "Ракета и взрыв", "Высота дуги", "Подъём над прямой между запуском и приземлением; меняет время полёта.", "м", 0.1, 30, 0.1, p=>p.shkvalArcHeight,nameof(PlayableProfileData.shkvalArcHeight)),
             new PlayableProfileField("artillery.blastRadius", "Ракета и взрыв", "Радиус взрыва", "Радиус площадного поражения после исследования Наведения. Урон включает союзников.", "м", 0.1, 10, 0.1, p=>p.shkvalBlastRadius,nameof(PlayableProfileData.shkvalBlastRadius)),
-            new PlayableProfileField("artillery.markerStartRadius", "Ракета и взрыв", "Начальный радиус маркера", "Круг сужается от этого радиуса до радиуса взрыва.", "м", 0.1, 15, 0.1, p=>p.shkvalMarkerStartRadius,nameof(PlayableProfileData.shkvalMarkerStartRadius)),
-            new PlayableProfileField("artillery.markerOpacity", "Ракета и взрыв", "Прозрачность заливки", "Видимость полупрозрачной зоны попадания.", "доля", 0.01, 0.8, 0.01, p=>p.shkvalMarkerOpacity,nameof(PlayableProfileData.shkvalMarkerOpacity)),
+            new PlayableProfileField("artillery.markerStartRadius", "Ракета и взрыв", "Начальный радиус маркера", "Скобы отмечают этот радиус при запуске ракеты и сходятся до радиуса взрыва.", "м", 0.1, 15, 0.1, p=>p.shkvalMarkerStartRadius,nameof(PlayableProfileData.shkvalMarkerStartRadius)),
+            new PlayableProfileField("artillery.markerOpacity", "Ракета и взрыв", "Видимость прицела", "Чем выше значение, тем заметнее скобы и зубцы в зоне попадания.", "доля", 0.01, 0.8, 0.01, p=>p.shkvalMarkerOpacity,nameof(PlayableProfileData.shkvalMarkerOpacity)),
             new PlayableProfileField("artillery.leadSpeedThreshold", "Ракета и взрыв", "Порог быстрого движения", "Скорость, к которой упреждение существенно ослабевает.", "м/с", 0.1, 50, 0.1, p=>p.shkvalLeadSpeedThreshold,nameof(PlayableProfileData.shkvalLeadSpeedThreshold)),
             new PlayableProfileField("artillery.leadFalloff", "Ракета и взрыв", "Плавность потери упреждения", "Ширина плавного перехода к неполному упреждению около порога.", "м/с", 0.1, 10, 0.1, p=>p.shkvalLeadFalloff,nameof(PlayableProfileData.shkvalLeadFalloff)),
             new PlayableProfileField("artillery.launchHeight", "Ракета и взрыв", "Высота запуска", "Высота ракеты над опорной поверхностью при старте.", "м", 0.1, 5, 0.05, p=>p.shkvalLaunchHeight,nameof(PlayableProfileData.shkvalLaunchHeight)),
@@ -1992,6 +2019,19 @@ new PlayableProfileField("explorer.muzzleOffset", "Explorer", "Muzzle distance",
             new PlayableProfileField("leviathan.blast","Левиафан","Радиус разрыва","Радиус разрыва тяжёлого воздушного крейсера.","м",0.1,8,0.1,p=>p.leviathanBlast,nameof(PlayableProfileData.leviathanBlast)),
             new PlayableProfileField("leviathan.shellSpeed","Левиафан","Скорость снаряда","Скорость снаряда тяжёлого воздушного крейсера.","м/с",1,60,0.1,p=>p.leviathanShellSpeed,nameof(PlayableProfileData.leviathanShellSpeed)),
         };
+        public static readonly IReadOnlyList<PlayableProfileField> BreacherFields = new[]{
+            new PlayableProfileField("breacher.health","Проломщик","Прочность","Базовый запас здоровья.","HP",1,10000,1,p=>p.breacherHealth,nameof(PlayableProfileData.breacherHealth),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.creditCost","Проломщик","Цена","Вклад в стоимость армии на полигоне.","кр.",0,10000,1,p=>p.breacherCreditCost,nameof(PlayableProfileData.breacherCreditCost),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.population","Проломщик","Лимит","Места в армии.","population",1,100,1,p=>p.breacherPopulation,nameof(PlayableProfileData.breacherPopulation),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.speed","Проломщик","Скорость","Скорость шага.","м/с",0.1,30,0.1,p=>p.breacherSpeed,nameof(PlayableProfileData.breacherSpeed),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.chargeSpeed","Проломщик","Скорость разгона","Скорость сближения перед тараном.","м/с",0.1,30,0.1,p=>p.breacherChargeSpeed,nameof(PlayableProfileData.breacherChargeSpeed),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.chargeDistance","Проломщик","Дистанция разгона","Расстояние от границы удара до начала разгона.","м",0.1,30,0.1,p=>p.breacherChargeDistance,nameof(PlayableProfileData.breacherChargeDistance),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.reach","Проломщик","Дистанция удара","Досягаемость корпуса сверх радиусов столкновения.","м",0.1,3,0.1,p=>p.breacherReach,nameof(PlayableProfileData.breacherReach),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.damage","Проломщик","Урон ударом","Урон в ближнем бою.","HP",1,1000,1,p=>p.breacherDamage,nameof(PlayableProfileData.breacherDamage),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.ramDamage","Проломщик","Урон тараном","Урон при контакте после разгона.","HP",1,1000,1,p=>p.breacherRamDamage,nameof(PlayableProfileData.breacherRamDamage),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.reload","Проломщик","Интервал ударов","Время между ударами корпусом.","с",0.2,15,0.1,p=>p.breacherReload,nameof(PlayableProfileData.breacherReload),PlayableFaction.Guardians),
+            new PlayableProfileField("breacher.vision","Проломщик","Радиус обзора","Расстояние обнаружения противника.","м",1,100,0.1,p=>p.breacherVision,nameof(PlayableProfileData.breacherVision),PlayableFaction.Guardians),
+        };
         public static readonly IReadOnlyList<PlayableProfileField> CerberusFields = new[]{
             new PlayableProfileField("cerberus.health","Цербер","Прочность","Базовый запас здоровья.","HP",1,10000,1,p=>p.cerberusHealth,nameof(PlayableProfileData.cerberusHealth)),
             new PlayableProfileField("cerberus.creditCost","Цербер","Цена","Стоимость заказа на фабрике.","кр.",0,10000,1,p=>p.cerberusCreditCost,nameof(PlayableProfileData.cerberusCreditCost)),
@@ -2085,7 +2125,7 @@ new PlayableProfileField("hawk.missileVisualScale","Ястреб · hawk-match-v
             new PlayableProfileField("wrecks.wreckBurialMax","Бой · Остовы и эффекты","Максимальная глубина посадки","Случайная глубина фиксируется при создании.","м",0,1,0.01,p=>p.wreckBurialMax,nameof(PlayableProfileData.wreckBurialMax)),
             new PlayableProfileField("wrecks.wreckSinkDepth","Бой · Остовы и эффекты","Глубина исчезновения","Вертикальное погружение до удаления модели.","м",0.1,10,0.1,p=>p.wreckSinkDepth,nameof(PlayableProfileData.wreckSinkDepth)),
             new PlayableProfileField("wrecks.hawkWreckChancePercent","Бой · Остовы и эффекты","Вероятность падения Ястреба","Только при свободном месте непосредственно под вертолётом.","%",0,100,1,p=>p.hawkWreckChancePercent,nameof(PlayableProfileData.hawkWreckChancePercent)),
-            new PlayableProfileField("wrecks.skatWreckChancePercent","Бой · Остовы и эффекты","Вероятность падения Ската","Вероятность остова ремонтника при свободной площадке под ним. 0% — всегда взрыв в воздухе; 100% — всегда падение на свободную опору. Применяется к следующим смертям после применения профиля.","%",0,100,1,p=>p.skatWreckChancePercent,nameof(PlayableProfileData.skatWreckChancePercent)),
+            new PlayableProfileField("wrecks.skatWreckChancePercent","Бой · Остовы и эффекты","Вероятность падения Ската","Шанс оставить остов, если место удара свободно. Летящий Скат падает по ходу движения, зависший — почти на месте. 0% — всегда взрыв в воздухе; 100% — всегда падение на свободную опору. Применяется к следующим смертям после применения профиля.","%",0,100,1,p=>p.skatWreckChancePercent,nameof(PlayableProfileData.skatWreckChancePercent)),
             new PlayableProfileField("wrecks.hawkWreckFallSeconds","Бой · Остовы и эффекты","Время падения Ястреба","Время падения до появления наземного препятствия.","с",0.1,5,0.1,p=>p.hawkWreckFallSeconds,nameof(PlayableProfileData.hawkWreckFallSeconds)),
             new PlayableProfileField("wrecks.unitDeathSmokeSeconds","Бой · Остовы и эффекты","Дым останков после гибели","Дым плавно затухает над останками после гибели.","с",0.1,10,0.1,p=>p.unitDeathSmokeSeconds,nameof(PlayableProfileData.unitDeathSmokeSeconds)),
             new PlayableProfileField("wrecks.wreckHitSmokeSeconds","Бой · Остовы и эффекты","Дым разрушенного остова","Короткий дым после попадания в остов.","с",0.1,5,0.1,p=>p.wreckHitSmokeSeconds,nameof(PlayableProfileData.wreckHitSmokeSeconds)),
@@ -2150,7 +2190,7 @@ new PlayableProfileField("hawk.missileVisualScale","Ястреб · hawk-match-v
             new PlayableProfileField("research.iglaPiercing.retention","Сквозной импульс","Доля урона второй цели","Доля базовой мощности луча после первой цели. Броня второй цели определяет бонус к этому урону.","×",0,1,.01,p=>p.iglaPierceRetention,nameof(PlayableProfileData.iglaPierceRetention))
         };
 
-        public static readonly IReadOnlyList<PlayableProfileField> Fields=TypedCombatFields.Concat(DominationFields).Concat(PreCrowdFields).Concat(OrbitalProfileMetadata.Fields).Concat(OrbitalProfileMetadata.ReinforcementFields).Concat(OrbitalProfileMetadata.StasisFields).Concat(OrbitalProfileMetadata.RepairFields).Concat(OrbitalProfileMetadata.BoostFields).Concat(OrbitalNuclearRules.Fields).Concat(WreckFields).Concat(TankReverseFields).Concat(HawkFields).Concat(SkatFields).Concat(CerberusFields).Concat(LeviathanFields).Concat(IglaFields).Concat(new[]{CerberusEngagementField}).Concat(NewUnitTermFields).Concat(ExplorerRocketFields).Concat(HawkVisualFields).Concat(FactoryFields).Concat(CrowdFields).Concat(new[]{AccruedCreditField, OrbitalProfileMetadata.MineEnemyClearanceField, RelayTransferIncomeGapField,
+        public static readonly IReadOnlyList<PlayableProfileField> Fields=TypedCombatFields.Concat(DominationFields).Concat(PreCrowdFields).Concat(OrbitalProfileMetadata.Fields).Concat(OrbitalProfileMetadata.ReinforcementFields).Concat(OrbitalProfileMetadata.StasisFields).Concat(OrbitalProfileMetadata.RepairFields).Concat(OrbitalProfileMetadata.BoostFields).Concat(OrbitalNuclearRules.Fields).Concat(OrbitalProfileMetadata.MatrixFields).Concat(WreckFields).Concat(TankReverseFields).Concat(HawkFields).Concat(SkatFields).Concat(CerberusFields).Concat(BreacherFields).Concat(LeviathanFields).Concat(IglaFields).Concat(new[]{CerberusEngagementField}).Concat(NewUnitTermFields).Concat(ExplorerRocketFields).Concat(HawkVisualFields).Concat(FactoryFields).Concat(CrowdFields).Concat(new[]{AccruedCreditField, OrbitalProfileMetadata.MineEnemyClearanceField, RelayTransferIncomeGapField,
             new PlayableProfileField("artillery.baseBlastRadiusMultiplier","Ракета и взрыв · shkval-blast-upgrade-v1","Радиус базового Шквала · множитель","Доля полного радиуса взрыва до Наведения. После исследования используется полный радиус. Фиксируется при запуске ракеты.","×",0.1,1,0.01,p=>p.shkvalBaseBlastRadiusMultiplier,nameof(PlayableProfileData.shkvalBaseBlastRadiusMultiplier)),
             new PlayableProfileField("artillery.directHitDamage","Юниты · Шквал · shkval-direct-hit-v1","Урон прямого попадания","Итоговый базовый урон физически задетому телу вместо площадного; множитель оружия и округление применяются при запуске.","HP",0,1000,1,p=>p.shkvalDirectHitDamage,nameof(PlayableProfileData.shkvalDirectHitDamage)),
             new PlayableProfileField("combat.default.pursuitSeconds","Базовый бой · unit-default-combat-v1","Время преследования","Предел короткой погони перед возвратом на исходную позицию. Смена цели не продлевает время.","с",0,10,.1,p=>p.defaultCombatPursuitSeconds,nameof(PlayableProfileData.defaultCombatPursuitSeconds)),

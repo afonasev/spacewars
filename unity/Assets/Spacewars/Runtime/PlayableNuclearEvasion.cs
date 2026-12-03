@@ -44,6 +44,8 @@ namespace Spacewars.Runtime
                     (!Hostile(owner,strike.Owner) || vision.IsVisible(strike.Center.Position) ||
                         strike.Rim.Any(segment => vision.IsVisible(segment.From.Position) && vision.IsVisible(segment.To.Position))))
                     strike.FirstObserved.Add(owner,elapsed);
+                if(strike.FirstObserved.TryGetValue(owner,out double seen) && elapsed+1e-9>=seen+reaction)
+                    TryCounterWithMatrix(ownerId,owner,difficulty,strike);
             }
             foreach (int id in nuclearEvacuations.Keys.OrderBy(id=>id).ToArray())
             {
@@ -68,6 +70,20 @@ namespace Spacewars.Runtime
             }
             if (reaction<0 || BackgroundDecisionProjections) return;
             foreach(var plan in NuclearPlans(owner, reaction))ApplyNuclearPlan(ownerId,plan);
+        }
+
+        private void TryCounterWithMatrix(string ownerId,PlayableOwner owner,AiDifficulty difficulty,NuclearStrike strike)
+        {
+            int decisionBit=1<<(int)owner;
+            if((strike.MatrixDecisions&decisionBit)!=0 || difficulty is not (AiDifficulty.Veteran or AiDifficulty.Expert) || !Hostile(owner,strike.Owner) ||
+                !Vision(owner).IsVisible(strike.Center.Position) || !orbital.TryGetValue(owner,out var state) ||
+                !state.CanUse(OrbitalAbilities.ProtectiveMatrix) || elapsed+OrbitalData.orbitalMatrixDelay>strike.ImpactDue ||
+                strike.ImpactDue>=elapsed+OrbitalData.orbitalMatrixDelay+OrbitalData.orbitalMatrixSeconds)return;
+            if(!units.Values.Any(unit=>!Hostile(owner,unit.Owner)&&NuclearUnitInside(strike,unit,out _)))return;
+            strike.MatrixDecisions|=decisionBit;
+            if(!AiOrbitalPolicy.MatrixCounterSucceeds(OrbitalData,difficulty,offline?.Seed??0,ownerId,strike.Id))return;
+            UseProtectiveMatrix(owner,new PlayableCommand(0,0,ownerId,PlayableCommandKind.UseOrbital,null,
+                strike.Center.Position,targetId:OrbitalAbilities.ProtectiveMatrix).WithResolvedLocation(strike.Center));
         }
 
         internal sealed class NuclearEscapePlan

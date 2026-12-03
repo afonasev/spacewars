@@ -110,7 +110,11 @@ namespace Spacewars.Presentation
             }
             else if(terrainChanged)sharedLocalMap.MarkDirtyRepaint();
             var scanning=localPresentations.FirstOrDefault(seat=>seat.scanTargeting&&seat.localInputFocused);
-            if(scanning==null||scanning.NuclearTargeting&&sharedMapHasOpposingTeams)sharedLocalMap.SetScanPreview(null,0);
+            if(scanning==null||(scanning.NuclearTargeting||scanning.MatrixTargeting)&&sharedMapHasOpposingTeams)
+            {
+                sharedLocalMap.SetScanPreview(null,0);
+                sharedLocalMap.SetMatrixOverlay(Array.Empty<NavPoint>(),Array.Empty<MatrixPulseView>(),0);
+            }
             else scanning.SetOrbitalMapPreview(sharedLocalMap,scanning.ScanPreviewPoint());
             UpdateLocalDividers();
         }
@@ -265,7 +269,8 @@ namespace Spacewars.Presentation
                 seat.RefreshLocalKeyboardBinding();seat.ownerFrame=frame;seat.spectatorFrame=spectatorFrame;seat.spectatorRate=spectatorRate;seat.view=spectatorMode?spectatorFrame.Perspective(seat.spectatorPerspective):frame.Views[seat.LocalOwnerId];seat.paused=paused;seat.restarting=restarting;seat.quitting=quitting;
                 seat.DrainHumanOrders();
                 seat.input.WorldInputEnabled=!seat.BotSeat&&seat.SeatReady&&!paused&&!preparing&&!returningToLobby&&!restarting&&!quitting&&seat.view.Outcome==PlayableMatchOutcome.Playing&&!ResultsVisible;
-                seat.input.CommandInputEnabled=seat.input.WorldInputEnabled&&seat.matchSetup?.Spectator!=true;
+                seat.input.CommandInputEnabled=seat.input.WorldInputEnabled&&!seat.spectatorMode&&seat.matchSetup?.Spectator!=true;
+                seat.input.InspectionInputEnabled=seat.spectatorMode;
                 seat.RebindPresentation();seat.Render();seat.UpdateHud();seat.UpdateMaps();seat.UpdateTeamSignalPresentation();seat.UpdateScanPresentation();seat.ObserveScanReceipts(receipts);seat.UpdateMatchNotifications();seat.UpdateLifecycleMarkers();seat.UpdateIncomeMarkers();seat.PollBattleController();seat.UpdateKeyboardPresentation();seat.UpdateBotCamera();seat.UpdateOrderMarkers(receipts.Where(r=>r.OwnerId==seat.LocalOwnerId).ToArray());if(seat.orbitalOpen)seat.orbitalModal.BringToFront();
             }
             UpdateSharedLocalMap(frame);

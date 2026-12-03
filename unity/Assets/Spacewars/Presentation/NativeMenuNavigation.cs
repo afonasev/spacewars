@@ -46,6 +46,8 @@ namespace Spacewars.Presentation
         // A route may consume Start for its own ready action instead of treating it as Back.
         public Func<Gamepad,bool> Start;
         public Func<Gamepad,bool> North;
+        public Func<Gamepad,bool> GamepadShortcut;
+        public Func<KeyDownEvent,bool> KeyboardShortcut;
         public NativeMenuNavigation(VisualElement root):this(root,null){}
         public NativeMenuNavigation(VisualElement root,Func<Gamepad> gamepad,Func<bool> worldOwnsInput=null,Func<bool> keyboardAllowed=null)
         {
@@ -92,6 +94,7 @@ namespace Spacewars.Presentation
                 if(axis==Vector2.zero&&!confirm&&!cancel&&!north)armed=true;
                 return;
             }
+            if (GamepadShortcut?.Invoke(pad) == true) return;
             bool ownsDirection=ScopeNavigation?.ReadGamepad(pad,now)??false;
             if(!ownsDirection&&axis!=Vector2.zero&&(axis!=held||now>=repeatAt))
             {Move(axis);repeatAt=now+(axis!=held?.35f:.10f);}
@@ -186,6 +189,12 @@ namespace Spacewars.Presentation
             var textTarget=evt.target as TextField??(evt.target as VisualElement)?.GetFirstAncestorOfType<TextField>();
             if(textTarget!=null&&evt.character>=32&&!evt.ctrlKey&&!evt.altKey)editingField=textTarget;
             bool typing=editingField!=null&&evt.target is VisualElement target&&(target==editingField||editingField.Contains(target));
+            if (!typing && KeyboardShortcut?.Invoke(evt) == true)
+            {
+                evt.StopImmediatePropagation();
+                root.focusController?.IgnoreEvent(evt);
+                return;
+            }
             if (typing && textTarget.userData is Action submit && (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter))
             {
                 if (pressedKeys.Add(evt.keyCode)) submit();
@@ -196,7 +205,15 @@ namespace Spacewars.Presentation
             bool oneShot=evt.keyCode==KeyCode.Escape||!typing&&(evt.keyCode==KeyCode.Return||evt.keyCode==KeyCode.KeypadEnter||evt.keyCode==KeyCode.Space);
             if(oneShot&&!pressedKeys.Add(evt.keyCode)){evt.StopImmediatePropagation();root.focusController?.IgnoreEvent(evt);return;}
             if(evt.keyCode==KeyCode.Escape)Back();
-            else if(evt.keyCode==KeyCode.Tab)Move(evt.shiftKey?Vector2.up:Vector2.down);
+            else if(evt.keyCode==KeyCode.Tab)
+            {
+                var controls=Controls();
+                if(controls.Count>0)
+                {
+                    int index=controls.IndexOf(Current(controls));
+                    Focus(controls[(index+(evt.shiftKey?-1:1)+controls.Count)%controls.Count]);
+                }
+            }
             else if(!typing&&evt.keyCode==KeyCode.UpArrow)Move(Vector2.up);
             else if(!typing&&evt.keyCode==KeyCode.DownArrow)Move(Vector2.down);
             else if(!typing&&evt.keyCode==KeyCode.LeftArrow)Move(Vector2.left);
@@ -300,16 +317,39 @@ namespace Spacewars.Presentation
         private void OpenKeyboard(TextField field)
         {
             var oldScope=scope;var oldBack=back;var oldHints=hints;string original=field.value;string editing=original;bool numeric=field.userData is Action<int>;
-            var keyboard=new VisualElement();keyboard.AddToClassList("orbital-keyboard");root.Add(keyboard);
-            var preview=OrbitalTheme.Text(field.value,"orbital-title");keyboard.Add(preview);
+            var curtain = new VisualElement();
+            curtain.AddToClassList("orbital-keyboard-curtain");
+            root.Add(curtain);
+            var keyboard=new VisualElement();keyboard.AddToClassList("orbital-keyboard");curtain.Add(keyboard);
+            keyboard.Add(OrbitalTheme.Text(string.IsNullOrEmpty(field.label) ? "Ввод текста" : field.label, "orbital-body"));
+            string DisplayValue()=>field.isPasswordField?new string('•',editing.Length):editing;
+            var preview=OrbitalTheme.Text(DisplayValue(),"orbital-title");keyboard.Add(preview);
             var keys=new VisualElement();keys.AddToClassList("orbital-keyboard-keys");keyboard.Add(keys);
-            bool russian=true;
-            Action close=()=>{keyboard.RemoveFromHierarchy();SetScope(oldScope,oldBack,field,oldHints);};
-            void Rebuild(){keys.Clear();foreach(char c in (numeric?"":russian?"АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ":"ABCDEFGHIJKLMNOPQRSTUVWXYZ")+"0123456789-_.") {char key=c;keys.Add(OrbitalTheme.Action(key.ToString(),()=>{editing+=key;preview.text=editing;}));}}
+            bool russian=true, upper=true, symbols=false;
+            Action close=()=>{curtain.RemoveFromHierarchy();SetScope(oldScope,oldBack,field,oldHints);};
+            void Append(char key)
+            {
+                if (field.maxLength >= 0 && editing.Length >= field.maxLength) return;
+                editing += key;
+                preview.text = DisplayValue();
+            }
+            void Rebuild()
+            {
+                keys.Clear();
+                string letters = numeric ? "" : russian ? "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ" : "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+                string characters = symbols ? "!@#$%^&*()+={}[]:;,.?/|~`<>-_\\\"'" : (upper ? letters : letters.ToLowerInvariant()) + "0123456789-_.";
+                foreach (char c in characters) keys.Add(OrbitalTheme.Action(c.ToString(), () => Append(c)));
+            }
             Rebuild();var actions=new VisualElement();actions.AddToClassList("orbital-toolbar");keyboard.Add(actions);
-            if(!numeric)actions.Add(OrbitalTheme.Action("Пробел",()=>{editing+=" ";preview.text=editing;}));
-            actions.Add(OrbitalTheme.Action("⌫",()=>{if(editing.Length>0)editing=editing.Substring(0,editing.Length-1);preview.text=editing;}));
-            if(!numeric)actions.Add(OrbitalTheme.Action("RU / EN",()=>{russian=!russian;Rebuild();SetScope(keyboard,()=>{field.value=original;close();});}));
+            if(!numeric)actions.Add(OrbitalTheme.Action("Пробел",()=>Append(' ')));
+            actions.Add(OrbitalTheme.Action("⌫",()=>{if(editing.Length>0)editing=editing.Substring(0,editing.Length-1);preview.text=DisplayValue();}));
+            if (!numeric)
+            {
+                actions.Add(OrbitalTheme.Action("аА", () => { upper = !upper; symbols = false; Rebuild(); }));
+                actions.Add(OrbitalTheme.Action("#+=", () => { symbols = !symbols; Rebuild(); }));
+                actions.style.flexWrap = Wrap.Wrap;
+            }
+            if(!numeric)actions.Add(OrbitalTheme.Action("RU / EN",()=>{russian=!russian;symbols=false;Rebuild();SetScope(keyboard,()=>{field.value=original;close();});}));
             actions.Add(OrbitalTheme.Action("Готово",()=>{field.value=editing;close();if(field.userData is Action submit)submit();},primary:true));
             SetScope(keyboard,()=>{field.value=original;close();});
         }

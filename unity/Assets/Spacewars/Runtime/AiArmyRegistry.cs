@@ -74,7 +74,7 @@ namespace Spacewars.Runtime
         // The validated registry owns both maps. Query the current assignment;
         // a detached deep capture is only needed when exporting army state.
         internal bool IsScoutMember(int unit)=>membership.TryGetValue(unit,out var id)&&armies[id].Role==AiArmyRole.Scout;
-        internal bool CanYieldScoutToDefense(int unit)=>membership.TryGetValue(unit,out var id)&&
+        internal bool CanYieldScout(int unit)=>membership.TryGetValue(unit,out var id)&&
             armies.TryGetValue(id,out var a)&&a.Phase!=AiArmyPhase.Disbanded&&a.Role==AiArmyRole.Scout&&
             a.TacticalOwner==AiScoutPlanner.Policy&&a.Members.Length==1&&a.Members[0]==unit;
         // Only a complete quiet headquarters guard may merge into an active defense.
@@ -85,7 +85,7 @@ namespace Spacewars.Runtime
         {
             var ids=members.Distinct().ToArray();
             var assigned=ids.Select(ArmyFor).Where(id=>id!=0).Distinct().Select(id=>armies[id]).ToArray();
-            if(assigned.Any(a=>!a.Major&&!a.Members.All(CanYieldScoutToDefense)))return false;
+            if(assigned.Any(a=>!a.Major&&!a.Members.All(CanYieldScout)))return false;
             var majors=assigned.Where(a=>a.Major).ToArray();
             if(!majors.Any(a=>a.UsesManeuverSlot)&&ManeuverCount>=majorCap)return false;
             if(majors.Length>1)
@@ -95,14 +95,21 @@ namespace Spacewars.Runtime
             return majors.Length<=1&&(majors.Length==0?ManeuverCount<majorCap:
                 majors[0].TacticalOwner==AiDefensePlanner.Policy||majors[0].Members.All(ids.Contains));
         }
-        public bool TryReinforce(PlayableAiObservation o,long id,string tacticalOwner,IEnumerable<int> units)
+        public bool TryReinforce(PlayableAiObservation o,long id,string tacticalOwner,IEnumerable<int> units,bool recruitScouts=false)
         {
             if(!Binding(o)||units==null||!armies.TryGetValue(id,out var a)||!a.Major||a.Phase==AiArmyPhase.Disbanded||a.TacticalOwner!=tacticalOwner)return false;
             var ids=units.OrderBy(x=>x).ToArray();var catalog=AiRosterCatalog.Initial;
-            if(ids.Length==0||ids.Distinct().Count()!=ids.Length||ids.Any(membership.ContainsKey)||ids.Any(x=>!o.Entities.Any(u=>u.Id==x&&u.Owner==o.Owner&&u.Health>0&&catalog.LineWeight(u.Kind)+catalog.SupportWeight(u.Kind)>0)))return false;
+            if(ids.Length==0||ids.Distinct().Count()!=ids.Length||ids.Any(id=>membership.ContainsKey(id)&&!(recruitScouts&&CanYieldScout(id)))||ids.Any(x=>!o.Entities.Any(u=>u.Id==x&&u.Owner==o.Owner&&u.Health>0&&catalog.LineWeight(u.Kind)+catalog.SupportWeight(u.Kind)>0)))return false;
+            if(recruitScouts)ReleaseScoutClaims(ids);
             a.Members=a.Members.Concat(ids).OrderBy(x=>x).ToArray();a.Reinforcements=a.Reinforcements.Concat(ids).OrderBy(x=>x).ToArray();
             foreach(var unit in ids)membership.Add(unit,id);AssertInvariants();return true;
         }
+        private void ReleaseScoutClaims(IEnumerable<int> members)
+        {
+            foreach(var unit in members.Where(CanYieldScout))
+                Disband(ArmyFor(unit));
+        }
+
         internal void ReleaseMembers(long id,string tacticalOwner,IEnumerable<int> ids)
         {
             if(!armies.TryGetValue(id,out var a)||a.Phase==AiArmyPhase.Disbanded||a.TacticalOwner!=tacticalOwner)return;
@@ -137,13 +144,14 @@ namespace Spacewars.Runtime
             if(ids.Any(id=>!own.ContainsKey(id)))return false;
             return role==AiArmyRole.Scout||role==AiArmyRole.Transport?ids.All(id=>catalog.ReconWeight(own[id].Kind)>0):ids.Count(id=>catalog.LineWeight(own[id].Kind)+catalog.SupportWeight(own[id].Kind)>0)>=(required??minimum)&&ids.Any(id=>catalog.LineWeight(own[id].Kind)>0);
         }
-        public bool TryCreate(PlayableAiObservation o,AiArmyRole role,string tacticalOwner,IEnumerable<int> members,out long id,AiRosterCatalog catalog=null,int? requiredMinimum=null,string objective=null,long sourceArmy=0)
+        public bool TryCreate(PlayableAiObservation o,AiArmyRole role,string tacticalOwner,IEnumerable<int> members,out long id,AiRosterCatalog catalog=null,int? requiredMinimum=null,string objective=null,long sourceArmy=0,bool recruitScouts=false)
         {
             id=0;if(!Binding(o)||!Enum.IsDefined(typeof(AiArmyRole),role)||string.IsNullOrWhiteSpace(tacticalOwner)||members==null)return false;
             var units=members.OrderBy(x=>x).ToArray();bool major=role!=AiArmyRole.Scout&&role!=AiArmyRole.Transport;
             int required=role==AiArmyRole.MobileDefense&&(tacticalOwner==AiDefensePlanner.Policy||AiArmyPlanner.IsArmyPolicy(tacticalOwner))?1:AiArmyPlanner.IsArmyPolicy(tacticalOwner)&&requiredMinimum.HasValue?Math.Max(1,requiredMinimum.Value):minimum;
             if(!Units(o,units,role,catalog??AiRosterCatalog.Initial,required))return false;
-            var assigned=units.Where(membership.ContainsKey).ToArray();
+            var scouts=recruitScouts?units.Where(CanYieldScout).ToArray():System.Array.Empty<int>();
+            var assigned=units.Where(membership.ContainsKey).Except(scouts).ToArray();
             if(assigned.Length>0)
             {
                 if(tacticalOwner!=AiArmyPlanner.FlankPolicy||!AiArmyPlanner.CoordinatesStrikeGroups(o.Difficulty)||
@@ -151,9 +159,10 @@ namespace Spacewars.Runtime
                     !source.UsesManeuverSlot||assigned.Contains(source.LeaderId)||assigned.Any(unit=>ArmyFor(unit)!=sourceArmy)||
                     source.Members.Except(source.Reinforcements).Except(assigned).Count()<source.MinimumViableForce)return false;
             }
-            var a=new AiArmyState{Id=nextId,Objective=objective,OwnerId=OwnerId,Role=role,TacticalOwner=tacticalOwner,Members=units,LeaderId=units[0],MinimumViableForce=major?required:1,CreatedTick=o.Tick,ProgressTick=o.Tick,Phase=AiArmyPhase.Forming};
+            var a=new AiArmyState{Id=nextId,Objective=objective,OwnerId=OwnerId,Role=role,TacticalOwner=tacticalOwner,Members=units,LeaderId=units.Except(scouts).DefaultIfEmpty(units[0]).First(),MinimumViableForce=major?required:1,CreatedTick=o.Tick,ProgressTick=o.Tick,Phase=AiArmyPhase.Forming};
             if(a.UsesManeuverSlot&&ManeuverCount>=majorCap||a.UsesScoutSlot&&Active.Count(row=>row.UsesScoutSlot)>=scoutCap)return false;
             id=nextId;nextId=checked(nextId+1);
+            ReleaseScoutClaims(scouts);
             if(assigned.Length>0)ReleaseMembers(sourceArmy,AiArmyPlanner.Policy,assigned);
             armies.Add(id,a);foreach(var unit in units)membership.Add(unit,id);AssertInvariants();return true;
         }
@@ -256,6 +265,13 @@ namespace Spacewars.Runtime
             {
                 if(!membership.TryGetValue(id,out var armyId))continue;
                 var a=armies[armyId];
+                bool raid=intent.Policy==AiExplorerRaid.Policy&&intent.Action.EntityIds.Count==1&&
+                    intent.Action.SlotId is (AiExplorerRaid.RaidSlot or AiExplorerRaid.EscapeSlot)&&
+                    intent.Action.Kind is (PlayableCommandKind.Attack or PlayableCommandKind.Move or PlayableCommandKind.Stop)&&
+                    AiExplorerRaid.Allows(a,id);
+                bool assaultHandoff=intent.RecruitsScouts&&intent.Policy==AiArmyPlanner.Policy&&CanYieldScout(id)&&
+                    intent.Action.Kind is (PlayableCommandKind.Attack or PlayableCommandKind.AttackMove)&&
+                    !AiArmyPlanner.IsGuardDeployment(intent.Action);
                 bool preparationHandoff=intent.Policy=="expansion"&&a.Role==AiArmyRole.Scout&&a.TacticalOwner==AiScoutPlanner.Policy&&
                     a.Members.Length==1&&a.Members[0]==id&&intent.Action.EntityIds.SequenceEqual(new[]{id})&&
                     (intent.Action.Kind==PlayableCommandKind.Move||intent.Action.Kind==PlayableCommandKind.BuildAt)&&
@@ -264,9 +280,9 @@ namespace Spacewars.Runtime
                     a.TacticalOwner==AiDefensePlanner.Policy&&a.Major&&a.Reinforcements.Contains(id)&&intent.Action.EntityIds.All(unit=>membership.TryGetValue(unit,out var assigned)&&assigned==a.Id);
                 bool defenseCoreAttack=intent.Policy==AiDefensePlanner.Policy&&intent.Action.Kind==PlayableCommandKind.Attack&&a.TacticalOwner==AiDefensePlanner.Policy&&a.Major&&
                     a.Members.Contains(id)&&!a.Reinforcements.Contains(id)&&intent.Action.EntityIds.All(unit=>membership.TryGetValue(unit,out var assigned)&&assigned==a.Id&&!a.Reinforcements.Contains(unit));
-                if(a.TacticalOwner!=intent.Policy&&!micro&&!preparationHandoff&&!defenseAssembly&&!defenseCoreAttack&&!defenseHandoff&&!fallbackHandoff&&!dominationHandoff)return "unit tactical owner conflict";
+                if(a.TacticalOwner!=intent.Policy&&!micro&&!raid&&!assaultHandoff&&!preparationHandoff&&!defenseAssembly&&!defenseCoreAttack&&!defenseHandoff&&!fallbackHandoff&&!dominationHandoff)return "unit tactical owner conflict";
                 if(!a.Major&&intent.Action.Kind!=PlayableCommandKind.Move&&intent.Action.Kind!=PlayableCommandKind.Hold&&intent.Action.Kind!=PlayableCommandKind.Stop&&
-                    !defenseHandoff&&!fallbackHandoff&&!dominationHandoff&&!(intent.Policy==AiScoutPlanner.Policy&&AiScoutPlanner.OwnsCombatMission(a,intent.Action))&&!(preparationHandoff&&intent.Action.Kind==PlayableCommandKind.BuildAt)&&!(a.Role==AiArmyRole.Transport&&intent.Action.Kind==PlayableCommandKind.BuildAt))return "scout/transport combat requires major army";
+                    !raid&&!assaultHandoff&&!defenseHandoff&&!fallbackHandoff&&!dominationHandoff&&!(intent.Policy==AiScoutPlanner.Policy&&AiScoutPlanner.OwnsCombatMission(a,intent.Action))&&!(preparationHandoff&&intent.Action.Kind==PlayableCommandKind.BuildAt)&&!(a.Role==AiArmyRole.Transport&&intent.Action.Kind==PlayableCommandKind.BuildAt))return "scout/transport combat requires major army";
             }
             return null;
         }

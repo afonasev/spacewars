@@ -1,6 +1,7 @@
 using System.Linq;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
+using UnityEngine;
 using UnityEngine.UIElements;
 namespace Spacewars.Presentation
 {
@@ -11,6 +12,7 @@ namespace Spacewars.Presentation
         private Button finishMatch,resultReopen,surrenderMatch;
         private string surrenderOwner, pendingLanSurrender;
         private MatchResult personalSurrenderResult;
+        private double? finalDepartureReadDeadline;
         private PlayableBootstrap SurrenderSeat => (LanMatch ? lanMenuSeat : localPauseOwner) ?? this;
         private bool ResultsVisible=>postMatch!=null&&postMatch.Root.style.display.value==DisplayStyle.Flex;
         private void CreatePostMatchActions()
@@ -29,13 +31,13 @@ namespace Spacewars.Presentation
             surrenderMatch.style.display=DisplayStyle.None;
             resultReopen=OrbitalTheme.Action("Статистика",()=>{resultOverview=false;ShowPostMatch();},"result-reopen");resultReopen.style.display=DisplayStyle.None;top.Add(resultReopen);
         }
-        private void ResetPostMatch(){surrenderOwner=pendingLanSurrender=null;personalSurrenderResult=null;postMatch?.Root.RemoveFromHierarchy();postMatch=null;resultOverview=finishConfirmation=false;if(finishMatch!=null)finishMatch.text="Завершить матч";}
+        private void ResetPostMatch(){surrenderOwner=pendingLanSurrender=null;personalSurrenderResult=null;finalDepartureReadDeadline=null;postMatch?.Root.RemoveFromHierarchy();postMatch=null;resultOverview=finishConfirmation=false;if(finishMatch!=null)finishMatch.text="Завершить матч";}
         private void UpdatePostMatch()
         {
             if(localCoordinator!=null)return;
             if(campaignConfiguration!=null){finishMatch.style.display=resultReopen.style.display=surrenderMatch.style.display=DisplayStyle.None;return;}
             var surrenderSeat=SurrenderSeat.view;
-            bool canSurrender=pendingLanSurrender==null&&paused&&!restarting&&provingGround==null&&matchSetup?.Spectator==false&&
+            bool canSurrender=!spectatorMode&&pendingLanSurrender==null&&paused&&!restarting&&provingGround==null&&matchSetup?.Spectator==false&&
                 surrenderSeat?.Outcome==PlayableMatchOutcome.Playing&&!surrenderSeat.OwnerEliminated&&surrenderSeat.Participants.Count>0;
             surrenderMatch.style.display=canSurrender?DisplayStyle.Flex:DisplayStyle.None;
             if(!canSurrender||surrenderOwner!=surrenderSeat.OwnerId){surrenderOwner=null;surrenderMatch.text="Сдаться";}
@@ -47,12 +49,16 @@ namespace Spacewars.Presentation
                     System.Array.FindIndex(lanParticipants, participant => participant.Id == pendingLanSurrender), out var snapshot))
                     personalSurrenderResult = snapshot.Materialize(profile, matchSetup);
             }
-            var result=personalSurrenderResult ?? CurrentMatchResult;
+            var matchResult = CurrentMatchResult;
+            // A terminal surrender report can be published just ahead of the common result.
+            if (matchResult == null && personalSurrenderResult?.WinnerTeam != null) return;
+            var result=personalSurrenderResult ?? matchResult;
             resultReopen.style.display=resultOverview&&result!=null?DisplayStyle.Flex:DisplayStyle.None;
             if(result==null||restarting||returningToLobby)return;
             if(postMatch==null)
             {
-                if(personalSurrenderResult==null&&!RemoteMatch&&WaitingForAiDefeatLine(result))return;
+                if (WaitingForFinalDepartureLine(matchResult) ||
+                    matchResult != null && !RemoteMatch && WaitingForAiDefeatLine(matchResult)) return;
                 postMatch=new PostMatchResultsView(result,()=>{ClosePostMatchOverview();},()=>{if(pendingLanSurrender!=null)LeaveSurrenderResults();else ReturnToMainMenu();},Restart,
                     p=>matchSetup?.Participants!=null||matchSetup?.Foundry==true?matchSetup.ParticipantName(p.Slot):matchSetup!=null?(p.IsAi?matchSetup.MatchAiName:matchSetup.MatchHumanName):p.IsAi?"ИИ":"Игрок",
                     p=>matchSetup!=null?MatchPaint(p.Owner):PostMatchResultsView.Palette[p.Slot],
@@ -70,9 +76,34 @@ namespace Spacewars.Presentation
                     }
                     postMatch.Root.Q<Button>("result-repeat").style.display=DisplayStyle.None;
                 }
+                AddSaveReplayButton(postMatch);
                 root.Add(postMatch.Root);ShowPostMatch();
             }
         }
+        private bool WaitingForFinalDepartureLine(MatchResult result)
+        {
+            if (result?.WinnerTeam == null || result.VictoryReason is not
+                (MatchVictoryReason.Surrender or MatchVictoryReason.Disconnected or MatchVictoryReason.Destruction) ||
+                matchChat == null) return false;
+
+            double now = Time.unscaledTimeAsDouble;
+            if (!finalDepartureReadDeadline.HasValue)
+            {
+                double deadline = now;
+                foreach (var fact in result.Facts)
+                {
+                    if (fact.Tick != result.Tick || fact.Kind is not
+                        (MatchFactKind.PlayerDefeated or MatchFactKind.PlayerLeft or MatchFactKind.PlayerDisconnected)) continue;
+                    int slot = (int)fact.Owner;
+                    // The frozen result can reach the local HUD before its matching field frame.
+                    if (!RemoteMatch) matchChat.AnnounceDeparture(slot, now);
+                    deadline = System.Math.Max(deadline, matchChat.DepartureReadDeadline(slot));
+                }
+                finalDepartureReadDeadline = deadline;
+            }
+            return now < finalDepartureReadDeadline.Value;
+        }
+
         private void ClosePostMatchOverview(){resultOverview=true;paused=false;postMatch.Root.style.display=DisplayStyle.None;foreach(var seat in localPresentations){seat.root.style.display=DisplayStyle.Flex;seat.ExpandLocalMenu(false);}menuNavigation.SetScope(null);root.Focus();}
         private void ShowPostMatch(){if(postMatch==null)return;foreach(var seat in localPresentations)seat.root.style.display=seat==this?DisplayStyle.Flex:DisplayStyle.None;ExpandLocalMenu(true);postMatch.Root.style.display=DisplayStyle.Flex;menuNavigation.SetScope(postMatch.Root,()=>{if(pendingLanSurrender!=null)LeaveSurrenderResults();else ClosePostMatchOverview();},postMatch.FirstTab);}
     }

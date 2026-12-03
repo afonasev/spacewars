@@ -19,6 +19,64 @@ namespace Spacewars.Tests.EditMode
             return PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,7,tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,bank,null,Array.Empty<PlayableEntitySnapshot>(),buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
                 sites:new[]{new TerritorySiteSnapshot(site,PlayableOwner.Player,PlayableOwner.Player,1,false,1,true)},population:new PlayablePopulationSnapshot(0,0,p.ArmyCapacity),incomePerSecond:income),difficulty);
         }
+        [TestCase(true,ConstructionPhase.Pending,true)]
+        [TestCase(false,ConstructionPhase.Pending,false)]
+        [TestCase(true,ConstructionPhase.Constructing,false)]
+        public void IndependentFactoryCanUseAClearPadWhileOwnIncomeFoundationWaits(bool friendly,ConstructionPhase phase,bool allowed)
+        {
+            var p=PlayableProfile.Default;
+            var basis=View(2000,100);
+            var home=basis.Sites.Single();
+            var pad=home.Site.Slots[1];
+            var refinery=new PlayableBuildingSnapshot(50,basis.Owner,PlayableBuildingKind.Refinery,pad.Position,0,0,0,0,default,
+                siteId:home.Site.Id,slotId:pad.Id,parentId:home.CenterId,phase:phase,blockedReason:"occupied");
+            var unit=new PlayableEntitySnapshot(75,friendly?basis.Owner:PlayableOwner.Enemy,PlayableEntityKind.Tank,
+                pad.Position,p.TankHealth,false,0,0,0);
+            var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,basis.Generation,basis.Seed,900,900,
+                RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,2000,null,new[]{unit},basis.Buildings.Append(refinery).ToArray(),
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                sites:basis.Sites.ToArray(),population:basis.Population,incomePerSecond:100),AiDifficulty.Veteran);
+            var capacity=new AiProductionCapacity(100,10,1,900,0,0,600,null);
+            var plan=AiEconomicInvestmentPlanner.Plan(view,p,AiProfile.Initial,capacity,true,false,preferTwoProducers:true);
+            Assert.AreEqual(allowed,plan?.Candidate.Legal==true);
+            if(allowed)
+            {
+                Assert.AreEqual(PlayableBuildingKind.Factory,plan.Candidate.Action.BuildingKind);
+                Assert.AreNotEqual(pad.Id,plan.Candidate.Action.SlotId);
+            }
+        }
+
+        [Test]
+        public void GroundFactoryExpansionPricesACompleteReleaseCycle()
+        {
+            var p=PlayableProfile.Default;
+            var kind=PlayableEntityKind.Explorer;
+            double assembly=PlayableUnitRules.Duration(p,kind);
+            double release=2*p.FactoryGateSeconds+FactoryReleaseRules.Duration(p,kind);
+            int cost=PlayableUnitRules.Cost(p,kind);
+            Assert.AreEqual(cost/(assembly+release),AiEconomicInvestmentPlanner.NewLineSpend(p,kind),1e-9);
+            Assert.AreEqual(cost/(assembly/p.UpgradedProducerSpeedMultiplier+release),
+                AiEconomicInvestmentPlanner.ProductionCycleSpend(p,kind,cost,assembly/p.UpgradedProducerSpeedMultiplier),1e-9);
+            Assert.AreEqual(AiEconomicInvestmentPlanner.UnitSpend(p,PlayableEntityKind.Hawk),
+                AiEconomicInvestmentPlanner.NewLineSpend(p,PlayableEntityKind.Hawk));
+        }
+
+        [TestCase(ConstructionPhase.Ready,true)]
+        [TestCase(ConstructionPhase.Constructing,false)]
+        public void FirstLabOnlyPreemptsExtraIncomeAfterBothFactoriesAreWorking(ConstructionPhase phase,bool developed)
+        {
+            var p=PlayableProfile.Default;var basis=View(full:true);var home=basis.Sites.Single();
+            var initial=basis.Buildings.ToArray();
+            Assert.False(AiEconomicInvestmentPlanner.HasRefineryAndTwoWorkingFactories(basis,home.Site.Id));
+            var pad=home.Site.Slots.Last();
+            var second=new PlayableBuildingSnapshot(99,basis.Owner,PlayableBuildingKind.Factory,pad.Position,p.FactoryHealth,
+                phase==ConstructionPhase.Ready?1:.5,0,0,default,siteId:home.Site.Id,slotId:pad.Id,parentId:home.CenterId,phase:phase);
+            var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,7,900,900,RuntimeStatus.Running,false,
+                PlayableMatchOutcome.Playing,600,null,basis.Entities.ToArray(),initial.Where(b=>b.SlotId!=pad.Id).Append(second).ToArray(),
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:basis.Sites.ToArray(),population:basis.Population));
+            Assert.AreEqual(developed,AiEconomicInvestmentPlanner.HasRefineryAndTwoWorkingFactories(view,home.Site.Id));
+            Assert.False(AiEconomicInvestmentPlanner.HasRefineryAndTwoWorkingFactories(view,home.Site.Id+100),"Preserve the first income project at a new site.");
+        }
         [Test] public void NearDepletionReducesSustainableProductionIncome()
         {
             var p=PlayableProfile.Default;var ai=AiProfile.Initial;var basis=View();
@@ -93,12 +151,12 @@ namespace Spacewars.Tests.EditMode
             var science=new PlayableBuildingSnapshot(100,initial.Owner,PlayableBuildingKind.ScientificCenter,sciencePad.Position,
                 (int)p.ScienceHealth,1,0,0,default,siteId:home.Site.Id,slotId:sciencePad.Id,parentId:home.CenterId);
             long end=1+AiProfile.SecondsToTicks(ai.Value("economy.incomeWindowSeconds"),30);
-            PlayableAiObservation Observe(long tick,int bank,int living=0,bool freeSlot=false,bool scienceCenter=false)=>PlayableAiObservation.From(
+            PlayableAiObservation Observe(long tick,int bank,int living=0,bool freeSlot=false,bool scienceCenter=false,PlayableResearchOrderSnapshot[] research=null)=>PlayableAiObservation.From(
                 new PlayableSnapshot(p.ProfileId,p.Revision,initial.Generation,initial.Seed,tick,tick,RuntimeStatus.Running,false,
                     PlayableMatchOutcome.Playing,bank,null,Array.Empty<PlayableEntitySnapshot>(),
                     scienceCenter?list.Take(list.Length-1).Append(science).ToArray():freeSlot?list.Take(list.Length-1).ToArray():list,Array.Empty<PlayableProjectileSnapshot>(),
                     new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:new[]{home},
-                    population:new PlayablePopulationSnapshot(living,0,p.ArmyCapacity),incomePerSecond:8),AiDifficulty.Veteran);
+                    population:new PlayablePopulationSnapshot(living,0,p.ArmyCapacity),incomePerSecond:8,ownerResearch:research),AiDifficulty.Veteran);
             var history=new AiProductionDemand();
             history.Observe(Observe(1,1000),ai);
             var observation=Observe(end,2000);
@@ -115,11 +173,94 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableBuildingKind.Factory,sale.Action.BuildingKind);
             Assert.NotNull(Sale(Observe(end,2000,scienceCenter:true)),
                 "A full base with an existing Science Center can still convert a Refinery.");
+            var paidResearch=new PlayableResearchOrderSnapshot(1,PlayableResearchKind.ImprovedWeaponSystems,
+                science.Id,200,0,ai.Value("economy.incomeWindowSeconds"),true,false);
+            var activeScience=Observe(end,2000,scienceCenter:true,research:new[]{paidResearch});
+            double lostRate=p.RefineryIncomePerPeriod/p.IncomePeriodSeconds;
+            double remainingRate=activeScience.IncomePerSecond-lostRate;
+            double twoTankLines=2*AiEconomicInvestmentPlanner.NewLineSpend(p,PlayableEntityKind.Tank);
+            long required=capacity.StartupFund+(long)Math.Ceiling((twoTankLines-remainingRate)*ai.Value("economy.incomeWindowSeconds"));
+            Assert.NotNull(Sale(activeScience,cash:required),"The active study was paid before this cash observation.");
+            Assert.IsNull(Sale(activeScience,cash:required-1),"Both future production cycles still need funding.");
             Assert.IsNull(Sale(observation,cash:capacity.StartupFund),"The startup quote alone does not cover the deficit.");
             Assert.IsNull(Sale(observation,outpost:true),"Keep income while there is a viable Outpost.");
             Assert.IsNull(Sale(Observe(end,2000,freeSlot:true)),"Build on the free pad when possible.");
             Assert.IsNull(Sale(Observe(end,2000,living:p.ArmyCapacity)),"Another factory must have room to produce.");
             Assert.IsNull(Sale(Observe(end,1000)),"The bank must be growing.");
+        }
+
+        [Test] public void OpeningRecoveryPricesConstructionAndRunningBothLinesBeforeSpendingTheBank()
+        {
+            var profile=PlayableProfile.Default;var ai=AiProfile.Initial;
+            var view=View(5000,10);
+            Assert.False(AiEconomicInvestmentPlanner.CanFinanceMissingProducer(view,profile,ai,PlayableBuildingKind.Factory,5000));
+            Assert.False(AiEconomicInvestmentPlanner.CanFinanceMissingProducer(view,profile,ai,PlayableBuildingKind.Hangar,profile.HangarCreditCost));
+            Assert.True(AiEconomicInvestmentPlanner.CanFinanceMissingProducer(view,profile,ai,PlayableBuildingKind.Hangar,5000));
+        }
+
+        [TestCase(AiDifficulty.Expert)]
+        [TestCase(AiDifficulty.Veteran)]
+        public void FundedAirBaseCanMakeRoomForItsMissingGroundProducer(AiDifficulty difficulty)
+        {
+            var p=PlayableProfile.Default;
+            var ai=AiProfile.Initial;
+            var basis=View(full:true,difficulty:difficulty);
+            var life=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,0,0,false);
+            var buildings=basis.Buildings.Select(b=>new PlayableBuildingSnapshot(b.Id,b.Owner,
+                b.Kind==PlayableBuildingKind.Factory?PlayableBuildingKind.Hangar:b.Kind,b.Position,b.Health,1,0,0,default,
+                siteId:b.SiteId,slotId:b.SlotId,parentId:b.ParentId,lifecycle:life)).ToArray();
+            var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,basis.Generation,basis.Seed,900,900,
+                RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,2000,null,basis.Entities.ToArray(),buildings,
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                sites:basis.Sites.ToArray(),population:basis.Population,incomePerSecond:20),difficulty);
+            var planner=new AiInfrastructurePlanner(view.OwnerId);
+            var capacity=new AiProductionDemand().Assess(view,p,ai,2000);
+            bool Sale(bool requested,bool outpost,long funds)=>planner.Plan(view,p,ai,capacity,funds,
+                outpostProspect:outpost,missingGroundLine:requested).Any(c=>c.Legal&&c.Action.Kind==PlayableCommandKind.SellBuilding);
+            Assert.True(Sale(true,false,2000));
+            Assert.False(Sale(false,false,2000));
+            Assert.False(Sale(true,true,2000));
+            Assert.False(Sale(true,false,p.FactoryCreditCost));
+        }
+
+        [TestCase(AiDifficulty.Expert)]
+        [TestCase(AiDifficulty.Veteran)]
+        public void FullBaseReassessesItsOnlyFactoryAfterSpeedUpgrade(AiDifficulty difficulty)
+        {
+            var p=PlayableProfile.Default;
+            var ai=AiProfile.Initial;
+            var basis=View(full:true,difficulty:difficulty);
+            var home=basis.Sites.Single();
+            var scienceSlot=home.Site.Slots.Last();
+            var factory=basis.Buildings.Single(b=>b.Kind==PlayableBuildingKind.Factory);
+            var normal=new PlayableProductionOrderSnapshot(1,PlayableEntityKind.Tank,p.TankCreditCost,p.TankPopulationCost,10,5,true);
+            var speed=new PlayableProductionOrderSnapshot(2,PlayableEntityKind.Tank,p.ProducerUpgradeCost(factory.Kind),0,20,5,true,true);
+            var lifecycle=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,0,0,false);
+            var buildings=basis.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Headquarters).Concat(
+                basis.Buildings.Where(b=>b.Kind==PlayableBuildingKind.Refinery).Select(b=>new PlayableBuildingSnapshot(
+                    b.Id,b.Owner,b.SlotId==scienceSlot.Id?PlayableBuildingKind.ScientificCenter:b.Kind,b.Position,b.Health,1,0,0,default,
+                    siteId:b.SiteId,slotId:b.SlotId,parentId:b.ParentId,lifecycle:lifecycle))).ToArray();
+            var history=new AiProductionDemand();
+            var infrastructure=new AiInfrastructurePlanner(basis.OwnerId);
+            AiEconomyCandidate Review(long tick,int bank,bool upgrading,bool upgraded)
+            {
+                var line=new PlayableBuildingSnapshot(factory.Id,factory.Owner,factory.Kind,factory.Position,factory.Health,1,1,0,default,
+                    siteId:factory.SiteId,slotId:factory.SlotId,parentId:factory.ParentId,orders:new[]{upgrading?speed:normal},producerUpgraded:upgraded);
+                var view=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,basis.Generation,basis.Seed,tick,tick,
+                    RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,bank,null,basis.Entities.ToArray(),buildings.Append(line).ToArray(),
+                    Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:new[]{home},
+                    population:basis.Population,incomePerSecond:20),difficulty);
+                history.Observe(view,ai);
+                return infrastructure.Plan(view,p,ai,history.Assess(view,p,ai,bank),bank,outpostProspect:false)
+                    .SingleOrDefault(c=>c.Legal&&c.Action.Kind==PlayableCommandKind.SellBuilding);
+            }
+            long window=AiProfile.SecondsToTicks(ai.Value("economy.incomeWindowSeconds"),30);
+            Review(1,2000,false,false);
+            Assert.IsNull(Review(window+1,2750,true,false));
+            Assert.IsNull(Review(window+300,3000,false,true),"The new line speed has no production history yet.");
+            var sale=Review(2*window+300,3200,false,true);
+            Assert.NotNull(sale);
+            Assert.AreEqual(PlayableBuildingKind.Factory,sale.Action.BuildingKind);
         }
 
         [TestCase(PlayableBuildingKind.Factory)]

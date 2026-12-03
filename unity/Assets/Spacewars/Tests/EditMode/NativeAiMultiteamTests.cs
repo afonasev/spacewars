@@ -183,6 +183,45 @@ namespace Spacewars.Tests.EditMode
 
         [TestCase(false)]
         [TestCase(true)]
+        public void HawkAssaultChecksTheScoutsGroundApproach(bool exposed)
+        {
+            var p=PlayableProfile.Default;
+            var ai=AiProfile.Initial;
+            var destination=new NavPoint(30,0);
+            var units=Enumerable.Range(1,3).Select(id=>new PlayableEntitySnapshot(id,PlayableOwner.Player,
+                PlayableEntityKind.Hawk,new NavPoint(0,id),(int)p.HawkHealth,false,0,0,0)).ToList();
+            var scout=new PlayableEntitySnapshot(4,PlayableOwner.Player,PlayableEntityKind.Explorer,
+                default,p.ExplorerHealth,false,0,0,0);
+            units.Add(scout);
+            if(exposed)units.Add(new PlayableEntitySnapshot(5,PlayableOwner.Enemy,PlayableEntityKind.Tank,
+                new NavPoint(15,0),p.TankHealth,false,0,0,0));
+            var vision=new PlayableVision(1,100,100,1,1);
+            vision.Refresh(new[]{new VisionSource(new NavPoint(15,0),30)},Array.Empty<KnownBuilding>());
+            var route=new PlayableRouteProof(scout.Id,scout.Owner,71,100,1,scout.Position,
+                PlayableUnitRules.Radius(p,scout.Kind),PlayableRouteTargetKind.PublicObjective,99,
+                destination,destination,new[]{destination});
+            var o=PlayableAiObservation.From(new PlayableSnapshot(p.ProfileId,p.Revision,71,7,100,100,
+                RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,units.ToArray(),
+                Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),
+                new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot(),routeProofs:new[]{route},
+                publicScoutObjectives:new[]{new PlayablePublicScoutObjective(99,destination,
+                    PlayablePublicScoutObjectiveRole.PossibleEnemyStart,true)}));
+            Assert.AreEqual(1,o.RouteProofs.Count,"The scout has an owner-visible ground approach.");
+            var registry=new AiArmyRegistry(o.OwnerId,71,ai,AiDifficulty.Fighter);
+            Assert.True(registry.TryCreate(o,AiArmyRole.Scout,AiScoutPlanner.Policy,new[]{scout.Id},out var survey));
+            var planner=new AiArmyPlanner(o.OwnerId,71);
+            planner.Rebind(p);
+            var bid=new AiVictoryBid{Kind=PlayableRouteTargetKind.PublicObjective,Target=99,Destination=destination,
+                Recipients=new[]{1,2,3}};
+            var action=planner.ProposeVictory(o,ai,registry,bid);
+            Assert.NotNull(action);
+            CollectionAssert.IsSubsetOf(bid.Recipients,action.EntityIds);
+            Assert.AreEqual(!exposed,action.EntityIds.Contains(scout.Id));
+            Assert.AreEqual(survey,registry.ArmyFor(scout.Id),"An unselected proposal preserves the scout assignment.");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void VictorySearchRequiresObservedCenterAndKeepsApproachWhileTargetBecomesVisible(bool remembered)
         {
             var p = PlayableProfile.Default;
@@ -198,16 +237,16 @@ namespace Spacewars.Tests.EditMode
 
             PlayableAiObservation Observe(long tick, bool revealed = false, bool empty = false, bool moving = false)
             {
-                var units = Enumerable.Range(1, 6).Select(id =>
-                    new PlayableEntitySnapshot(id, PlayableOwner.Player, PlayableEntityKind.Tank, new NavPoint(0, id),
-                        p.TankHealth, moving, 0, 0, 0, moving?
+                var units = Enumerable.Range(1, 8).Select(id =>
+                    new PlayableEntitySnapshot(id, PlayableOwner.Player, id<=6?PlayableEntityKind.Tank:PlayableEntityKind.Explorer, new NavPoint(0, id),
+                        id<=6?p.TankHealth:p.ExplorerHealth, moving, 0, 0, 0, moving?
                             new PlayableTacticalOrderSnapshot(id, PlayableOwner.Player, 71, 100, 100,
                                 PlayableTacticalOrderKind.AttackMove, approach, 0):null)).ToArray();
                 var vision = new PlayableVision(1, 100, 100, 1, 1);
                 vision.Refresh(new[] { new VisionSource(default, 15),
                     new VisionSource(revealed ? center : default, revealed ? 5 : 1) }, Array.Empty<KnownBuilding>());
                 var routes = revealed ? Array.Empty<PlayableRouteProof>() : units.Select(u =>
-                    new PlayableRouteProof(u.Id, u.Owner, 71, tick, 1, u.Position, p.TankCollisionRadius,
+                    new PlayableRouteProof(u.Id, u.Owner, 71, tick, 1, u.Position, PlayableUnitRules.Radius(p,u.Kind),
                         PlayableRouteTargetKind.PublicObjective, siteId, approach, approach, new[] { approach })).ToArray();
                 var buildings = revealed&&!empty ? new[] { new PlayableBuildingSnapshot(centerId, PlayableOwner.Enemy,
                     PlayableBuildingKind.Headquarters, center, p.HeadquartersHealth, 1, 0, 0, default, siteId:siteId) }
@@ -228,6 +267,9 @@ namespace Spacewars.Tests.EditMode
             var planner = new AiArmyPlanner(o.OwnerId, o.Generation) { Knowledge = memory };
             var flank = new AiArmyPlanner(o.OwnerId, o.Generation, AiArmyPlanner.FlankPolicy);
             var registry = new AiArmyRegistry(o.OwnerId, o.Generation, ai, AiDifficulty.Fighter);
+            Assert.True(registry.TryCreate(o,AiArmyRole.Scout,AiScoutPlanner.Policy,new[]{7},out var survey));
+            Assert.True(registry.UpdateMission(survey,AiScoutPlanner.Policy,AiArmyPhase.Staging,o.Tick,AiRelayObjectives.Claim(9)));
+            Assert.True(registry.TryCreate(o,AiArmyRole.Scout,AiScoutPlanner.Policy,new[]{8},out var secondSurvey));
             var bids = planner.VictoryBids(o, p, ai, registry, -1, flank);
             var episode = new AiVictoryEpisode();
             Assert.IsNull(episode.Review(o, p, ai, AiPersonality.Aggressive, bids, null, false, true));
@@ -249,7 +291,12 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableCommandKind.AttackMove, action.Kind);
             Assert.AreEqual(0, action.TargetId);
             Assert.AreEqual(siteId, action.SiteId);
+            CollectionAssert.IsSubsetOf(new[]{7,8},action.EntityIds);
+            Assert.AreEqual(survey,registry.ArmyFor(7));
+            Assert.AreEqual(secondSurvey,registry.ArmyFor(8));
             planner.CommitVictory(latest, action, registry, bid, episode);
+            Assert.AreEqual(planner.Capture().ArmyId,registry.ArmyFor(7));
+            Assert.AreEqual(planner.Capture().ArmyId,registry.ArmyFor(8));
             planner.ObserveReceipt(new PlayableAiTraceRecord(latest.Identity, action.ActionId, 1000, 1, 1000,
                 PlayableAiDeliveryStatus.Applied, PlayableCommandStatus.Applied, "Installed", latest.OwnerId,
                 action.SourceIdentity, new AiReceiptIdentity(71, latest.OwnerId, 1, 1), AiArmyPlanner.Policy,

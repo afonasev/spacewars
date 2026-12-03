@@ -13,6 +13,9 @@ namespace Spacewars.Presentation
         private const int DirectLaunchBlendTicks=3;
         private readonly Dictionary<int,(Vector3 Offset,long ObservedTick)> directLaunchOffsets=
             new Dictionary<int,(Vector3 Offset,long ObservedTick)>();
+        private MaterialPropertyBlock markerProperties;
+        private static readonly int MarkerColor=Shader.PropertyToID("_BaseColor");
+        private static readonly int ContactProgress=Shader.PropertyToID("_ContactProgress");
         private Material artilleryTransparent;
         private ShkvalArtProfile shkvalArt;
         private ShkvalArtProfile ShkvalArt=>shkvalArt??(shkvalArt=ShkvalArtProfile.Load());
@@ -67,7 +70,13 @@ namespace Spacewars.Presentation
                 if(p.Marker!=null)
                 {
                     markerIds.Add(p.Id);
-                    if(!impactMarkers.TryGetValue(p.Id,out var marker)){marker=projectileVisuals.GroundCircle(transform,ShotColor(p.Faction,(float)p.Marker.Opacity));world.Layer(marker);impactMarkers.Add(p.Id,marker);}
+                    if(!impactMarkers.TryGetValue(p.Id,out var marker)){marker=projectileVisuals.ImpactBrackets(transform);world.Layer(marker);impactMarkers.Add(p.Id,marker);}
+                    var tint=MatchPaint(p.Faction);
+                    tint.a=(float)p.Marker.Opacity;
+                    markerProperties??=new MaterialPropertyBlock();
+                    markerProperties.SetColor(MarkerColor,tint);
+                    markerProperties.SetFloat(ContactProgress,(float)p.Marker.ContactProgress);
+                    marker.GetComponent<Renderer>().SetPropertyBlock(markerProperties);
                     marker.transform.position=world.Point(p.Marker.Position)+Vector3.up*.015f;
                     var slope=profile.AuthoredMap?.SurfaceGradient(p.Marker.Position)??default(NavPoint);
                     marker.transform.rotation=Quaternion.FromToRotation(Vector3.up,new Vector3(-(float)slope.X,1,-(float)slope.Z).normalized);

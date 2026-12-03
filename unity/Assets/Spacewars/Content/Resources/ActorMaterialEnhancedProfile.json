@@ -1,0 +1,21 @@
+{
+  "id": "actor-industrial-finish-v1",
+  "variant": "enhanced",
+  "revision": 2,
+  "armorMetallic": 0.16,
+  "armorSmoothness": 0.49,
+  "metalMetallic": 0.72,
+  "metalSmoothness": 0.63,
+  "structureSmoothness": 0.11,
+  "darkLift": 0.06,
+  "emissionGain": 1.2,
+  "teamEmission": 2.8,
+  "bloomIntensity": 0.16,
+  "bloomThreshold": 1.2,
+  "bloomScatter": 0.45,
+  "refineryBeaconEmission": 0.65,
+  "buildingLampEmission": 0.7,
+  "wreckMetallic": 0.03,
+  "wreckSmoothness": 0.15,
+  "wreckWarmthCompensation": 0.7
+}

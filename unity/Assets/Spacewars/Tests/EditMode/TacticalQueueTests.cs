@@ -307,13 +307,72 @@ namespace Spacewars.Tests.EditMode
             Advance(180);Assert.AreEqual(1,Queue(id).Active.CommandSequence);Assert.Null(Queue(id).Completion);Assert.AreEqual(1,Queue(id).Deferred.Count);Assert.AreEqual(NavigationOutcome.Arrived,nav.Crowd.Units.Single(u=>u.Id==id).Outcome);
             Restore();Assert.AreEqual(1,Queue(id).Active.CommandSequence);Relocate(enemy,new NavPoint(4,-26));Step();Assert.AreEqual(2,Queue(id).Pending.CommandSequence);Assert.Zero(Queue(id).Deferred.Count);Advance();Assert.AreEqual(2,Queue(id).Completion.Order.Sequence);
         }
-        [Test]public void HiddenAliveDirectAttackRetainsIntentWithoutHiddenRoutesAndDeathAdvancesSameTick()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LostDirectAttackContinuesAsOneOrderBeforeShiftTail(bool destroyed)
         {
-            Assert.True(((PlayableDomain)domain).TrySetUnitWrecksEnabled(false),"Isolate unit death from explicit wreck clearing.");
-            int id=Spawn(-14,-14),enemy=Spawn(-9,-14,PlayableOwner.Enemy);Send(new[]{id},default,PlayableCommandKind.Attack,target:enemy);Send(new[]{id},new NavPoint(-12,-12),append:true);Step();
-            Relocate(enemy,new NavPoint(20,20));long requests=nav.CaptureState().RequestSequence;Step(5);Assert.AreEqual(requests,nav.CaptureState().RequestSequence);Assert.AreEqual(PlayableCommandKind.Attack,Queue(id).Active.Kind);Assert.Zero(Queue(id).Active.VisibleTargetId);Assert.Null(Queue(id).Completion);Assert.Null(Queue(id,PlayableOwner.Enemy));
-            Restore();Assert.Zero(Queue(id).Active.VisibleTargetId);Call("Damage",enemy,10000);Step();Assert.AreEqual(2,Queue(id).Pending.CommandSequence);Assert.Zero(Queue(id).Deferred.Count);
+            UseActualRoutes();
+            Assert.True(((PlayableDomain)domain).TrySetUnitWrecksEnabled(false));
+            int first = Spawn(-18, -14), second = Spawn(-18, -17);
+            var original = new NavPoint(-9, -14);
+            var lastVisible = new NavPoint(-9, -13);
+            int enemy = Spawn(original.X, original.Z, PlayableOwner.Enemy);
+            var ids = new[] { first, second };
+            var next = new NavPoint(-20, -14);
+            Assert.AreEqual(PlayableCommandStatus.Applied, Send(ids, default, PlayableCommandKind.Attack, target: enemy));
+            Assert.AreEqual(PlayableCommandStatus.Applied, Send(ids, next, append: true));
+            Relocate(enemy, lastVisible);
+            Step();
+            Restore();
+
+            if (destroyed) Call("Damage", enemy, 10000);
+            else Relocate(enemy, new NavPoint(20, 20));
+            Step();
+
+            var continued = ids.Select(id => Queue(id).Pending ?? Queue(id).Active).ToArray();
+            Assert.That(continued.All(order => order.Kind == PlayableCommandKind.AttackMove &&
+                order.CommandSequence == 1 && order.Anchor.Value.Position.Equals(lastVisible)), Is.True);
+            Assert.AreEqual(continued[0].GroupId, continued[1].GroupId);
+            Assert.AreEqual(continued[0].IssuanceId, continued[1].IssuanceId);
+            Assert.That(ids.All(id => Queue(id).Deferred.Single().CommandSequence == 2), Is.True);
+            Assert.IsNull(Queue(first, PlayableOwner.Enemy));
+
+            Restore();
+            Advance(390);
+            Assert.That(ids.All(id => Queue(id).Completion?.Order.Sequence == 2 && Queue(id).Deferred.Count == 0), Is.True);
         }
+        [Test]
+        public void AiMixedGroupContinuesWhenTheTargetLeavesAWreck()
+        {
+            UseActualRoutes();
+            Assert.True(((PlayableDomain)domain).TrySetUnitWrecksEnabled(true));
+            int tank = Spawn(-18, -14);
+            int hawk = Spawn(-17, -17, kind: PlayableEntityKind.Hawk);
+            var point = new NavPoint(-11, -14);
+            int target = Spawn(point.X, point.Z, PlayableOwner.Enemy);
+            Call("RefreshVision");
+            var ids = new[] { tank, hawk };
+            var attack = new PlayableCommand(1, 21, "player-1", PlayableCommandKind.Attack, ids,
+                targetId: target, origin: PlayableOrderOrigin.Ai, source: PlayableAiOpeningComposition.SourceIdentity,
+                jobId: 7, actionId: 7);
+            Assert.AreEqual(PlayableCommandStatus.Applied, ((PlayableDomain)domain).Apply(attack, out _));
+
+            Restore();
+            Call("Damage", target, 10000);
+            Step();
+            var ground = Queue(tank).Pending ?? Queue(tank).Active;
+            Assert.AreEqual(PlayableCommandKind.AttackMove, ground.Kind);
+            Assert.AreEqual(21, ground.CommandSequence);
+            Assert.AreEqual(7, ground.AiActionId);
+            Assert.AreEqual(point, ground.Anchor.Value.Position);
+            var units = (System.Collections.IDictionary)D.GetField("units", F).GetValue(domain);
+            var aircraft = units[hawk];
+            var order = (PlayableTacticalOrderSnapshot)aircraft.GetType().GetField("CurrentOrder", F | BindingFlags.Public).GetValue(aircraft);
+            Assert.AreEqual(PlayableTacticalOrderKind.AttackMove, order.Kind);
+            Assert.AreEqual(ground.CommandSequence, order.CommandSequence);
+            Assert.Zero(order.TargetId);
+        }
+
         [Test]public void OldCombatResumesWithPendingReplacementAndLatePreRestoreResultCannotApply()
         {
             UseActualRoutes();
@@ -543,11 +602,28 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(1,nav.GroupFor(neighbor).Members.Single().ContactTick);kernel.PauseAtPhysicalBoundary=null;kernel.Pump(Binding(),4);Assert.Zero(nav.PhysicalHostBudget.ActiveScopes);Assert.Zero(nav.PhysicalHostBudget.HeldBytes);
             }finally{newest?.Release();nav.AfterStopPreparationForQa=null;kernel.PauseAtPhysicalBoundary=null;kernel.Clear();nav.ReleaseCommittedHostRoot();Call("DestroyOwnedNavigation");Assert.Zero(nav.PhysicalHostBudget.PhysicalBytes);Assert.Zero(nav.PhysicalHostBudget.HeldBytes);Assert.Zero(nav.PhysicalHostBudget.ActiveScopes);}
         }
-        [Test]public void VisibleOutOfRangeAttackChasesAndTargetDeathActivatesTailAfterRestore()
+        [Test]public void VisibleOutOfRangeAttackChasesAndDeathPreservesTailAfterRestore()
         {
             UseActualRoutes();
             Assert.True(((PlayableDomain)domain).TrySetUnitWrecksEnabled(false),"Isolate unit death from explicit wreck clearing.");
-            int id=Spawn(-14,-26),enemy=Spawn(-2,-26,PlayableOwner.Enemy);Send(new[]{id},default,PlayableCommandKind.Attack,target:enemy);Send(new[]{id},new NavPoint(-12,-26),append:true);Step();Assert.True(nav.IsPending(id));Restore();Deliver();Assert.True(nav.Crowd.Units.Single(u=>u.Id==id).Moving);Call("Damage",enemy,10000);Step();Assert.AreEqual(2,Queue(id).Pending.CommandSequence);
+            var lastVisible = new NavPoint(-2, -26);
+            int id = Spawn(-14, -26), enemy = Spawn(lastVisible.X, lastVisible.Z, PlayableOwner.Enemy);
+            Send(new[] { id }, default, PlayableCommandKind.Attack, target: enemy);
+            Send(new[] { id }, new NavPoint(-12, -26), append: true);
+            Step();
+            Assert.True(nav.IsPending(id));
+            Restore();
+            Deliver();
+            Assert.True(nav.Crowd.Units.Single(u => u.Id == id).Moving);
+            Call("Damage", enemy, 10000);
+            Step();
+            var continuation = Queue(id).Pending;
+            Assert.AreEqual(1, continuation.CommandSequence);
+            Assert.AreEqual(PlayableCommandKind.AttackMove, continuation.Kind);
+            Assert.AreEqual(lastVisible, continuation.Anchor.Value.Position);
+            Assert.AreEqual(2, Queue(id).Deferred.Single().CommandSequence);
+            Advance(390);
+            Assert.AreEqual(2, Queue(id).Completion.Order.Sequence);
         }
         [Test]public void NativeAttackWithoutReplacementKeepsOriginalChaseIdentityAcrossRestore()
         {

@@ -169,22 +169,85 @@ namespace Spacewars.Tests.EditMode
         [Test] public void AiRepeatWaitsForFundingAndStopsWithoutChargingForAnObsoleteChoice()
         {
             Create();int factory=Factory();int before=View().Credits;
-            bool? permission=false;
-            Func<PlayableOwner,int,PlayableEntityKind,bool?> admission=(owner,id,kind)=>{
+            var permission=AiProductionRefill.Wait;
+            Func<PlayableOwner,int,PlayableEntityKind,AiProductionRefill> admission=(owner,id,kind)=>{
                 Assert.AreEqual(PlayableOwner.Player,owner);Assert.AreEqual(factory,id);Assert.AreEqual(PlayableEntityKind.Tank,kind);
                 return permission;
             };
             Call("ConfigureAiProductionRepeat",admission);
-            Call("SetAiProductionRepeat",factory,"player-1",PlayableEntityKind.Tank);
+            Call("SetAiProductionRepeat",factory,"player-1",PlayableEntityKind.Tank,false);
             Advance();Assert.True(State(factory).Repeat);Assert.IsEmpty(State(factory).Orders);
             Assert.AreEqual(before,View().Credits);
-            permission=true;
+            permission=AiProductionRefill.Series(PlayableEntityKind.Tank);
             Advance();Assert.AreEqual(profile.TankCreditCost,State(factory).Orders.Single().PaidCost);
             Assert.AreEqual(before-profile.TankCreditCost,View().Credits);
-            permission=null;
+            permission=AiProductionRefill.Withdraw;
             Advance(profile.TankProductionSeconds);Release(factory,park:true);Advance();
             Assert.False(State(factory).Repeat);Assert.IsEmpty(State(factory).Orders);
             Assert.AreEqual(before-profile.TankCreditCost,View().Credits);
+        }
+
+        [Test] public void IdleCycleChargesOneApprovedUnitToItsAiOwner()
+        {
+            var configuration=OfflineParticipantAuthorityTests.Config(5);
+            profile=configuration.Profile;
+            var authority=new OfflineParticipantAuthority(configuration,71);
+            domain=OfflineParticipantAuthorityTests.Domain(authority);
+            int BuildFactory(PlayableOwner owner)
+            {
+                var view=View(owner);
+                var site=view.Sites.Single(s=>s.Owner==owner&&s.Site.Kind==PlayableBuildingKind.Headquarters);
+                int slot=site.Site.Slots.First().Id;
+                Call("AddCredits",owner,10000d);
+                Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",site.Site.Id,slot,
+                    PlayableBuildingKind.Factory,site.CenterId,owner,null));
+                Call("AdvanceFoundations");Call("AdvanceBuildings",(double)profile.FactoryBuildSeconds+1);
+                return View(owner).Buildings.Single(b=>b.Owner==owner&&b.Kind==PlayableBuildingKind.Factory).Id;
+            }
+            var ai=(PlayableOwner)4;
+            int humanFactory=BuildFactory(PlayableOwner.Player),aiFactory=BuildFactory(ai);
+            int credits=View(ai).Credits;
+            int checks=0;
+            Func<PlayableOwner,int,PlayableEntityKind?> admit=(owner,id)=>{
+                Assert.AreEqual(ai,owner);Assert.AreEqual(aiFactory,id);checks++;
+                return PlayableEntityKind.Explorer;
+            };
+            Call("ConfigureAiIdleCycle",admit);
+            Advance();Advance();
+            var state=View(ai).Buildings.Single(b=>b.Id==aiFactory).PrivateState;
+            Assert.AreEqual(1,checks);
+            Assert.AreEqual(PlayableEntityKind.Explorer,state.Orders.Single().Kind);
+            Assert.AreEqual(credits-profile.ExplorerCreditCost,View(ai).Credits);
+            Assert.False(state.Repeat);Assert.IsEmpty(State(humanFactory).Orders);
+        }
+
+        [Test] public void TwoFundedFactoriesPayForTheNewCompositionAndStopWhenWithdrawn()
+        {
+            Create();
+            int first=Factory(),second=Factory(2);
+            Call("AddCredits",PlayableOwner.Player,1000d);
+            int before=View().Credits;
+            Func<PlayableOwner,int,PlayableEntityKind,AiProductionRefill> admission=(owner,id,kind)=>
+                AiProductionRefill.Series(PlayableEntityKind.Explorer);
+            Call("ConfigureAiProductionRepeat",admission);
+            Call("SetAiProductionRepeat",first,"player-1",PlayableEntityKind.Tank,true);
+            Call("SetAiProductionRepeat",second,"player-1",PlayableEntityKind.Tank,true);
+            Advance();
+            foreach(int id in new[]{first,second})
+            {
+                Assert.True(State(id).Repeat);
+                Assert.AreEqual(PlayableEntityKind.Explorer,State(id).Orders.Single().Kind);
+            }
+            Assert.AreEqual(before-2*profile.ExplorerCreditCost,View().Credits);
+            Func<PlayableOwner,int,PlayableEntityKind,AiProductionRefill> stop=(owner,id,kind)=>AiProductionRefill.Withdraw;
+            Call("ConfigureAiProductionRepeat",stop);
+            Advance(PlayableUnitRules.Duration(profile,PlayableEntityKind.Explorer));
+            // Both gates advance on the same simulation tick.
+            for(int i=0;i<240&&(State(first).Orders.Count>0||State(second).Orders.Count>0||
+                State(first).Repeat||State(second).Repeat);i++)Advance(1d/30);
+            Assert.IsEmpty(State(first).Orders);Assert.IsEmpty(State(second).Orders);
+            Assert.False(State(first).Repeat);Assert.False(State(second).Repeat);
+            Assert.AreEqual(before-2*profile.ExplorerCreditCost,View().Credits);
         }
 
         [Test] public void MixedManualOrdersFollowActiveRepeatThenSeriesResumes()

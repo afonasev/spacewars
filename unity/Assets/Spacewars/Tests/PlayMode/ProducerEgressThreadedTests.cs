@@ -144,6 +144,12 @@ namespace Spacewars.Tests.PlayMode
         }
 
         [Test,Timeout(120000)] public void RepeatedFactoryReleaseAccumulatesOnBothSidesWithFootprintGaps()
+            => CheckRepeatedRelease(fillArmy:false);
+
+        [Test,Timeout(120000)] public void UncommandedFactoryReleasesContinueUntilArmyCapacity()
+            => CheckRepeatedRelease(fillArmy:true);
+
+        private void CheckRepeatedRelease(bool fillArmy)
         {
             var data=PlayableProfile.Default.CopyData();data.tankProductionSeconds=1;
             var p=PlayableProfile.Create(data);var d=new PlayableDomain(p,82,false);CertifiedRouteWorker worker=null;
@@ -160,7 +166,11 @@ namespace Spacewars.Tests.PlayMode
                 // Create the control actor well outside the factory apron before
                 // capturing the exclusion set used by production assertions.
                 int controlId=(int)Call("SpawnUnit",new NavPoint(p.PlayerHeadquartersX,p.HeadquartersZ-2*p.DefaultRallyDistance),PlayableOwner.Player,PlayableEntityKind.Tank);
-                var original=View().Entities.Select(e=>e.Id).ToArray();
+                var initial=View();
+                var original=initial.Entities.Select(e=>e.Id).ToArray();
+                int tankSlots=PlayableUnitRules.Population(p,PlayableEntityKind.Tank);
+                int releaseCount=fillArmy?(p.ArmyCapacity-initial.Population.Living)/tankSlots:12;
+                if(fillArmy)Assert.Greater(releaseCount,12);
                 var authority=new PlayableAuthorityTick(d,new AiAuthorityScheduler(Array.Empty<PlayableAiOwnerLoop>()),7);
                 worker=new CertifiedRouteWorker(new PlayableRouteBinding(d.Geometry,p,d.Navigation.Admission,d.Navigation.RoutePort),p.NavigationRequestsPerFrame);
                 long sequence=0;int ordered=0;bool moved=false;var clock=Stopwatch.StartNew();
@@ -173,7 +183,7 @@ namespace Spacewars.Tests.PlayMode
                 Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(new PlayableCommand(82,++sequence,"player-1",PlayableCommandKind.Move,new[]{control.Id},controlTarget)).Status);
                 while(d.Tick<5400&&clock.Elapsed.TotalSeconds<110)
                 {
-                    if(ordered<12&&View().Buildings.Single(b=>b.Id==factory.Id).PrivateState.Orders.Count==0)
+                    if(ordered<releaseCount&&View().Buildings.Single(b=>b.Id==factory.Id).PrivateState.Orders.Count==0)
                     {
                         Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(new PlayableCommand(82,++sequence,"player-1",PlayableCommandKind.QueueTank,new[]{factory.Id})).Status);ordered++;
                     }
@@ -183,17 +193,33 @@ namespace Spacewars.Tests.PlayMode
                     foreach(var e in produced)Assert.True(d.Geometry.IsFree(e.Position,p.TankCollisionRadius));
                     for(int i=0;i<produced.Length;i++)for(int j=i+1;j<produced.Length;j++)
                         Assert.GreaterOrEqual(Distance(produced[i].Position,produced[j].Position),2*p.TankCollisionRadius-1e-8,"Physical overlap during release");
-                    if(produced.Length==12)break;Thread.Sleep(1);
+                    if(produced.Length==releaseCount)break;Thread.Sleep(1);
+                }
+                if(fillArmy)
+                {
+                    // After all units have been released, give the idle apron
+                    // time to settle. No extra production or unit orders follow.
+                    long settledTick=d.Tick+300;
+                    while(d.Tick<settledTick&&clock.Elapsed.TotalSeconds<110)
+                    {
+                        authority.TryAdvance();Assert.IsNull(worker.Publication.Failure);Thread.Sleep(1);
+                    }
+                    Assert.GreaterOrEqual(d.Tick,settledTick);
                 }
                 var final=View().Entities.Where(e=>!original.Contains(e.Id)).ToArray();
                 TestContext.WriteLine($"tick={d.Tick} seconds={clock.Elapsed.TotalSeconds:R} count={final.Length}");
                 foreach(var e in final)TestContext.WriteLine($"parking {e.Id} {e.Position.X:R} {e.Position.Z:R}");
-                Assert.AreEqual(12,final.Length,"Ordinary repeat release must keep progressing");Assert.True(moved);
+                Assert.AreEqual(releaseCount,final.Length,"Ordinary repeat release must keep progressing");Assert.True(moved);
                 double Side(NavPoint point)=>(point.Z-exit.Z)*Math.Cos(factory.Heading)-(point.X-exit.X)*Math.Sin(factory.Heading);
                 Assert.GreaterOrEqual(final.Count(e=>Side(e.Position)>p.TankCollisionRadius),3);
                 Assert.GreaterOrEqual(final.Count(e=>Side(e.Position)<-p.TankCollisionRadius),3);
                 for(int i=0;i<final.Length;i++)for(int j=i+1;j<final.Length;j++)
                     Assert.GreaterOrEqual(Distance(final[i].Position,final[j].Position),2*p.TankCollisionRadius+p.FactoryAssemblyGap-1e-8,"Accumulation must keep the configured footprint gap");
+                if(fillArmy)
+                {
+                    Assert.Less(p.ArmyCapacity-View().Population.Living,tankSlots);
+                    Assert.IsTrue(final.All(e=>e.CurrentOrder==null),"No army orders are required to assemble the released tanks");
+                }
                 Assert.True(d.Navigation.HasCertifiedHost);Assert.Greater(worker.Publication.Pumps,0);
             }
             finally

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using NUnit.Framework;
 using Spacewars.Presentation;
+using Spacewars.Runtime;
 using Spacewars.Simulation;
 namespace Spacewars.Tests.EditMode
 {
@@ -13,6 +14,73 @@ namespace Spacewars.Tests.EditMode
         private static PlayableSnapshot Frame(PlayableEntitySnapshot e,long tick,long generation=1,bool paused=false,PlayableOwner owner=PlayableOwner.Player,int geometry=1)
             =>new PlayableSnapshot("motion",1,generation,7,tick+1,tick,RuntimeStatus.Running,paused,PlayableMatchOutcome.Playing,0,
                 new NavGeometry(1024,Array.Empty<NavObstacle>(),geometry),new[]{e},Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,owner:owner);
+        // The network wire and the render clock use different cadences. Exercise both
+        // with deterministic ordered delivery, including a coalesced TCP frame.
+        [TestCase(50)]
+        [TestCase(150)]
+        public void GuestRendersEveryLegAtDisplayRateWithVariableDelay(int rttMs)
+        {
+            var history = new LanMotionHistory();
+            var playback = new LanMotionPlayback();
+            var pending = new Queue<(double Due, LanOwnerFrame Packet)>();
+            NavPoint Position(double tick) => tick <= 120 ? new NavPoint(tick, 0) : new NavPoint(120, tick - 120);
+            double[] jitterMs = { -18, 17, -3, 21, -11, -6 };
+            Assert.That(LanRoomHost.FrameInterval, Is.EqualTo(2 * Step).Within(1e-9));
+            for (int tick = 0; tick < 240; tick++)
+            {
+                var point = Position(tick);
+                var entity = Entity(point.X, point.Z);
+                var view = Frame(entity, tick);
+                history.Record(view);
+                if (tick % 2 != 0 || tick == 120) continue;
+                var packet = new LanOwnerFrame { Generation = 1, OwnerId = "guest", Tick = tick,
+                    Entities = new[] { entity }, Motion = history.Project(view) };
+                var wire = LanPacket.Encode(LanMessage.Frame, packet);
+                pending.Enqueue((tick * Step + (rttMs / 2d + jitterMs[tick / 2 % jitterMs.Length]) / 1000,
+                    LanPacket.Decode<LanOwnerFrame>(wire)));
+            }
+            LanOwnerFrame latest = null;
+            double previous = -1;
+            int movingBetweenPackets = 0;
+            for (int render = 0; render < 475; render++)
+            {
+                double now = render / 60d;
+                var before = latest;
+                while (pending.Count > 0 && pending.Peek().Due <= now) latest = pending.Dequeue().Packet;
+                if (latest == null) continue;
+                playback.Advance(latest, now, false);
+                var shown = playback.Sample(latest.Entities[0]).Position;
+                Assert.That(playback.DisplayTick, Is.GreaterThanOrEqualTo(previous));
+                var expected = Position(playback.DisplayTick);
+                Assert.That(shown.X, Is.EqualTo(expected.X).Within(1e-5));
+                Assert.That(shown.Z, Is.EqualTo(expected.Z).Within(1e-5));
+                if (render > 90)
+                {
+                    Assert.That(playback.DisplayTick - previous, Is.InRange(.39, .61), $"render {render}");
+                    if (before == latest) movingBetweenPackets++;
+                }
+                previous = playback.DisplayTick;
+            }
+            Assert.That(movingBetweenPackets, Is.GreaterThan(220));
+        }
+
+        [Test] public void GuestHistoryBreaksAtVisibilitySurfacePauseAndMissingTicks()
+        {
+            var history = new LanMotionHistory();
+            history.Record(Frame(Entity(0), 0));
+            var moving = Frame(Entity(1), 1);
+            Assert.That(history.Project(moving).ContainsKey(3), Is.True);
+            history.Record(Frame(new PlayableEntitySnapshot(7, PlayableOwner.Player, PlayableEntityKind.Tank,
+                new NavPoint(4, 0), 50, true, 0, 0, 0), 1));
+            Assert.That(history.Project(Frame(Entity(2), 2)), Is.Empty);
+            history.Record(Frame(Entity(2), 2));
+            Assert.That(history.Project(Frame(Entity(3, surface:"bridge"), 3)), Is.Empty);
+            Assert.That(history.Project(Frame(Entity(4), 4)), Is.Empty);
+            history.Record(Frame(Entity(3), 3, paused:true));
+            history.Record(Frame(Entity(3), 3));
+            Assert.That(history.Project(Frame(Entity(4), 4))[3].Length, Is.EqualTo(4));
+        }
+
         [Test] public void HeldAircraftHeightAndAttitudeInterpolateWithoutChangingAuthority()
         {
             var motion=new PlayableUnitMotion();var a=new PlayableEntitySnapshot(3,PlayableOwner.Player,PlayableEntityKind.Hawk,new NavPoint(0,0),60,false,0,0,0,held:true,altitude:3,pitch:0,roll:0);

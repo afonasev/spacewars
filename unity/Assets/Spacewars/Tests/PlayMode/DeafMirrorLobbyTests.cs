@@ -135,6 +135,8 @@ public sealed class DeafMirrorLobbyTests
                     double edgeZ=bankSide<0?47:61.8;
                     NavPoint Approach(double distance)=>new NavPoint(-66.2*turn,(edgeZ+bankSide*distance)*turn);
                     Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(Approach(.8)),"bridge sill");
+                    Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(Approach(2.6)),"steel on the bank");
+                    Assert.AreEqual(GroundTrailSurfaceKind.Sand,world.TrailSurface(Approach(3.9)),"regolith past the steel toe");
                     Assert.AreEqual(GroundTrailSurfaceKind.Sand,world.TrailSurface(Approach(5)),"dust beyond sill");
                 }
             }

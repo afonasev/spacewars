@@ -22,10 +22,13 @@ Shader "Spacewars/WhiteMeridianSurface" {
  HLSLPROGRAM
  #pragma vertex vert
  #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
  #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
  TEXTURE2D(_RoadMask);SAMPLER(sampler_RoadMask);
  TEXTURE2D(_SoilTex);TEXTURE2D(_SoilTexB);TEXTURE2D(_SoilTexC);SAMPLER(sampler_SoilTex);
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
@@ -263,7 +266,7 @@ Shader "Spacewars/WhiteMeridianSurface" {
  float band=1-smoothstep(.04,.18,abs(frac(v.p.y/_Geology.z+noise(v.p.xz*.19)*.8+noise(v.p.xz*.7)*.23)-.5));if(_Kind<1.5)albedo*=1-band*_Geology.w*(1-saturate(n.y));
  float e=.03;float gx=(noise((v.p.xz+float2(e,0))*2.1)-noise((v.p.xz-float2(e,0))*2.1))/(2*e);float gz=(noise((v.p.xz+float2(0,e))*2.1)-noise((v.p.xz-float2(0,e))*2.1))/(2*e);
  float3 slope=float3(gx,0,gz);slope-=n*dot(slope,n);slope*=min(_NormalSlope,_NormalSlope/max(length(slope),.0001));n=normalize(n-slope);
- Light sun=GetMainLight(TransformWorldToShadowCoord(v.p+normalize(v.n)*.025));float3 lit=albedo*(SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);if((_Kind>1.5&&_Kind<2.5)||_Kind>3.5){
+ Light sun=GetMainLight(TransformWorldToShadowCoord(v.p+normalize(v.n)*.025));float3 lit=albedo*(FrontierLocalIrradiance(v.p,n)+SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);if((_Kind>1.5&&_Kind<2.5)||_Kind>3.5){
    float3 viewDirection=SafeNormalize(_WorldSpaceCameraPos-v.p);
    float3 halfDirection=SafeNormalize(sun.direction+viewDirection);
    float gloss=_Kind>4.5?96:28;
@@ -271,6 +274,7 @@ Shader "Spacewars/WhiteMeridianSurface" {
    lit+=sun.color*spec*(_Kind>4.5?.34:.13);
    if(_Kind>4.5)lit+=float3(.055,.075,.085)*pow(1-saturate(dot(n,viewDirection)),3);
  }
+ lit=FrontierSurface(lit,n,v.p,sun,_Kind>4.5?.85:(_Kind>1.5?.42:.14),0);
  float2 mapUV=v.p.xz/(2*_FogBounds.xy)+.5;float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,mapUV).r;float grey=dot(lit,float3(.2126,.7152,.0722));lit=lerp(lit,grey.xxx,fog);return half4(lerp(lit,_FogColor.rgb,fog),1);
  }
  ENDHLSL

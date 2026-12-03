@@ -96,6 +96,12 @@ namespace Spacewars.Presentation
                 valid=true;
                 return $"Радиус {TargetPreviewRadius:0.#} м · урон своим и вражеским целям";
             }
+            if(MatrixTargeting)
+            {
+                if(!TryRepairTarget(point.Value,out var center)||!view.Vision.IsVisible(point.Value))return "Укажите поверхность в командном обзоре";
+                valid=true;
+                return $"Получат щит: {MatrixPreview(center).Count()} · радиус {TargetPreviewRadius:0.#} м";
+            }
             if(RepairNanobotsTargeting)
             {
                 if(!TryRepairTarget(point.Value,out var center))return "Нужна поверхность карты";
@@ -142,10 +148,10 @@ namespace Spacewars.Presentation
             if(!completed || scanTargetAbility!=OrbitalAbilities.Reinforcement)
                 abilityTargetIcon.SetId(scanTargetAbility,view.Orbital.ReinforcementQuote.Kind);
             abilityTargetTitle.text=OrbitalAbilities.Name(scanTargetAbility)+(completed?" · применено":" · выбор цели");
-            abilityTargetStatus.text=completed?(NuclearTargeting?"Удар подтверждён":BoostTargeting?"Выработка ускорена":RepairNanobotsTargeting?"Зона ремонта активна":scanTargetAbility==OrbitalAbilities.Stasis?"Юниты заморожены":scanTargetAbility==OrbitalAbilities.Reinforcement?"Подкрепление прибывает":scanTargetAbility==OrbitalAbilities.SystemFailure?"Системы отключены":scanTargetAbility==OrbitalAbilities.ControlHack?"Контроль передан вам":scanTargetAbility==2?"Мина установлена":"Область сканируется"):
+            abilityTargetStatus.text=completed?(MatrixTargeting?"Матрица активирована":NuclearTargeting?"Удар подтверждён":BoostTargeting?"Выработка ускорена":RepairNanobotsTargeting?"Зона ремонта активна":scanTargetAbility==OrbitalAbilities.Stasis?"Юниты заморожены":scanTargetAbility==OrbitalAbilities.Reinforcement?"Подкрепление прибывает":scanTargetAbility==OrbitalAbilities.SystemFailure?"Системы отключены":scanTargetAbility==OrbitalAbilities.ControlHack?"Контроль передан вам":scanTargetAbility==2?"Мина установлена":"Область сканируется"):
                 scanPendingSequence>=0?"Применение…":abilityTargetFailure??feedback;
             abilityTargetStatus.style.color=completed||abilityTargetValid?OrbitalTheme.Cyan:OrbitalTheme.Amber;
-            string action=NuclearTargeting?"Подтвердить удар":BoostTargeting?"Ускорить":RepairNanobotsTargeting?"Поставить зону":scanTargetAbility==OrbitalAbilities.Stasis?"Заморозить":scanTargetAbility==OrbitalAbilities.Reinforcement?"Призвать":scanTargetAbility==OrbitalAbilities.SystemFailure?"Отключить":scanTargetAbility==OrbitalAbilities.ControlHack?"Захватить":scanTargetAbility==2?"Установить":"Сканировать";
+            string action=MatrixTargeting?"Активировать матрицу":NuclearTargeting?"Подтвердить удар":BoostTargeting?"Ускорить":RepairNanobotsTargeting?"Поставить зону":scanTargetAbility==OrbitalAbilities.Stasis?"Заморозить":scanTargetAbility==OrbitalAbilities.Reinforcement?"Призвать":scanTargetAbility==OrbitalAbilities.SystemFailure?"Отключить":scanTargetAbility==OrbitalAbilities.ControlHack?"Захватить":scanTargetAbility==2?"Установить":"Сканировать";
             abilityTargetApply.text=scanTargetPad?action:"ЛКМ — "+action;
             abilityTargetCancel.text=scanTargetPad?"Отменить":"ПКМ — отменить";
             // Persist the mode for each badge's recurring Refresh, rather than racing

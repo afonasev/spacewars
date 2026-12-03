@@ -82,6 +82,7 @@ namespace Spacewars.Input
         public bool WorldInputEnabled = true;
         // Observer viewports retain camera/map navigation while command gestures stay inert.
         public bool CommandInputEnabled = true;
+        public bool InspectionInputEnabled;
         // Preparation may select placement targets without permitting battle orders.
         public bool PlacementInputEnabled;
         public bool HasFocus { get; private set; } = true;
@@ -335,7 +336,11 @@ namespace Spacewars.Input
                 {
                     bool click = (position - origin).magnitude <= SelectionDragPixels;
                     bool doubleClick = click && edge.Time - lastClickTime <= DoubleClickMilliseconds / 1000d && (position - lastClickPosition).magnitude <= SelectionDragPixels;
-                    if (doubleClick && SelectSameType != null && !PlacementInputEnabled) { SelectSameType(position); lastClickTime = double.NegativeInfinity; }
+                    if (InspectionInputEnabled)
+                    {
+                        if(click)Select?.Invoke(origin,position,false);
+                    }
+                    else if (doubleClick && SelectSameType != null && !PlacementInputEnabled) { SelectSameType(position); lastClickTime = double.NegativeInfinity; }
                     else if(CommandAllowed||PlacementInputEnabled) { Select?.Invoke(origin, position, edge.Shift); lastClickTime = click ? edge.Time : double.NegativeInfinity; lastClickPosition = position; }
                 }
             }

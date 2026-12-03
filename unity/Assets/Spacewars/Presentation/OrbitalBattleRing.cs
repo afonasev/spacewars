@@ -48,10 +48,10 @@ namespace Spacewars.Presentation
                 Index=index;Count=count;Diameter=diameter;Disc=disc;gap=nextGap;corner=nextCorner;
             }
             public readonly RadialArtwork Icon;public readonly Label Title,Price,Badge;public readonly VisualElement Lock;
-            public SectorButton(){Icon=new RadialArtwork();Title=new Label{name="radial-sector-title"};Price=new Label{name="radial-sector-count"};Badge=new Label();Lock=new Image{name="radial-sector-lock",image=OrbitalGlyph.TextureFor("lock-panel"),scaleMode=ScaleMode.ScaleToFit};
+            public SectorButton(){Icon=new RadialArtwork();Title=new Label{name="radial-sector-title"};Price=new Label{name="radial-sector-count"};Badge=new Label{name="radial-sector-repeat"};Lock=new Image{name="radial-sector-lock",image=OrbitalGlyph.TextureFor("lock-panel"),scaleMode=ScaleMode.ScaleToFit};
                 foreach(var v in new VisualElement[]{Icon,Title,Price,Badge,Lock}){v.pickingMode=PickingMode.Ignore;v.style.position=Position.Absolute;Add(v);}
                 foreach(var v in new[]{Title,Price,Badge}){v.style.unityTextAlign=TextAnchor.MiddleCenter;v.style.fontSize=13;v.style.marginLeft=v.style.marginRight=v.style.marginTop=v.style.marginBottom=0;v.style.paddingLeft=v.style.paddingRight=v.style.paddingTop=v.style.paddingBottom=0;}
-                Price.style.color=OrbitalTheme.Muted;Badge.style.color=OrbitalTheme.Amber;Lock.style.display=DisplayStyle.None;
+                Price.style.color=OrbitalTheme.Muted;Badge.style.color=OrbitalTheme.Amber;Badge.style.unityTextOutlineColor=Color.black;Badge.style.unityTextOutlineWidth=.75f;Lock.style.display=DisplayStyle.None;
                 style.backgroundColor=Color.clear;style.borderTopWidth=style.borderBottomWidth=style.borderLeftWidth=style.borderRightWidth=0;
                 style.marginLeft=style.marginRight=style.marginTop=style.marginBottom=0;style.paddingLeft=style.paddingRight=style.paddingTop=style.paddingBottom=0;
             }
@@ -361,15 +361,11 @@ namespace Spacewars.Presentation
                 b.Title.style.fontSize=b.Price.style.fontSize=SingleDisc?13:dense?10:13;
                 b.Title.style.left=x-width/2;b.Title.style.top=y-(SingleDisc?7:4);b.Title.style.width=width;b.Title.style.height=SingleDisc?34:22;b.Title.style.whiteSpace=SingleDisc?WhiteSpace.Normal:WhiteSpace.NoWrap;
                 b.Price.style.left=x-width/2;b.Price.style.top=y+(SingleDisc?30:dense?12:16);b.Price.style.width=width;b.Price.style.height=19;
-                // Repeat belongs to the price row, with room for the longest production price.
-                b.Price.style.left=x-width/2-(a.Repeat?8:0);
                 if(portrait)b.Price.style.top=y+(dense?16:24);
-                b.Badge.style.left=x+14;b.Badge.style.top=y+(portrait?(dense?16:24):(dense?12:16));b.Badge.style.width=22;b.Badge.style.height=19;b.Badge.style.fontSize=dense?13:16;
                 if(next.Length==2){
                     // Centre the complete icon/title/price stack in the annulus, not just its title.
                     // This leaves equal clearance from the inner disc and the outer edge.
-                    for(int part=0;part<3;part++){
-                        var textPart=part==0?b.Title:part==1?b.Price:b.Badge;
+                    foreach(var textPart in new[]{b.Title,b.Price}){
                         textPart.style.marginLeft=textPart.style.marginRight=textPart.style.marginTop=textPart.style.marginBottom=0;
                         textPart.style.paddingLeft=textPart.style.paddingRight=textPart.style.paddingTop=textPart.style.paddingBottom=0;
                     }
@@ -377,7 +373,7 @@ namespace Spacewars.Presentation
                     float stackTop=y-(iconHeight+titleHeight+priceHeight+4)/2;
                     b.Icon.style.top=stackTop;
                     b.Title.style.top=stackTop+iconHeight+2;b.Title.style.height=titleHeight;
-                    b.Price.style.top=b.Badge.style.top=stackTop+iconHeight+titleHeight+4;b.Price.style.height=priceHeight;
+                    b.Price.style.top=stackTop+iconHeight+titleHeight+4;b.Price.style.height=priceHeight;
                 }
                 bool group=contextGlyph=="army"&&int.TryParse(a.Sector.Id,out int groupIndex)&&groupIndex>=1&&groupIndex<=9;b.Icon.style.display=group?DisplayStyle.None:DisplayStyle.Flex;string label=SingleDisc?a.Label.Replace("Построить: ","Построить\n"):group?a.Sector.Id:ShortName(a);b.Title.text=label;b.Title.style.display=portrait&&inputMode!="baseWheel"?DisplayStyle.None:DisplayStyle.Flex;b.Price.text=a.Price.HasValue?a.Price.Value.ToString("0"):a.Progress.HasValue?((int)(a.Progress.Value*100))+"%":"";
                 if(group)
@@ -456,13 +452,22 @@ namespace Spacewars.Presentation
                 }
                 bool utility=a.Sector.Id=="rally"||a.Sector.Id.EndsWith(":repair")||a.Sector.Id.EndsWith(":sale");
                 if(utility&&!SingleDisc)b.FitUtility(new Vector2(x,y),iconWidth,iconHeight,cardProfile.labelGap,cardProfile.sectorGap/2);
-                if(a.MissingPrerequisite && !construction)
+                float artWidth=b.Icon.style.width.value.value,artHeight=b.Icon.style.height.value.value;
+                if(a.Repeat)
                 {
-                    float iconW=b.Icon.style.width.value.value, iconH=b.Icon.style.height.value.value;
-                    float side=Mathf.Min(iconW,iconH)*.88f;
+                    b.Badge.style.left=b.Icon.style.left;
+                    b.Badge.style.top=b.Icon.style.top;
+                    b.Badge.style.width=artWidth;
+                    b.Badge.style.height=artHeight;
+                    b.Badge.style.fontSize=artHeight*.55f;
+                }
+                b.Badge.style.display=a.Repeat?DisplayStyle.Flex:DisplayStyle.None;
+                if(a.MissingPrerequisite&&!construction)
+                {
+                    float side=Mathf.Min(artWidth,artHeight)*(productionUnit ? .46f : .88f);
                     b.Lock.style.width=b.Lock.style.height=side;
-                    b.Lock.style.left=b.Icon.style.left.value.value+(iconW-side)/2;
-                    b.Lock.style.top=b.Icon.style.top.value.value+(iconH-side)/2;
+                    b.Lock.style.left=b.Icon.style.left.value.value+(artWidth-side)/(productionUnit?1:2);
+                    b.Lock.style.top=b.Icon.style.top.value.value+(artHeight-side)/(productionUnit?1:2);
                 }
                 bool available=a.Sector.Enabled&&(a.Command!=null||a.Sector.Hold!="repeat");b.Title.style.color=available?OrbitalTheme.Ink:OrbitalTheme.Muted;
                 b.Price.style.color=available?OrbitalTheme.Ink:OrbitalTheme.Muted;

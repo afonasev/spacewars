@@ -276,6 +276,15 @@ namespace Spacewars.Presentation
         {scanTriangleLayers=triangles;scanLineLayers=lines;scanTriangles=Array.Empty<OrbitalScanTriangle>();scanLines=Array.Empty<OrbitalScanLine>();MarkDirtyRepaint();}
         public void SetScanTriangles(IReadOnlyList<OrbitalScanTriangle> triangles){scanTriangleLayers=null;scanTriangles=triangles;MarkDirtyRepaint();}
         public void SetScanLines(IReadOnlyList<OrbitalScanLine> lines){scanLineLayers=null;scanLines=lines;MarkDirtyRepaint();}
+        private NavPoint[] matrixTargets=Array.Empty<NavPoint>();
+        private IReadOnlyList<MatrixPulseView> matrixPulses=Array.Empty<MatrixPulseView>();
+        private double matrixRadius;
+        internal void SetMatrixOverlay(NavPoint[] targets,IReadOnlyList<MatrixPulseView> pulses,double radius)
+        {
+            if(matrixTargets.Length==0 && targets.Length==0 && matrixPulses.Count==0 && pulses.Count==0)return;
+            matrixTargets=targets;matrixPulses=pulses;matrixRadius=radius;
+            MarkDirtyRepaint();
+        }
         private bool scanPreviewBlocked;
         private int? scanPreviewCount;
         private readonly Label scanCountLabel;
@@ -336,7 +345,7 @@ namespace Spacewars.Presentation
             rallyBuildings=view.Buildings.Where(b=>PlayableMenuDescriptions.RallyProducer(b.Kind)&&selection.Contains(b.Id)&&b.Owner==view.Owner&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.HasRally==true&&b.PrivateState.Lifecycle?.Selling!=true).ToArray();MarkDirtyRepaint();
         }
         public void SetPublic(IReadOnlyList<PlayableMapMark> publicMarks,double extent)
-        {teamSignals=Array.Empty<PlayableTeamSignal>();transform=new PlayableMapTransform(extent,extent);marks=LayeredMarks(publicMarks);selected=new HashSet<int>();footprint=null;rallyBuildings=Array.Empty<PlayableBuildingSnapshot>();MarkDirtyRepaint();}
+        {teamSignals=Array.Empty<PlayableTeamSignal>();SetAlliedOrders(Array.Empty<PlayableAlliedOrder>(),0,null);transform=new PlayableMapTransform(extent,extent);marks=LayeredMarks(publicMarks);selected=new HashSet<int>();footprint=null;rallyBuildings=Array.Empty<PlayableBuildingSnapshot>();MarkDirtyRepaint();}
         public NavPoint Ground(Vector2 local)=>transform.Ground(new NavPoint(local.x/contentRect.width,local.y/contentRect.height));
         public Vector2 Point(NavPoint world){var uv=transform.Project(world);return new Vector2((float)uv.X*contentRect.width,(float)uv.Z*contentRect.height);}
         public int[] SelectOwnUnits(PlayableSnapshot view,Vector2 a,Vector2 b)
@@ -356,6 +365,85 @@ namespace Spacewars.Presentation
         private IReadOnlyList<PlayableTeamSignal> teamSignals=Array.Empty<PlayableTeamSignal>();private double signalTick;
         public int TeamSignalCount=>teamSignals.Count;
         public void SetTeamSignals(IReadOnlyList<PlayableTeamSignal> signals,double tick){teamSignals=signals??Array.Empty<PlayableTeamSignal>();signalTick=tick;MarkDirtyRepaint();}
+        private IReadOnlyList<PlayableAlliedOrder> alliedOrders=Array.Empty<PlayableAlliedOrder>();
+        private IReadOnlyList<IGrouping<NavPoint,PlayableAlliedOrder>> alliedOrderPoints=Array.Empty<IGrouping<NavPoint,PlayableAlliedOrder>>();
+        private readonly Dictionary<NavPoint, VisualElement> alliedOrderLabels=new Dictionary<NavPoint, VisualElement>();
+        private Func<PlayableOwner?,Color> alliedOrderColor;
+        private PlayableAlliedOrder selectedAlliedOrder;
+        private NavPoint? alliedOrderPreview;
+
+        internal void SetAlliedOrders(IReadOnlyList<PlayableAlliedOrder> orders,long tick,Func<PlayableOwner?,Color> color,
+            Func<PlayableOwner,string> name=null,NavPoint? preview=null,PlayableAlliedOrder selectedOrder=null)
+        {
+            if(alliedOrders.Count==0&&orders.Count==0&&alliedOrderLabels.Count==0&&!alliedOrderPreview.HasValue&&!preview.HasValue)return;
+            if(!ReferenceEquals(alliedOrders,orders))
+                alliedOrderPoints=orders.Count>0?orders.GroupBy(order=>order.Point).ToArray():Array.Empty<IGrouping<NavPoint,PlayableAlliedOrder>>();
+            alliedOrders=orders;
+            alliedOrderColor=color;
+            alliedOrderPreview=preview;
+            selectedAlliedOrder=selectedOrder;
+
+            var labels=new HashSet<NavPoint>();
+            if(name!=null)
+            {
+                foreach(var group in alliedOrderPoints)
+                {
+                    labels.Add(group.Key);
+                    if(!alliedOrderLabels.TryGetValue(group.Key,out var box))
+                    {
+                        box=new VisualElement{name="allied-order-map-label",pickingMode=PickingMode.Ignore};
+                        box.style.position=Position.Absolute;
+                        box.style.width=146;
+                        box.style.backgroundColor=new Color(.045f,.085f,.115f,.96f);
+                        box.style.paddingLeft=box.style.paddingRight=6;
+                        box.style.paddingTop=box.style.paddingBottom=2;
+                        box.style.borderTopLeftRadius=box.style.borderTopRightRadius=box.style.borderBottomLeftRadius=box.style.borderBottomRightRadius=4;
+                        alliedOrderLabels.Add(group.Key,box);
+                        Add(box);
+                    }
+                    var point=Point(group.Key);
+                    float left=point.x + (float)profile.TeamSignalMapPixels + 3;
+                    if(left+146>contentRect.width)left=point.x-(float)profile.TeamSignalMapPixels-149;
+                    box.style.left=Mathf.Max(0,left);
+                    box.style.top=Mathf.Clamp(point.y-13,0,Mathf.Max(0,contentRect.height-group.Count()*28));
+                    int row=0;
+                    foreach(var order in group)
+                    {
+                        if(row*2==box.childCount)
+                        {
+                            box.Add(new Label{pickingMode=PickingMode.Ignore});
+                            box.Add(new Label{pickingMode=PickingMode.Ignore});
+                        }
+                        var bot=(Label)box[row*2];
+                        var status=(Label)box[row*2+1];
+                        bot.text=name(order.Bot);
+                        bot.style.color=color(order.Bot);
+                        bot.style.fontSize=12;
+                        bot.style.unityFontStyleAndWeight=FontStyle.Bold;
+                        status.text=TeamSignalArtwork.Title(order.Kind)+" · "+AlliedOrderStatus(order,tick);
+                        status.style.fontSize=11;
+                        status.style.color=OrbitalTheme.Ink;
+                        row++;
+                    }
+                    while(box.childCount>row*2)box.RemoveAt(box.childCount-1);
+                }
+            }
+            foreach(var point in alliedOrderLabels.Keys.Where(point=>!labels.Contains(point)).ToArray())
+            {
+                alliedOrderLabels[point].RemoveFromHierarchy();
+                alliedOrderLabels.Remove(point);
+            }
+            MarkDirtyRepaint();
+        }
+
+        private static string AlliedOrderStatus(PlayableAlliedOrder order,long tick)
+        {
+            if(!order.Arrived)return "в пути";
+            if(!order.Deadline.HasValue)return order.Kind==TeamSignalKind.Defend?"постоянно":"в бою";
+            long seconds=(Math.Max(0,order.Deadline.Value-tick)+29)/30;
+            return seconds==0?"в бою":(seconds/60)+":"+(seconds%60).ToString("00");
+        }
+
         // Stable painter order: supporting structures cannot cover a strategic anchor;
         // units remain the topmost map records. Positions and records are unchanged.
         private static IReadOnlyList<PlayableMapMark> LayeredMarks(IReadOnlyList<PlayableMapMark> source)=>source
@@ -456,6 +544,18 @@ namespace Spacewars.Presentation
             foreach(var segment in scanLines)PlayableBootstrap.DrawScanLine(painter,Point(segment.From),Point(segment.To),(float)segment.Opacity,scanWidth);
             if(scanLineLayers!=null)foreach(var layer in scanLineLayers)foreach(var segment in layer)PlayableBootstrap.DrawScanLine(painter,Point(segment.From),Point(segment.To),(float)segment.Opacity,scanWidth);
             if(reinforcementPreview!=null)PlayableBootstrap.DrawReinforcementSilhouettes(painter,reinforcementPreview,reinforcementKind,reinforcementFootprint,reinforcementValid,Point,minScreenRadius:3);
+            foreach(var target in matrixTargets)
+            {
+                painter.strokeColor=Color.white;painter.lineWidth=1.5f;
+                painter.BeginPath();painter.Arc(Point(target),4,0,360);painter.Stroke();
+            }
+            foreach(var pulse in matrixPulses)
+            {
+                var center=pulse.Center.Position;
+                float radius=Vector2.Distance(Point(center),Point(new NavPoint(center.X+matrixRadius,center.Z)));
+                painter.strokeColor=PlayableBootstrap.MatrixRingColor(pulse);painter.lineWidth=1.5f;
+                painter.BeginPath();painter.Arc(Point(center),radius,0,360);painter.Stroke();
+            }
             if(scanPreview.HasValue&&nuclearPreview)
                 NuclearTargetArtwork.Draw(ctx,angle=>Point(new NavPoint(scanPreview.Value.X+Math.Cos(angle)*scanRadius,scanPreview.Value.Z+Math.Sin(angle)*scanRadius)),Point(scanPreview.Value),!scanPreviewBlocked,w<NuclearTargetArtwork.Style.mapLabelMinPixels,nuclearPreviewReason);
             if(scanPreview.HasValue&&!nuclearPreview)for(int i=0;i<128;i++){
@@ -466,6 +566,16 @@ namespace Spacewars.Presentation
                 if(signal.Center.HasValue)PlayableBootstrap.DrawNuclearGlyph(painter,Point(signal.Center.Value.Position),
                     (float)profile.TeamSignalMapPixels*.55f);
             foreach(var signal in teamSignals)TeamSignalArtwork.Mark(painter,Point(signal.Point),signal.Kind,(float)profile.TeamSignalMapPixels,(float)signal.Alpha(signalTick,profile),true,SignalPaint?.Invoke(signal.Author));
+            foreach(var group in alliedOrderPoints)
+            {
+                var order=group.First();
+                bool focused=selectedAlliedOrder!=null&&selectedAlliedOrder.Point.Equals(group.Key);
+                TeamSignalArtwork.AlliedMark(painter,Point(group.Key),order.Kind,(float)profile.TeamSignalMapPixels,
+                    alliedOrderColor?.Invoke(order.Bot)??Owner(order.Bot),focused);
+            }
+            if(alliedOrderPreview.HasValue&&selectedAlliedOrder!=null)
+                TeamSignalArtwork.AlliedMark(painter,Point(alliedOrderPreview.Value),selectedAlliedOrder.Kind,
+                    (float)profile.TeamSignalMapPixels,alliedOrderColor?.Invoke(selectedAlliedOrder.Bot)??Owner(selectedAlliedOrder.Bot),true);
             if(footprint!=null){painter.BeginPath();painter.strokeColor=Color.white;painter.lineWidth=(float)profile.MinimapCameraStroke;for(int i=0;i<footprint.Length;i++){if(i==0)painter.MoveTo(new Vector2(Mathf.Clamp(Point(footprint[i]).x,0,w),Mathf.Clamp(Point(footprint[i]).y,0,h)));else painter.LineTo(new Vector2(Mathf.Clamp(Point(footprint[i]).x,0,w),Mathf.Clamp(Point(footprint[i]).y,0,h)));}painter.ClosePath();painter.Stroke();}
         }
     }

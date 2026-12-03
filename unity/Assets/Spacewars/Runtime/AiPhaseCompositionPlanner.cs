@@ -55,10 +55,10 @@ namespace Spacewars.Runtime
         private static double[] Weights(AiRosterDescriptorData d)
         {double sum=d.reconWeight+d.lineWeight+d.supportWeight;return sum<=0?new double[3]:new[]{d.reconWeight/sum,d.lineWeight/sum,d.supportWeight/sum};}
         private static void Normalize(double[] a){double sum=a.Sum();if(sum>0)for(int i=0;i<a.Length;i++)a[i]/=sum;}
-        public AiCompositionAssessment Assess(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState ledger=null,int reconCap=1,IEnumerable<int> startupProducers=null,bool usefulScoutDemand=false,bool massAirThreat=false,bool relayGroundSupport=false)
+        public AiCompositionAssessment Assess(PlayableAiObservation o,PlayableProfile p,AiProfile ai,AiBudgetState ledger=null,int reconCap=1,IEnumerable<int> startupProducers=null,bool usefulScoutDemand=false,bool massAirThreat=false,bool relayGroundSupport=false,int idleProducer=0)
         {
             Bind(o);if(o.Tick<observed)throw new ArgumentException("Composition assessment clock regressed");if(ledger!=null&&(ledger.OwnerId!=owner||ledger.Generation!=generation))throw new ArgumentException("Composition ledger binding");
-            if(Doctrine?.Ready==true)return Doctrine.Assess(o,p,ai,ledger,reconCap,usefulScoutDemand,massAirThreat,relayGroundSupport);
+            if(Doctrine?.Ready==true)return Doctrine.Assess(o,p,ai,ledger,reconCap,usefulScoutDemand,massAirThreat,relayGroundSupport,idleProducer);
             var descriptors=roster.CopyData().Where(d=>d.kind!=PlayableEntityKind.Skat&&string.IsNullOrWhiteSpace(d.exclusionReason)).ToArray();
             var value=new double[3];int support=0,recon=0;
             void Count(PlayableEntityKind kind,double credits,bool countMinimum=true)

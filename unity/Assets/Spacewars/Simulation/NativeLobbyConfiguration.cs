@@ -27,6 +27,7 @@ namespace Spacewars.Simulation
         public List<NativeLobbyParticipant> Participants;
         public bool Domination = true;
         public bool NetworkRoom;
+        public bool NetworkObservers;
         public bool Spectator => Participants != null && Participants.All(p => !p.Human);
         public void InitializeParticipants()
         {
@@ -40,7 +41,7 @@ namespace Spacewars.Simulation
                 for(int i=0;i<8;i++)Participants.Add(new NativeLobbyParticipant{Name=i==0&&HumanPresent?HumanName:"ИИ",Human=i==0&&HumanPresent,Team=DeafMirror?i/4+1:i+1,Color=i,Difficulty=Difficulty});
                 return;
             }
-            if(WhiteMeridian || Nereida){
+            if(WhiteMeridian || Nereida || ThermalRift){
                 for(int i=0;i<4;i++)Participants.Add(new NativeLobbyParticipant{Name=i==0&&HumanPresent?HumanName:"ИИ",Human=i==0&&HumanPresent,Team=i/2+1,Color=i,Difficulty=Difficulty});
                 return;
             }
@@ -90,6 +91,7 @@ namespace Spacewars.Simulation
         public bool AntennaCity;
         public bool DeafMirror;
         public bool Nereida;
+        public bool ThermalRift;
         public bool BasaltCrown;
         public bool MossHighland;
         public bool WhiteMeridian;

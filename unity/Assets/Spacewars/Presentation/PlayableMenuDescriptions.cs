@@ -176,6 +176,7 @@ namespace Spacewars.Presentation
         internal static string UnitRole(PlayableProfile p,PlayableEntityKind kind,bool rocket=false)=>kind switch
         {
             PlayableEntityKind.Leviathan=>LeviathanDescription,
+            PlayableEntityKind.Breacher=>"",
             PlayableEntityKind.Cerberus=>"Передовая военная разработка и редкий гость в мирах фронтира. Цербер предназначен для прорыва плотных скоплений противника, несёт два плазменных огнемёта, которые не оставляют шанса лёгкой и средней технике. Может повредить союзную технику, которая будет недостаточно осторожна при маневрировании рядом с ведущим огонь Цербером.",
             PlayableEntityKind.Skat=>"Летающий ремонтный дрон, который берут в рейсы вдали от мастерских. В бою он идёт следом за колонной, чинит подбитые машины и помогает восстанавливать постройки под обстрелом.",
             PlayableEntityKind.Explorer when rocket=>PlayableResearchRules.Description(p,PlayableResearchKind.ExplorerRocketLauncher),
@@ -187,6 +188,8 @@ namespace Spacewars.Presentation
         };
         public static string Unit(PlayableProfile p,PlayableEntityKind kind,IEnumerable<PlayableResearchOrderSnapshot> research=null,PlayableEntitySnapshot entity=null,bool freeEconomy=false,double healthMultiplier=1)
         {
+            if(kind==PlayableEntityKind.Breacher)
+                return $"Проломщик\nЗдоровье: {N(entity?.MaxHealth??p.BreacherHealth*healthMultiplier)} HP\nУдар: {N(p.BreacherDamage)} HP\nТаран: {N(p.BreacherRamDamage)} HP\nСкорость: {N(p.BreacherSpeed)} м/с";
             bool Complete(PlayableResearchKind r)=>research?.Any(o=>o.Kind==r&&o.Complete)==true;
             double Systems(bool weapon,int level)=>1+(level>=3?PlayableResearchRules.Bonus(p,weapon?PlayableResearchKind.UltimateWeaponSystems:PlayableResearchKind.UltimateDefensiveSystems):level>=2?PlayableResearchRules.Bonus(p,weapon?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.AdvancedDefensiveSystems):level==1?PlayableResearchRules.Bonus(p,weapon?PlayableResearchKind.ImprovedWeaponSystems:PlayableResearchKind.ImprovedDefensiveSystems):0)/100;
             int Level(bool weapon)=>Complete(weapon?PlayableResearchKind.UltimateWeaponSystems:PlayableResearchKind.UltimateDefensiveSystems)?3:Complete(weapon?PlayableResearchKind.AdvancedWeaponSystems:PlayableResearchKind.AdvancedDefensiveSystems)?2:Complete(weapon?PlayableResearchKind.ImprovedWeaponSystems:PlayableResearchKind.ImprovedDefensiveSystems)?1:0;

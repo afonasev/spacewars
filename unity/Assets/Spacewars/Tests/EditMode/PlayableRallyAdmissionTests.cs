@@ -38,6 +38,38 @@ namespace Spacewars.Tests.EditMode
             Assert.False(State.PendingRally.HasValue);return (PlayableCommandReceipt[])Call("DrainRallyReceipts");
         }
         private void Accept(NavPoint target){Assert.AreEqual(PlayableCommandStatus.Accepted,Rally(target));Assert.AreEqual(PlayableCommandStatus.Applied,Resolve().Last().Status);Assert.True(State.HasRally);Assert.AreEqual(target,State.Rally);}
+        [Test] public void AllFootprintsCanBeInFlightAndFinishInReverseOrder()
+        {
+            var target=new NavPoint(-8,10);
+            Assert.AreEqual(PlayableCommandStatus.Accepted,Rally(target));
+            Call("AdvanceRally");
+            var requests=new NavigationRequest[3];
+            for(int i=0;i<requests.Length;i++)Assert.True(Nav.Requests.TryDequeue(out requests[i]));
+            Assert.AreEqual(3,requests.Select(r=>r.Entity).Distinct().Count());
+            Assert.AreEqual(3,requests.Select(r=>r.Request).Distinct().Count());
+            Answer(requests[2]);Answer(requests[1]);
+            Assert.AreEqual(target,State.PendingRally);Assert.False(State.HasRally);
+            Answer(requests[0]);
+            Assert.AreEqual(target,State.Rally);Assert.False(State.PendingRally.HasValue);
+            Assert.AreEqual(1,((PlayableCommandReceipt[])Call("DrainRallyReceipts")).Length);
+        }
+        [Test] public void MidBatchSaveRestoresOutstandingProofsAndCompletedFootprint()
+        {
+            domain=Activator.CreateInstance(Domain,F,null,new object[]{p,1L,false},null);
+            factory=View().Buildings.Single(b=>b.Kind==PlayableBuildingKind.Headquarters&&b.Owner==PlayableOwner.Player).Id;
+            var target=new NavPoint(-15,7);
+            Assert.AreEqual(PlayableCommandStatus.Accepted,Rally(target));
+            var first=Next();Answer(first);
+            Assert.AreEqual(2,Nav.Requests.Count);
+            var bytes=(byte[])Call("CaptureWorldBytes",7,"rally-batch");
+            domain=Domain.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,p,7,"rally-batch"});
+            CollectionAssert.AreEqual(bytes,(byte[])Call("CaptureWorldBytes",7,"rally-batch"));
+            Assert.AreEqual(target,State.PendingRally);Assert.False(State.HasRally);
+            Assert.True(Nav.Requests.TryDequeue(out var second));Assert.True(Nav.Requests.TryDequeue(out var third));
+            Answer(third);Assert.False(State.HasRally);Answer(second);
+            Assert.AreEqual(target,State.Rally);Assert.False(State.PendingRally.HasValue);
+            Assert.AreEqual(PlayableCommandStatus.Applied,((PlayableCommandReceipt[])Call("DrainRallyReceipts")).Single().Status);
+        }
         [TestCase(PlayableBuildingKind.Headquarters)]
         [TestCase(PlayableBuildingKind.Outpost)]
         [TestCase(PlayableBuildingKind.Factory)]
@@ -66,7 +98,7 @@ namespace Spacewars.Tests.EditMode
         {
             var target=new NavPoint(10,10);Assert.AreEqual(PlayableCommandStatus.Accepted,Rally(target));Assert.False(State.HasRally);
             var radii=new[]{p.TankCollisionRadius,p.ExplorerCollisionRadius,p.ShkvalCollisionRadius};
-            foreach(double radius in radii){var r=Next();Assert.AreEqual(-factory,r.Entity);Assert.AreEqual(radius,r.Profile.Radius);Assert.False(State.HasRally);Answer(r);}
+            foreach(double radius in radii){var r=Next();Assert.AreEqual(factory,(-r.Entity-1)/radii.Length+1,"Typed probe belongs to this producer");Assert.AreEqual(radius,r.Profile.Radius);Assert.False(State.HasRally);Answer(r);}
             Assert.True(State.HasRally);Assert.AreEqual(target,State.Rally);Assert.AreEqual(PlayableCommandStatus.Applied,((PlayableCommandReceipt[])Call("DrainRallyReceipts")).Single().Status);
         }
         [Test] public void FreeEndpointAcrossDisconnectedTopologyPreservesOldPoint()

@@ -27,6 +27,10 @@ namespace Spacewars.Runtime
         public int Priority{get;} public long CreatedTick{get;} public long ExpiresTick{get;} public string ReleaseCondition{get;}
         public double ExactSettled{get;}
         public string Terms{get;} public AiReceiptIdentity Receipt{get;} public bool AwaitingPayment{get;} public IReadOnlyList<string> Claims=>Array.AsReadOnly(claims);
+        // A delivered waiting order still owns its money and center. The research
+        // policy may submit a different order to another center after delivery.
+        internal IEnumerable<string> ActiveClaims => AwaitingPayment && Action.Kind == PlayableCommandKind.QueueResearch
+            ? claims.Where(claim => claim != "policy:research") : claims;
         internal AiBudgetEntry With(int amount,string terms,AiReceiptIdentity receipt=null,bool awaitingPayment=false,double exactSettled=0)=>new AiBudgetEntry(Id,Purpose,Action,amount,Priority,CreatedTick,ExpiresTick,ReleaseCondition,claims,terms,receipt,awaitingPayment,exactSettled==0?ExactSettled:exactSettled);
     }
 
@@ -73,7 +77,7 @@ namespace Spacewars.Runtime
         public long Reserved=>reserved.Values.Sum(x=>(long)x.Amount);
         public long Unpaid=>unpaid.Values.Sum(x=>(long)x.Amount);
         public long Available=>Math.Max(0,(long)Liquid-SafetyReserve-Reserved-Unpaid);
-        public IReadOnlyList<string> ActiveClaims=>Array.AsReadOnly(reserved.Values.Concat(unpaid.Values).SelectMany(x=>x.Claims).OrderBy(x=>x,StringComparer.Ordinal).ToArray());
+        public IReadOnlyList<string> ActiveClaims=>Array.AsReadOnly(reserved.Values.Concat(unpaid.Values).SelectMany(x=>x.ActiveClaims).OrderBy(x=>x,StringComparer.Ordinal).ToArray());
         public void ObserveBank(int liquid){if(liquid<0)throw new ArgumentException("Negative bank.");Liquid=liquid;}
         public void SetSafetyReserve(int amount){if(amount<0)throw new ArgumentException("Negative safety reserve.");SafetyReserve=amount;}
         public bool HasReservationPurpose(string purpose)=>reserved.Values.Any(e=>e.Purpose==purpose);
@@ -81,7 +85,7 @@ namespace Spacewars.Runtime
         internal AiBudgetEntry ReservationEntry(string intentId)=>reserved.TryGetValue(intentId,out var entry)?entry:null;
         public bool HasUnpaid(string intentId)=>unpaid.ContainsKey(intentId);
         internal AiBudgetEntry[] AwaitingPayments=>unpaid.Values.Where(x=>x.AwaitingPayment).ToArray();
-        public bool HasConflictingClaims(string intentId,IEnumerable<string> claims,string replacingReservation=null)=>reserved.Values.Concat(unpaid.Values).Where(x=>x.Id!=intentId&&x.Id!=replacingReservation).SelectMany(x=>x.Claims).Intersect(claims,StringComparer.Ordinal).Any();
+        public bool HasConflictingClaims(string intentId,IEnumerable<string> claims,string replacingReservation=null)=>reserved.Values.Concat(unpaid.Values).Where(x=>x.Id!=intentId&&x.Id!=replacingReservation).SelectMany(x=>x.ActiveClaims).Intersect(claims,StringComparer.Ordinal).Any();
         public void RebindLifetime(long ticks)
         {
             if(ticks<1)throw new ArgumentException("Invalid reservation horizon.");ReservationLifetimeTicks=ticks;
@@ -117,7 +121,7 @@ namespace Spacewars.Runtime
             if(remainder!=null&&entry.Claims.Intersect(remainder.Claims,StringComparer.Ordinal).Any())return false;
             var active=reserved.Values.Concat(unpaid.Values).Where(x=>x.Id!=reservationId).ToArray();
             if(entry.Amount+(remainder?.Amount??0)>Math.Max(0,(long)Liquid-SafetyReserve-active.Sum(x=>(long)x.Amount))||
-                active.SelectMany(x=>x.Claims).Intersect(entry.Claims.Concat(remainder?.Claims??Array.Empty<string>()),StringComparer.Ordinal).Any())return false;
+                active.SelectMany(x=>x.ActiveClaims).Intersect(entry.Claims.Concat(remainder?.Claims??Array.Empty<string>()),StringComparer.Ordinal).Any())return false;
             reserved.Remove(reservationId);unpaid.Add(entry.Id,entry);if(remainder!=null)reserved.Add(remainder.Id,remainder);
             admittedDecision=entry.Receipt.DecisionOrdinal;admittedAction=entry.Receipt.ActionOrdinal;return true;
         }
@@ -125,7 +129,7 @@ namespace Spacewars.Runtime
         {
             var active=reserved.Values.Concat(unpaid.Values).Where(x=>x.Id!=replacing).ToArray();
             return entry.Amount<=Math.Max(0,(long)Liquid-SafetyReserve-active.Sum(x=>(long)x.Amount))&&
-                !active.SelectMany(x=>x.Claims).Intersect(entry.Claims,StringComparer.Ordinal).Any();
+                !active.SelectMany(x=>x.ActiveClaims).Intersect(entry.Claims,StringComparer.Ordinal).Any();
         }
         // Releasing an unpaid entry requires a terminal receipt. An expiry/cancel must still
         // reach the ordinary owner-loop terminal path so policy pending state stays consistent.

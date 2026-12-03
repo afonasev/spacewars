@@ -40,6 +40,71 @@ namespace Spacewars.Presentation
             }));
         }
 
+        private IEnumerator RunSpectatorEvidence(bool host, Func<Func<bool>,string,IEnumerator> wait, Action<string> click)
+        {
+            click("main-network");
+            yield return null;
+            var title = "Зрители " + new DirectoryInfo(lanEvidence).Name;
+            bool hostObserves = Environment.GetCommandLineArgs().Contains("-lanHostObserves");
+            lanName.value = host ? "Орион" : "Вега";
+            if (host)
+            {
+                click("lan-create");
+                lanRoomName.value = title;
+                click("lan-open-room");
+                lanMapChoice.value = MossLobbyName;
+                if (hostObserves)
+                {
+                    var organizer = lanHost.Room.Roster.Single(row => row.LocalControl == 0);
+                    string roleField = "lan-team-" + organizer.Id;
+                    yield return wait(() => root.Q<DropdownField>(roleField) != null, "organizer role control");
+                    root.Q<DropdownField>(roleField).value = "Зритель";
+                    yield return wait(() => lanHost.LocalSpectator, "host selected spectator team");
+                }
+                while (lanHost.Setup.Participants.Count < lanHost.Capacity) click("lan-add-bot");
+                File.WriteAllBytes(LanEvidencePath("host-listing.json"), lanHost.ListingForEvidence);
+                yield return wait(() => lanHost.Room.Roster.Length == lanHost.Capacity + (hostObserves ? 2 : 1), "viewer in full room");
+                yield return wait(() => File.Exists(LanEvidencePath("guest-room-ready")), "observer room visible");
+                click("lan-start");
+                yield return wait(() => !preparing && view?.Tick > 0 && spectatorMode == hostObserves, "host running");
+                yield return wait(() => File.Exists(LanEvidencePath("guest-checked")), "observer HUD");
+                File.WriteAllText(LanEvidencePath("host-checked"), $"{profile.ProfileId} r{profile.Revision}, tick {view.Tick}");
+            }
+            else
+            {
+                yield return wait(() => lanKnown.Values.Any(item => item.Room.Name == title && item.Room.SpectatorSpace && item.Room.Free == 0), "full LAN room");
+                var listing = lanKnown.Values.Single(item => item.Room.Name == title);
+                menuNavigation.Focus(lanRooms.Q<Button>("lan-join-" + listing.Room.RoomId));
+                click("lan-join-selected");
+                yield return wait(() => lanGuest?.Room?.Roster.Last().Player.Team == 0 && lanRosterRows?.childCount > 0, "observer roster");
+                ScreenCapture.CaptureScreenshot(LanEvidencePath("room.png"));
+                yield return null;
+                File.WriteAllText(LanEvidencePath("guest-room-ready"), "ready");
+                yield return wait(() => !preparing && !inLobby && spectatorMode && spectatorFrame?.Overview.Tick > 0, "live overview");
+                var player = spectatorFrame.Players.First();
+                yield return wait(() => root.Q<Button>("spectator-player-" + player.OwnerId) != null, "spectator table");
+                ScreenCapture.CaptureScreenshot(LanEvidencePath("overview.png"));
+                yield return null;
+                click("spectator-player-" + player.OwnerId);
+                yield return wait(() => spectatorPerspective == player.Owner && view?.Owner == player.Owner, "selected perspective");
+                // Selection updates the snapshot immediately. Give the normal presentation loop
+                // a frame to render that snapshot before recording the visual witness.
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                ScreenCapture.CaptureScreenshot(LanEvidencePath("perspective.png"));
+                yield return null;
+                SetLanLocalMenu(true);
+                yield return wait(() => lanManualPause?.resolvedStyle.display == DisplayStyle.Flex, "manual pause action");
+                click("lan-manual-pause");
+                yield return wait(() => LanPauseStatus?.Author == "Вега" && !LanPauseStatus.AuthorColor.HasValue, "observer pause");
+                click("lan-resume-match");
+                yield return wait(() => !paused && LanPauseStatus?.Author == null, "observer resumed");
+                File.WriteAllText(LanEvidencePath("guest-checked"), $"{profile.ProfileId} r{profile.Revision}, tick {view.Tick}, {view.OwnerId}");
+                yield return wait(() => File.Exists(LanEvidencePath("host-checked")), "host result");
+            }
+            Application.Quit();
+        }
+
         private IEnumerator RunLanEvidence(bool host, bool two, string recoveryRole)
         {
             double deadline = Time.realtimeSinceStartupAsDouble + 150;
@@ -61,8 +126,15 @@ namespace Spacewars.Presentation
                 yield return RunInternetRecoveryEvidence(recoveryRole, Wait, Click);
                 yield break;
             }
+            if (Environment.GetCommandLineArgs().Contains("-lanSpectatorWitness"))
+            {
+                yield return RunSpectatorEvidence(host, Wait, Click);
+                yield break;
+            }
             bool menuWitness = Environment.GetCommandLineArgs().Contains("-lanMenuWitness");
             string roomName = lanInternetEvidence ? "Spacewars Internet QA" : "Spacewars LAN QA";
+            bool motionWitness = int.TryParse(Environment.GetEnvironmentVariable("SPACEWARS_LAN_QA_PROXY_PORT"), out int proxyPort);
+            if (motionWitness) roomName += " " + proxyPort;
             var assignedPad = two ? InputSystem.AddDevice<Gamepad>() : null;
             Button AddAssignedPad() => lanJoin;
             void TapRoomPad(Gamepad pad, GamepadButton key)
@@ -106,9 +178,16 @@ namespace Spacewars.Presentation
                 Click("lan-create");
                 lanRoomName.value = roomName;
                 Click("lan-open-room");
+                if (lanHost != null) lanMapChoice.value = MossLobbyName;
                 if (lanHost == null) throw new InvalidOperationException(lanStatus.text);
                 lanHost.HostRouteSearchForEvidence = lanRouteComparison && lanHostRouteSearch;
                 yield return Wait(() => lanHost.Published, "room published");
+                if (motionWitness)
+                {
+                    var listing = LanEvidencePath("host-listing");
+                    File.WriteAllBytes(listing + ".tmp", lanHost.ListingForEvidence);
+                    File.Move(listing + ".tmp", listing);
+                }
                 int routeBytes = 0, airRouteBytes = 0;
                 using var frames = new StreamWriter(LanEvidencePath("host-positions.csv")) { AutoFlush = true };
                 using var routeEvents = new StreamWriter(LanEvidencePath("host-route-events.csv")) { AutoFlush = true };
@@ -137,7 +216,13 @@ namespace Spacewars.Presentation
                         LanPacket.Decode<LanFrameBundle>(data).Views;
                     foreach (var row in rows)
                         foreach (var entity in row.Entities.Where(e => e.Owner == row.Owner))
+                        {
                             frames.WriteLine(FormattableString.Invariant($"{row.Tick},{entity.Id},{entity.Position.X:R},{entity.Position.Z:R}"));
+                            if (!motionWitness || row.Motion == null || !row.Motion.TryGetValue(entity.Id, out var samples)) continue;
+                            int stride = LanMotionHistory.Stride(entity.Kind);
+                            for (int i = 0; i < samples.Length; i += stride)
+                                frames.WriteLine(FormattableString.Invariant($"{row.Tick - 1 - i / stride},{entity.Id},{samples[i]:R},{samples[i + 1]:R}"));
+                        }
                 };
                 if (two)
                 {
@@ -248,11 +333,25 @@ namespace Spacewars.Presentation
                 yield break;
             }
 
-            yield return Wait(() => lanKnown.Values.Any(x => x.Room.Name == roomName), lanInternetEvidence ? "room discovered via Internet directory" : "room discovered over UDP");
-            var discovered = lanKnown.Values.Single(x => x.Room.Name == roomName);
-            ScreenCapture.CaptureScreenshot(LanEvidencePath("guest-catalog.png"));
-            yield return null;
-            Click("lan-join-" + discovered.Room.RoomId);
+            if (motionWitness)
+            {
+                // The jitter fixture owns both processes. Use the host's normal listing
+                // to reach its real TCP listener without depending on OS multicast policy.
+                var path = LanEvidencePath("host-listing");
+                yield return Wait(() => File.Exists(path), "local host listing");
+                var room = LanJson.Read<LanAnnouncement>(LanPacket.Text(File.ReadAllBytes(path)));
+                File.WriteAllText(LanEvidencePath("host-port"), room.Port.ToString());
+                JoinLanRoom(room, new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, proxyPort));
+            }
+            else
+            {
+                yield return Wait(() => lanKnown.Values.Any(x => x.Room.Name == roomName), lanInternetEvidence ? "room discovered via Internet directory" : "room discovered over UDP");
+                var discovered = lanKnown.Values.Single(x => x.Room.Name == roomName);
+                ScreenCapture.CaptureScreenshot(LanEvidencePath("guest-catalog.png"));
+                yield return null;
+                menuNavigation.Focus(lanRooms.Q<Button>("lan-join-" + discovered.Room.RoomId));
+                Click("lan-join-selected");
+            }
             if (menuWitness)
             {
                 int expectedSeats = Environment.GetCommandLineArgs().Contains("-lanDuelSurrender") ? 2 : 3;
@@ -360,6 +459,15 @@ namespace Spacewars.Presentation
             input.Poll();
             if (!selection.Contains(scout.Id)) throw new InvalidOperationException("Guest F2 did not select its scout.");
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            if (motionWitness)
+            {
+                var before = cameraView.transform.position;
+                var tick = view.Tick;
+                input.Pan(Vector2.right);
+                if (cameraView.transform.position == before || view.Tick != tick)
+                    throw new InvalidOperationException("Camera failed to pan on the input frame.");
+                input.Pan(Vector2.left);
+            }
             double issuedAt;
             if (lanRouteComparison)
             {
@@ -409,11 +517,33 @@ namespace Spacewars.Presentation
                 input.Poll();
                 if (!dispatched) throw new InvalidOperationException("Guest right button did not enter the normal order path.");
             }
+            if (motionWitness && orderInputPulse?.Kind != PlayableCommandKind.Move)
+                throw new InvalidOperationException("Missing local order marker on the input frame.");
             yield return Wait(() => lanLastAppliedReceipt > 0 && view.Entities.Any(e =>
                 e.Id == scout.Id && PointDistance(e.Position, scout.Position) > .5), "guest command applied and unit moved");
             var moved = view.Entities.Single(e => e.Id == scout.Id);
             long observedTick = view.Tick;
             double firstMotionMs = 1000 * (Time.realtimeSinceStartupAsDouble - issuedAt);
+            if (motionWitness)
+            {
+                using var samples = new StreamWriter(LanEvidencePath("guest-motion.csv"));
+                samples.WriteLine("time,tick,displayTick,x,z");
+                double until = Time.realtimeSinceStartupAsDouble + 4;
+                int betweenPackets = 0;
+                long lastTick = -1;
+                Vector3 lastPosition = default;
+                while (Time.realtimeSinceStartupAsDouble < until)
+                {
+                    var position = world.Actors[scout.Id].Root.position;
+                    if (view.Tick == lastTick && (position - lastPosition).sqrMagnitude > 1e-8f) betweenPackets++;
+                    samples.WriteLine(FormattableString.Invariant($"{Time.realtimeSinceStartupAsDouble:R},{view.Tick},{networkMotion.DisplayTick:R},{position.x:R},{position.z:R}"));
+                    lastPosition = position;
+                    lastTick = view.Tick;
+                    yield return null;
+                }
+                if (betweenPackets < 2 || routeTarget.Equals(default(NavPoint)))
+                    throw new InvalidOperationException($"Guest movement between packets: {betweenPackets}, command target: {routeTarget}");
+            }
             int waitingSamples = 0;
             long sampledTick = -1;
             if (lanRouteComparison)
@@ -622,7 +752,8 @@ namespace Spacewars.Presentation
                 var viewport = lanChatHistory.contentViewport;
                 if (lanRoomChat.text.Contains("Сообщение 20.") && scroll.highValue > 10 &&
                     Mathf.Abs(scroll.value - scroll.highValue) < 1 &&
-                    viewport.worldBound.yMin >= lanJoin.parent.worldBound.yMax &&
+                    viewport.worldBound.yMin >= lanRosterRows.worldBound.yMax - 1 &&
+                    lanRoomMessage.worldBound.yMax <= lanJoin.parent.worldBound.yMin + 1 &&
                     viewport.worldBound.yMax <= lanRoomMessage.worldBound.yMin + 1 &&
                     viewport.style.overflow.value == Overflow.Hidden)
                     yield break;

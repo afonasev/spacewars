@@ -3,11 +3,12 @@ Shader "Spacewars/AntennaCitySurface"
  Properties {
   _FogMask("Team fog",2D)="black"{} _FogBounds("Map half bounds",Vector)=(170,170,0,0) _FogColor("Fog tint",Color)=(0,0,0,1)
   _Concrete("Concrete",2D)="gray"{} _ConcreteB("Concrete B",2D)="gray"{} _ConcreteC("Concrete C",2D)="gray"{}
-  _CityFinishMap("City surface variation and street repairs",2D)="gray"{}
+  _CityFinishMap("Baked district finish",2D)="gray"{}
   _CityWindowActivity("Observed window activity",2D)="black"{} _CityWindowBlend("Window fade",Float)=0
   _MirrorDistricts("Observatory district albedo and hard cover",2D)="white"{}
   _LunarPad("Apron concrete",2D)="gray"{} _LunarPadB("Apron concrete B",2D)="gray"{} _LunarPadC("Apron concrete C",2D)="gray"{}
   _Steel("Steel",2D)="gray"{} _SteelB("Steel B",2D)="gray"{} _SteelC("Steel C",2D)="gray"{}
+  _IndustrialFinish("Steel and concrete highlights",Vector)=(.18,24,.03,12)
   _Finish("Tile contrast patch bay",Vector)=(4,.25,19,3) _CityLights("Window and sign emission",Vector)=(.55,.85,0,0)
  }
  SubShader {
@@ -30,11 +31,16 @@ Shader "Spacewars/AntennaCitySurface"
    HLSLPROGRAM
    #pragma vertex vert
    #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
    #pragma multi_compile_local _ SPACEWARS_CITY_WINDOWS
+   #pragma multi_compile_local_fragment _ SPACEWARS_CITY_FINISH
    #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
    #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
+   #include "HighlandWeather.hlsl"
    TEXTURE2D(_CityFinishMap);SAMPLER(sampler_CityFinishMap);
    TEXTURE2D(_CityWindowActivity);SAMPLER(sampler_CityWindowActivity);
    TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
@@ -43,8 +49,9 @@ Shader "Spacewars/AntennaCitySurface"
    TEXTURE2D(_LunarPad);TEXTURE2D(_LunarPadB);TEXTURE2D(_LunarPadC);
    TEXTURE2D(_Steel);TEXTURE2D(_SteelB);TEXTURE2D(_SteelC);
    CBUFFER_START(UnityPerMaterial)
-   float4 _FogBounds,_FogColor,_Finish,_CityLights;float _CityWindowBlend, _NovaCityWetness;
+   float4 _FogBounds,_FogColor,_Finish,_CityLights,_IndustrialFinish;float _CityWindowBlend;
    CBUFFER_END
+   float _NovaCityWetness; // Weather is set globally by the match atmosphere.
    #if defined(SPACEWARS_CITY_WINDOWS)
     #define NOVA_CITY true
    #else
@@ -93,6 +100,8 @@ Shader "Spacewars/AntennaCitySurface"
     float2 tile=finishUV/_Finish.x;float3 a,b,c;
     // Each patch uses one texture except in its narrow transition bands.
     // Explicit gradients keep mip selection stable across material boundaries.
+    bool lunarAbutment=!NOVA_CITY && i.role.x< -3.5;
+    bool lunarDeck=!NOVA_CITY && i.role.x< -2.5 && !lunarAbutment;
     if(NOVA_CITY){
      float2 dx=ddx(tile),dy=ddy(tile);
      bool steel=i.role.x>1.5;
@@ -101,7 +110,11 @@ Shader "Spacewars/AntennaCitySurface"
      [branch] if(patch>.36 && patch<.66)b=steel?SAMPLE_TEXTURE2D_GRAD(_SteelB,sampler_Concrete,tile,dx,dy).rgb:SAMPLE_TEXTURE2D_GRAD(_ConcreteB,sampler_Concrete,tile,dx,dy).rgb;
      [branch] if(patch>.62)c=steel?SAMPLE_TEXTURE2D_GRAD(_SteelC,sampler_Concrete,tile,dx,dy).rgb:SAMPLE_TEXTURE2D_GRAD(_ConcreteC,sampler_Concrete,tile,dx,dy).rgb;
     }
-    else if(i.role.x< -1.5){a=SAMPLE_TEXTURE2D(_LunarPad,sampler_Concrete,tile).rgb;b=SAMPLE_TEXTURE2D(_LunarPadB,sampler_Concrete,tile).rgb;c=SAMPLE_TEXTURE2D(_LunarPadC,sampler_Concrete,tile).rgb;}
+    else if(lunarDeck){
+     float2 atlasUV=i.p.xz/float2(_FogBounds.x*2,_FogBounds.y)+.5;
+     a=b=c=SAMPLE_TEXTURE2D(_MirrorDistricts,sampler_MirrorDistricts,atlasUV).rgb;
+    }
+    else if(i.role.x< -1.5 && !lunarAbutment){a=SAMPLE_TEXTURE2D(_LunarPad,sampler_Concrete,tile).rgb;b=SAMPLE_TEXTURE2D(_LunarPadB,sampler_Concrete,tile).rgb;c=SAMPLE_TEXTURE2D(_LunarPadC,sampler_Concrete,tile).rgb;}
     else if(i.role.x>1.5){a=SAMPLE_TEXTURE2D(_Steel,sampler_Concrete,tile).rgb;b=SAMPLE_TEXTURE2D(_SteelB,sampler_Concrete,tile).rgb;c=SAMPLE_TEXTURE2D(_SteelC,sampler_Concrete,tile).rgb;}
     else{a=SAMPLE_TEXTURE2D(_Concrete,sampler_Concrete,tile).rgb;b=SAMPLE_TEXTURE2D(_ConcreteB,sampler_Concrete,tile).rgb;c=SAMPLE_TEXTURE2D(_ConcreteC,sampler_Concrete,tile).rgb;}
     float3 tex=lerp(lerp(a,b,smoothstep(.36,.40,patch)),c,smoothstep(.62,.66,patch));
@@ -111,6 +124,9 @@ Shader "Spacewars/AntennaCitySurface"
      float3 base=SRGBToLinear(i.color.rgb);
     #endif
     float3 emission=0;
+    #if defined(SPACEWARS_CITY_WINDOWS) && defined(SPACEWARS_CITY_FINISH)
+     float resurfaced=0;
+    #endif
     float3 col=base*clamp(1+(tex-.15)*_Finish.y*5,.7,1.3);
     if(NOVA_CITY){
      // Linear RGB means of the three painted-steel and concrete sources.
@@ -120,7 +136,22 @@ Shader "Spacewars/AntennaCitySurface"
      float3 wear=tex/mean-1;
      col=base*tint*(1+_Finish.y*2*wear/(1+abs(wear)));
     }
-    if(!NOVA_CITY && i.role.x<-.5 && i.role.x> -1.5){
+    if(lunarDeck){
+     float3 grain=SAMPLE_TEXTURE2D(_Steel,sampler_Concrete,tile).rgb;
+     col=n.y<.5?base*.64:SRGBToLinear(tex)*clamp(.84+1.6*dot(grain,float3(.21,.72,.07)),.84,1.22);
+    }else if(lunarAbutment){
+     // Both outer ends return to the same rock finish as the next cliff section.
+     col*=.96+.08*noise(uv*8);
+     float fromDeck=abs(abs(i.p.x)-66.2)-15;
+     float exposure=1-smoothstep(4,14,fromDeck);
+     [branch] if(exposure>0){
+      float2 projected=i.p.xz+float2(0,i.p.y*.38*i.role.y);
+      float2 atlasUV=projected/float2(_FogBounds.x*2,_FogBounds.y)+.5;
+      float3 face=SAMPLE_TEXTURE2D(_MirrorDistricts,sampler_MirrorDistricts,atlasUV).rgb;
+      float fissure=clamp(dot(face,float3(.21,.72,.07))/.45,.45,1.42);
+      col*=lerp(1,fissure*fissure,exposure*.88);
+     }
+    }else if(!NOVA_CITY && i.role.x<-.5 && i.role.x> -1.5){
      // Exposed regolith on the lunar map: broad mineral bands and scattered impact bowls.
      float2 warp=float2(noise(uv/34),noise(uv/29+8));
      float maria=noise(uv/57+warp*.8);
@@ -136,15 +167,28 @@ Shader "Spacewars/AntennaCitySurface"
       float2 apronBounds=_FogBounds.xz;
       float2 nearest=clamp(i.p.xz,-apronBounds,apronBounds);
       float2 districtUV=(2*nearest-i.p.xz)/float2(_FogBounds.x*2,_FogBounds.y)+.5;
-      float4 district=SAMPLE_TEXTURE2D(_MirrorDistricts,sampler_MirrorDistricts,districtUV);
+
       // Beyond the playfield, blend the bank colour into open regolith instead
       // of stretching the last row of the district texture across the horizon.
       float outside=max(abs(i.p.x)-_FogBounds.x,abs(i.p.z)-_FogBounds.z);
       float horizon=smoothstep(0,8,outside);
       float beds=noise(uv*float2(.045,.15)+warp*.8);
       float3 outerRock=float3(.55,.53,.51)+.13*(maria-.5)+.055*(beds-.5);
-      district.rgb=lerp(district.rgb,outerRock,horizon);
-      district.a*=1-horizon;
+      // The visible ridge is on the outer mesh, beyond the district raster.
+      // Its baked reflectance occupies the finish slot used for roads on Nova City.
+      float2 ridgeUV=float2((i.p.x+264.93)/106.67,(i.p.z+.72*i.p.y-116.25)/27.5);
+      float4 district;
+      [branch] if(i.p.z>_FogBounds.z+8 && all(ridgeUV>0) && all(ridgeUV<1)){
+       float reflectance=SAMPLE_TEXTURE2D(_CityFinishMap,sampler_CityFinishMap,ridgeUV).r;
+       float2 edge=min(ridgeUV,1-ridgeUV);
+       float blend=smoothstep(0,.085,edge.x)*smoothstep(0,.16,edge.y)
+        *smoothstep(8,12,outside);
+       district=float4(outerRock*(1+blend*(reflectance-.5)*1.32),0);
+      }else{
+       district=SAMPLE_TEXTURE2D(_MirrorDistricts,sampler_MirrorDistricts,districtUV);
+       district.rgb=lerp(district.rgb,outerRock,horizon);
+       district.a*=1-horizon;
+      }
       float uncovered=1-smoothstep(.35,.65,district.a);
       // The district raster supplies broad colour. Keep the metre-scale
       // photographed rock visible over it, including in darker districts.
@@ -170,8 +214,12 @@ Shader "Spacewars/AntennaCitySurface"
 
      }
     }else if(i.role.x<.5 && i.role.x> -1.5){
-     // Dry fine-grained asphalt; no glossy false puddles or noisy painted carpet.
-     col*=.96+.08*noise(uv*8);
+     // Rock uses the existing stone samples, with a narrower grain range so
+     // the broad crown and chipped faces carry the shape at gameplay zoom.
+     if(!NOVA_CITY && i.role.y<-.5)
+      col=base*clamp(.97+2.7*(tex-.137),.76,1.28);
+     else
+      col*=.96+.08*noise(uv*8);
      if(NOVA_CITY){
       // Sparse resurfaced strips with a dark tar joint around each repair.
       // Intersecting road rectangles share a plane, so their repair masks must agree.
@@ -190,6 +238,9 @@ Shader "Spacewars/AntennaCitySurface"
        float border=repairData.x,tone=repairData.y;
       #endif
       float repair=smoothstep(-.06,.06,border);
+      #if defined(SPACEWARS_CITY_WINDOWS) && defined(SPACEWARS_CITY_FINISH)
+       resurfaced=repair;
+      #endif
       col*=1+repair*tone-.23*repair*CityStroke(border,.07);
       #if defined(SPACEWARS_CITY_WINDOWS)
        [branch] if (_NovaCityWetness > .001) {
@@ -292,12 +343,50 @@ Shader "Spacewars/AntennaCitySurface"
      float grate=CityStroke((frac(i.uv.x*3)-.5)/3,.07);col*=.35+.65*grate;
     }
     Light sun=GetMainLight(TransformWorldToShadowCoord(i.p));
+    float cloudLight=HighlandSunlight(i.p);
+    sun.color *= cloudLight;
+    // Concrete streets receive much of their light from the sky between buildings.
+    col *= lerp(1,cloudLight,.72);
     #if defined(SPACEWARS_CITY_WINDOWS)
-     float3 litCol=col*(i.lighting.rgb+sun.color*i.lighting.a*sun.shadowAttenuation)+emission;
+     float3 litCol=col*(FrontierLocalIrradiance(i.p,n)+i.lighting.rgb+sun.color*i.lighting.a*sun.shadowAttenuation)+emission;
     #else
-     float3 litCol=col*(SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation)+emission;
+     float3 litCol=col*(FrontierLocalIrradiance(i.p,n)+SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation)+emission;
     #endif
 
+#if defined(SPACEWARS_ENHANCED_SURFACES)
+    if (!NOVA_CITY || (i.role.x>.5 && i.role.x<2.5))
+     litCol=FrontierSurface(litCol-emission,n,i.p,sun,i.role.x>1.5?.60:.20,NOVA_CITY?1:0)+emission;
+#endif
+    #if defined(SPACEWARS_CITY_WINDOWS) && defined(SPACEWARS_CITY_FINISH)
+     // Street, concrete and painted sheet are distinct mesh roles. Keep paint,
+     // windows and signs in their existing lighting path, then mask all finishes by fog.
+     if (i.role.x<2.5) {
+      float3 view=GetWorldSpaceNormalizeViewDir(i.p);
+      float3 direct=sun.color*sun.shadowAttenuation*saturate(dot(n,sun.direction));
+      float grain=dot(tex,float3(.21,.72,.07));
+      float specAngle=saturate(dot(n,SafeNormalize(view+sun.direction)));
+      if (i.role.x>1.5) {
+       // Slight sheet waviness breaks up the reflected sky band over broad roof planes.
+       float2 ribs=float2(.866,-.5);
+       float roll=sin(dot(uv,ribs)*4.65)*.035+(patch-.5)*.11;
+       float3 normal=normalize(n+float3(ribs.x,0,ribs.y)*roll);
+       float3 reflected=reflect(-view,normal);
+       float skyBand=smoothstep(-.25,.78,reflected.y)*(.65+.35*reflected.x);
+       float gloss=pow(saturate(dot(normal,SafeNormalize(view+sun.direction))),_IndustrialFinish.y);
+       litCol+=_IndustrialFinish.x*(i.lighting.rgb*float3(.76,.93,1.15)*(1.3+2.6*skyBand)
+                  +direct*gloss)*(.82+.30*saturate(grain*8));
+      } else if (i.role.x>.5) {
+       litCol*=1.08+.20*saturate(grain);
+       litCol+=direct*_IndustrialFinish.z*pow(specAngle,_IndustrialFinish.w);
+      } else {
+       float wet=saturate(_NovaCityWetness);
+       litCol*=lerp(.83,.74,resurfaced);
+       float sheen=lerp(.05,.20,resurfaced)+wet*(.65+.65*resurfaced);
+       litCol+=sheen*(direct*pow(specAngle,_IndustrialFinish.w)
+                     +i.lighting.rgb*(.15+.42*pow(1-saturate(dot(n,view)),2)));
+      }
+     }
+    #endif
     return half4(lerp(litCol,_FogColor.rgb,fog),1);
    }
    ENDHLSL

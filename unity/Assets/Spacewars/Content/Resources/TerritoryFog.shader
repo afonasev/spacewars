@@ -117,6 +117,8 @@ Shader "Spacewars/TerritoryFog"
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #pragma multi_compile_fragment _ SPACEWARS_QA_TERRAIN_CACHE_READ SPACEWARS_QA_TERRAIN_CACHE_KEY SPACEWARS_QA_TERRAIN_CACHE_COVERAGE
@@ -125,6 +127,8 @@ Shader "Spacewars/TerritoryFog"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
+            #include "HighlandWeather.hlsl"
             #include "MapDetailProjection.hlsl"
             #if defined(SPACEWARS_QA_TERRAIN_CACHE_READ) && defined(SPACEWARS_QA_STOCK_YARD)
             #undef SPACEWARS_QA_TERRAIN_CACHE_READ
@@ -1028,6 +1032,7 @@ Shader "Spacewars/TerritoryFog"
                 #endif
 
                 Light light=GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                light.color *= HighlandSunlight(input.positionWS);
                 // Role IDs are the existing fixed material contract, not new geometry.
                 bool steel=_SurfaceRole>2.5&&_SurfaceRole<3.5;
                 bool concrete=(_SurfaceRole>1.5&&_SurfaceRole<2.5)||(_SurfaceRole>7.5&&_SurfaceRole<8.5);
@@ -1040,7 +1045,10 @@ Shader "Spacewars/TerritoryFog"
                 // Keep water's established reflection and lava emission; only direct light is shadowed.
                 if(steel&&sheen>0)highlight=specular;else highlight+=specular;
                 AmbientOcclusionFactor contactAO=GetScreenSpaceAmbientOcclusion(GetNormalizedScreenSpaceUV(input.positionCS));
-                half3 lit=surface*(SampleSH(normal)*contactAO.indirectAmbientOcclusion+light.color*facing*light.shadowAttenuation)+highlight*light.color*light.shadowAttenuation+emission;
+                half3 lit=surface*(FrontierLocalIrradiance(input.positionWS,normal)+SampleSH(normal)*contactAO.indirectAmbientOcclusion+light.color*facing*light.shadowAttenuation)+highlight*light.color*light.shadowAttenuation+emission;
+#if defined(SPACEWARS_ENHANCED_SURFACES)
+                lit=FrontierSurface(lit-emission,normal,input.positionWS,light,steel?.78:(concrete?.22:(_SurfaceRole==5?.84:.12)),1)+emission;
+#endif
                 // Neutral optical coefficients, not gameplay or designer-tunable values.
                 half grey=dot(lit,half3(.2126,.7152,.0722));
                 lit=lerp(lit,grey.xxx,fog);

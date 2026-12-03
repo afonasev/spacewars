@@ -118,6 +118,47 @@ namespace Spacewars.Runtime
             reached=default;trace=null;if(provider is PartitionNavigationProvider partition)return partition.TryTraceOwned(from,target.Position,clearance,out reached,out trace,r)&&reached.Equals(target);
             if(!RecastLayerTrace.Try(provider,from,target,clearance,out trace,r))return false;reached=target;return true;
         }
+        // A route computed on local solids may cross a distant building. Publish a
+        // physically clear approach while retaining the original assigned endpoint.
+        internal bool TryRegisterApproach(NavigationRequest request, NavScheduledRequest prepared,
+            RecastMemberRoute route, string surface, IPlayableTerrain terrain, INavStorageReservation reservation,
+            out NavNameKey key)
+        {
+            key = default;
+            if (route == null || ReferenceEquals(request.Geometry, request.BaseGeometry)) return false;
+            for (int i = 0; i < route.Legs.Length; ++i)
+            {
+                var leg = route.Legs[i];
+                int layer = -1;
+                if (terrain is ILayeredPlayableTerrain layered)
+                    for (int n=0; n<layered.LayeredNavigation.Surfaces.Count; n++)
+                        if (layered.LayeredNavigation.Surfaces[n].Id == leg.From.SurfaceId) { layer=n; break; }
+                var from = leg.From.Position;
+                var to = leg.To.Position;
+                var full = request.BaseGeometry;
+                if (full.SegmentFree(from,to,request.Profile.Radius,layer)) continue;
+                if (leg.Kind != NavTypedLegKind.Surface) return false;
+                double dx = to.X-from.X, dz = to.Z-from.Z, length = Math.Sqrt(dx*dx+dz*dz);
+                double clear = 0, blocked = 1;
+                NavPoint Point(double t) => new NavPoint(from.X+t*dx,from.Z+t*dz);
+                while ((blocked-clear)*length > .01)
+                {
+                    double t = (clear+blocked)*.5;
+                    if (full.SegmentFree(from,Point(t),request.Profile.Radius,layer)) clear=t; else blocked=t;
+                }
+                using var scratch = NavStorageScratch.Reserve(reservation,checked(256L+64L*(i+1)));
+                var approach = new List<NavLocation>(i+1);
+                for (int n=0;n<i;n++) approach.Add(route.Legs[n].To);
+                if (length>0 && clear*length>request.Profile.ArrivalTolerance)
+                {
+                    double distance = Math.Max(0,clear*length-NavigationProfile.LocalObstacleRange*.5);
+                    if (distance>0) approach.Add(new NavLocation(Point(distance/length),leg.From.SurfaceId));
+                }
+                return approach.Count>0 && TryRegisterLanGroundRoute(request,prepared,approach,false,surface,terrain,reservation,out key);
+            }
+            return false;
+        }
+
         // Reconstruct each guest section with the current authority provider.
         // The subscription keeps the original assigned endpoint.
         internal bool TryRegisterLanGroundRoute(NavigationRequest request, NavScheduledRequest prepared,
@@ -271,6 +312,7 @@ namespace Spacewars.Runtime
         public long RecastLongQueries=>recastPreparation?.LongQueries??0;
         public long RecastAttachments=>recastPreparation?.Attachments??0;
         public long RecastIterations=>recastPreparation?.Iterations??0;
+        public long RecastPublicStartupBuilds => recastPreparation?.PublicStartupBuilds ?? 0;
         public long RecastColdBuilds=>recastPreparation?.ColdBuilds??0;public long RecastWarmHits=>recastPreparation?.WarmHits??0;
     }
 }

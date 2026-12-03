@@ -42,7 +42,7 @@ namespace Spacewars.Presentation
         private readonly string[] provingTabs={"Юниты","Юниты"};
         private static readonly PlayableResearchKind[][] ProvingResearchChains={
             new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.TankHull},new[]{PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ExplorerRocketLauncher},
-            new[]{PlayableResearchKind.ShkvalGuidance},new[]{PlayableResearchKind.HawkSalvoSystems},new[]{PlayableResearchKind.HawkWarheads},new[]{PlayableResearchKind.IglaPiercing},
+            new[]{PlayableResearchKind.ShkvalGuidance},new[]{PlayableResearchKind.HawkSalvoSystems,PlayableResearchKind.HawkWarheads},new[]{PlayableResearchKind.IglaPiercing},
             new[]{PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.AdvancedWeaponSystems,PlayableResearchKind.UltimateWeaponSystems},
             new[]{PlayableResearchKind.ImprovedDefensiveSystems,PlayableResearchKind.AdvancedDefensiveSystems,PlayableResearchKind.UltimateDefensiveSystems},
             new[]{PlayableResearchKind.ReinforcedConcrete,PlayableResearchKind.AdvancedReinforcedConcrete}};
@@ -123,6 +123,27 @@ namespace Spacewars.Presentation
             // the minimap beside construction/production/research context cards.
             ProvingMouseOnly(provingGroundLayer);provingGroundLayer.BringToFront();root.Focus();
         }
+        private readonly PlayableFaction[] provingFactions=new PlayableFaction[2];
+
+        private void AddProvingFactionSwitch(VisualElement panel,int side)
+        {
+            var row=new VisualElement{name="proving-factions-"+side};
+            row.style.flexDirection=FlexDirection.Row;row.style.flexShrink=0;panel.Add(row);
+            foreach(PlayableFaction faction in Enum.GetValues(typeof(PlayableFaction)))
+            {
+                var tab=Button(PlayableFactions.Name(faction),()=>{
+                    provingFactions[side]=faction;
+                    if(provingSide==side)provingUnit=null;
+                    CreateProvingGroundUi();
+                });
+                tab.name="proving-faction-"+side+"-"+faction;
+                tab.style.flexGrow=1;tab.style.flexBasis=0;tab.style.minWidth=0;
+                tab.style.color=faction==provingFactions[side]?OrbitalTheme.Cyan:OrbitalTheme.Muted;
+                tab.style.backgroundColor=faction==provingFactions[side]?new Color(.10f,.25f,.29f):OrbitalTheme.Panel;
+                row.Add(tab);
+            }
+        }
+
         private VisualElement ProvingPanel(int side)
         {
             var panel=Panel();panel.name="proving-side-"+side;panel.style.top=8;panel.style.width=Length.Percent(20);panel.style.minWidth=280;panel.style.maxHeight=Length.Percent(62);
@@ -143,10 +164,11 @@ namespace Spacewars.Presentation
                 tab.style.borderTopColor=tab.style.borderBottomColor=tab.style.borderLeftColor=tab.style.borderRightColor=active?OrbitalTheme.Cyan:OrbitalTheme.Line;
                 tab.style.unityFontStyleAndWeight=active?FontStyle.Bold:FontStyle.Normal;tabs.Add(tab);
             }
+            if(provingTabs[side]=="Юниты")AddProvingFactionSwitch(panel,side);
             var list=OrbitalTheme.Scroll();list.style.flexShrink=1;list.style.minHeight=0;panel.Add(list);
             if(provingTabs[side]=="Юниты"){
                 var units=Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>()
-                    .Where(PlayableUnitRules.RangePlaceable).OrderBy(RadialActionPresentation.UnitDisplaysLast).ThenBy(PlayableUnitRules.Aircraft);
+                    .Where(k=>PlayableUnitRules.RangePlaceable(k)&&PlayableFactions.Of(k)==provingFactions[side]).OrderBy(RadialActionPresentation.UnitDisplaysLast).ThenBy(PlayableUnitRules.Aircraft);
                 foreach(var kind in units){
                     var b=Button(UnitName(kind),()=>{provingUnit=provingSide==side&&provingUnit==kind?null:(PlayableEntityKind?)kind;provingSide=side;provingStatus.text="Игрок "+(side+1)+": "+UnitName(kind)+" — укажите точку на своей половине";});b.name="proving-unit-"+side+"-"+kind;b.style.flexShrink=0;b.style.height=b.style.minHeight=34;b.style.fontSize=14;b.style.marginBottom=4;
                     b.style.paddingLeft=36;b.style.unityTextAlign=TextAnchor.MiddleLeft;
@@ -171,11 +193,11 @@ namespace Spacewars.Presentation
                     if(chain.Length==0)continue;
                     var rootKind=chain[0];
                     if(rootKind==PlayableResearchKind.ImprovedWeaponSystems){var groupHeading=LobbyText("Общие улучшения",11,OrbitalTheme.Muted);groupHeading.style.marginTop=3;groupHeading.style.marginBottom=1;list.Add(groupHeading);}
-                    var row=new VisualElement{name="proving-research-row-"+side+"-"+rootKind};row.style.marginBottom=2;row.style.flexShrink=0;row.style.width=Length.Percent(100);list.Add(row);
+                    var row=new VisualElement{name="proving-research-row-"+side+"-"+rootKind};row.style.marginBottom=1;row.style.flexShrink=0;row.style.width=Length.Percent(100);list.Add(row);
                     var button=Button("",()=>CycleProvingResearch(side,chain));button.name="proving-research-"+side+"-"+rootKind;
-                    button.style.height=button.style.minHeight=27;button.style.paddingTop=button.style.paddingBottom=0;button.style.marginTop=button.style.marginBottom=button.style.marginLeft=button.style.marginRight=0;
+                    button.style.height=button.style.minHeight=24;button.style.paddingTop=button.style.paddingBottom=0;button.style.marginTop=button.style.marginBottom=button.style.marginLeft=button.style.marginRight=0;
                     button.style.flexDirection=FlexDirection.Row;button.style.alignItems=Align.Center;button.style.width=Length.Percent(100);row.Add(button);
-                    var artwork=new RadialArtwork();artwork.style.width=artwork.style.height=24;artwork.style.flexShrink=0;artwork.style.marginRight=6;button.Add(artwork);
+                    var artwork=new RadialArtwork();artwork.style.width=artwork.style.height=22;artwork.style.flexShrink=0;artwork.style.marginRight=6;button.Add(artwork);
                     var label=new Label(ProvingResearchTitle(rootKind)){name="proving-research-label-"+side+"-"+rootKind,pickingMode=PickingMode.Ignore};
                     label.style.fontSize=13;label.style.flexGrow=1;label.style.flexShrink=1;label.style.minWidth=0;label.style.whiteSpace=WhiteSpace.NoWrap;label.style.overflow=Overflow.Hidden;label.style.textOverflow=TextOverflow.Ellipsis;button.Add(label);
                     var badge=new Label{name="proving-research-stage-"+side+"-"+rootKind,pickingMode=PickingMode.Ignore};badge.style.width=36;badge.style.height=22;badge.style.flexShrink=0;badge.style.fontSize=13;badge.style.unityFontStyleAndWeight=FontStyle.Bold;badge.style.borderTopLeftRadius=badge.style.borderTopRightRadius=badge.style.borderBottomLeftRadius=badge.style.borderBottomRightRadius=3;badge.style.unityTextAlign=TextAnchor.MiddleCenter;button.Add(badge);
@@ -190,15 +212,14 @@ namespace Spacewars.Presentation
             PlayableResearchKind.TankChassis=>UnitName(PlayableEntityKind.Tank),
             PlayableResearchKind.ExplorerAssaultGuns=>UnitName(PlayableEntityKind.Explorer),
             PlayableResearchKind.ShkvalGuidance=>UnitName(PlayableEntityKind.Shkval),
-            PlayableResearchKind.HawkSalvoSystems=>UnitName(PlayableEntityKind.Hawk)+" I",
-            PlayableResearchKind.HawkWarheads=>UnitName(PlayableEntityKind.Hawk)+" II",
+            PlayableResearchKind.HawkSalvoSystems=>UnitName(PlayableEntityKind.Hawk),
             PlayableResearchKind.IglaPiercing=>UnitName(PlayableEntityKind.Igla),
             PlayableResearchKind.ImprovedWeaponSystems=>"Урон",
             PlayableResearchKind.ImprovedDefensiveSystems=>"Здоровье",
             PlayableResearchKind.ReinforcedConcrete=>"Усиленный бетон",
             _=>PlayableResearchRules.Name(root)};
-        private static string ProvingStageLabel(PlayableResearchKind root,int stage)=>
-            stage==0?"—":stage==3?"III":stage==2||root==PlayableResearchKind.HawkWarheads?"II":"I";
+        private static string ProvingStageLabel(int stage)=>
+            stage==0?"—":stage==3?"III":stage==2?"II":"I";
         private static string ProvingResearchArtwork(PlayableResearchKind kind)=>kind switch {
             PlayableResearchKind.TankChassis or PlayableResearchKind.TankHull or PlayableResearchKind.HawkWarheads=>RadialActionPresentation.ResearchArtwork(kind),
             PlayableResearchKind.ExplorerAssaultGuns=>RadialActionPresentation.UnitArtwork(PlayableEntityKind.Explorer,true),
@@ -224,15 +245,15 @@ namespace Spacewars.Presentation
             provingResearchStages[key]=stage;
             if(button.userData is int shown&&shown==stage)return;
             button.userData=stage;
-            var badge=button.Q<Label>("proving-research-stage-"+side+"-"+chain[0]);badge.text=ProvingStageLabel(chain[0],stage);badge.style.color=stage>0?OrbitalTheme.Cyan:OrbitalTheme.Muted;badge.style.backgroundColor=stage>0?PanelColor:Color.clear;
+            var badge=button.Q<Label>("proving-research-stage-"+side+"-"+chain[0]);badge.text=ProvingStageLabel(stage);badge.style.color=stage>0?OrbitalTheme.Cyan:OrbitalTheme.Muted;badge.style.backgroundColor=stage>0?PanelColor:Color.clear;
             button.Q<RadialArtwork>().Set(ProvingResearchArtwork(chain[Math.Max(0,stage-1)]),upgraded:true,available:stage>0);
-            button.tooltip=PlayableResearchRules.Name(chain[Math.Max(0,stage-1)])+" · "+ProvingStageLabel(chain[0],stage)+"\nНажмите для следующей ступени; после последней цепочка выключается.";
+            button.tooltip=PlayableResearchRules.Name(chain[Math.Max(0,stage-1)])+" · "+ProvingStageLabel(stage)+"\nНажмите для следующей ступени; после последней цепочка выключается.";
         }
         private string ProvingResearchDescription(int side,PlayableResearchKind[] chain)
         {
             int stage=provingResearchStages.TryGetValue((side,chain[0]),out var current)?current:0;
-            var kind=chain[Math.Max(0,stage-1)];string cycle=chain.Length==2&&chain[0]==PlayableResearchKind.ExplorerAssaultGuns?"выкл. → орудия → ракеты → выкл.":"выкл. → "+string.Join(" → ",Enumerable.Range(1,chain.Length).Select(level=>ProvingStageLabel(chain[0],level)))+" → выкл.";
-            return PlayableResearchRules.Name(kind)+" · "+ProvingStageLabel(chain[0],stage)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,kind,ProvingView(side)?.OwnerResearch)+"\n\nНажатие по строке: "+cycle+"\nПредыдущие ступени включаются автоматически. Применяется сразу, без зданий.";
+            var kind=chain[Math.Max(0,stage-1)];string cycle=chain.Length==2&&chain[0]==PlayableResearchKind.ExplorerAssaultGuns?"выкл. → орудия → ракеты → выкл.":"выкл. → "+string.Join(" → ",Enumerable.Range(1,chain.Length).Select(level=>ProvingStageLabel(level)))+" → выкл.";
+            return PlayableResearchRules.Name(kind)+" · "+ProvingStageLabel(stage)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,kind,ProvingView(side)?.OwnerResearch)+"\n\nНажатие по строке: "+cycle+"\nПредыдущие ступени включаются автоматически. Применяется сразу, без зданий.";
         }
         private void ShowProvingUnitDetail(VisualElement button,int side,PlayableEntityKind kind)=>ShowProvingDetail(button,side,PlayableMenuDescriptions.Unit(profile,kind,ProvingView(side)?.OwnerResearch,freeEconomy:true),RadialActionPresentation.UnitArtwork(kind,false));
         private void ShowProvingDetail(VisualElement button,int side,string description,string portraitKey=null)

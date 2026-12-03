@@ -425,8 +425,15 @@ namespace Spacewars.Runtime
                             ingress.Geometry,ingress.HeldIdentity);
                     if(provider.EstimatedRetainedBytes>construction)
                         throw new InvalidOperationException("Physical provider exceeded construction reserve.");
-                    var prepared=BuildScheduled(observed,ingress,provider);
-                    if (recording != null)
+                    var prepared=BuildScheduled(observed,ingress,provider,true,out bool invalidSurface);
+                    if (invalidSurface)
+                    {
+                        if (recording != null && recording.Status != NavSolveStatus.InvalidEndpoint)
+                            throw new ArgumentException("Recorded route status disagrees with an unknown endpoint surface.");
+                        key=candidate.RegisterRecast(ingress,prepared,null,NavSolveStatus.InvalidEndpoint,
+                            observed.SurfaceProviderId,reservation);
+                    }
+                    else if (recording != null)
                         key = recording.Status == NavSolveStatus.Ready
                             ? candidate.RegisterRecordedGroundRoute(ingress, prepared, recording, observed.SurfaceProviderId,
                                 observed.AuthoredTerrain, reservation)
@@ -437,7 +444,9 @@ namespace Spacewars.Runtime
                     else if(port.UsesRecastGroundRoutes){
                         recastPreparation??=port.PrepareRecastStartup(binding.Profile,()=>Continue?.Invoke()==false);
                         if(!recastPreparation.TryGet(observedPin,ingress,provider,reservation,()=>Continue?.Invoke()==false,out var route,out var status,ReuseCompatibleRoutes))return false;
-                        key=candidate.RegisterRecast(ingress,prepared,route,status,observed.SurfaceProviderId,reservation);
+                        if (status != NavSolveStatus.Ready || !candidate.TryRegisterApproach(ingress, prepared, route,
+                            observed.SurfaceProviderId, observed.AuthoredTerrain, reservation, out key))
+                            key=candidate.RegisterRecast(ingress,prepared,route,status,observed.SurfaceProviderId,reservation);
                     }else key=candidate.RegisterOrdinary(ingress,prepared,observed.SurfaceProviderId,reservation,observed.Geometry);
                 }
                 var registrationFrame=CapturePumpFrontier();
@@ -811,6 +820,10 @@ namespace Spacewars.Runtime
 
         private static NavScheduledRequest BuildScheduled(NavigationAdmission admission,
             NavigationRequest request,ILayeredNavigationProvider provider)
+            =>BuildScheduled(admission,request,provider,false,out _);
+
+        private static NavScheduledRequest BuildScheduled(NavigationAdmission admission,
+            NavigationRequest request,ILayeredNavigationProvider provider,bool physical,out bool invalidSurface)
         {
             var identity=request.MemberIdentity;
             NavigationAdmissionGroup group=null;
@@ -818,6 +831,17 @@ namespace Spacewars.Runtime
                 group=admission.Groups.FirstOrDefault(g=>g.GroupId==identity.GroupId);
             NavLocation origin=request.StartLocation??Locate(provider,request.Start,request.Profile.Radius);
             NavLocation endpoint=request.GoalLocation??Locate(provider,request.Goal,request.Profile.Radius);
+            invalidSurface=false;
+            if(physical)
+            {
+                bool unknownOrigin=!HasSurface(provider,origin.SurfaceId);
+                bool unknownEndpoint=!HasSurface(provider,endpoint.SurfaceId);
+                invalidSurface=unknownOrigin||unknownEndpoint;
+                // The terminal row needs owned surface names. It keeps both exact
+                // points and the original request, and never enters a solver.
+                if(unknownOrigin)origin=new NavLocation(origin.Position,provider.Surfaces[0].Id);
+                if(unknownEndpoint)endpoint=new NavLocation(endpoint.Position,provider.Surfaces[0].Id);
+            }
             var subscription=new NavRouteSubscription(request.Session,identity?.GroupId??0,
                 group?.RootOrderRevision??0,group?.CommandSequence??0,group?.IssuedTick??0,
                 identity?.OrderRevision??0,request.Entity,identity?.Incarnation??0,
@@ -828,7 +852,7 @@ namespace Spacewars.Runtime
             var clearance=new NavClearanceProfile("ground",1,"ground",(int)(identity?.MobilityRevision??0),request.Profile.Radius);
             var profile=new NavGraphProfile(NavigationAdmission.ExactProfileBinding(request.Profile),"distance",1,request.Profile.GridCell);
             NavScheduledRequest scheduled;
-            if(group!=null&&group.Members.Count>1) {
+            if(!invalidSurface&&group!=null&&group.Members.Count>1) {
                 var terminal=group.OriginalTerminal??Locate(provider,group.OriginalGoal,request.Profile.Radius);
                 if(provider.IsValid(terminal,clearance)) {
                     var region=new NavTerminalRegion("accepted-terminal",1,terminal,new[]{terminal});
@@ -836,6 +860,13 @@ namespace Spacewars.Runtime
                 }else scheduled=NavScheduledRequest.ForSingleton(provider,clearance,profile,Limits,subscription,1048576);
             }else scheduled=NavScheduledRequest.ForSingleton(provider,clearance,profile,Limits,subscription,1048576);
             return scheduled;
+        }
+
+        private static bool HasSurface(ILayeredNavigationProvider provider,string id)
+        {
+            foreach(var surface in provider.Surfaces)
+                if(surface.Id==id)return true;
+            return false;
         }
 
         private static NavLocation Locate(ILayeredNavigationProvider provider,NavPoint point,double radius)

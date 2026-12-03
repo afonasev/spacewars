@@ -164,6 +164,19 @@ namespace Spacewars.Simulation
         }
 
         public static Group[] Resolve(PlayableProfile profile,PlayableSnapshot view,IEnumerable<int> recipients,NavPoint requested,NavGeometry knownMovementGeometry=null,Func<bool> cancelled=null,int relaySiteId=0)
+            => ResolveCore(profile,view,recipients,requested,knownMovementGeometry,cancelled,relaySiteId,false);
+
+        // A short direct sweep can certify the same destination in the input frame.
+        // Leave region searches and large selections on the existing worker.
+        internal static Group[] TryResolveDirect(PlayableProfile profile,PlayableSnapshot view,int[] recipients,NavPoint requested)
+        {
+            if (recipients.Length>16 || view.Entities.Count>128 || view.Buildings.Count+view.Wrecks.Count>128 ||
+                profile.AuthoredMap?.MovementBlockers.Count>128) return null;
+            return ResolveCore(profile,view,recipients,requested,null,null,0,true);
+        }
+
+        private static Group[] ResolveCore(PlayableProfile profile,PlayableSnapshot view,IEnumerable<int> recipients,
+            NavPoint requested,NavGeometry knownMovementGeometry,Func<bool> cancelled,int relaySiteId,bool directOnly)
         {
             using var phaseTiming=Spacewars.Simulation.PerformanceProfile.Measure(Spacewars.Simulation.ProfileStage.HumanDestination);
             var ids=recipients.ToArray();
@@ -221,10 +234,18 @@ namespace Spacewars.Simulation
                         // for its largest ground member, instead of splitting a
                         // formation merely because its unit kinds have different radii.
                         if(!relayOrder&&geometry.IsFree(origin.Position,groupRadius)&&(profile.AuthoredMap==null||profile.AuthoredMap.IsValidLocation(origin,groupRadius)))radius=groupRadius;
-                        var region=regions.FirstOrDefault(r=>r.HasTarget&&r.Radius==radius&&r.Contains(origin));
-                        if(region==null){region=new Region(profile,geometry,knownMovementGeometry,origin,requested,radius,cancelled,captureDistance);regions.Add(region);}
-                        if(!region.HasTarget)return Array.Empty<Group>();
-                        target=region.Target;
+                        if (directOnly)
+                        {
+                            if (!knownMovementGeometry.IsFree(requested,radius) || !geometry.SegmentFree(origin.Position,requested,radius) ||
+                                profile.AuthoredMap!=null && !profile.AuthoredMap.TryTraverse(origin,requested,radius,out _)) return null;
+                        }
+                        else
+                        {
+                            var region=regions.FirstOrDefault(r=>r.HasTarget&&r.Radius==radius&&r.Contains(origin));
+                            if(region==null){region=new Region(profile,geometry,knownMovementGeometry,origin,requested,radius,cancelled,captureDistance);regions.Add(region);}
+                            if(!region.HasTarget)return Array.Empty<Group>();
+                            target=region.Target;
+                        }
                     }else if(relayOrder)return Array.Empty<Group>();
                 }
                 if(!targets.TryGetValue(target,out var group)){group=new List<int>();targets.Add(target,group);}group.Add(unit.Id);

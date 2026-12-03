@@ -67,9 +67,9 @@ namespace Spacewars.Tests.PlayMode
                 var loop=((IEnumerable)scheduler.GetType().GetField("owners",F).GetValue(scheduler)).Cast<PlayableAiOwnerLoop>().Single();
                 var executor=(AiOpeningExecutor)typeof(PlayableAiOwnerLoop).GetField("openingExecutor",F).GetValue(loop);
                 CompleteOpening(executor);
-                var doctrine=(AiDoctrinePolicy)typeof(PlayableAiOwnerLoop).GetField("doctrine",F).GetValue(loop);
-                typeof(AiDoctrinePolicy).GetField("chosen",F).SetValue(doctrine,true);
-                typeof(AiDoctrinePolicy).GetField("doctrine",F).SetValue(doctrine,AiDoctrine.Explorers);
+                // Tier-one composition is derived from the completed opening on the first review.
+                typeof(AiOpeningExecutor).GetField("forceKind",F).SetValue(executor,PlayableEntityKind.Explorer);
+                typeof(AiOpeningExecutor).GetField("mixedForce",F).SetValue(executor,false);
                 runtime.SetSpectatorSpeed(PlayableRuntime.LocalSpectatorId,4);
                 runtime.RequestPause(false);
 

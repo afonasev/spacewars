@@ -12,6 +12,13 @@ namespace Spacewars.Presentation
         // Public minimap swatches remain neutral, never current ownership colors.
         public static readonly Color CityGround=new Color(.36f,.40f,.43f),CityBlock=new Color(.36f,.40f,.44f),CityPlaza=new Color(.44f,.48f,.52f),CityRamp=new Color(.46f,.49f,.52f),CityRoad=new Color(.29f,.33f,.36f);
         Material cityMaterial;
+
+        internal void ApplyCityMaterialPreference()
+        {
+            if (!cityMaterial || !(profile.AuthoredMap is AntennaCityMap)) return;
+            if (NativeGraphicsSettings.EnhancedMaterialsEnabled) cityMaterial.EnableKeyword("SPACEWARS_CITY_FINISH");
+            else cityMaterial.DisableKeyword("SPACEWARS_CITY_FINISH");
+        }
         IEnumerator CreateAntennaCity(AntennaCityMap map)
         {
             var art=AntennaCityArtProfile.Load();var budget=new LoadingFrameBudget();

@@ -188,7 +188,7 @@ namespace Spacewars.Runtime
         {
             if(!WithdrawalRoute(o,route,p))return false;
             if(goal.Equals(route.Goal))return true;
-            if(o.Entities.Any(u=>u.Id==route.UnitId&&PlayableUnitRules.Aircraft(u.Kind))||route.Path.Count<2||SegmentDistance(goal,route.Origin,route.Path[0])>1e-9||
+            if(o.Entities.Any(u=>u.Id==route.UnitId&&PlayableUnitRules.Aircraft(u.Kind))||SegmentDistance(goal,route.Origin,route.Path[0])>1e-9||
                 Distance(route.Origin,goal)<=p.Navigation.ArrivalTolerance||
                 !WithdrawalPath(o,route.Origin,new[]{goal},route.Radius,p))return false;
             foreach(var other in o.Entities.Where(u=>u.Id!=route.UnitId&&u.Health>0&&!PlayableUnitRules.Aircraft(u.Kind)))

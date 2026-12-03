@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -28,11 +29,18 @@ namespace Spacewars.Presentation
                 incomeMarkerLayer.style.overflow=Overflow.Hidden;root.Insert(0,incomeMarkerLayer);
             }
             activeIncomeMarkers.Clear();
-            foreach(var e in view.IncomeEvents)
+            var events=spectatorMode&&spectatorFrame!=null
+                ?spectatorFrame.Players.SelectMany(player=>player.IncomeEvents)
+                :view.IncomeEvents;
+            foreach(var e in events)
             {
                 double age=(view.Tick-e.Tick)/30d;
-                if(e.Owner!=view.Owner||age<0||age>=profile.IncomeMarkerDurationSeconds)continue;
+                if(age<0||age>=profile.IncomeMarkerDurationSeconds)continue;
                 bool relay=e.Kind==PlayableBuildingKind.RelayTower;
+                if(!spectatorMode&&e.Owner!=view.Owner)continue;
+                if(spectatorMode&&spectatorPerspective.HasValue&&e.Owner!=view.Owner&&
+                    (relay?view.Vision?.IsVisible(e.Position)!=true:
+                        !view.Buildings.Any(b=>b.Id==e.BuildingId&&b.Owner==e.Owner)))continue;
                 Vector3 anchor;
                 if(relay){if(!world.TryRelayIncomeAnchor(e.BuildingId,out anchor))continue;}
                 else anchor=world.Point(e.Position)+Vector3.up*(float)BuildingVisualHeight(e.Kind);

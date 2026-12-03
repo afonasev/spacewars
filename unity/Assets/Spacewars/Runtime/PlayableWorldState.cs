@@ -115,6 +115,66 @@ namespace Spacewars.Runtime
     }
     internal sealed partial class PlayableDomain
     {
+        private void WriteRallyProgress(BinaryWriter writer,RallyWork work)
+        {
+            WorldWire.Write(writer,work.Intent);
+            if(work.Geometry!=null&&!ReferenceEquals(work.Geometry,Geometry))throw new InvalidOperationException("Rally geometry is outside current boundary.");
+            // The serial prefix remains representable in the historical checkpoint format.
+            int first=System.Array.FindIndex(work.Lanes,l=>!l.Complete);
+            if(first<0)throw new InvalidOperationException("Completed rally still pending.");
+            var lane=work.Lanes[first];
+            if((lane.Request==0||lane.ProbeKey==work.Intent.Building)&&work.Lanes.Skip(first+1).All(l=>l.Matches(default))){
+                writer.Write(first);writer.Write(lane.Candidate);writer.Write(work.Geometry!=null);writer.Write(lane.Request);
+                return;
+            }
+            writer.Write(-1);writer.Write(work.Geometry!=null);
+            foreach(var item in work.Lanes){
+                writer.Write(item.Complete);writer.Write(item.Candidate);writer.Write(item.Request);
+            }
+        }
+
+        private void ReadRallyProgress(BinaryReader reader,long generation,NavGeometry geometry,NavigationRequest[] requests)
+        {
+            var intent=ReadPlayableRallyIntentState(reader);
+            if(intent==null||intent.Generation!=generation||intent.Sequence<1||RallyProducer(intent.Building,intent.Owner)==null||rallyWork.ContainsKey(intent.Building))
+                throw new ArgumentException("Invalid rally intent.");
+            var work=new RallyWork{Intent=intent};
+            int first=reader.ReadInt32();
+            void Bind(int index,bool legacy){
+                ref var lane=ref work.Lanes[index];
+                if(lane.Candidate<0||lane.Candidate>FactoryExitCandidates(buildings[intent.Building],RallyKinds[index]).Length||
+                    lane.Request<0||lane.Complete&&(lane.Request!=0||work.Geometry==null))throw new ArgumentException("Invalid rally progress.");
+                if(lane.Request==0)return;
+                long sequence=lane.Request;
+                var bound=requests.SingleOrDefault(x=>x.Request==sequence&&x.Session==generation);
+                int key=RallyProbeKey(intent.Building,index);
+                if(bound==null||work.Geometry==null||bound.Order!=intent.Sequence||!bound.Goal.Equals(work.Target)||
+                    (bound.Entity!=-intent.Building&&(legacy||bound.Entity!=-key)))throw new ArgumentException("Invalid rally request binding.");
+                lane.ProbeKey=-bound.Entity;
+            }
+            if(first==-1){
+                work.Geometry=Boolean(reader)?geometry:null;
+                for(int i=0;i<work.Lanes.Length;i++){
+                    work.Lanes[i]=new RallyLane{Complete=Boolean(reader),Candidate=reader.ReadInt32(),Request=reader.ReadInt64()};
+                    Bind(i,false);
+                }
+                if(work.Lanes.All(l=>l.Complete))throw new ArgumentException("Invalid terminal rally.");
+            }else{
+                if(first<0||first>=work.Lanes.Length)throw new ArgumentException("Invalid rally kind.");
+                for(int i=0;i<first;i++)work.Lanes[i].Complete=true;
+                work.Lanes[first].Candidate=reader.ReadInt32();work.Geometry=Boolean(reader)?geometry:null;
+                work.Lanes[first].Request=reader.ReadInt64();Bind(first,true);
+            }
+            for(int i=0;i<work.Lanes.Length;i++){
+                var lane=work.Lanes[i];
+                if(lane.Request==0)continue;
+                if(work.Lanes.Take(i).Any(l=>l.ProbeKey==lane.ProbeKey)||
+                    rallyWork.Values.Any(w=>w.Lanes.Any(l=>l.ProbeKey==lane.ProbeKey)))
+                    throw new ArgumentException("Duplicate rally probe binding.");
+            }
+            rallyWork.Add(intent.Building,work);
+        }
+
         // Caller owns authority and has returned externally executing routes to the
         // mailboxes. This technical barrier does not invoke SetRallyPaused/reset.
         internal byte[] CaptureWorldBytes(int seed,string sourceIdentity)
@@ -128,7 +188,8 @@ namespace Spacewars.Runtime
             var state=new PlayableWorldState{CaptureNavigation=nav};
             try{
             state.CaptureDomain=WorldWire.PackOwned(w=>{
-                bool typedTerms=termProfiles.Values.Any(p=>p.TypedCombat);
+                bool breacherTerms=termProfiles.Values.Any(p=>p.HasCustomBreacherTerms);
+                bool typedTerms=breacherTerms||termProfiles.Values.Any(p=>p.TypedCombat);
                 bool cruiserTerms=typedTerms||termProfiles.Values.Any(p=>p.HasCustomLeviathanTerms);
                 bool unitLabTerms=cruiserTerms||termProfiles.Values.Any(p=>p.HasIndependentNewUnitTerms);
                 bool iglaTerms=unitLabTerms||termProfiles.Values.Any(p=>p.HasCustomIglaTerms);
@@ -142,7 +203,7 @@ namespace Spacewars.Runtime
                 bool mineClearanceTerms=independentTerms||termProfiles.Values.Any(p=>p.MineEnemyClearanceTankBodies!=OrbitalMinePlacement.DefaultTankBodies);
                 bool accruedTerms=mineClearanceTerms||termProfiles.Values.Any(p=>p.HasAccruedCreditExtension);
                 bool crowdTerms=accruedTerms||termProfiles.Values.Any(p=>!p.Navigation.HasCrowdV1Defaults);
-                if(crowdTerms){w.Write(-1);w.Write(typedTerms?14:cruiserTerms?13:unitLabTerms?12:iglaTerms?11:engagementTerms?10:cerberusTerms?9:dominationTerms?8:rocketTerms?7:skatTerms?6:relayTransferTerms?5:independentTerms?4:mineClearanceTerms?3:accruedTerms?2:1);}w.Write(termProfiles.Count);
+                if(crowdTerms){w.Write(-1);w.Write(breacherTerms?15:typedTerms?14:cruiserTerms?13:unitLabTerms?12:iglaTerms?11:engagementTerms?10:cerberusTerms?9:dominationTerms?8:rocketTerms?7:skatTerms?6:relayTransferTerms?5:independentTerms?4:mineClearanceTerms?3:accruedTerms?2:1);}w.Write(termProfiles.Count);
                 foreach(var entry in termProfiles.OrderBy(x=>x.Key)){w.Write(entry.Key);String(w,entry.Value.DisplayName);var data=entry.Value.CopyData();foreach(var descriptor in PlayableProfileMetadata.PreCrowdFields.Concat(OrbitalProfileMetadata.Fields))Number(w,descriptor.Read(data));foreach(var descriptor in PlayableProfileMetadata.WreckFields.Concat(PlayableProfileMetadata.HawkFields).Concat(PlayableProfileMetadata.FactoryFields).Concat(PlayableProfileMetadata.TankReverseFields))Number(w,descriptor.Read(data));if(crowdTerms)foreach(var descriptor in PlayableProfileMetadata.CrowdFields)Number(w,descriptor.Read(data));if(accruedTerms){w.Write(entry.Value.HasAccruedCreditExtension);if(entry.Value.HasAccruedCreditExtension)w.Write(entry.Value.MaxAccruedCredits);}if(mineClearanceTerms)Number(w,entry.Value.MineEnemyClearanceTankBodies);
                     if(independentTerms)
                     {
@@ -159,6 +220,7 @@ namespace Spacewars.Runtime
                     if(dominationTerms)foreach(var field in PlayableProfileMetadata.DominationFields) Number(w,field.Read(data));
                     if(unitLabTerms)foreach(var field in PlayableProfileMetadata.NewUnitTermFields) Number(w,field.Read(data));
                     if(cruiserTerms)foreach(var field in PlayableProfileMetadata.LeviathanFields)Number(w,field.Read(data));
+                    if(breacherTerms)foreach(var field in PlayableProfileMetadata.BreacherFields)Number(w,field.Read(data));
                     if(typedTerms){w.Write(data.typedCombat);if(data.typedCombat)foreach(var field in PlayableProfileMetadata.TypedCombatFields)Number(w,field.Read(data));}
                 }
                 w.Write(scriptedEnemyPatrol);w.Write(WinnerTeam.HasValue);if(WinnerTeam.HasValue)w.Write(WinnerTeam.Value);Array(w,eliminated.OrderBy(x=>(int)x).ToArray(),x=>w.Write((int)x));w.Write(offlineSequences.Count);foreach(var pair in offlineSequences){w.Write((int)pair.Key);w.Write(pair.Value);}w.Write(ownerCredits.Count);foreach(var pair in ownerCredits){w.Write((int)pair.Key);Number(w,pair.Value);}
@@ -170,13 +232,13 @@ namespace Spacewars.Runtime
                 w.Write(sites.Count);foreach(var row in sites){var s=row.Value;w.Write(row.Key);w.Write(s.Claimant.HasValue);if(s.Claimant.HasValue)w.Write((int)s.Claimant.Value);w.Write(s.Locked.HasValue);if(s.Locked.HasValue)w.Write((int)s.Locked.Value);Number(w,s.Progress);w.Write(s.Contested);w.Write(s.CenterId);w.Write(s.Rallies.Count);foreach(var rally in s.Rallies.OrderBy(x=>x.Key)){w.Write(rally.Key);WorldWire.Write(w,rally.Value);}if(s.Site.Kind==PlayableBuildingKind.RelayTower)Number(w,s.ControlledSeconds);}
                 Array(w,centerDamage.Values.ToArray(),x=>WorldWire.Write(w,x));Array(w,impacts.ToArray(),x=>WorldWire.Write(w,x));
                 w.Write(rallyPaused);w.Write(rallyWork.Count);
-                foreach(var row in rallyWork){var work=row.Value;WorldWire.Write(w,work.Intent);w.Write(work.Kind);w.Write(work.Candidate);w.Write(work.Geometry!=null);if(work.Geometry!=null&& !ReferenceEquals(work.Geometry,Geometry))throw new InvalidOperationException("Rally geometry is outside current boundary.");w.Write(work.RequestSequence);}
+                foreach(var row in rallyWork)WriteRallyProgress(w,row.Value);
                 Array(w,rallyReceipts.ToArray(),x=>WorldWire.Write(w,x));
                 foreach(var layout in new[]{units.CaptureLayout(),buildings.CaptureLayout(),centerDamage.CaptureLayout(),rallyWork.CaptureLayout()})Array(w,layout,i=>w.Write(i));
                 if(DominationEnabled)WriteDominationState(w);
                 WriteMatchHistory(w);WriteSpatialCompletionExtension(w);WriteTacticalQueueExtension(w);WriteWreckScheduling(w);
                 w.Write(0x494E4331);Array(w,incomeEvents.ToArray(),e=>{w.Write(e.Tick);w.Write(e.BuildingId);w.Write((int)e.Owner);w.Write((int)e.Kind);Number(w,e.Position.X);Number(w,e.Position.Z);Number(w,e.Amount);});
-            WriteCampaignState(w);WriteBuildingDestructions(w);WriteTeamSignals(w);WriteWrecks(w);WriteShkvalLaunches(w);WriteDefaultCombat(w);WriteOrbital(w);WriteShkvalDamage(w);WriteShkvalBlastTerms(w);WriteMines(w);WriteLingeringVision(w);WriteMineReserves(w);WriteProvingOpening(w);WriteDirectProjectileLaunches(w);WriteFlameHits(w);WriteAirMotionSources(w);WriteProjectileWarheads(w);
+            WriteCampaignState(w);WriteBattleMarks(w);WriteBuildingDestructions(w);WriteTeamSignals(w);WriteWrecks(w);WriteShkvalLaunches(w);WriteDefaultCombat(w);WriteOrbital(w);WriteShkvalDamage(w);WriteShkvalBlastTerms(w);WriteMines(w);WriteLingeringVision(w);WriteMineReserves(w);WriteProvingOpening(w);WriteDirectProjectileLaunches(w);WriteFlameHits(w);WriteAirMotionSources(w);WriteProjectileWarheads(w);WriteAlliedOrders(w);
             },nav.CaptureBudget);
             state.Domain=state.CaptureDomain.Bytes;
             state.CaptureNavigationBytes=WorldWire.PackOwned(w=>{WorldWire.WriteOwnedWorldNavigation(w,nav);w.Flush();nav.ReleasePrivateSerializedOutputs();},nav.CaptureBudget);state.Navigation=state.CaptureNavigationBytes.Bytes;
@@ -222,7 +284,7 @@ namespace Spacewars.Runtime
             var geometry=nav.PreparedAuthority?.Geometry.Facade??transaction.Record(()=>new NavGeometry(nav.Geometry.HalfExtent,nav.Geometry.Obstacles,nav.Geometry.Revision));
             var candidate=UnpackPrivate(state.Domain,0,state.Domain.Length,r=>{
                 int termCount=r.ReadInt32();bool crowdTerms=termCount==-1;int termVersion=0;
-                if(crowdTerms){termVersion=r.ReadInt32();if(transactionFormat!=LegacyTransactionProfileFormat.Current||legacyQueue||legacyMarch||(termVersion<1||termVersion>14))throw new ArgumentException("Invalid crowd term registry version/format.");termCount=r.ReadInt32();}
+                if(crowdTerms){termVersion=r.ReadInt32();if(transactionFormat!=LegacyTransactionProfileFormat.Current||legacyQueue||legacyMarch||(termVersion<1||termVersion>15))throw new ArgumentException("Invalid crowd term registry version/format.");termCount=r.ReadInt32();}
                 if(termCount<1||termCount>10000)throw new ArgumentException("Invalid term registry.");
                 var termRows=new System.Collections.Generic.Dictionary<int,PlayableProfile>();
                 for(int i=0;i<termCount;i++){int revision=r.ReadInt32();string name=String(r);var data=profile.CopyData();data.ResetCrowdMotionV1();data.navigationMaxAccruedCredits=0;data.orbitalMineEnemyClearanceTankBodies=OrbitalMinePlacement.DefaultTankBodies;data.independentLabStatsVersion=0;data.relayTransferIncomeGap=PlayableProfile.DefaultRelayTransferIncomeGap;data.groupCorridorMaximumExcessPercent=0;data.revision=revision;if(legacyQueue)data.unitOrderQueueLimit=64;foreach(var descriptor in transactionFormat==LegacyTransactionProfileFormat.Original254?LegacyTransactionProfileCodec.Fields:legacyQueue?LegacyQueueCodec.Fields:legacyMarch?LegacyMarchCodec.Fields:PlayableProfileMetadata.PreCrowdFields.Concat(OrbitalProfileMetadata.Fields))descriptor.Write(data,Number(r));foreach(var descriptor in PlayableProfileMetadata.WreckFields.Concat(PlayableProfileMetadata.HawkFields).Concat(PlayableProfileMetadata.FactoryFields).Concat(PlayableProfileMetadata.TankReverseFields))descriptor.Write(data,Number(r));if(crowdTerms)foreach(var descriptor in PlayableProfileMetadata.CrowdFields)descriptor.Write(data,Number(r));if(termVersion>=2&&Boolean(r)){int cap=r.ReadInt32();PlayableProfileMetadata.AccruedCreditField.Write(data,cap);}if(termVersion>=3)OrbitalProfileMetadata.MineEnemyClearanceField.Write(data,Number(r));
@@ -241,6 +303,7 @@ namespace Spacewars.Runtime
                     PlayableProfileMetadata.ResetNewUnitTerms(data);
                     if(termVersion>=12)foreach(var field in PlayableProfileMetadata.NewUnitTermFields)field.Write(data,Number(r));
                     if(termVersion>=13)foreach(var field in PlayableProfileMetadata.LeviathanFields)field.Write(data,Number(r));
+                    if(termVersion>=15)foreach(var field in PlayableProfileMetadata.BreacherFields)field.Write(data,Number(r));
                     data.typedCombat=termVersion>=14&&Boolean(r);
                     if(data.typedCombat)foreach(var field in PlayableProfileMetadata.TypedCombatFields)field.Write(data,Number(r));
                     var bound=PlayableProfile.Create(data,profile.AuthoredMap,name);if(termRows.ContainsKey(revision)||NativeBalanceFields.ValidateLiveDifference(profile,bound)!=null)throw new ArgumentException("Invalid transaction profile.");termRows.Add(revision,bound);}
@@ -271,10 +334,7 @@ namespace Spacewars.Runtime
                 var restoredRequests=d.navigation.RestoreWorldState(nav);
                 d.navigation.Crowd.ProductionEscape=d.GroundProductionEscape;
                 for(int i=0;i<count;i++){
-                    var intent=ReadPlayableRallyIntentState(r);int kind=r.ReadInt32(),exit=r.ReadInt32();bool hasGeometry=Boolean(r);long request=r.ReadInt64();
-                    if(intent==null||intent.Generation!=state.Generation||intent.Sequence<1||d.RallyProducer(intent.Building,intent.Owner)==null||kind<0||kind>=RallyKinds.Length||exit<0||exit>d.FactoryExitCandidates(d.buildings[intent.Building],RallyKinds[kind]).Length||d.rallyWork.ContainsKey(intent.Building))throw new ArgumentException("Invalid rally progress.");
-                    NavigationRequest bound=null;if(request!=0){bound=restoredRequests.SingleOrDefault(x=>x.Request==request&&x.Session==state.Generation);if(bound==null||bound.Entity!=-intent.Building||bound.Order!=intent.Sequence||!hasGeometry)throw new ArgumentException("Invalid rally request binding.");}
-                    d.rallyWork.Add(intent.Building,new RallyWork{Intent=intent,Kind=kind,Candidate=exit,Geometry=hasGeometry?geometry:null,RequestSequence=bound?.Request??0});
+                    d.ReadRallyProgress(r,state.Generation,geometry,restoredRequests);
                 }
                 d.rallyReceipts.AddRange(Array(r,()=>ReadPlayableCommandReceipt(r)));
                 d.units.RestoreLayout(Array(r,()=>r.ReadInt32()));d.buildings.RestoreLayout(Array(r,()=>r.ReadInt32()));d.centerDamage.RestoreLayout(Array(r,()=>r.ReadInt32()));d.rallyWork.RestoreLayout(Array(r,()=>r.ReadInt32()));if(d.DominationEnabled)d.ReadDominationState(r);d.ReadMatchHistory(r);d.ReadSpatialCompletionExtension(r);d.ReadTacticalQueueExtension(r,legacyQueue);d.ReadWreckScheduling(r);
@@ -284,7 +344,7 @@ namespace Spacewars.Runtime
                     d.incomeEvents.AddRange(Array(r,()=>Record(r,()=>new PlayableIncomeEvent(r.ReadInt64(),r.ReadInt32(),EnumValue<PlayableOwner>(r),EnumValue<PlayableBuildingKind>(r),new NavPoint(Number(r),Number(r)),Number(r)))));
                     foreach(var e in d.incomeEvents)if(e.Tick<0||e.Tick>d.Tick||e.BuildingId<=0||!d.HasOwner(e.Owner)||e.Amount<=0)throw new ArgumentException("Invalid income event.");
                 }
-                d.ReadCampaignState(r);d.ReadBuildingDestructions(r);d.ReadTeamSignals(r);d.ReadWrecks(r);d.ReadShkvalLaunches(r);d.ReadDefaultCombat(r);d.ReadOrbital(r);d.ReadShkvalDamage(r);d.ReadShkvalBlastTerms(r);d.ReadMines(r);d.ReadLingeringVision(r);d.ReadMineReserves(r);d.ReadProvingOpening(r);d.ReadDirectProjectileLaunches(r);d.ReadFlameHits(r);d.ReadAirMotionSources(r,transaction);d.ReadProjectileWarheads(r);return d;
+                d.ReadCampaignState(r);d.ReadBattleMarks(r);d.ReadBuildingDestructions(r);d.ReadTeamSignals(r);d.ReadWrecks(r);d.ReadShkvalLaunches(r);d.ReadDefaultCombat(r);d.ReadOrbital(r);d.ReadShkvalDamage(r);d.ReadShkvalBlastTerms(r);d.ReadMines(r);d.ReadLingeringVision(r);d.ReadMineReserves(r);d.ReadProvingOpening(r);d.ReadDirectProjectileLaunches(r);d.ReadFlameHits(r);d.ReadAirMotionSources(r,transaction);d.ReadProjectileWarheads(r);d.ReadAlliedOrders(r);return d;
             },transaction);
             foreach(var section in state.Vision){var v=UnpackPrivate(section,0,section.Length,ReadPlayableVisionState,transaction);if(v==null||!candidate.Owners.Any(x=>candidate.TeamOf(x)==v.Team)||candidate.visions.ContainsKey(v.Team))throw new ArgumentException("Invalid world vision binding.");var next=new PlayableVision(v.Team,profile.ArenaHalfExtent,profile.ArenaHalfExtent,profile.VisionCellSize,profile.FogEdgeFeather);next.RestoreState(v);candidate.visions.Add(v.Team,next);}
             foreach(var vision in candidate.visions.Values.Select(x=>x.CaptureState()))foreach(var relay in vision.KnownRelays)
@@ -390,10 +450,11 @@ namespace Spacewars.Runtime
             using var validationCapture=privateNavigation==null?navigation.CaptureOwnedState():null;
             var navState=privateNavigation??validationCapture;
             foreach(var order in navState.Orders)Require(order.Entity>0&&Ref(order.Entity),"navigation order reference");
-            foreach(var request in navState.Requests){Require(request.Entity!=0&&request.Entity!=int.MinValue&&Ref(Math.Abs(request.Entity)),"navigation request reference");Require(profile.Navigation.MatchesWireValues(request.ProfileValues,true),"navigation effective profile binding");}
+            foreach(var request in navState.Requests){Require(request.Entity!=0&&request.Entity!=int.MinValue&&
+                (Ref(Math.Abs(request.Entity))||request.Entity<0&&Ref((-request.Entity-1)/RallyKinds.Length+1)),"navigation request reference");Require(profile.Navigation.MatchesWireValues(request.ProfileValues,true),"navigation effective profile binding");}
             foreach(var point in navState.Reservations.Concat(navState.RetainedGoals))Require(units.ContainsKey(point.Entity),"navigation live intent binding");
             foreach(int index in navState.PendingRequestIndices)Require(units.ContainsKey(navState.Requests[index].Entity),"pending actor binding");
-            foreach(int index in navState.ProbeRequestIndices){var req=navState.Requests[index];Require(rallyWork.TryGetValue(-req.Entity,out var work)&&work.RequestSequence!=0&&work.RequestSequence==req.Request,"rally probe binding");}
+            foreach(int index in navState.ProbeRequestIndices){var req=navState.Requests[index];Require(rallyWork.Values.Any(work=>work.Lanes.Any(l=>l.Request==req.Request&&l.ProbeKey==-req.Entity)),"rally probe binding");}
             var shots=new System.Collections.Generic.HashSet<int>();foreach(var p in projectiles){Require(p!=null&&HasOwner(p.Faction)&&p.Id>0&&p.Id<nextProjectile&&shots.Add(p.Id)&&p.Owner>0&&Ref(p.Owner)&&Ref(p.Target)&&p.Damage>0,"projectile identity");if(p.Hawk!=null){Require((p.Kind==PlayableEntityKind.Hawk||p.Kind==PlayableEntityKind.Explorer)&&p.Spatial&&p.Hawk.Target==p.Target&&p.Hawk.RemainingLife>0&&p.Hawk.Position.Ground.Equals(p.Position)&&p.Hawk.Position.Y==p.Height,"hawk flight");}else if(p.Rocket!=null){var r=p.Rocket;Require(p.Kind==PlayableEntityKind.Shkval&&r.Flight!=null&&r.Elapsed>=0&&r.Elapsed<r.Flight.Duration&&r.Radius==Terms(p.TermsRevision).ShkvalProjectileRadius&&(!r.UsesBlastUpgrade||r.Launch!=null)&&r.BlastRadius==(r.UsesBlastUpgrade?PlayableUnitRules.ShkvalBlastRadius(Terms(p.TermsRevision),r.Launch.Upgraded):Terms(p.TermsRevision).ShkvalBlastRadius)&&r.MarkerStartRadius==Terms(p.TermsRevision).ShkvalMarkerStartRadius&&r.MarkerOpacity==Terms(p.TermsRevision).ShkvalMarkerOpacity&&r.BuildingHeight==Terms(p.TermsRevision).ShkvalBuildingCollisionHeight&&r.Predicted.Progress>=0&&r.Predicted.Progress<=1&&Ref(r.Predicted.BuildingId),"rocket flight");}else Require(p.Speed>0&&p.Radius>=0&&p.Remaining>0,"shell flight");}
             foreach(var d in centerDamage.Values)Require(d.Generation==navigation.Generation&&d.Tick>=0&&d.Tick<=Tick&&d.Damage>0&&d.AttackerId>0&&Ref(d.AttackerId)&&d.CenterId>0&&Ref(d.CenterId)&&(!buildings.TryGetValue(d.CenterId,out var b)||(b.Owner==d.Owner&&TerritoryRules.Center(b.Kind))),"center damage fact");
             foreach(var i in impacts)Require(i!=null&&HasOwner(i.Owner)&&i.Id>0&&i.Id<nextProjectile&&i.Tick>=0&&i.Tick<=Tick&&i.Radius>0&&i.VisibleMask>=0&&i.VisibleMask<=(1<<ownerCredits.Count)-1,"impact fact");

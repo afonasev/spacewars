@@ -19,8 +19,8 @@ namespace Spacewars.Tests.PlayMode
     {
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
         GameObject host;PlayableBootstrap app;PlayableRuntime runtime;
-        static readonly string[] Names={"Нулевой док","Базальтовый венец","Забытое нагорье","Белый меридиан","Огненный разлом","Нова-Сити","Рубиновая котловина","Полигон","Переправа","Море Молчания",NereidaMap.DisplayName};
-        static readonly int[] Counts={2,1,4,2,2,3,4,4,2,3,4};
+        static readonly string[] Names={"Нулевой док","Базальтовый венец","Забытое нагорье","Белый меридиан","Огненный разлом","Нова-Сити","Рубиновая котловина","Полигон","Переправа","Море Молчания",NereidaMap.DisplayName,ThermalRiftMap.DisplayName};
+        static readonly int[] Counts={2,1,4,2,2,3,4,4,2,3,4,2};
         T Get<T>(string name)=>(T)typeof(PlayableBootstrap).GetField(name,F).GetValue(app);
         void Call(string name)=>typeof(PlayableBootstrap).GetMethod(name,F).Invoke(app,null);
         IEnumerator Wait(Func<bool> ready,double seconds,string label){double until=Time.realtimeSinceStartupAsDouble+seconds;while(!ready()&&Time.realtimeSinceStartupAsDouble<until)yield return null;Assert.True(ready(),label);}
@@ -92,7 +92,7 @@ namespace Spacewars.Tests.PlayMode
             using var log=new StreamWriter(Path.Combine(output,"basalt-human.txt")){AutoFlush=true};
             var author=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("Spacewars.Editor.PreparedMapsAuthoring")).First(t=>t!=null);
             var p=(PlayableProfile)author.GetMethod("Profile").Invoke(null,new object[]{"BasaltCrown"});
-            Assert.AreEqual(27,p.Revision);
+            Assert.AreEqual(28,p.Revision);
             Assert.AreEqual(15,p.RelayCaptureSeconds);
             log.WriteLine("Default @"+p.Revision+" relay.captureSeconds="+p.RelayCaptureSeconds);
             var setup=new NativeLobbyConfiguration{BasaltCrown=true,HasExplicitSeed=true,ExplicitSeed=3112026,Participants=new List<NativeLobbyParticipant>{

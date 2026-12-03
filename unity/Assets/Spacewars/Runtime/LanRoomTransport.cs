@@ -19,7 +19,7 @@ namespace Spacewars.Runtime
     {
         internal const int MaxMessageBytes = 2 * 1024 * 1024;
         private const int MaxControlMessages = 64;
-        private const int FrameBudget = 256 * 1024;
+        internal const int FrameBudget = 256 * 1024;
         private readonly Socket socket;
         private readonly Queue<byte[]> controls = new Queue<byte[]>();
         private readonly byte[] header = new byte[4];
@@ -194,7 +194,8 @@ namespace Spacewars.Runtime
 
     internal sealed class LanRoomDiscovery : IDisposable
     {
-        private const int DiscoveryPort = 42543;
+        private const int DefaultDiscoveryPort = 42543;
+        private readonly int discoveryPort = DefaultDiscoveryPort;
         private const int DatagramSize = 1024;
         private static readonly byte[] Query = { 83, 87, 76, 65, 78, 1 };
         private readonly Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -202,11 +203,16 @@ namespace Spacewars.Runtime
 
         internal LanRoomDiscovery(bool host)
         {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (int.TryParse(Environment.GetEnvironmentVariable("SPACEWARS_QA_LAN_DISCOVERY_PORT"), out int qaPort)
+                && qaPort >= 1024 && qaPort <= 65535)
+                discoveryPort = qaPort;
+#endif
             try
             {
                 socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.Broadcast, true);
                 if (host) socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-                socket.Bind(new IPEndPoint(IPAddress.Any, host ? DiscoveryPort : 0));
+                socket.Bind(new IPEndPoint(IPAddress.Any, host ? discoveryPort : 0));
                 socket.Blocking = false;
             }
             catch { socket.Dispose(); throw; }
@@ -214,8 +220,8 @@ namespace Spacewars.Runtime
 
         internal void Search()
         {
-            Send(Query, new IPEndPoint(IPAddress.Broadcast, DiscoveryPort));
-            Send(Query, new IPEndPoint(IPAddress.Loopback, DiscoveryPort));
+            Send(Query, new IPEndPoint(IPAddress.Broadcast, discoveryPort));
+            Send(Query, new IPEndPoint(IPAddress.Loopback, discoveryPort));
         }
 
         internal void Reply(byte[] announcement) => Read((count, sender) =>

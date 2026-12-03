@@ -130,8 +130,7 @@ namespace Spacewars.Runtime
         }
         private bool InFootprint(Building b,NavPoint point,double unitRadius)
         {
-            double radius=BuildingRadius(b.Kind)+unitRadius;
-            return Math.Abs(point.X-b.Position.X)<=radius&&Math.Abs(point.Z-b.Position.Z)<=radius;
+            return TerritoryRules.InFootprint(b.Position,BuildingRadius(b.Kind),point,unitRadius);
         }
         private void AdvanceFoundations()
         {
@@ -145,7 +144,7 @@ namespace Spacewars.Runtime
                     if(!TryActor(u.Id,out var n)||!InFootprint(b,n.Position,n.Radius))continue;
                     occupied=true;
                     if(u.Owner!=b.Owner){enemy=true;continue;}
-                    if(b.Evacuated.Contains(u.Id)&&(n.Moving||navigation.IsPending(u.Id)))continue;
+                    if(b.Evacuated.Contains(u.Id)&&LeavingFoundation(b,n))continue;
                     if(elapsed<b.RetryAt)continue;
                     if(TryEvacuate(b,u,n.Position))b.Evacuated.Add(u.Id);
                 }
@@ -153,6 +152,17 @@ namespace Spacewars.Runtime
                 foundations.Add(b);
             }
             if(foundations.Count>0&&TryRebuildGeometry(foundations))foreach(var b in foundations)Sound(PlayableSoundKind.ConstructionStarted,b.Position,PlayableEntityKind.Tank,b.Owner,true);
+        }
+        private bool LeavingFoundation(Building b,NavUnit actor)
+        {
+            if(actor.Moving&&!InFootprint(b,actor.Goal,actor.Radius))return true;
+            var pending=navigation.PendingRequestFor(actor.Id);
+            return pending!=null&&EvacuationGoal(b,pending.Goal,actor.Radius);
+        }
+        private bool EvacuationGoal(Building b,NavPoint goal,double unitRadius)
+        {
+            double reach=BuildingRadius(b.Kind)+unitRadius+profile.EvacuationClearance+profile.Navigation.ArrivalSlotSpacing;
+            return !InFootprint(b,goal,unitRadius)&&Distance(b.Position,goal)<=reach;
         }
         private bool TryEvacuate(Building b,Unit u,NavPoint from)
         {
@@ -165,7 +175,7 @@ namespace Spacewars.Runtime
                 var target=new NavPoint(b.Position.X+Math.Cos(angle)*radius,b.Position.Z+Math.Sin(angle)*radius);
                 if(InFootprint(b,target,unitRadius)||!Geometry.IsFree(target,unitRadius)||!navigation.Crowd.CanPlace(target,unitRadius))continue;
                 var allocated=navigation.AllocateArrivalSlots(target,new[]{u.Id});
-                if(allocated.Length!=1||InFootprint(b,allocated[0],unitRadius))continue;
+                if(allocated.Length!=1||!EvacuationGoal(b,allocated[0],unitRadius))continue;
                 // Evacuation replaces the old command: retaining its common-point
                 // group can mark this unit Arrived while it is still on the pad.
                 if(navigation.MoveGroup(new[]{u.Id},allocated)){

@@ -196,9 +196,8 @@ namespace Spacewars.Presentation
                 art.style.left=active?new StyleLength(0f):new StyleLength(Length.Percent(50));
                 art.style.marginLeft=active?0:-size/2;art.style.top=0;art.style.width=size;art.style.height=size;
             }
-            // Repeat is part of the title, so it follows short names without a vacant fixed-width gap.
             var titleRow=button.Q("order-title-row");if(titleRow==null){titleRow=new VisualElement{name="order-title-row",pickingMode=PickingMode.Ignore};titleRow.style.position=Position.Absolute;titleRow.style.flexDirection=FlexDirection.Row;titleRow.style.alignItems=Align.Center;titleRow.style.height=18;button.Add(titleRow);}
-            titleRow.style.left=active?p.dockOrderHeight:4;titleRow.style.right=4;titleRow.style.top=active?titleTop:p.dockOrderHeight-18;titleRow.style.height=active?titleHeight:18;titleRow.style.display=active||repeat?DisplayStyle.Flex:DisplayStyle.None;
+            titleRow.style.left=active?p.dockOrderHeight:4;titleRow.style.right=4;titleRow.style.top=active?titleTop:p.dockOrderHeight-18;titleRow.style.height=active?titleHeight:18;titleRow.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
             var caption=button.Q<Label>("order-name");if(caption==null){caption=new Label{name="order-name",pickingMode=PickingMode.Ignore};caption.style.flexShrink=1;caption.style.flexGrow=0;caption.style.minWidth=0;caption.style.marginLeft=caption.style.marginRight=caption.style.marginTop=caption.style.marginBottom=0;caption.style.paddingLeft=caption.style.paddingRight=0;caption.style.unityTextAlign=TextAnchor.MiddleLeft;caption.style.fontSize=10;caption.style.color=OrbitalTheme.Ink;caption.style.whiteSpace=WhiteSpace.NoWrap;caption.style.overflow=Overflow.Hidden;caption.style.textOverflow=TextOverflow.Ellipsis;titleRow.Add(caption);}
             caption.text=title??glyph;
             var state=button.Q<Label>("order-status");if(state==null){state=new Label{name="order-status",pickingMode=PickingMode.Ignore};state.style.position=Position.Absolute;state.style.whiteSpace=WhiteSpace.NoWrap;button.Add(state);}
@@ -210,7 +209,25 @@ namespace Spacewars.Presentation
             state.style.bottom=active?new StyleLength(contentBottom):new StyleLength(StyleKeyword.Auto);
             var rail=button.Q("order-progress-rail");if(rail==null){rail=new VisualElement{name="order-progress-rail",pickingMode=PickingMode.Ignore};rail.style.position=Position.Absolute;rail.style.left=8;rail.style.right=8;rail.style.bottom=railBottom;rail.style.overflow=Overflow.Hidden;rail.style.borderTopLeftRadius=rail.style.borderTopRightRadius=rail.style.borderBottomLeftRadius=rail.style.borderBottomRightRadius=2;rail.style.height=railHeight;rail.style.backgroundColor=OrbitalTheme.Line;var fill=new VisualElement{name="order-progress",pickingMode=PickingMode.Ignore};fill.style.height=railHeight;fill.style.backgroundColor=OrbitalTheme.Cyan;rail.Add(fill);button.Add(rail);}
             rail.style.display=active?DisplayStyle.Flex:DisplayStyle.None;rail[0].style.width=Length.Percent((float)(Math.Max(0,Math.Min(1,progress))*100));
-            var badge=button.Q<Label>("repeat-badge");if(badge==null){badge=new Label("∞"){name="repeat-badge",pickingMode=PickingMode.Ignore};badge.style.flexShrink=0;badge.style.width=14;badge.style.fontSize=13;badge.style.marginLeft=3;badge.style.marginRight=badge.style.marginTop=badge.style.marginBottom=0;badge.style.paddingLeft=badge.style.paddingRight=0;badge.style.color=OrbitalTheme.Cyan;titleRow.Add(badge);}badge.style.display=repeat?DisplayStyle.Flex:DisplayStyle.None;
+            var badge=button.Q<Label>("repeat-badge");
+            if(badge==null)
+            {
+                badge=new Label("∞"){name="repeat-badge",pickingMode=PickingMode.Ignore};
+                badge.style.position=Position.Absolute;
+                badge.style.marginLeft=badge.style.marginRight=badge.style.marginTop=badge.style.marginBottom=0;
+                badge.style.paddingLeft=badge.style.paddingRight=badge.style.paddingTop=badge.style.paddingBottom=0;
+                badge.style.unityTextAlign=TextAnchor.MiddleCenter;
+                badge.style.color=OrbitalTheme.Cyan;
+                badge.style.unityTextOutlineColor=Color.black;
+                badge.style.unityTextOutlineWidth=.75f;
+                button.Add(badge);
+            }
+            badge.style.left=icon.style.left;
+            badge.style.marginLeft=icon.style.marginLeft;
+            badge.style.top=icon.style.top;
+            badge.style.width=badge.style.height=p.dockOrderHeight;
+            badge.style.fontSize=p.dockOrderHeight*.55f;
+            badge.style.display=repeat?DisplayStyle.Flex:DisplayStyle.None;
 
         }
     }

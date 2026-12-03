@@ -10,17 +10,24 @@ using UnityEngine.TestTools;
 
 public sealed class RelayGroundPavingTests
 {
-    static readonly string[] Maps = {"MossHighland","WhiteMeridian","Foundry","AntennaCity","DeafMirror","CrimsonGrove","AiTest","ThreeCrossings","NullDock","BasaltCrown"};
+    static readonly string[] Maps = {"MossHighland","WhiteMeridian","Foundry","AntennaCity","DeafMirror","CrimsonGrove","AiTest","ThreeCrossings","NullDock","BasaltCrown","Nereida"};
 
-    static void CheckMeridianRims(PlayableWorld world, PlayableProfile profile)
+    static void CheckCaptureRims(PlayableWorld world, PlayableProfile profile)
     {
         var sites = profile.AuthoredMap.Sites(profile).Where(s => s.Kind == PlayableBuildingKind.RelayTower).ToArray();
-        Assert.AreEqual(2, sites.Length);
+        bool onIce = profile.AuthoredMap is NereidaMap;
+        Assert.AreEqual(onIce ? 4 : 2, sites.Length);
         foreach (var site in sites)
         {
             var node = world.GraphicsRoot.Find("Relay ground " + site.Id);
             Assert.IsNotNull(node);
             var texture = (Texture2D)node.GetComponent<MeshRenderer>().sharedMaterial.GetTexture("_MainTex");
+            if (onIce)
+            {
+                Assert.AreEqual("Nereida", texture.name);
+                var plate = texture.GetPixelBilinear(.60f, .52f);
+                Assert.Greater(plate.b, plate.r, "The relay on the ice uses blued steel.");
+            }
             var mesh = node.GetComponent<MeshFilter>().sharedMesh;
             // Recover world-to-UV from the actual projected mesh, including its rotation.
             var vertices = mesh.vertices;
@@ -41,7 +48,7 @@ public sealed class RelayGroundPavingTests
                     float u = Vector3.Dot(offset,axisU)/axisU.sqrMagnitude;
                     float v = Vector3.Dot(offset,axisV)/axisV.sqrMagnitude;
                     Assert.AreEqual(fraction < 1, texture.GetPixelBilinear(u,v).a >= .5f, $"paint site={site.Id} angle={i} radius={radius}");
-                    Assert.AreEqual(fraction < 1 ? GroundTrailSurfaceKind.Hard : GroundTrailSurfaceKind.Salt, world.TrailSurface(point));
+                    Assert.AreEqual(fraction < 1 || onIce ? GroundTrailSurfaceKind.Hard : GroundTrailSurfaceKind.Salt, world.TrailSurface(point));
                 }
             }
         }
@@ -68,15 +75,15 @@ public sealed class RelayGroundPavingTests
                 if(mapKey=="ThreeCrossings")
                     Assert.AreEqual(GroundTrailSurfaceKind.Soil,world.TrailSurface(new NavPoint(site.Position.X,site.Position.Z+p.RelayCaptureRadius*.7)));
             }
-            if(mapKey=="WhiteMeridian")
+            if(mapKey=="WhiteMeridian" || mapKey=="Nereida")
             {
-                CheckMeridianRims(world,p);
+                CheckCaptureRims(world,p);
                 var data=p.CopyData();
                 data.relayCaptureRadius=p.RelayCaptureRadius*.5;
                 var smaller=PlayableProfile.Create(data,p.AuthoredMap);
                 world.Rebind(smaller);
                 yield return null;
-                CheckMeridianRims(world,smaller);
+                CheckCaptureRims(world,smaller);
                 world.Rebind(p);
             }
             if(mapKey=="AiTest")

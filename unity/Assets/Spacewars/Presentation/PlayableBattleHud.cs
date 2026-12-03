@@ -240,7 +240,7 @@ namespace Spacewars.Presentation
             if(!controller&&action.Sector.Hold=="sell"&&!hold){if(confirmSaleBuilding!=battleAnchor){confirmSaleBuilding=battleAnchor;notice="Нажмите «Продать здание» ещё раз для подтверждения";return;}command=action.HoldCommand;confirmSaleBuilding=0;}
             if(command==null)return;
             if(action.Sector.Hold!="sell")confirmSaleBuilding=0;
-            if(BotSeat||runtime==null)return;
+            if(BotSeat||(runtime==null&&!RemoteMatch))return;
             var intent=new PlayableCommand(generation,0,LocalOwnerId,command.Kind,command.Entities,command.Point,targetId:command.Target,siteId:command.Site,slotId:command.Slot,parentId:command.Parent,buildingKind:command.Building,unitKind:command.Unit,researchKind:command.Research);
             QueueHumanIntent(intent,(sent,result)=>{
             noticeSequence=sent.Sequence;notice=result.Accepted?"":Friendly(result.Status);Record("radial "+id+" kind="+command.Kind+" admission="+result.Status);

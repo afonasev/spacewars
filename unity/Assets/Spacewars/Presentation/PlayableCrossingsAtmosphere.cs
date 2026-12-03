@@ -8,6 +8,8 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableBootstrap
     {
         static readonly int CityWetness = Shader.PropertyToID("_NovaCityWetness");
+        static readonly int CloudShape = Shader.PropertyToID("_CloudShape");
+        static readonly int HighlandWeather = Shader.PropertyToID("_HighlandWeather");
         CrossingsAtmosphere atmosphere;
         CrossingsWeatherField weatherField;
         PlayableWorld fieldWorld;
@@ -33,15 +35,18 @@ namespace Spacewars.Presentation
         {
             if (localCoordinator != null) return;
             var map = profile?.AuthoredMap;
+            bool polar = map is NereidaMap;
+            bool highland = map is MossHighlandMap;
+            string resource = CrossingsAtmosphereProfile.MapResource(map);
+            bool airless = map is NullDockMap || map is DeafMirrorMap;
             bool city = map is AntennaCityMap;
-            bool meridian = map is WhiteMeridianMap;
             bool foundry = map is FoundryMap;
             if (inLobby || preparing || returningToLobby || quitting || runtime == null ||
-                (!city && !meridian && !foundry && !(map is ThreeCrossingsMap)) || view == null || !cameraView)
+                resource == null || view == null || !cameraView)
             {
                 if (atmosphere != null)
                 {
-                    if (atmosphereSun && (city || meridian || foundry || map is ThreeCrossingsMap))
+                    if (atmosphereSun && resource != null)
                         ActiveLighting.ApplyScene(atmosphereSun);
                     EndAtmosphere();
                 }
@@ -54,12 +59,15 @@ namespace Spacewars.Presentation
             if (runtime != atmosphereRuntime || atmosphere == null)
             {
                 EndAtmosphere();
-                atmosphere = new CrossingsAtmosphere(CrossingsAtmosphereProfile.Load(city, meridian, foundry), runtime.MatchSeed);
+                atmosphere = new CrossingsAtmosphere(CrossingsAtmosphereProfile.LoadResource(resource), runtime.MatchSeed);
+                var sky = atmosphere.Profile;
+                Shader.SetGlobalVector(CloudShape, new Vector4(Mathf.Clamp(sky.cloudEdgeInset, 0, .17f),
+                    1f/Mathf.Max(1f, sky.cloudCellMetres), Mathf.Clamp01(sky.cloudShadowStrength), 0));
                 atmosphereRuntime = runtime;
                 atmosphereSun = GetComponentsInChildren<Light>().FirstOrDefault(light => light.type == LightType.Directional);
                 daylightAdvancing = CrossingsAtmosphere.DaylightEnabled;
                 skySeconds = daylightAdvancing ? seconds : 0;
-                if (!NativeSilentStartup.IsSilent && CrossingsAtmosphere.WeatherEnabled)
+                if (!airless && !atmosphere.Profile.cloudOnly && !NativeSilentStartup.IsSilent && CrossingsAtmosphere.WeatherEnabled)
                     LoadWeatherLoops();
                 displayedSkySeconds = skySeconds;
                 previousSkyTickSeconds = seconds;
@@ -82,8 +90,8 @@ namespace Spacewars.Presentation
 #endif
             displayedSkySeconds = snap ? skySeconds : displayedSkySeconds + error * (1 - System.Math.Exp(-Time.unscaledDeltaTime * 8));
             // Graphics settings can rebind the initial palette while the match clock is frozen.
-            bool rebound = (meridian || foundry) && atmosphereSun && atmosphereSun.transform.rotation != appliedSunRotation;
-            float cloudCover = foundry ? 0 : strengths.x;
+            bool rebound = atmosphereSun && atmosphereSun.transform.rotation != appliedSunRotation;
+            float cloudCover = foundry || polar ? 0 : strengths.x;
             if (atmosphereSun && (rebound || System.Math.Abs(displayedSkySeconds - appliedSkySeconds) >= .004 ||
                 Mathf.Abs(cloudCover - appliedRain) >= .002f || (cloudCover == 0 && appliedRain != 0)))
             {
@@ -92,7 +100,9 @@ namespace Spacewars.Presentation
                 appliedSkySeconds = displayedSkySeconds;
                 appliedRain = cloudCover;
             }
-            if (city)
+            if (airless) return;
+            bool rainSurface = highland || city || map is ThreeCrossingsMap || map is CrimsonGroveMap;
+            if (rainSurface || atmosphere.Profile.dryClouds)
             {
                 bool showWet = CrossingsAtmosphere.WeatherEnabled;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -101,7 +111,12 @@ namespace Spacewars.Presentation
                 double sample = showWet ? seconds : double.NegativeInfinity;
                 if (sample != wetnessClock)
                 {
-                    Shader.SetGlobalFloat(CityWetness, showWet ? atmosphere.RoadWetness(seconds, strengths.x) : 0);
+                    float wetness = showWet && rainSurface ? atmosphere.RoadWetness(seconds, strengths.x) : 0;
+                    float clouds = highland ? 1 : atmosphere.DryCloudCover(seconds);
+                    Shader.SetGlobalFloat("_FrontierWetness", wetness);
+                    if (highland || atmosphere.Profile.dryClouds) Shader.SetGlobalVector(HighlandWeather, showWet
+                        ? new Vector4((float)seconds, clouds, highland ? wetness : 0, strengths.x) : Vector4.zero);
+                    if (city) Shader.SetGlobalFloat(CityWetness, wetness);
                     wetnessClock = sample;
                 }
             }
@@ -125,7 +140,7 @@ namespace Spacewars.Presentation
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if (RevealWeatherForInspection) seat.weatherField.RevealForInspection();
 #endif
-            seat.weatherField.Draw(seat.cameraView, seconds, strengths);
+            seat.weatherField.Draw(seat.cameraView, seconds, strengths, atmosphere.SnowfallAt(seconds));
         }
 
         void MixWeather(Vector3 strengths, bool active)
@@ -154,14 +169,14 @@ namespace Spacewars.Presentation
                 MixWeatherLoop(ref weatherWind, windLoop, gain * (.09f + .21f * strengths.x + .7f * strengths.y));
                 return;
             }
-            MixWeatherLoop(ref weatherRain, rainLoop, gain * strengths.x);
+            if (!atmosphere.Profile.IsPolar) MixWeatherLoop(ref weatherRain, rainLoop, gain * strengths.x);
             MixWeatherLoop(ref weatherWind, windLoop, gain * (strengths.y + .24f * strengths.z));
         }
 
         void LoadWeatherLoops()
         {
             rumbleLoop = atmosphere.Profile.volcanicAsh ? Resources.Load<AudioClip>("FoundryRumble") : null;
-            rainLoop = atmosphere.Profile.IsMeridian || atmosphere.Profile.volcanicAsh ? null : Resources.Load<AudioClip>("CrossingsRain");
+            rainLoop = atmosphere.Profile.IsPolar || atmosphere.Profile.IsBasalt || atmosphere.Profile.IsMeridian || atmosphere.Profile.volcanicAsh ? null : Resources.Load<AudioClip>("CrossingsRain");
             windLoop = Resources.Load<AudioClip>("CrossingsWind");
         }
 
@@ -186,7 +201,10 @@ namespace Spacewars.Presentation
 
         void EndAtmosphere()
         {
+            if (atmosphere?.Profile.IsHighland == true || atmosphere?.Profile.dryClouds == true) Shader.SetGlobalVector(HighlandWeather, Vector4.zero);
             if (atmosphere?.Profile.urbanRain == true) Shader.SetGlobalFloat(CityWetness, 0);
+            Shader.SetGlobalFloat("_FrontierWetness", 0);
+            Shader.SetGlobalVector(CloudShape, Vector4.zero);
             atmosphere = null;
             atmosphereRuntime = null;
             fieldWorld = null;

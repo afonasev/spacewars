@@ -21,10 +21,10 @@ namespace Spacewars.Tests.PlayMode
             try{
                 var store=new NativeBalanceStore(PlayableProfile.Default,Path.Combine(output,"lab-controls.json"));store.Copy("Whole vehicle tracks");var view=new NativeBalanceView(root,navigation,store,()=>{});
                 view.Page.Q<TextField>("lab-search").value="visual.modelDetail";
-                Assert.IsNull(root.Q<TextField>("visual.modelDetail.trailCrowdThreshold"));
+                Assert.IsNull(root.Q<TextField>("visual.modelDetail.trailLargeCrowdThreshold"));
                 Assert.IsNull(root.Q<TextField>("visual.modelDetail.trailLargeCrowdDivisor"));
                 Assert.IsNull(root.Q<TextField>("visual.modelDetail.trailHideZoom"));
-                Assert.AreEqual(20,store.SelectedModelDetail.trailCrowdThreshold);
+                Assert.AreEqual(40,store.SelectedModelDetail.trailLargeCrowdThreshold);
                 Assert.AreEqual(4,store.SelectedModelDetail.trailLargeCrowdDivisor);
                 Assert.AreEqual(18,store.SelectedModelDetail.trailHideZoom);
             }finally{navigation.Dispose();root.Clear();}

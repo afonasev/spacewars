@@ -12,7 +12,7 @@ namespace Spacewars.Presentation
     {
         internal static readonly Color InvalidOrbitalPreview = new Color(1,.3f,.15f);
         private int scanTargetAbility=1;
-        private double TargetPreviewRadius=>NuclearTargeting?ScanData.orbitalNuclearRadius:RepairNanobotsTargeting?ScanData.orbitalNanobotsRadius:scanTargetAbility==OrbitalAbilities.Stasis?ScanData.orbitalStasisRadius:scanTargetAbility==OrbitalAbilities.SystemFailure?ScanData.orbitalSystemFailureRadius:scanTargetAbility==2?ScanData.orbitalMineBlastRadius:ScanData.orbitalScanRadius;
+        private double TargetPreviewRadius=>NuclearTargeting||MatrixTargeting?ScanData.orbitalNuclearRadius:RepairNanobotsTargeting?ScanData.orbitalNanobotsRadius:scanTargetAbility==OrbitalAbilities.Stasis?ScanData.orbitalStasisRadius:scanTargetAbility==OrbitalAbilities.SystemFailure?ScanData.orbitalSystemFailureRadius:scanTargetAbility==2?ScanData.orbitalMineBlastRadius:ScanData.orbitalScanRadius;
         private bool BoostTargeting=>scanTargetAbility==OrbitalAbilities.AcceleratedProduction;
         private bool scanTargeting,scanTargetPad,scanReleased,scanPendingTab;
         private long scanPendingSequence=-1,scanAppliedTick=-1,scanGeneration=-1;
@@ -25,6 +25,7 @@ namespace Spacewars.Presentation
         private void BeginOrbitalTarget(bool pad,int ability)
         {
             if(ReinforcementTargeting&&ability!=OrbitalAbilities.Reinforcement)CancelScanTarget();
+            confirmedMatrixCenter=null;
             abilityTargetFailure=null;abilityCompletionUntil=0;scanTargetAbility=ability;scanTargetPad=pad;scanTargeting=true;scanReleased=false;scanGeneration=generation;
             if(orbitalOpen)CloseOrbital();input.ClearMode();battleGestures.Cancel();battleRing.style.display=DisplayStyle.None;root.Focus();
             notice=""; // The persistent targeting header owns ability instructions.
@@ -54,7 +55,7 @@ namespace Spacewars.Presentation
         private void ConfirmScan(NavPoint point,bool tab)=>ConfirmOrbitalTarget(point,tab,0);
         private void ConfirmOrbitalTarget(NavPoint point,bool tab,int entityId)
         {
-            if(!scanTargeting||scanPendingSequence>=0||!CanOrbital)return;
+            if(!scanTargeting||scanPendingSequence>=0||confirmedMatrixCenter.HasValue||!CanOrbital)return;
             if(scanTargetAbility==OrbitalAbilities.ControlHack&&entityId==0)entityId=HackTargetAt(point);
             if(scanTargetAbility==OrbitalAbilities.ControlHack&&entityId==0){notice="Нужна видимая вражеская шахта или юнит";abilityTargetFailure=notice;return;}
             if(scanTargetAbility==OrbitalAbilities.ControlHack){
@@ -68,18 +69,21 @@ namespace Spacewars.Presentation
             }
             if(scanTargetAbility==OrbitalAbilities.SystemFailure&&!view.Vision.IsVisible(point)){notice="Сбой систем — только в текущем обзоре";abilityTargetFailure=notice;return;}
             if(scanTargetAbility==2&&view.Vision.IsVisible(point)&&MineTooCloseToVisibleEnemy(point))return;
-            if(ReinforcementTargeting||scanTargetAbility==OrbitalAbilities.Stasis||RepairNanobotsTargeting||NuclearTargeting)
+            if(ReinforcementTargeting||scanTargetAbility==OrbitalAbilities.Stasis||RepairNanobotsTargeting||MatrixTargeting||NuclearTargeting)
             {
                 var feedback=AbilityTargetFeedback(point,entityId,out bool allowed);
                 if(!allowed){abilityTargetFailure=feedback;return;}
             }
             abilityTargetFailure=null;
             var intent=new PlayableCommand(generation,0,LocalOwnerId,PlayableCommandKind.UseOrbital,scanTargetAbility==OrbitalAbilities.ControlHack||BoostTargeting||scanTargetAbility==OrbitalAbilities.Stasis&&StasisHawk(entityId)!=null?new[]{entityId}:null,target:point,targetId:scanTargetAbility);
-            if((RepairNanobotsTargeting||NuclearTargeting||scanTargetAbility==OrbitalAbilities.Stasis&&StasisHawk(entityId)==null) &&
+            if((RepairNanobotsTargeting||MatrixTargeting||NuclearTargeting||scanTargetAbility==OrbitalAbilities.Stasis&&StasisHawk(entityId)==null) &&
                 TryRepairTarget(point,out var repairLocation))
+            {
                 intent=intent.WithResolvedLocation(repairLocation);
+                if(MatrixTargeting)confirmedMatrixCenter=repairLocation;
+            }
             QueueHumanIntent(intent,(sent,result)=>{
-            if(!result.Accepted){notice=Friendly(result.Status);return;}
+            if(!result.Accepted){confirmedMatrixCenter=null;notice=Friendly(result.Status);return;}
             scanPendingSequence=sent.Sequence;scanPendingPoint=point;scanPendingTab=tab;noticeSequence=sent.Sequence;});
         }
         private void ObserveScanReceipts(IEnumerable<PlayableCommandReceipt> receipts)
@@ -88,6 +92,7 @@ namespace Spacewars.Presentation
             if(scanPendingSequence<0)return;
             var receipt=receipts.FirstOrDefault(r=>r.Sequence==scanPendingSequence&&r.OwnerId==LocalOwnerId);if(receipt==null)return;
             if(receipt.Status!=PlayableCommandStatus.Applied){
+                confirmedMatrixCenter=null;
                 scanPendingSequence=-1;
                 notice=scanTargetAbility==2
                     ? view.Vision.IsVisible(scanPendingPoint)&&MineTooCloseToVisibleEnemy(scanPendingPoint)?MineTooCloseMessage:"Здесь нельзя установить мину"
@@ -133,7 +138,7 @@ namespace Spacewars.Presentation
             CompleteScanReceipt();
             UpdateAbilityTargetingHud();
             if(scanLayer==null){scanLayer=new VisualElement{name="orbital-scan-world",pickingMode=PickingMode.Ignore};AbsoluteFill(scanLayer);scanLayer.style.overflow=Overflow.Hidden;scanLayer.generateVisualContent+=DrawScanWorld;root.Insert(0,scanLayer);}
-            NavPoint? preview=ScanPreviewPoint();UpdateRepairSigns();UpdateNuclearPresentation();bool paint=view.Orbital.NuclearStrikes.Count>0||view.Orbital.RepairRims.Count>0||repairSigns.Count>0||view.ScanTriangles.Count>0||view.ScanLines.Count>0||preview.HasValue||scanTargeting&&(scanTargetAbility==OrbitalAbilities.ControlHack||BoostTargeting);
+            NavPoint? preview=ScanPreviewPoint();UpdateRepairSigns();UpdateNuclearPresentation();UpdateMatrixModels();bool paint=view.Orbital.MatrixPulses.Count>0||view.Orbital.MatrixUnits.Count>0||view.Orbital.NuclearStrikes.Count>0||view.Orbital.RepairRims.Count>0||repairSigns.Count>0||view.ScanTriangles.Count>0||view.ScanLines.Count>0||preview.HasValue||scanTargeting&&(scanTargetAbility==OrbitalAbilities.ControlHack||BoostTargeting);
             bool show=paint&&!mapOpen&&!inLobby&&!preparing&&!MenuOwnsInput&&!ResultsVisible;
             scanLayer.style.display=show?DisplayStyle.Flex:DisplayStyle.None;if(show)scanLayer.MarkDirtyRepaint();if(!paint)scanProjectionCache.Clear();
             SetOrbitalMapPreview(compactMap,preview);
@@ -153,9 +158,13 @@ namespace Spacewars.Presentation
         {
             if(map==null)return;
             int? count=point.HasValue&&scanTargetAbility==OrbitalAbilities.Stasis?StasisPreviewTargets(point.Value).Length:(int?)null;
-            bool blocked=point.HasValue&&(count.HasValue?count.Value==0:(scanTargetAbility==2||RepairNanobotsTargeting||NuclearTargeting)&&!abilityTargetValid);
+            bool blocked=point.HasValue&&(count.HasValue?count.Value==0:(scanTargetAbility==2||RepairNanobotsTargeting||MatrixTargeting||NuclearTargeting)&&!abilityTargetValid);
             map.SetNuclearPreview(NuclearTargeting&&point.HasValue,blocked?abilityTargetStatus?.text:null);
             map.SetScanPreview(ReinforcementTargeting?null:point,TargetPreviewRadius,blocked,count);
+            var matrixTargets=point.HasValue && MatrixTargeting && !blocked && TryRepairTarget(point.Value,out var center)
+                ? MatrixPreview(center).Select(unit=>unit.Position).ToArray() : Array.Empty<NavPoint>();
+            var publicPulses=map==sharedLocalMap&&sharedMapHasOpposingTeams?Array.Empty<MatrixPulseView>():view.Orbital.MatrixPulses;
+            map.SetMatrixOverlay(matrixTargets,publicPulses,ScanData.orbitalNuclearRadius);
         }
         private PlayableEntitySnapshot StasisHawk(int id) =>
             id == 0 ? null : view.Entities.FirstOrDefault(unit => unit.Id == id && PlayableUnitRules.Aircraft(unit.Kind));
@@ -206,6 +215,7 @@ namespace Spacewars.Presentation
         private NavPoint? ScanPreviewPoint()
         {
             if(!scanTargeting||scanTargetAbility==OrbitalAbilities.ControlHack||BoostTargeting)return null;
+            if(MatrixTargeting && confirmedMatrixCenter.HasValue)return confirmedMatrixCenter.Value.Position;
             if(scanTargetPad)return padCursorGround;
             var mouse=input?.AssignedMouse??Mouse.current;if(mouse==null)return null;var at=mouse.position.ReadValue();int map=MapAt(at);
             if(map==3||map==0&&OverUi(at))return null;
@@ -221,8 +231,15 @@ namespace Spacewars.Presentation
             foreach(var segment in view.ScanLines)DrawScanLine(painter,Project(segment.From),Project(segment.To),(float)segment.Opacity,(float)ScanData.orbitalScanLineWidth);
             DrawRepairEffects(painter);
             DrawNuclearStrikes(context);
+            DrawMatrixEffects(painter);
             if(ReinforcementTargeting)return;
             var preview=ScanPreviewPoint();
+            if(preview.HasValue&&MatrixTargeting)
+            {
+                if(confirmedMatrixCenter.HasValue && view.Orbital.MatrixPulses.Any(pulse=>pulse.Center.Equals(confirmedMatrixCenter.Value)))return;
+                DrawMatrixPreview(painter,preview.Value);
+                return;
+            }
             if(preview.HasValue&&NuclearTargeting)
             {
                 var origin=TryRepairTarget(preview.Value,out var nuclearCenter)?NuclearGround(nuclearCenter):world.Point(preview.Value);

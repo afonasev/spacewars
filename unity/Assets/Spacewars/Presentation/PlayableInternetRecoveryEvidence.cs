@@ -41,6 +41,7 @@ namespace Spacewars.Presentation
                 click("lan-create");
                 lanRoomName.value = roomName;
                 click("lan-open-room");
+                if (lanHost != null) lanMapChoice.value = MossLobbyName;
                 yield return wait(() => lanHost?.Published == true, "room advertised");
                 yield return Await("allied-roster");
                 yield return wait(() => root.Q<Button>("lan-start")?.enabledInHierarchy == true, "room ready");
@@ -115,7 +116,8 @@ namespace Spacewars.Presentation
             if (!split) yield return Await("guest-a-roster");
             yield return wait(() => lanKnown.Values.Any(row => row.Room.Name == roomName), "discover original room");
             string id = lanKnown.Values.Single(row => row.Room.Name == roomName).Room.RoomId;
-            click("lan-join-" + id);
+            menuNavigation.Focus(lanRooms.Q<Button>("lan-join-" + id));
+            click("lan-join-selected");
             yield return wait(() => lanGuest?.Room != null && lanGuest.InternetCommunicationsReady, "guest ready in room");
             if (split)
             {

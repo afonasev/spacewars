@@ -1188,9 +1188,30 @@ namespace Spacewars.Runtime
             return string.Join("|",rows);
         }
         internal Func<int, NavGeometry, NavGeometry> OwnerMovementGeometry;
-        private NavGeometry MovementGeometry(int id)
+        internal Func<int, NavGeometry, int[], NavGeometry> GroupMovementGeometry;
+        internal static bool ObstacleNearHull(NavUnit actor, NavObstacle obstacle)
         {
-            var basis = OwnerMovementGeometry?.Invoke(id, navigationGeometry) ?? navigationGeometry;
+            return ObstacleNearHull(actor.Position, actor.Radius, obstacle);
+        }
+        internal static bool ObstacleNearHull(NavPoint position, double radius, NavObstacle obstacle)
+        {
+            double range = NavigationProfile.LocalObstacleRange + radius;
+            if (obstacle.CircleRadius <= 0) return obstacle.DistanceSquared(position) <= range * range;
+            var center = obstacle.CircleCenter;
+            double x = position.X - center.X, z = position.Z - center.Z;
+            range += obstacle.CircleRadius;
+            return x*x + z*z <= range*range;
+        }
+        internal bool ObstacleNearGroup(NavUnit actor, NavObstacle obstacle)
+        {
+            if (!memberGroups.TryGetValue(actor.Id, out var group)) return ObstacleNearHull(actor, obstacle);
+            foreach (var member in groups[group].Members)
+                if (Crowd.TryGet(member.Entity,out var peer) && ObstacleNearHull(peer, obstacle)) return true;
+            return false;
+        }
+        private NavGeometry MovementGeometry(int id, NavGeometry groupView = null)
+        {
+            var basis = groupView ?? OwnerMovementGeometry?.Invoke(id, navigationGeometry) ?? navigationGeometry;
             Crowd.TryGet(id,out var mover);var solids=new List<NavObstacle>(basis.Obstacles);
             foreach(var other in Crowd.Units)if(other.Id!=id&&other.Held&&other.Team==mover.Team)solids.Add(new NavObstacle(other.Position,other.Radius));
             return solids.Count==basis.Obstacles.Count?basis:new NavGeometry(basis.HalfExtent,solids.ToArray(),basis.Revision);
@@ -1474,11 +1495,21 @@ namespace Spacewars.Runtime
 
         private static bool PendingRouteRequiresBraking(NavUnit actor, NavigationRequest request)
         {
+            if (actor.InstalledRequest == 0) return true;
+            var member = request.MemberIdentity;
+            // A replan within the same order does not replace the current intent.
+            // Its temporary endpoint can be behind the actor on a curved route.
+            // The installed motor remains subject to ordinary physical sweeps.
+            if (member != null && member.GroupId == actor.InstalledGroupId &&
+                member.OrderRevision == actor.InstalledRevision &&
+                member.Incarnation == actor.Incarnation && member.MobilityRevision == actor.MobilityRevision)
+                return false;
+
             double oldX = actor.Goal.X - request.Start.X;
             double oldZ = actor.Goal.Z - request.Start.Z;
             double newX = request.Goal.X - request.Start.X;
             double newZ = request.Goal.Z - request.Start.Z;
-            return actor.InstalledRequest == 0 || oldX * newX + oldZ * newZ <= 0;
+            return oldX * newX + oldZ * newZ <= 0;
         }
 
         private static void ApplyPendingDirections(IEnumerable<NavUnit> actors,
@@ -1488,6 +1519,34 @@ namespace Spacewars.Runtime
                 if (pendingRoutes.TryGetValue(actor.Id, out var request) ||
                     allocatingRoutes.TryGetValue(actor.Id, out request))
                     ApplyPendingDirection(actor, request);
+        }
+
+        // A stopped hull can spend the route wait turning on the spot. Use only a
+        // clear, same-surface approach. The installed corridor still owns translation.
+        private void FacePendingGroupOrders(NavPreparedCrowdStep frame, IDictionary<int,NavigationRequest> requests,
+            IDictionary<long,GroupOrderState> observedGroups, double dt)
+        {
+            if(!UsesRecastGroundRoutes || requests.Count==0 || dt<=0)return;
+            for(int i=0;i<frame.After.Length;i++){
+                var actor=frame.After[i];
+                var body=frame.Motion[i];
+                if(actor.Moving || actor.Held || body.Active || body.Yielding || body.TurnSpeed<=0 ||
+                    !requests.TryGetValue(actor.Id,out var request) || request.MemberIdentity==null ||
+                    !observedGroups.TryGetValue(request.MemberIdentity.GroupId,out var group) || group.Members.Length<2 ||
+                    group.Kind!=PlayableCommandKind.Move && group.Kind!=PlayableCommandKind.AttackMove ||
+                    request.MemberIdentity.Incarnation!=actor.Incarnation || request.MemberIdentity.MobilityRevision!=actor.MobilityRevision ||
+                    request.GoalLocation?.SurfaceId!=actor.Location.SurfaceId || !request.Start.Equals(actor.Position))continue;
+                double x=request.Goal.X-actor.Position.X,z=request.Goal.Z-actor.Position.Z;
+                double preserveReverse=Math.Max(actor.ReverseDistance,Crowd.OwnedShortReverseDistance?.Invoke(actor)??0);
+                double minimum=Math.Max(profile.ArrivalTolerance,preserveReverse);
+                if(x*x+z*z<=minimum*minimum)continue;
+                double heading=NavCrowdMotion.Turn(actor.Heading,Math.Atan2(z,x),actor.TurnSpeed*dt);
+                if(heading==actor.Heading)continue;
+                if(!request.Geometry.SegmentFree(actor.Position,request.Goal,actor.Radius,frame.Working.PhysicalLayer(actor.Location)) ||
+                    !frame.Working.Traverse(actor.Location,request.Goal,actor.Radius,out var reached,actor.Id) ||
+                    !reached.Equals(request.GoalLocation.Value))continue;
+                actor.Heading=heading;
+            }
         }
 
         private void StepMovementLocked(double dt,NavMotionWorkspace workspace)
@@ -1554,14 +1613,65 @@ namespace Spacewars.Runtime
             }
         }
 
+        private NavGeometry obstacleIndexBasis;
+        private System.Runtime.CompilerServices.ConditionalWeakTable<NavGeometry,int[]> omittedObstacles;
+        private int[] OmittedObstacleIndices(NavGeometry planned)
+        {
+            if (!ReferenceEquals(obstacleIndexBasis,geometry))
+            {
+                obstacleIndexBasis=geometry;
+                omittedObstacles=new System.Runtime.CompilerServices.ConditionalWeakTable<NavGeometry,int[]>();
+            }
+            return omittedObstacles.GetValue(planned, view =>
+            {
+                var indices=new List<int>();
+                int shared=0;
+                while (shared<geometry.Obstacles.Count && shared<view.Obstacles.Count &&
+                    geometry.Obstacles[shared].GeometryEquals(view.Obstacles[shared])) shared++;
+                for (int i=shared;i<geometry.Obstacles.Count;i++)
+                {
+                    var obstacle=geometry.Obstacles[i];
+                    int n=shared;
+                    while (n<view.Obstacles.Count && !view.Obstacles[n].GeometryEquals(obstacle)) n++;
+                    if (n==view.Obstacles.Count) indices.Add(i);
+                }
+                return indices.ToArray();
+            });
+        }
+
+        private bool ApproachingNewObstacle(NavUnit actor, NavigationInstalledExecutionOwner installed)
+        {
+            if (!actor.Moving || installed == null || GroupMovementGeometry == null) return false;
+            var corridor = installed.Corridor.Corridor;
+            var request = installed.Request.Request;
+            if (!corridor.IsVerifiedPrefix && installed.Certificate == null) return false;
+            foreach (int index in OmittedObstacleIndices(request.Geometry))
+            {
+                var obstacle=geometry.Obstacles[index];
+                if (!ObstacleNearGroup(actor, obstacle)) continue;
+                if (corridor.IsVerifiedPrefix && ObstacleNearHull(corridor.ExecutionEndpoint.Position,actor.Radius,obstacle)) return true;
+                var from = actor.Position;
+                for (int i=actor.routeIndex;i<actor.Route.Count;i++)
+                {
+                    var to = actor.Route[i];
+                    if (NavGeometry.SweepsObstacle(obstacle,from,to,actor.Radius,Crowd.PhysicalLayer(actor.Location))) return true;
+                    from=to;
+                }
+            }
+            return false;
+        }
+
         internal void ContinueVerifiedRoutes()
         {
             foreach (var unit in Crowd.Units)
             {
-                if (unit.Outcome != NavigationOutcome.Waiting || IsPending(unit.Id) ||
+                if (IsPending(unit.Id) ||
                     installedExecutions.IsDetached(unit.Id)) continue;
-                var corridor = installedExecutions.OwnerFor(unit.Id)?.Corridor.Corridor;
-                if (corridor?.IsVerifiedPrefix != true || !retainedGoals.ContainsKey(unit.Id)) continue;
+                var installed = installedExecutions.OwnerFor(unit.Id);
+                var corridor = installed?.Corridor.Corridor;
+                if (corridor == null || !retainedGoals.ContainsKey(unit.Id)) continue;
+                bool waiting = unit.Outcome == NavigationOutcome.Waiting && corridor.IsVerifiedPrefix;
+                if (!waiting && !ApproachingNewObstacle(unit, installed)) continue;
                 // Re-admit the same member and assigned support from the current pose.
                 TryPreparedOrdinaryMoveGroup(new[] { unit.Id }, new[] { corridor.Endpoint.Position },
                     legacySingle: true, fixedEndpoint: true, continuationGoal: corridor.Endpoint);

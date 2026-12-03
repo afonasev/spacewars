@@ -32,7 +32,7 @@ namespace Spacewars.Presentation
         private bool WorldCameraOwnsToolkit=>!orbitalOpen&&!orbitalReleaseGate&&!signalWheelOpen&&SeatUsesKeyboard&&input?.WorldInputEnabled==true&&!KeyboardBlocksCamera;
         private void BindKeyboardCommands()
         {
-            input.SignalPointer=(at,left,down,alt)=>ScanPointer(at,left,down,alt)||SignalPointer(at,left,down,alt);input.SignalModal=()=>signalWheelOpen||orbitalOpen||orbitalReleaseGate;input.CancelSignal=()=>{if(orbitalOpen)CloseOrbital();else CancelTeamSignal();};
+            input.SignalPointer=(at,left,down,alt)=>ScanPointer(at,left,down,alt)||SignalPointer(at,left,down,alt);input.SignalModal=()=>signalWheelOpen||orbitalOpen||orbitalReleaseGate;input.CancelSignal=()=>{if(orbitalOpen)CloseOrbital();else SignalBack();};
             input.IsKeyboardBlockingCamera=()=>BotSeat||orbitalOpen||orbitalReleaseGate||signalWheelOpen||KeyboardBlocksCamera;
             input.SelectionDragPixels=(float)profile.SelectionDragPixels;
             input.DoubleClickMilliseconds=KeyboardProfile.doubleTapMs;

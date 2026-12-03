@@ -60,6 +60,9 @@ def main():
     parser.add_argument('--height', type=int, default=720)
     parser.add_argument('--stock-probe', type=Path, help='Executable of a release copy with the QA observer registered')
     parser.add_argument('--count', type=int, choices=[10, 20, 40], help='Units per side (defaults to original lineup)')
+    parser.add_argument('--mark-history',type=int,choices=range(1,10001),metavar='N',help='Preload N synthetic impacts in the proving ground')
+    parser.add_argument('--screenshot',action='store_true',help='Save the battlefield after the measured window')
+    parser.add_argument('--battle-marks',type=int,choices=[0,1,2,3],help='Session-only battle mark display mode')
     parser.add_argument('--no-wrecks', action='store_true', help='Benchmark without retained wrecks')
     parser.add_argument('--tick-timing', action='store_true', help='Write phase times for each completed simulation tick')
     parser.add_argument('--salvo-timing', action='store_true', help='Log per-tick rocket and wreck costs (ms) as SALVO rows in a Development Player')
@@ -75,6 +78,8 @@ def main():
             exe, = (p for p in app.iterdir() if p.is_file() and os.access(p,os.X_OK))
         env = dict(os.environ, UNITY_RUN_MODE='exclusive', SPACEWARS_PRECISE_PROFILE='1',
                    SPACEWARS_PROFILE_STAGES=STAGES)
+        if args.mark_history:
+            env['SPACEWARS_QA_BATTLE_MARK_HISTORY'] = str(args.mark_history)
         if args.tick_timing:
             env['SPACEWARS_BATTLE_TICK_TIMING'] = '1'
         if args.salvo_timing or args.tick_timing:
@@ -84,7 +89,9 @@ def main():
                         'DYLD_LIBRARY_PATH='+str(recast),exe,'-noaudio','-muted',
                         '-screen-fullscreen','0','-screen-width',str(args.width),'-screen-height',str(args.height),
                         *(['-lobbyManual','-lobbyEvidence',str(output)] if args.stock_probe else []),
-                        '-playableEvidence',output,'-battleBenchmark',args.lineup,'-battleSeconds',str(args.seconds),
+                        '-playableEvidence',output,*(['-battleMarkMode',str(args.battle_marks)] if args.battle_marks is not None else []),
+                        *(['-battleScreenshot'] if args.screenshot else []),
+                        '-battleBenchmark',args.lineup,'-battleSeconds',str(args.seconds),
                         *(['-battleCount',str(args.count)] if args.count else []),
                         *(['-battleNoWrecks'] if args.no_wrecks else []),
                         '-logFile',output/'player.log'], cwd=ROOT, env=env, check=True)
@@ -94,6 +101,10 @@ def main():
         expected = args.count or (10 if args.lineup == 'mixed10' else 20)
         if battle['count'] != expected or battle['lineup'] != args.lineup or bool(battle.get('noWrecks')) != args.no_wrecks:
             raise ValueError('Player did not run the requested battle configuration')
+        if args.battle_marks is not None and battle.get('markMode') != args.battle_marks:
+            raise ValueError('Player did not use the requested mark setting')
+        if args.mark_history and battle.get('peakVisibleMarks', 0) < args.mark_history:
+            raise ValueError('The requested history was not visible during the battle')
         if args.no_wrecks and battle['peakVisibleWrecks'] != 0:
             raise ValueError('Unexpected wreck in the no-wreck control')
     (output/'summary.json').write_text(json.dumps(summary, indent=2)+'\n')

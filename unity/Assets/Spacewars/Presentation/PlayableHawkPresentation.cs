@@ -13,9 +13,14 @@ namespace Spacewars.Presentation
 
         public Vector3 AirGroundPoint(NavPoint p)=>new Vector3((float)p.X,(float)(profile.AuthoredMap is NereidaMap nereida ? nereida.OverheadSurfaceHeight(p) : profile.AuthoredMap?.SupportAt(p)?.HeightAt(p)??0),(float)p.Z);
         public Vector3 EntityPoint(PlayableEntitySnapshot e)=>PlayableUnitRules.Aircraft(e.Kind)?new Vector3((float)e.Position.X,(float)e.Altitude,(float)e.Position.Z):profile.AuthoredMap is ILayeredPlayableTerrain && e.Location.HasValue ? PointOnSurface(e.Location.Value) : Point(e.Position);
+        internal bool UseDisplayedUnitPositions { get; set; }
+        internal Vector3 UnitPickPoint(PlayableEntitySnapshot entity) =>
+            UseDisplayedUnitPositions && actors.TryGetValue(entity.Id, out var actor)
+                ? actor.Root.position : EntityPoint(entity);
+
         internal bool HawkScreenBounds(Camera camera,PlayableEntitySnapshot entity,out Rect bounds)
         {
-            var position=EntityPoint(entity);
+            var position=UnitPickPoint(entity);
             var orientation=Quaternion.Euler((float)entity.Pitch,90-(float)entity.HullHeading*Mathf.Rad2Deg,(float)entity.Roll);
             float radius=(float)profile.HawkSelectionRadius,height=(float)PlayableUnitRules.AircraftBodyHeight(profile,entity.Kind);
             var model=new Bounds(Vector3.up*height/2,new Vector3(2*radius,height,2*radius));

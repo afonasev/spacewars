@@ -74,6 +74,19 @@ public sealed class PlayableIncomeMarkerTests
         Set("view",advanced);Call("UpdateIncomeMarkers");yield return null;
         Assert.Less(label.resolvedStyle.top,top);Assert.AreEqual(.5f,label.resolvedStyle.opacity,.01f);
         if(relay){Assert.AreEqual("+20",root.Q<Label>("income-"+e.BuildingId).text);Assert.AreEqual("+10",label.text,"A building and relay with the same numeric ID keep separate labels.");}
+        if(!relay)
+        {
+            var frame=(PlayableSpectatorFrame)d.GetMethod("SpectatorSnapshot",F).Invoke(domain,
+                new object[]{3L,RuntimeStatus.Running,false,view.Metrics,null,7});
+            var foreign=frame.Players.Single(p=>p.Owner==PlayableOwner.Enemy).IncomeEvents.First();
+            Set("spectatorMode",true);Set("spectatorFrame",frame);Set("view",frame.Overview);
+            Call("UpdateIncomeMarkers");
+            Assert.NotNull(root.Q<Label>("income-"+foreign.BuildingId),"Overview shows income from both owners.");
+            Set("spectatorPerspective",PlayableOwner.Player);Set("view",frame.Perspective(PlayableOwner.Player));
+            Call("UpdateIncomeMarkers");
+            Assert.IsNull(root.Q<Label>("income-"+foreign.BuildingId),"Player perspective hides income from buildings in fog.");
+            Set("spectatorMode",false);Set("spectatorFrame",null);
+        }
         Set("view",new PlayableSnapshot(view.ProfileId,1,2,7,3,0,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,500,null,Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),view.Metrics,null));Call("UpdateIncomeMarkers");
         Assert.IsNull(root.Q<Label>("income-"+markerId),"Restart clears markers from the preceding generation.");
     }

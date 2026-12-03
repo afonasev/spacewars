@@ -29,12 +29,14 @@ namespace Spacewars.Simulation
             Profile = PlayableProfile.Create(source.CopyData(), map?.Landscape == selected ? map : new ProvingGroundMap(selected), source.DisplayName);
         }
         public IReadOnlyCollection<PlayableResearchKind> Research(int side)=>research[side].OrderBy(x=>(int)x).ToArray();
+        public static PlayableResearchKind? PreviousResearch(PlayableResearchKind kind) =>
+            kind==PlayableResearchKind.HawkWarheads?PlayableResearchKind.HawkSalvoSystems:PlayableResearchRules.Previous(kind);
         public void SetResearch(int side,PlayableResearchKind kind,bool enabled)
         {
             if(!Enum.IsDefined(typeof(PlayableResearchKind),kind))throw new ArgumentException("Unknown research");
             if(PlayableResearchRules.Local(kind))throw new ArgumentException("Upgrade the selected building instead",nameof(kind));
-            if(enabled){for(PlayableResearchKind? next=kind;next.HasValue;next=PlayableResearchRules.Previous(next.Value))research[side].Add(next.Value);}
-            else {research[side].Remove(kind);bool Depends(PlayableResearchKind k){for(var previous=PlayableResearchRules.Previous(k);previous.HasValue;previous=PlayableResearchRules.Previous(previous.Value))if(previous.Value==kind)return true;return false;}foreach(var next in research[side].Where(Depends).ToArray())research[side].Remove(next);}
+            if(enabled){for(PlayableResearchKind? next=kind;next.HasValue;next=PreviousResearch(next.Value))research[side].Add(next.Value);}
+            else {research[side].Remove(kind);bool Depends(PlayableResearchKind k){for(var previous=PreviousResearch(k);previous.HasValue;previous=PreviousResearch(previous.Value))if(previous.Value==kind)return true;return false;}foreach(var next in research[side].Where(Depends).ToArray())research[side].Remove(next);}
         }
         public double ArmyCost(int side)=>Units.Where(u=>u.LogicalPlayer==side+1).Sum(u=>(double)PlayableUnitRules.Cost(Profile,u.Kind));
         public double ResearchCost(int side)=>research[side].Sum(k=>PlayableResearchRules.Cost(Profile,k));

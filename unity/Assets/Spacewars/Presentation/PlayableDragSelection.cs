@@ -68,7 +68,7 @@ namespace Spacewars.Presentation
                     if(world.HawkScreenBounds(cameraView,entity,out var bounds)&&bounds.Overlaps(Rect.MinMaxRect(left,bottom,right,top)))yield return entity.Id;
                     continue;
                 }
-                var point=cameraView.WorldToScreenPoint(world.EntityPoint(entity));
+                var point=cameraView.WorldToScreenPoint(world.UnitPickPoint(entity));
                 if(point.z>0&&point.x>=left&&point.x<=right&&point.y>=bottom&&point.y<=top)yield return entity.Id;
             }
         }

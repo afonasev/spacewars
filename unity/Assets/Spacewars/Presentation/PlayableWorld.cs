@@ -12,6 +12,7 @@ namespace Spacewars.Presentation
         public sealed class Actor
         {
             public LeviathanPresentation Leviathan;
+            internal BreacherPresentation Breacher;
             public CerberusPresentation Cerberus;
             public IglaPresentation Igla;
             public Transform Root, Hull, Turret, Turbine, Launcher; public ShkvalMechanismPresentation ShkvalMechanism;
@@ -25,6 +26,8 @@ namespace Spacewars.Presentation
             public FactoryModelPresentation Factory;
             public double FactoryHeading=TerritoryRules.BuildingHeading;
             public ArmoredMinePresentation Mine;
+            public HeadquartersFloodlights Floodlights;
+            internal CentralBuildingAntenna Antenna;
             public HawkModelPresentation Hawk;
             public GaussTowerPresentation Gauss;public RepairTowerPresentation Healing;public SentryTurretPresentation Sentry;public Transform FactoryStaged;public ModelDetailLod FactoryStagedLod;public TankDistantLod FactoryStagedTankLod;public TankMechanismPresentation FactoryStagedMechanism;public PlayableEntityKind FactoryStagedKind;public bool FactoryStagedUpgraded;
             public bool RefineryUpgraded,UnitUpgraded,ExplorerRocketLauncher; internal MeshFilter[] ExplorerRocketMeshes; internal int ExplorerRocketDetailLevel; internal PlayableOwner ExplorerRocketOwner;public Color? PresentationPaint;
@@ -39,6 +42,8 @@ namespace Spacewars.Presentation
             internal int HealthWidthPixels,HealthHeightPixels;
             internal Transform HealthModel;
             internal Renderer[] HealthModelRenderers;
+            internal Transform MatrixHull;
+            internal (MeshFilter,MeshRenderer)[] MatrixMeshes;
             internal PlayableDisplayPose? AppliedTankPose;
             internal Dictionary<Renderer, Material[]> ReinforcementOriginalMaterials;
             internal MeshRenderer ReinforcementCylinder,StasisCylinder;
@@ -66,7 +71,13 @@ namespace Spacewars.Presentation
             matchAnimationSeconds=seconds;
             material.SetFloat(MatchAnimationTime,(float)seconds);
             if(cityMaterial&&profile.AuthoredMap is AntennaCityMap city){
-                windowLights??=new AntennaCityWindowLights(cityMaterial,city.HalfExtent,AntennaCityWindowProfile.Load());
+                if (windowLights == null)
+                {
+                    windowLights = new AntennaCityWindowLights(cityMaterial,city.HalfExtent,AntennaCityWindowProfile.Load());
+                    // Both a restored prepared scene and freshly generated geometry arrive here.
+                    cityMaterial.SetVector("_IndustrialFinish", material.GetVector("_IndustrialFinish"));
+                    ApplyCityMaterialPreference();
+                }
                 windowLights.Update(view,overview,seconds);
             }
             if (terrainCacheYardMaterial) terrainCacheYardMaterial.SetFloat(MatchAnimationTime, (float)seconds);
@@ -117,9 +128,23 @@ namespace Spacewars.Presentation
             if (terrainCacheYardMaterial) ReleaseWorldObject(terrainCacheYardMaterial);
         }
         public bool HybridTanks {get;set;}=true;
+        private BattlefieldReflection reflection;
+        internal void ApplyReflectionPreference()
+        {
+            bool enabled = NativeGraphicsSettings.EnhancedMaterialsEnabled;
+            if (enabled && !reflection)
+            {
+                var host = new GameObject("Battlefield environment reflection");
+                host.transform.SetParent(root, false);
+                reflection = host.AddComponent<BattlefieldReflection>();
+                reflection.Configure((float)profile.ArenaHalfExtent);
+            }
+            if (reflection) reflection.gameObject.SetActive(enabled);
+        }
+
         public void ApplyGraphics(ActorMaterialProfile finish,IndustrialLightingProfile lighting)
         {
-            finish.Validate();lighting.Validate();MaterialFinish=finish;wreckKeyColor=Color.HSVToRGB(lighting.sunHue,lighting.sunSaturation,1);
+            lighting.Validate();wreckKeyColor=Color.HSVToRGB(lighting.sunHue,lighting.sunSaturation,1);
             TerrainCacheRevision++;
             var industrial=new Vector4(lighting.steelHighlight,lighting.steelExponent,lighting.concreteHighlight,lighting.concreteExponent);
             foreach(var renderer in root.GetComponentsInChildren<Renderer>(true))
@@ -135,6 +160,13 @@ namespace Spacewars.Presentation
                     block.SetVector("_IndustrialFinish",industrial);renderer.SetPropertyBlock(block,slot);
                 }
             }
+            ApplyActorFinish(finish);
+        }
+
+        internal void ApplyActorFinish(ActorMaterialProfile finish)
+        {
+            finish.Validate();
+            MaterialFinish=finish;
             foreach(var actor in actors.Values)
             {
                 actor.MaterialFinish=finish;
@@ -149,7 +181,7 @@ namespace Spacewars.Presentation
             }
             foreach(var wreck in unitWrecks.Values)if(wreck.State.HasGround&&wreck.Model)foreach(var renderer in wreck.Model.GetComponentsInChildren<MeshRenderer>())finish.ApplyWreck(renderer,WreckKeyColor);
         }
-        public void Rebind(PlayableProfile next){windowLights?.Reset();ClearReinforcementPreviewModels();ClearMines();ClearAbilityEffects();ClearTowerRange();ClearGroundTrails();ClearUnitWrecks();ClearBuildingDestructions();ClearPads();ClearRallyFlags();profile=next;ApplyDockRelayCaptureRadius();PrepareRelayGround();wreckKeyColor=null;WreckProfile.lifetimeSeconds=(float)next.UnitWreckLifetimeSeconds;foreach(var id in new List<int>(actors.Keys))Remove(id);ReleaseWorldObject(selectionMaterial);selectionMaterial=null;ReleaseWorldObject(selectionQuad);selectionQuad=null;}
+        public void Rebind(PlayableProfile next){windowLights?.Reset();ClearReinforcementPreviewModels();ClearMines();ClearAbilityEffects();ClearTowerRange();ClearVehicleDust();ClearGroundTrails();ClearBattleMarks();ClearUnitWrecks();ClearBuildingDestructions();ClearPads();ClearRallyFlags();profile=next;ApplyDockRelayCaptureRadius();PrepareRelayGround();wreckKeyColor=null;WreckProfile.lifetimeSeconds=(float)next.UnitWreckLifetimeSeconds;foreach(var id in new List<int>(actors.Keys))Remove(id);ReleaseWorldObject(selectionMaterial);selectionMaterial=null;ReleaseWorldObject(selectionQuad);selectionQuad=null;}
         private readonly Transform root;
         private int presentationLayer;
         public void SetPresentationLayer(int layer){presentationLayer=layer;Layer(root.gameObject);}
@@ -161,6 +193,7 @@ namespace Spacewars.Presentation
         {
             this.profile=profile;WreckProfile.lifetimeSeconds=(float)profile.UnitWreckLifetimeSeconds;double extent=profile.ArenaHalfExtent;
             root = new GameObject("Battlefield").transform; root.SetParent(parent,false);
+            ApplyReflectionPreference();
             var shader=Resources.Load<Shader>("TerritoryFog");
             if(!shader)throw new System.InvalidOperationException("Missing territory fog shader");
             material=new Material(shader);IndustrialLightingProfile.Load(profile.AuthoredMap?.Id).ApplyMaterial(material);Fog=new PlayableFogMask(profile);
@@ -175,9 +208,10 @@ namespace Spacewars.Presentation
             if(profile.AuthoredMap is NereidaMap nereida){
                 var shelf=new GameObject("Nereida ice shelf");
                 shelf.transform.SetParent(root,false);
-                shelf.AddComponent<NereidaPreview>().BuildWorld(nereida);
+                shelf.AddComponent<NereidaPreview>().BuildWorld(nereida,profile);
                 yield break;
             }
+            if(profile.AuthoredMap is ThermalRiftMap thermal){CreateThermalRift(thermal);yield break;}
             if(profile.AuthoredMap is DeafMirrorMap mirror){CreateDeafMirror(mirror);yield break;}
             if(profile.AuthoredMap is AntennaCityMap city){yield return CreateAntennaCity(city);yield break;}
             if(profile.AuthoredMap is NullDockMap dock){yield return CreateNullDock(dock,dockArt);yield break;}
@@ -259,10 +293,10 @@ namespace Spacewars.Presentation
                 Part("Pad paint",t,new Vector3(0,.07f,side*2),new Vector3(4,.03f,.12f),Ally);
             }
         }
-        private string UnitModelKey(PlayableEntityKind kind,bool upgraded=false)=>kind==PlayableEntityKind.Leviathan?"Leviathan/close":kind==PlayableEntityKind.Igla?"Igla/close":kind==PlayableEntityKind.Cerberus?"Cerberus/cerberus0":kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Hawk?"hawk":
+        private string UnitModelKey(PlayableEntityKind kind,bool upgraded=false)=>kind==PlayableEntityKind.Breacher?BreacherPresentation.Asset:kind==PlayableEntityKind.Leviathan?"Leviathan/close":kind==PlayableEntityKind.Igla?"Igla/close":kind==PlayableEntityKind.Cerberus?"Cerberus/cerberus0":kind==PlayableEntityKind.Skat?"skat":kind==PlayableEntityKind.Hawk?"hawk":
             kind==PlayableEntityKind.Tank?(HybridTanks?(upgraded?"tankHybridUpgraded":"tankHybrid"):(upgraded?"tankUpgraded":"tank")):
             kind==PlayableEntityKind.Explorer?(upgraded?"explorerUpgraded":"explorer"):(upgraded?"shkval-guidance-3":"shkval");
-        private float UnitModelScale(PlayableEntityKind kind)=>(float)(kind==PlayableEntityKind.Leviathan?1:kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:kind==PlayableEntityKind.Hawk?profile.HawkModelScale:kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585);
+        private float UnitModelScale(PlayableEntityKind kind)=>(float)(kind==PlayableEntityKind.Breacher?BreacherPresentation.Scale:kind==PlayableEntityKind.Leviathan?1:kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:kind==PlayableEntityKind.Hawk?profile.HawkModelScale:kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585);
         public Actor Tank(int id,bool friendly,PlayableEntityKind kind=PlayableEntityKind.Tank)
         {
             var a=Base(id,friendly,true,kind);
@@ -271,8 +305,9 @@ namespace Spacewars.Presentation
             a.Hull.localScale=Vector3.one*UnitModelScale(kind);
             if (kind == PlayableEntityKind.Skat)
                 a.RepairEmitter = a.Hull.GetComponentsInChildren<Transform>(true).Single(t => t.name == "repairEmitter");
-            a.Turret=kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Cerberus||PlayableUnitRules.Aircraft(kind)?new GameObject("airAim").transform:a.Hull.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="turretYaw");if(kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Cerberus||PlayableUnitRules.Aircraft(kind))a.Turret.SetParent(a.Hull,false);
+            a.Turret=kind==PlayableEntityKind.Breacher||kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Cerberus||PlayableUnitRules.Aircraft(kind)?new GameObject("airAim").transform:a.Hull.GetComponentsInChildren<Transform>(true).Single(t=>t.name=="turretYaw");if(kind==PlayableEntityKind.Breacher||kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Cerberus||PlayableUnitRules.Aircraft(kind))a.Turret.SetParent(a.Hull,false);
             a.Launcher=a.Hull.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="launcherPitch");if(kind==PlayableEntityKind.Explorer)BindExplorerPitch(a);
+            if(kind==PlayableEntityKind.Breacher)a.Breacher=a.Hull.GetComponent<BreacherPresentation>();
             if(kind==PlayableEntityKind.Leviathan)a.Leviathan=a.Hull.GetComponent<LeviathanPresentation>();
             if(kind==PlayableEntityKind.Igla)a.Igla=a.Hull.GetComponent<IglaPresentation>();
             if(kind==PlayableEntityKind.Cerberus)a.Cerberus=a.Hull.GetComponent<CerberusPresentation>();
@@ -298,7 +333,7 @@ namespace Spacewars.Presentation
             return actor.Turret.TransformPoint(new Vector3(0,.18f,1.935f));
         }
         public void AimExplorer(Actor actor,PlayableEntitySnapshot entity)
-        {if(actor.Igla)actor.Igla.Display(entity,matchAnimationSeconds);else if(actor.Cerberus)actor.Cerberus.Display(entity,profile.CerberusAngle,OwnerPaint?.Invoke(entity.Owner)??(entity.Owner==PlayableOwner.Player?Ally:Enemy),matchAnimationSeconds);else if(entity.Kind==PlayableEntityKind.Shkval&&actor.ShkvalMechanism)actor.ShkvalMechanism.Aim(entity.WeaponPitch);else if(entity.Kind==PlayableEntityKind.Explorer&&actor.Launcher)actor.Launcher.localRotation=Quaternion.Euler(-(float)entity.WeaponPitch*Mathf.Rad2Deg,0,0);}
+        {if(actor.Breacher)actor.Breacher.Display(entity,matchAnimationSeconds);else if(actor.Igla)actor.Igla.Display(entity,matchAnimationSeconds);else if(actor.Cerberus)actor.Cerberus.Display(entity,profile.CerberusAngle,OwnerPaint?.Invoke(entity.Owner)??(entity.Owner==PlayableOwner.Player?Ally:Enemy),matchAnimationSeconds);else if(entity.Kind==PlayableEntityKind.Shkval&&actor.ShkvalMechanism)actor.ShkvalMechanism.Aim(entity.WeaponPitch);else if(entity.Kind==PlayableEntityKind.Explorer&&actor.Launcher)actor.Launcher.localRotation=Quaternion.Euler(-(float)entity.WeaponPitch*Mathf.Rad2Deg,0,0);}
         public void ApplyUnitPose(Actor actor,PlayableEntityKind kind,PlayableDisplayPose pose)
         {
             // Writing an unchanged parent transform dirties the tank's skinned hierarchy.
@@ -368,6 +403,14 @@ namespace Spacewars.Presentation
             model.localScale=Vector3.one*(float)scale;
             // Authored front is +Z; FaceBuilding aligns factories with the authoritative exit heading.
             model.rotation=Facing(null,key=="mine");UpdateBuildingSelection(a,key);a.Turbine=model.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="turbineYaw");
+            bool headquarters = kind == nameof(PlayableBuildingKind.Headquarters);
+            if (headquarters || kind == nameof(PlayableBuildingKind.Outpost))
+                a.Antenna = new CentralBuildingAntenna(model, headquarters);
+            if (headquarters)
+            {
+                a.Floodlights = model.gameObject.AddComponent<HeadquartersFloodlights>();
+                a.Floodlights.Initialize(id);
+            }
             if(key=="gauss-tower"){a.Gauss=model.gameObject.AddComponent<GaussTowerPresentation>();a.Gauss.Initialize();}
             if(key=="repair-tower"){a.Healing=model.gameObject.AddComponent<RepairTowerPresentation>();a.Healing.Initialize();}
             if(key=="sentry-turret"){a.Sentry=model.gameObject.AddComponent<SentryTurretPresentation>();a.Sentry.Initialize();}
@@ -379,6 +422,9 @@ namespace Spacewars.Presentation
         public void UpdateFactoryModel(Actor actor,PlayableBuildingSnapshot building,PlayableSnapshot snapshot)
         {
             UpdateRefineryModel(actor,building,snapshot.Tick);
+            if (actor.Antenna != null && building.Phase == ConstructionPhase.Ready)
+                actor.Antenna.Sample(AnimationSeconds(snapshot));
+            if (actor.Floodlights) actor.Floodlights.Drive(building.Id, AnimationSeconds(snapshot), building.Phase == ConstructionPhase.Ready);
             if(actor.Mine)actor.Mine.Drive(building,snapshot.Tick,building.Id,actor.MaterialFinish,
                 snapshot.Sites.Any(s=>s.CenterId==building.Id&&s.MineDepleted),AnimationSeconds(snapshot));
             if(actor.Factory){actor.FactoryHeading=building.LaunchPhase>FactoryReleaseRules.Closed?building.Heading:TerritoryRules.BuildingHeading;actor.Factory.Drive(building,snapshot.Tick,profile,AnimationSeconds(snapshot));UpdateFactoryVehicle(actor,building,snapshot);}
@@ -467,7 +513,7 @@ namespace Spacewars.Presentation
         {
             var prefab=key=="skat"?Resources.Load<GameObject>("StyleA/Skat/close"):ModelPrefab(key);
             if(!prefab)throw new System.InvalidOperationException("Missing approved Style A model: "+key);
-            var model=key=="Leviathan/close"?LeviathanPresentation.Create(parent):key=="Igla/close"?IglaPresentation.Create(parent):key=="Cerberus/cerberus0"?CerberusPresentation.Create(parent,false):Object.Instantiate(prefab,parent,false);Layer(model);var owner=friendly?Ally:Enemy;
+            var model=key==BreacherPresentation.Asset?BreacherPresentation.Create(prefab,parent):key=="Leviathan/close"?LeviathanPresentation.Create(parent):key=="Igla/close"?IglaPresentation.Create(parent):key=="Cerberus/cerberus0"?CerberusPresentation.Create(parent,false):Object.Instantiate(prefab,parent,false);Layer(model);var owner=friendly?Ally:Enemy;
             foreach(var renderer in model.GetComponentsInChildren<Renderer>(true))
             {
                 var materials=renderer.sharedMaterials;
@@ -667,7 +713,7 @@ namespace Spacewars.Presentation
             root.position=camera.ScreenToWorldPoint(screen);
         }
         public void Remove(int id){RemoveRallyFlag(id);if(actors.TryGetValue(id,out var a)){a.HealthDividerBatch?.Dispose();a.HealthDividerBatch=null;if(a.AirProjection)ReleaseWorldObject(a.AirProjection);ReleaseWorldObject(a.Health.parent.gameObject);ReleaseWorldObject(a.Root.gameObject);actors.Remove(id);}}
-        public void Clear(){ClearReinforcementPreviewModels();ClearMines();ClearAbilityEffects();ClearTowerRange();ResetEnvironmentDetail();ClearGroundTrails();ClearUnitWrecks();ClearBuildingDestructions();ClearRallyFlags();Fog.Reset();ClearMemories();ClearPads();foreach(var a in actors.Values){a.HealthDividerBatch?.Dispose();a.HealthDividerBatch=null;if(a.AirProjection)ReleaseWorldObject(a.AirProjection);ReleaseWorldObject(a.Health.parent.gameObject);ReleaseWorldObject(a.Root.gameObject);}actors.Clear();}
+        public void Clear(){ClearReinforcementPreviewModels();ClearMines();ClearAbilityEffects();ClearTowerRange();ResetEnvironmentDetail();ClearVehicleDust();ClearGroundTrails();ClearBattleMarks();ClearUnitWrecks();ClearBuildingDestructions();ClearRallyFlags();Fog.Reset();ClearMemories();ClearPads();foreach(var a in actors.Values){a.HealthDividerBatch?.Dispose();a.HealthDividerBatch=null;if(a.AirProjection)ReleaseWorldObject(a.AirProjection);ReleaseWorldObject(a.Health.parent.gameObject);ReleaseWorldObject(a.Root.gameObject);}actors.Clear();}
         public void Dispose(){
             windowLights?.Dispose();windowLights=null;
             ClearRelayGround();

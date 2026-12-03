@@ -11,6 +11,21 @@ namespace Spacewars.Tests.EditMode
     {
         static PlayableEntitySnapshot Unit(int id,NavPoint point)=>new PlayableEntitySnapshot(id,PlayableOwner.Player,PlayableEntityKind.Tank,point,100,false,0,0,0);
         static PlayableSnapshot View(PlayableProfile profile,NavGeometry geometry,params PlayableEntitySnapshot[] units)=>new PlayableSnapshot(profile.ProfileId,profile.Revision,1,7,1,0,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,100,geometry,units,Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,activeProfile:profile);
+        [Test] public void ClearMoveIsReadyOnFirstDequeue()
+        {
+            var profile=PlayableProfile.Default;
+            var geometry=new NavGeometry(profile.ArenaHalfExtent,PlayableMap.StaticObstacles(profile),1);
+            var view=View(profile,geometry,Unit(1,new NavPoint(-12,0)));
+            var target=new NavPoint(-11,0);
+            var move=new PlayableCommand(1,0,"player-1",PlayableCommandKind.Move,new[]{1},target);
+            var queue=new HumanMoveOrderQueue();
+            try{
+                Assert.True(queue.Enqueue(profile,view,move));
+                Assert.True(queue.TryTake(out var taken,out var destinations));
+                Assert.AreSame(move,taken);
+                Assert.AreEqual(target,destinations.Single().Target);
+            }finally{queue.Cancel();}
+        }
         [Test,Timeout(30000)] public void BackgroundProjectionKeepsExactGroupsAndFifoWithAppendAndStop()
         {
             var p=PlayableProfile.Default;var geometry=new NavGeometry(p.ArenaHalfExtent,PlayableMap.StaticObstacles(p),1);

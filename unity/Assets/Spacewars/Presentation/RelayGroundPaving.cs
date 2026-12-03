@@ -25,6 +25,7 @@ namespace Spacewars.Presentation
             {
                 case MossHighlandMap _: return "Highland";
                 case WhiteMeridianMap _: return "Meridian";
+                case NereidaMap _: return "Nereida";
                 case FoundryMap _: return "Foundry";
                 case AntennaCityMap _: return "City";
                 case CrimsonGroveMap _: return "Basin";
@@ -37,6 +38,7 @@ namespace Spacewars.Presentation
 
         private void PrepareRelayGround()
         {
+            InvalidateTrailTerrain();
             ClearRelayGround();
             var map = profile.AuthoredMap;
             if (map is ThreeCrossingsMap crossings && surfaceMaterials != null)

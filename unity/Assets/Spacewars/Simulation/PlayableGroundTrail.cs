@@ -6,7 +6,8 @@ namespace Spacewars.Simulation
     // Anonymous ground impressions: no owner, entity ID, destination or hidden route.
     public sealed class PlayableGroundTrail
     {
-        public const int DefaultLifetimeTicks=300; // Default profile: ten seconds at authoritative 30 Hz.
+        public const int DefaultLifetimeSeconds=60;
+        public const int DefaultLifetimeTicks=DefaultLifetimeSeconds*30;
         public NavPoint From{get;} public NavPoint To{get;}
         public double Heading{get;} public double Distance{get;} public long Tick{get;}
         public PlayableEntityKind Kind{get;}
@@ -19,7 +20,7 @@ namespace Spacewars.Simulation
     }
     public sealed class GroundTrailJournal
     {
-        // Defensive storage ceiling, not a gameplay/art control. Supports >2600 moving
+        // Defensive storage ceiling, not a gameplay/art control. Supports >430 moving
         // vehicles at ten samples/s for the full lifetime; normal roster bounds are lower.
         public const int Capacity=262144;
         readonly Queue<PlayableGroundTrail> samples=new Queue<PlayableGroundTrail>();

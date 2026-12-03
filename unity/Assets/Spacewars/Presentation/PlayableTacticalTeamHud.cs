@@ -20,7 +20,7 @@ namespace Spacewars.Presentation
         private float tacticalContentHeight;
         private OfflinePresentationFrame tacticalTeamFrame;
         private bool tacticalTeamCollapsed, splitTacticalTeamExpanded, tacticalTeamReplacesHud;
-        private bool TacticalTeamActive=>mapOpen&&!spectatorMode&&matchSetup?.Spectator!=true&&
+        private bool TacticalTeamActive=>mapOpen&&!lanSignalMap&&!spectatorMode&&matchSetup?.Spectator!=true&&
             campaignConfiguration==null&&provingGround==null&&matchSetup?.Participants!=null&&ownerFrame!=null&&view!=null;
 
         private bool SplitTacticalTeam=>(localCoordinator??this).sharedMapFrame!=null;
@@ -102,11 +102,11 @@ namespace Spacewars.Presentation
             if(tacticalTeamFrame!=null&&tacticalTeamFrame.Generation!=ownerFrame.Generation)tacticalTeamRows.scrollOffset=Vector2.zero;
             tacticalTeamFrame=ownerFrame;
             int row=0;float height=0;
-            // Only read teammate perspectives, in stable roster order before sorting.
+            // A network device only receives private snapshots for its own seats.
             var teammates=view.Participants.Where(p=>p.Team==view.Team)
-                .Select(p=>ownerFrame.Views[p.Id])
-                .OrderByDescending(p=>p.Owner==view.Owner)
-                .ThenByDescending(p=>p.Population.Living);
+                .Select(p=>(Player:p, Snapshot:ownerFrame.Views.TryGetValue(p.Id,out var snapshot)?snapshot:null))
+                .OrderByDescending(p=>p.Player.Id==view.OwnerId)
+                .ThenByDescending(p=>p.Snapshot?.Population?.Living??-1);
             foreach(var teammate in teammates)
             {
                 if(row==tacticalRows.Count)
@@ -116,9 +116,11 @@ namespace Spacewars.Presentation
                     tacticalTeamRows.Add(added.Root);
                 }
                 var item=tacticalRows[row++];
+                var owner=(PlayableOwner)(teammate.Player.LogicalPlayer-1);
+                bool self=teammate.Player.Id==view.OwnerId;
                 item.Root.style.display=DisplayStyle.Flex;
-                item.Set(teammate,matchSetup.ParticipantName((int)teammate.Owner),MatchPaint(teammate.Owner),teammate.Owner==view.Owner);
-                height+=TacticalRowHeight+(teammate.Owner==view.Owner?2*TacticalHeadingHeight:0);
+                item.Set(teammate.Player.Id,teammate.Snapshot,matchSetup.ParticipantName((int)owner),MatchPaint(owner),self);
+                height+=TacticalRowHeight+(self?2*TacticalHeadingHeight:0);
             }
             for(int i=row;i<tacticalRows.Count;i++)tacticalRows[i].Root.style.display=DisplayStyle.None;
             int opponent=0;
@@ -309,22 +311,22 @@ namespace Spacewars.Presentation
                 return label;
             }
 
-            public void Set(PlayableSnapshot participant,string playerName,Color color,bool self)
+            public void Set(string ownerId,PlayableSnapshot participant,string playerName,Color color,bool self)
             {
-                Root.name="tactical-player-"+participant.OwnerId;
+                Root.name="tactical-player-"+ownerId;
                 heading.style.display=self?DisplayStyle.Flex:DisplayStyle.None;
                 Root.style.height=TacticalRowHeight+(self?2*TacticalHeadingHeight:0);
                 var activeBackground=self?new Color(.14f,.23f,.28f):new Color(.1f,.16f,.20f);
                 Root.style.backgroundColor=activeBackground;
-                StyleRosterElimination(status,participant.OwnerEliminated,activeBackground);
+                StyleRosterElimination(status,participant?.OwnerEliminated==true,activeBackground);
                 name.text=self?"Вы · "+playerName:playerName;
                 name.style.color=color;
                 name.style.unityFontStyleAndWeight=FontStyle.Bold;
-                credits.text=participant.Credits.ToString();
-                income.text="+"+participant.IncomePerSecond.ToString("0.#")+"/с";
-                population.text=participant.Population.Living+"/"+participant.Population.Capacity;
+                credits.text=participant?.Credits.ToString()??"—";
+                income.text=participant==null?"—":"+"+participant.IncomePerSecond.ToString("0.#")+"/с";
+                population.text=participant?.Population is PlayablePopulationSnapshot pop?pop.Living+"/"+pop.Capacity:"—";
                 Array.Clear(living,0,living.Length);
-                foreach(var entity in participant.Entities)
+                foreach(var entity in participant?.Entities??Array.Empty<PlayableEntitySnapshot>())
                 {
                     if(entity.Owner!=participant.Owner||entity.Health<=0)continue;
                     int kind=Array.IndexOf(Kinds,entity.Kind);
@@ -335,7 +337,8 @@ namespace Spacewars.Presentation
                     counts[i].text=living[i].ToString();
                     unitCells[i].style.display=living[i]>0?DisplayStyle.Flex:DisplayStyle.None;
                 }
-                UpdateAbilities(participant.Orbital);
+                if(participant!=null)UpdateAbilities(participant.Orbital);
+                else if(abilityIds.Count>0){abilities.Clear();abilityIds.Clear();}
             }
 
             private void UpdateAbilities(OrbitalEscalationSnapshot state)

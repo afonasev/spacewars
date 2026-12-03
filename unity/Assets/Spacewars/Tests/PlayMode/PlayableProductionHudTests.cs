@@ -84,6 +84,36 @@ public sealed class PlayableProductionHudTests
         Show(new long[]{21,22},paused:true,kind:PlayableEntityKind.Hawk,hangar:true);
         Assert.True(slots.All(s=>!s.enabledSelf));Assert.False(((Button)Get("hawkButton")).enabledSelf);
     }
+    [Test] public void RepeatRemainsInsidePortraitAndLocksLeavePortraitVisible()
+    {
+        Show(new long[]{20},repeat:true,science:false);
+        var snapshot=(PlayableSnapshot)Get("view");
+        var actions=OfflinePadWorldActions.Building(snapshot,PlayableProfile.Default,5);
+        var ring=new OrbitalBattleRing();
+        ring.Set(actions,"Фабрика","5:tank");
+        var repeat=ring.Query<Label>("radial-sector-repeat").ToList()
+            .Single(badge=>badge.style.display.value==DisplayStyle.Flex);
+        var art=repeat.parent.Q<RadialArtwork>();
+        Assert.AreEqual("∞",repeat.text);
+        Assert.AreEqual(art.style.left,repeat.style.left);
+        Assert.AreEqual(art.style.top,repeat.style.top);
+        Assert.AreEqual(art.style.width,repeat.style.width);
+        Assert.AreEqual(art.style.height,repeat.style.height);
+        var lockIcon=ring.Query<VisualElement>("radial-sector-lock").ToList()
+            .First(icon=>icon.style.display.value==DisplayStyle.Flex);
+        var lockedPortrait=lockIcon.parent.Q<RadialArtwork>();
+        Assert.Less(lockIcon.style.width.value.value,lockedPortrait.style.width.value.value/2);
+
+        var orderCard=new Button();
+        OrbitalPrecision.QueueCard(orderCard,"tank",.5,true,repeat:true);
+        var orderPortrait=orderCard.Q("order-artwork");
+        var orderBadge=orderCard.Q<Label>("repeat-badge");
+        Assert.AreSame(orderCard,orderBadge.parent);
+        Assert.AreEqual(orderPortrait.style.left,orderBadge.style.left);
+        Assert.AreEqual(orderPortrait.style.width,orderBadge.style.width);
+        Assert.AreEqual(orderPortrait.style.height,orderBadge.style.height);
+    }
+
     [Test] public void ShkvalQueueShowsActualKindAndPause()
     {
         Show(new long[]{20,21},kind:PlayableEntityKind.Shkval);var slots=root.Query<Button>().ToList();Assert.AreEqual("50%\n8с",slots[0].text);Assert.AreEqual("Ждёт",slots[1].text);Assert.AreEqual("shkval",slots[0].Q<OrbitalGlyph>().Kind);Assert.That(slots[0].tooltip,Does.Contain("Шквал"));Assert.True(((Button)Get("shkvalButton")).enabledSelf);

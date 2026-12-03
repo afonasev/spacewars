@@ -21,6 +21,7 @@ namespace Spacewars.Runtime
         }
         internal bool RemainingDisjoint(NavObstacle o)
         {
+            if (!NavigationSession.ObstacleNearHull(Position,Corridor.Corridor.Radius,o)) return true;
             if(o.PhysicalLayer>=0){
                 var surfaces=Corridor.ProviderOwner.Provider.Surfaces;
                 if(o.PhysicalLayer>=surfaces.Count)return false;
@@ -43,6 +44,7 @@ namespace Spacewars.Runtime
         }
         internal bool Disjoint(NavObstacle o)
         {
+            if (!NavigationSession.ObstacleNearHull(Position,Corridor.Corridor.Radius,o)) return true;
             double minX=Position.X,maxX=Position.X,minZ=Position.Z,maxZ=Position.Z;
             void Include(NavPoint p){minX=Math.Min(minX,p.X);maxX=Math.Max(maxX,p.X);minZ=Math.Min(minZ,p.Z);maxZ=Math.Max(maxZ,p.Z);}
             Include(Corridor.Corridor.Origin.Position);Include(Corridor.Corridor.Endpoint.Position);
@@ -87,23 +89,45 @@ namespace Spacewars.Runtime
             for(int i=prefix;i<current.Obstacles.Count;i++){var o=current.Obstacles[i];if(o.CircleRadius<=0&&!Contains(before,o))return false;}
             return true;
         }
+        private static bool IsBuildingFootprint(NavObstacle obstacle)
+            =>obstacle.CircleRadius==0&&obstacle.Polygon==null&&obstacle.Bottom==0&&double.IsNaN(obstacle.Top);
+
+        internal static bool BuildingRemovalDelta(NavGeometry before,NavGeometry current)
+        {
+            if(before==null||current==null||before.HalfExtent!=current.HalfExtent||current.Revision<=before.Revision)return false;
+            int prefix=CommonPrefix(before,current);
+            bool removed=false;
+            for(int i=prefix;i<before.Obstacles.Count;i++){
+                var obstacle=before.Obstacles[i];
+                if(obstacle.CircleRadius>0||Contains(current,obstacle))continue;
+                if(!IsBuildingFootprint(obstacle))return false;
+                removed=true;
+            }
+            if(!removed)return false;
+            for(int i=prefix;i<current.Obstacles.Count;i++){
+                var obstacle=current.Obstacles[i];
+                if(obstacle.CircleRadius<=0&&!Contains(before,obstacle))return false;
+            }
+            return true;
+        }
+
         // A route can already have survived both foundations and wrecks. Its
         // original request geometry therefore need not differ from current by
         // only the latest kind of publication. Reprove the complete accumulated
         // delta: retain every original static obstacle, allow new foundations
         // and transient circles, then check every added footprint below.
-        internal static bool CarryHistoryDelta(NavGeometry original,NavGeometry current)
+        internal static bool CarryHistoryDelta(NavGeometry original,NavGeometry current,bool allowBuildingRemoval=false)
         {
             if(original==null||current==null||original.HalfExtent!=current.HalfExtent||current.Revision<=original.Revision)return false;
             int prefix=CommonPrefix(original,current);
             for(int i=prefix;i<original.Obstacles.Count;i++){
                 var obstacle=original.Obstacles[i];
-                if(obstacle.CircleRadius<=0&&!Contains(current,obstacle))return false;
+                if(obstacle.CircleRadius<=0&&!(allowBuildingRemoval&&IsBuildingFootprint(obstacle))&&!Contains(current,obstacle))return false;
             }
             for(int i=prefix;i<current.Obstacles.Count;i++){
                 var obstacle=current.Obstacles[i];
                 if(obstacle.CircleRadius>0||Contains(original,obstacle))continue;
-                if(obstacle.CircleRadius!=0||obstacle.Polygon!=null||obstacle.Bottom!=0||!double.IsNaN(obstacle.Top))return false;
+                if(!IsBuildingFootprint(obstacle))return false;
             }
             return true;
         }
@@ -118,22 +142,23 @@ namespace Spacewars.Runtime
             private int count;
             private bool validHistory;
             internal readonly bool Valid;
-            private readonly bool foundation;
-            internal RemainingGeometryDelta(NavGeometry before,NavGeometry current,bool foundation=false)
+            private readonly bool foundation,buildingRemoval;
+            internal RemainingGeometryDelta(NavGeometry before,NavGeometry current,bool foundation=false,bool buildingRemoval=false)
             {
                 this.before=before;this.current=current;
                 this.foundation=foundation;
-                Valid=foundation?AddOnly(before,current):WreckDelta(before,current);
+                this.buildingRemoval=buildingRemoval;
+                Valid=foundation?AddOnly(before,current):buildingRemoval?BuildingRemovalDelta(before,current):WreckDelta(before,current);
                 if(Valid)added=new NavObstacle[current.Obstacles.Count];
             }
-            internal bool Matches(NavGeometry oldGeometry,NavGeometry newGeometry,bool foundationChanges)
-                =>Valid&&foundation==foundationChanges&&ReferenceEquals(before,oldGeometry)&&ReferenceEquals(current,newGeometry);
+            internal bool Matches(NavGeometry oldGeometry,NavGeometry newGeometry,bool foundationChanges,bool removesBuilding)
+                =>Valid&&foundation==foundationChanges&&buildingRemoval==removesBuilding&&ReferenceEquals(before,oldGeometry)&&ReferenceEquals(current,newGeometry);
             internal bool Disjoint(NavGeometry source,InstalledGeometryMemberV2 row)
             {
                 if(!ReferenceEquals(original,source)){
                     original=source;
                     count=0;
-                    validHistory=CarryHistoryDelta(source,current);
+                    validHistory=CarryHistoryDelta(source,current,allowBuildingRemoval:true);
                     if(validHistory)for(int n=CommonPrefix(source,current);n<current.Obstacles.Count;n++){
                         var obstacle=current.Obstacles[n];
                         if(!Contains(source,obstacle))added[count++]=obstacle;
@@ -152,18 +177,23 @@ namespace Spacewars.Runtime
         internal static bool SafeWreck(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,NavRetainedArray<NavOwnedStorage> members)
             =>SafeRemaining(group,before,current,members,null,false);
 
+        // A direct replan can own an independent route without formation progress.
+        // Its installed request and member still bind the same physical proof.
+        internal static bool SupportsRemainingRoute(NavigationAuthorityGroup group)
+            =>group!=null&&(group.Data.MarchVersion==2||group.Data.MarchVersion==0&&group.Members.Count==1);
+
         private static bool SafeRemaining(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
-            NavRetainedArray<NavOwnedStorage> members,RemainingGeometryDelta delta,bool foundation)
+            NavRetainedArray<NavOwnedStorage> members,RemainingGeometryDelta delta,bool foundation,bool buildingRemoval=false)
         {
-            if(group==null||group.Data.MarchVersion!=2||members==null||members.Count<1||
-                !(delta?.Matches(before,current,foundation)??(foundation?AddOnly(before,current):WreckDelta(before,current))))return false;
+            if(!SupportsRemainingRoute(group)||foundation&&group.Data.MarchVersion!=2||members==null||members.Count<1||
+                !(delta?.Matches(before,current,foundation,buildingRemoval)??(foundation?AddOnly(before,current):buildingRemoval?BuildingRemovalDelta(before,current):WreckDelta(before,current))))return false;
             if(foundation&&!CoversFoundationMarch(group,members))return false;
             for(int i=0;i<members.Count;i++){
                 if(!(members[i] is InstalledGeometryMemberV2 row)||row.RemainingIndex<0||row.RemainingIndex>row.Global.Count||row.RemainingLocalIndex<0||row.RemainingLocalIndex>row.Local.Count)return false;
                 var d=row.Corridor.Corridor;var q=row.Request.Request;NavigationAuthorityMember member=null;
                 foreach(var value in group.Members)if(((NavigationAuthorityMember)value).Data.Entity==d.Entity)member=(NavigationAuthorityMember)value;
                 if(member==null)return false;var m=member.Data;
-                if(d.Group!=group.Data.GroupId||d.RootRevision!=group.Data.OrderRevision||d.CommandSequence!=group.Data.CommandSequence||d.IssuedTick!=group.Data.IssuedTick||d.Incarnation!=m.Incarnation||d.Mobility!=m.MobilityRevision||d.ActivationRevision!=m.OrderRevision||q.ProfileRevision!=group.Data.MarchProfileRevision||d.HoldBinding!=q.HeldIdentity||!m.HasGoal||!m.Goal.Equals(d.Endpoint.Position)||!m.HasLocation||!member.GoalLocation.Value.Equals(d.Endpoint))return false;
+                if(d.Group!=group.Data.GroupId||d.RootRevision!=group.Data.OrderRevision||d.CommandSequence!=group.Data.CommandSequence||d.IssuedTick!=group.Data.IssuedTick||d.Incarnation!=m.Incarnation||d.Mobility!=m.MobilityRevision||d.ActivationRevision!=m.OrderRevision||group.Data.MarchVersion==2&&q.ProfileRevision!=group.Data.MarchProfileRevision||d.HoldBinding!=q.HeldIdentity||!m.HasGoal||!m.Goal.Equals(d.Endpoint.Position)||!m.HasLocation||!member.GoalLocation.Value.Equals(d.Endpoint))return false;
                 if(foundation&&(q.MemberIdentity==null||q.MemberIdentity.GroupId!=group.Data.GroupId||
                     q.MemberIdentity.MembershipRevision!=group.Data.MembershipRevision||q.MemberIdentity.Incarnation!=m.Incarnation||
                     q.MemberIdentity.OrderRevision!=m.OrderRevision||q.MemberIdentity.MobilityRevision!=m.MobilityRevision))return false;
@@ -171,7 +201,7 @@ namespace Spacewars.Runtime
                 // obstacles carried across previous publications.
                 if(delta!=null){if(!delta.Disjoint(q.BaseGeometry,row))return false;}
                 else{
-                    if(!CarryHistoryDelta(q.BaseGeometry,current))return false;
+                    if(!CarryHistoryDelta(q.BaseGeometry,current,allowBuildingRemoval:true))return false;
                     for(int n=CommonPrefix(q.BaseGeometry,current);n<current.Obstacles.Count;n++){
                         var obstacle=current.Obstacles[n];
                         if(!Contains(q.BaseGeometry,obstacle)&&!row.RemainingDisjoint(obstacle))return false;
@@ -203,7 +233,7 @@ namespace Spacewars.Runtime
             for(int i=0;i<members.Count;i++){
                 if(!(members[i] is InstalledGeometryMemberV2 row))return false;var d=row.Corridor.Corridor;var m=((NavigationAuthorityMember)group.Members[i]).Data;var q=row.Request.Request;
                 if(d.Group!=group.Data.GroupId||d.RootRevision!=group.Data.OrderRevision||d.CommandSequence!=group.Data.CommandSequence||d.IssuedTick!=group.Data.IssuedTick||d.Entity!=m.Entity||d.Incarnation!=m.Incarnation||d.Mobility!=m.MobilityRevision||d.ActivationRevision!=m.OrderRevision||q.ProfileRevision!=group.Data.MarchProfileRevision||q.MemberIdentity==null||q.MemberIdentity.MembershipRevision!=group.Data.MembershipRevision||d.HoldBinding!=q.HeldIdentity||!m.HasGoal||!m.Goal.Equals(d.Endpoint.Position)||!m.HasLocation||!((NavigationAuthorityMember)group.Members[i]).GoalLocation.Value.Equals(d.Endpoint))return false;
-                if(!CarryHistoryDelta(q.BaseGeometry,current))return false;
+                if(!CarryHistoryDelta(q.BaseGeometry,current,allowBuildingRemoval:true))return false;
                 // Prove every footprint added since both original proof and last authority.
                 for(int n=0;n<current.Obstacles.Count;n++){var o=current.Obstacles[n];bool old=false;foreach(var b in q.BaseGeometry.Obstacles)if(b.GeometryEquals(o)){old=true;break;}if(!old&&!row.Disjoint(o))return false;}
             }return true;
@@ -222,6 +252,10 @@ namespace Spacewars.Runtime
             var kind=wreckChanges?NavPhysicalValueKind.WreckGeometryCertificateV1:NavPhysicalValueKind.InstalledGeometryCertificateV2;
             return TryCreateProof(group,before,current,members,r,owned,kind,delta);
         }
+        internal static InstalledGeometryCertificateV2 TryCreateAfterBuildingRemoval(NavigationAuthorityGroup group,
+            NavGeometry before,NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,RemainingGeometryDelta delta)
+            =>TryCreateProof(group,before,current,members,r,true,NavPhysicalValueKind.RemovedObstacleCertificateV1,delta);
+
         internal static InstalledGeometryCertificateV2 TryCreateFoundationMarch(NavigationAuthorityGroup group,NavGeometry before,
             NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,RemainingGeometryDelta delta)
             =>TryCreateProof(group,before,current,members,r,true,NavPhysicalValueKind.FoundationMarchCertificateV1,delta);
@@ -233,6 +267,7 @@ namespace Spacewars.Runtime
                 case NavPhysicalValueKind.InstalledGeometryCertificateV2:return Safe(group,before,current,members);
                 case NavPhysicalValueKind.WreckGeometryCertificateV1:return SafeRemaining(group,before,current,members,delta,false);
                 case NavPhysicalValueKind.FoundationMarchCertificateV1:return SafeRemaining(group,before,current,members,delta,true);
+                case NavPhysicalValueKind.RemovedObstacleCertificateV1:return SafeRemaining(group,before,current,members,delta,false,buildingRemoval:true);
                 default:return false;
             }
         }

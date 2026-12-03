@@ -56,7 +56,9 @@ namespace Spacewars.Presentation
 
             OrbitalTheme.Install(Root);
             var actions=Row();actions.name="result-actions";actions.style.flexShrink=0;actions.style.justifyContent=Justify.FlexEnd;actions.style.marginTop=8;Root.Add(actions);
-            actions.Add(OrbitalTheme.Action("Обзор карты",overview,"result-overview"));actions.Add(OrbitalTheme.Action("В меню",menu,"result-menu"));actions.Add(OrbitalTheme.Action("Повторить",repeat,"result-repeat",true));foreach(var b in actions.Children()){CompactButton((Button)b);b.style.width=132;b.style.marginLeft=6;}
+            actions.Add(FooterAction("Обзор карты", overview, "result-overview", DrawMapIcon));
+            actions.Add(FooterAction("В меню", menu, "result-menu", DrawMenuIcon));
+            actions.Add(FooterAction("Повторить", repeat, "result-repeat", DrawRepeatIcon, primary: true));
             InstallDetails();
             ShowTab(0);
         }
@@ -64,6 +66,80 @@ namespace Spacewars.Presentation
         public static readonly Color[] Palette={new Color(.2f,.85f,.78f),new Color(.96f,.58f,.35f),new Color(.52f,.66f,1),new Color(.86f,.66f,.98f),new Color(.91f,.84f,.3f),new Color(.54f,.88f,.42f),new Color(.98f,.55f,.76f),new Color(.77f,.8f,.85f)};
         private static VisualElement Row(){var row=new VisualElement();row.style.flexDirection=FlexDirection.Row;return row;}
         private static void CompactButton(Button button){button.style.minHeight=32;button.style.height=32;button.style.fontSize=14;button.style.marginBottom=0;button.style.paddingTop=4;button.style.paddingBottom=4;button.style.paddingLeft=12;button.style.paddingRight=12;}
+
+        internal Button AddReplaySaveAction(Action save)
+        {
+            var button = FooterAction("Сохранить запись", save, "result-save-replay", MenuActionIcon.DrawSave, width: 168);
+            Root.Q("result-actions").Insert(0, button);
+            return button;
+        }
+
+        private static Button FooterAction(string text, Action action, string id, Action<Painter2D> draw, bool primary = false, int width = 132)
+        {
+            var button = OrbitalTheme.Action(text, action, id, primary);
+            CompactButton(button);
+            button.style.width = width;
+            button.style.marginLeft = 6;
+            button.style.paddingLeft = 30;
+            button.style.paddingRight = 8;
+            button.style.whiteSpace = WhiteSpace.NoWrap;
+            var icon = new VisualElement { name = "result-action-icon", pickingMode = PickingMode.Ignore };
+            icon.style.position = Position.Absolute;
+            icon.style.left = 9;
+            icon.style.top = 7;
+            icon.style.width = icon.style.height = 16;
+            icon.generateVisualContent += context =>
+            {
+                var painter = context.painter2D;
+                painter.strokeColor = OrbitalTheme.Muted;
+                painter.lineWidth = 1.5f;
+                painter.lineCap = LineCap.Round;
+                painter.lineJoin = LineJoin.Round;
+                painter.BeginPath();
+                draw(painter);
+                painter.Stroke();
+            };
+            button.Add(icon);
+            return button;
+        }
+
+        private static void DrawMapIcon(Painter2D painter)
+        {
+            painter.MoveTo(new Vector2(2, 4));
+            painter.LineTo(new Vector2(6, 2));
+            painter.LineTo(new Vector2(10, 4));
+            painter.LineTo(new Vector2(14, 2));
+            painter.LineTo(new Vector2(14, 12));
+            painter.LineTo(new Vector2(10, 14));
+            painter.LineTo(new Vector2(6, 12));
+            painter.LineTo(new Vector2(2, 14));
+            painter.ClosePath();
+            painter.MoveTo(new Vector2(6, 2));
+            painter.LineTo(new Vector2(6, 12));
+            painter.MoveTo(new Vector2(10, 4));
+            painter.LineTo(new Vector2(10, 14));
+        }
+
+        private static void DrawMenuIcon(Painter2D painter)
+        {
+            for (int y = 4; y <= 12; y += 4)
+            {
+                painter.MoveTo(new Vector2(2, y));
+                painter.LineTo(new Vector2(14, y));
+            }
+        }
+
+        private static void DrawRepeatIcon(Painter2D painter)
+        {
+            var center = new Vector2(8, 8);
+            const float radius = 5.2f;
+            var tip = center + new Vector2(radius, 0);
+            painter.Arc(center, radius, 55, 360, ArcDirection.Clockwise);
+            painter.MoveTo(tip + new Vector2(-2, -2.5f));
+            painter.LineTo(tip);
+            painter.LineTo(tip + new Vector2(2, -2.5f));
+        }
+
         private static Label Text(string text,float size,Color color){var label=new Label(text);label.style.fontSize=size;label.style.color=color;label.style.marginBottom=6;return label;}
         public static string TimeLabel(double seconds){int n=(int)Math.Floor(seconds+1e-8);return (n/60).ToString("00")+":"+(n%60).ToString("00");}
         public void ShowTab(int index)

@@ -47,7 +47,7 @@ namespace Spacewars.Presentation
         }
         private void BuildSelected(PlayableBuildingKind kind)
         {
-            if(runtime==null||paused||restarting||quitting||matchSetup?.Spectator==true)return;
+            if((runtime==null&&!RemoteMatch)||paused||restarting||quitting||spectatorMode||matchSetup?.Spectator==true)return;
             var site=view.Sites.FirstOrDefault(s=>s.Site.Id==selectedSite);if(site==null)return;
             int parent=selectedSlot==0?0:site.CenterId;
             var intent=new PlayableCommand(generation,0,LocalOwnerId,PlayableCommandKind.BuildAt,Array.Empty<int>(),siteId:selectedSite,slotId:selectedSlot,buildingKind:kind,parentId:parent);

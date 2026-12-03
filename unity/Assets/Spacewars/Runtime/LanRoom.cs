@@ -10,13 +10,14 @@ using Spacewars.Simulation;
 
 namespace Spacewars.Runtime
 {
-    internal enum LanMessage : byte { Join=1, Room, Reject, Start, Ready, Frame, Command, Receipt, Closed, EditSeat, FrameBundle, Result, Lobby, Surrender, Return, RoutePart, RoutePartReceipt, Pause, PauseState, Heartbeat, Resume, Resumed, Chat, AiChat, DirectDirectory, RouteOffer, HostPing, HostPong, SurrenderResult }
+    internal enum LanMessage : byte { Join=1, Room, Reject, Start, Ready, Frame, Command, Receipt, Closed, EditSeat, FrameBundle, Result, Lobby, Surrender, Return, RoutePart, RoutePartReceipt, Pause, PauseState, Heartbeat, Resume, Resumed, Chat, AiChat, DirectDirectory, RouteOffer, HostPing, HostPong, SurrenderResult, PasswordChallenge, BattleMarksReceived, SpectatorFrame, LeaveSpectator }
 
     internal sealed class LanAnnouncement
     {
         public string RoomId, Name, Map, Version;
-        public int Port, Free;
-        public bool InProgress;
+        public int Port, Free, Capacity;
+        public bool? Domination;
+        public bool InProgress, RequiresPassword, Playing, SpectatorSpace;
     }
 
     internal sealed class LanRoomState
@@ -31,10 +32,11 @@ namespace Spacewars.Runtime
     internal sealed class LanLobbySeat
     {
         public int Id, LocalControl = -1;
+        public bool CanWatch;
         public LanStartSeat Player;
     }
 
-    internal enum LanSeatOperation { Add, Edit, Remove }
+    internal enum LanSeatOperation { Add, Edit, Remove, ChangeRole }
 
     internal sealed class LanSeatRequest
     {
@@ -54,11 +56,16 @@ namespace Spacewars.Runtime
     {
         public long Generation;
         public int Seat, HostSeat;
+        public string HostSpectatorName;
+        public bool Spectator;
         public int[] Seats, Controls;
         public string ProfileId, MapId, MapKey;
         public int ProfileRevision;
         public LanStartSeat[] Roster;
         public bool Domination;
+        public Guid ReplayId;
+        public string ReplayToken, ReplayPin;
+        public int ReplayPort;
     }
 
     internal sealed class LanStartSeat
@@ -81,9 +88,23 @@ namespace Spacewars.Runtime
 
     internal sealed class LanHello
     {
-        public string RoomId, Version, Name, ResumeSecret;
+        public string RoomId, Version, Name, ResumeSecret, Proof;
         public long Generation;
         public int DirectPort;
+    }
+
+    internal static class LanRoomPassword
+    {
+        internal const string Incorrect = "Неверный пароль.";
+        internal static string Proof(string password, string room, string nonce)
+        {
+            using var mac = new System.Security.Cryptography.HMACSHA256(Encoding.UTF8.GetBytes(password));
+            return Convert.ToBase64String(mac.ComputeHash(Encoding.UTF8.GetBytes(room + "/" + nonce)));
+        }
+        internal static bool Matches(string expected, string actual) =>
+            actual != null && actual.Length == expected.Length &&
+            System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(actual));
     }
 
     internal sealed class LanRejection
@@ -108,6 +129,7 @@ namespace Spacewars.Runtime
         internal const int SystemSeat = -1;
         public long Generation, Id, Sequence;
         public int Seat, Channel;
+        public int? DepartedSeat;
         public string Name, Text;
     }
 
@@ -140,7 +162,10 @@ namespace Spacewars.Runtime
         {
             if (body == null) return new[]{(byte)kind};
             var json = Encoding.UTF8.GetBytes(LanJson.Write(body));
-            if (kind is LanMessage.Result or LanMessage.FrameBundle || compressFrame && kind == LanMessage.Frame)
+            // A crowded LAN frame can exceed a whole socket-pump budget. Compress
+            // large state updates before they can delay the next control message.
+            if (kind is LanMessage.Result or LanMessage.FrameBundle or LanMessage.SpectatorFrame ||
+                kind == LanMessage.Frame && (compressFrame || json.Length >= LanRoomConnection.FrameBudget))
             {
                 using var output = new MemoryStream();
                 output.WriteByte((byte)((byte)kind | Compressed));
@@ -191,13 +216,20 @@ namespace Spacewars.Runtime
         private string mapKey;
         private double halfExtent;
         private readonly LanAnnouncement announcement;
+        private readonly string roomPassword;
         private byte[] listing;
         private PlayableRuntime runtime;
         private PlayableProfile internetMatchProfile;
         private int internetEliminated;
+        internal const double FrameInterval = 1d / 15;
+        private Dictionary<string, LanMotionHistory> motionHistories;
+        private string[] matchNames;
+        private long observerSequence = -1;
         private long lastFrameSequence = -1;
         private double nextFrame, nextHeartbeat, manualSince;
         private int? manualSeat;
+        private string manualAuthor;
+        private int? manualColor;
         private long chatId;
         private double? nextCountdownStep;
         private int countdownNumber;
@@ -231,18 +263,22 @@ namespace Spacewars.Runtime
             internal IPAddress Address;
             internal readonly Dictionary<int, LanCommandAdmission> Commands = new Dictionary<int, LanCommandAdmission>();
             internal readonly Dictionary<long, LanRouteOffer> RouteOffers = new Dictionary<long, LanRouteOffer>();
+            internal readonly Dictionary<int, LanMarkReceipt> MarkReceipts = new Dictionary<int, LanMarkReceipt>();
             internal bool Ready, Rejecting, Excluded;
+            internal string PasswordNonce;
             internal readonly HashSet<int> DeliveredSurrenders = new();
+            internal readonly HashSet<int> DeliveredDepartures = new();
             internal long NextResult;
         }
 
         internal LanRoomHost(string version, string name, string map, int capacity, NativeLobbyConfiguration setup, string mapKey = "moss",
-            InternetRoomService service = null)
+            InternetRoomService service = null, string password = null, bool allowSpectators = true)
         {
+            roomPassword = password;
             this.setup = setup;
             this.setup.NetworkRoom = true;
             this.mapKey = mapKey;
-            roster = new LanSeatRoster(setup, HostDevice);
+            roster = new LanSeatRoster(setup, HostDevice, allowSpectators);
             if (service == null)
             {
                 listener = new LanRoomListener();
@@ -253,10 +289,19 @@ namespace Spacewars.Runtime
             announcement = new LanAnnouncement
             {
                 RoomId = Guid.NewGuid().ToString("N"), Version = version, Name = name,
-                Map = map, Port = internet?.Port ?? listener.Port, Free = capacity - setup.Participants.Count
+                Map = map, RequiresPassword = !string.IsNullOrEmpty(password), Port = internet?.Port ?? listener.Port, Free = capacity - setup.Participants.Count
             };
             Capacity = capacity;
             Refresh();
+        }
+
+        private NetworkReplaySession replay;
+        internal NetworkReplaySession PrepareReplay(Guid id, LanReplayTransfer archive, InternetRoomService lanArchive = null)
+        {
+            replay = internet == null && archive == null ? null :
+                new NetworkReplaySession(id, peers.Where(p => p.Membership != null).Select(p => p.Membership),
+                    archive, internet, announcement.RoomId, lanArchive);
+            return replay;
         }
 
         internal bool InternetMode => internet != null;
@@ -272,7 +317,17 @@ namespace Spacewars.Runtime
         internal int Capacity { get; private set; }
         internal string Name => announcement.Name;
         internal string MapKey => mapKey;
-        internal NativeLobbyConfiguration Setup => setup.Copy();
+        internal LanSeatRoster.Seat HostObserver => roster.Spectator(HostDevice);
+        internal bool LocalSpectator => HostObserver != null;
+        internal NativeLobbyConfiguration Setup
+        {
+            get
+            {
+                var copy = setup.Copy();
+                copy.NetworkObservers = roster.Members.Any(row => row.Player.Team == 0);
+                return copy;
+            }
+        }
         internal LanRoomState Room => RoomFor(HostDevice);
         internal int[] LocalSeats => roster.Ordered.Select((seat, index) => (seat, index))
             .Where(row => row.seat.Device == HostDevice).Select(row => row.index).ToArray();
@@ -283,10 +338,10 @@ namespace Spacewars.Runtime
         internal bool HasMatchGuests => peers.Any(p => p.Membership != null && (!p.Link.Closed || runtime?.Result == null));
         internal LanPauseState PauseState(double now) => new LanPauseState
         {
-            Generation = runtime?.Generation ?? 0, Author = manualSeat.HasValue ? setup.Participants[manualSeat.Value].Name : null,
-            AuthorColor = manualSeat.HasValue ? setup.Participants[manualSeat.Value].Color : (int?)null,
+            Generation = runtime?.Generation ?? 0, Author = manualSeat.HasValue ? manualAuthor : null,
+            AuthorColor = manualSeat.HasValue ? manualColor : null,
             Elapsed = manualSeat == null ? 0 : Math.Max(0, now - manualSince),
-            Waiting = peers.Where(p => p.LostAt.HasValue).OrderBy(p => p.LostAt.Value).ThenBy(p => p.Seats[0]).Select(p => new LanWaitingDevice
+            Waiting = peers.Where(p => p.LostAt.HasValue && p.Seats.Length > 0).OrderBy(p => p.LostAt.Value).ThenBy(p => p.Seats[0]).Select(p => new LanWaitingDevice
             {
                 Id = p.Seats[0].ToString(), FirstColor = setup.Participants[p.Seats[0]].Color, Names = p.Seats.Select(index => setup.Participants[index].Name).ToArray(),
                 Elapsed = Math.Max(0, now - p.LostAt.Value)
@@ -318,6 +373,9 @@ namespace Spacewars.Runtime
                     Team = row.item.Player.Team, Name = row.item.Player.Name,
                     Active = current?.EliminatedOwners.Contains(OwnerId(row.index)) != true
                 }).ToArray();
+                var observer = roster.Spectator(membership);
+                if (observer != null) seats = new[] { new InternetRoomSeat { Seat = runtime == null ? observer.Id : -observer.Id - 1,
+                    Team = 0, Name = observer.Player.Name, Active = true } };
                 if (seats.Length > 0)
                     members.Add(new InternetRoomMember { Device = device, Seats = seats,
                         Token = token });
@@ -341,6 +399,17 @@ namespace Spacewars.Runtime
             if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 160 ||
                 request.Text.Any(char.IsControl) || peer != null && request.Sequence <= peer.ChatSequence) return false;
             bool lobby = runtime == null;
+            var observer = roster.Spectator(device);
+            if (observer != null)
+            {
+                if (request.Generation != (runtime?.Generation ?? 0) || request.Channel != (lobby ? -1 : -2) ||
+                    request.Seat != (lobby ? observer.Id : -observer.Id - 1)) return false;
+                if (peer != null) peer.ChatSequence = request.Sequence;
+                BroadcastChat(new LanChatLine { Generation = request.Generation, Id = ++chatId, Seat = request.Seat,
+                    Channel = request.Channel, Name = observer.Player.Name, Text = request.Text.Trim() },
+                    recipient => lobby || roster.Spectator(recipient) != null);
+                return true;
+            }
             var ordered = roster.Ordered;
             int index = lobby ? Array.FindIndex(ordered, row => row.Id == request.Seat) : request.Seat;
             if (index < 0 || index >= ordered.Length || ordered[index].Device != device ||
@@ -354,7 +423,7 @@ namespace Spacewars.Runtime
                 Generation = request.Generation, Id = ++chatId, Seat = lobby ? ordered[index].Id : index, Channel = request.Channel,
                 Name = ordered[index].Player.Name, Text = request.Text.Trim()
             };
-            BroadcastChat(line, recipient => ordered.Any(row => row.Device == recipient &&
+            BroadcastChat(line, recipient => lobby || ordered.Any(row => row.Device == recipient &&
                 (line.Channel == -1 || row.Player.Team == line.Channel)));
             return true;
         }
@@ -368,6 +437,34 @@ namespace Spacewars.Runtime
             }
             foreach (var recipient in peers.Where(p => p.Membership != null && !p.Link.Closed && allowed(p.Membership)))
                 Send(recipient, LanMessage.Chat, line);
+        }
+
+        private void SendMatchDepartures(Peer peer, OfflinePresentationFrame frame, MatchResult result)
+        {
+            IEnumerable<PlayableOwner> departed = frame.EliminatedOwners.Select(owner => frame.Views[owner].Owner);
+            if (result != null)
+                departed = departed.Concat(result.Facts.Where(fact => fact.Kind is MatchFactKind.PlayerDefeated
+                    or MatchFactKind.PlayerLeft or MatchFactKind.PlayerDisconnected).Select(fact => fact.Owner));
+            foreach (var owner in departed)
+                if (peer.DeliveredDepartures.Add((int)owner))
+                    Send(peer, LanMessage.Chat, new LanChatLine
+                    {
+                        Id = ++chatId, Generation = runtime.Generation, Seat = LanChatLine.SystemSeat,
+                        Channel = -1, DepartedSeat = (int)owner, Name = matchNames[(int)owner]
+                    });
+        }
+
+        internal void LeaveLocalObserver()
+        {
+            if (runtime != null && LocalSpectator) ObserverNotice(HostDevice, "покинул матч");
+        }
+
+        private void ObserverNotice(string membership, string text)
+        {
+            var row = roster.Spectator(membership);
+            if (row == null) return;
+            BroadcastChat(new LanChatLine { Generation = runtime.Generation, Id = ++chatId,
+                Seat = LanChatLine.SystemSeat, Channel = -1, Name = row.Player.Name, Text = text }, _ => true);
         }
 
         private void SendLobbyNotice(string text)
@@ -401,16 +498,19 @@ namespace Spacewars.Runtime
 
         internal void SetLocalPause(int index, bool value, double now)
         {
+            if (LocalSpectator) { SetPause(-1, value, now, roster.Spectator(HostDevice).Player.Name); return; }
             if (!LocalSeats.Contains(index)) return;
             SetPause(index, value, now);
         }
 
-        private void SetPause(int seat, bool value, double now)
+        private void SetPause(int seat, bool value, double now, string spectatorName = null)
         {
             if (!admitted || runtime?.Result != null) return;
             if (value && manualSeat == null)
             {
                 manualSeat = seat;
+                manualAuthor = spectatorName ?? setup.Participants[seat].Name;
+                manualColor = spectatorName == null ? setup.Participants[seat].Color : (int?)null;
                 manualSince = now;
             }
             if (!value) manualSeat = null;
@@ -428,10 +528,10 @@ namespace Spacewars.Runtime
         private void PublishPause(double now)
         {
             var state = PauseState(now);
-            foreach (var peer in peers.Where(p => p.Membership != null && !p.Link.Closed && p.Commands.Count > 0))
+            foreach (var peer in peers.Where(p => p.Membership != null && !p.Link.Closed && p.Seats != null))
                 Send(peer, LanMessage.PauseState, state);
         }
-        internal bool MissingGuest => runtime != null && peers.Any(p => p.Membership != null && (p.Link.Closed || p.LostAt.HasValue));
+        internal bool MissingGuest => runtime != null && peers.Any(p => p.Membership != null && p.Commands.Count > 0 && (p.Link.Closed || p.LostAt.HasValue));
 
         internal bool AddBot()
         {
@@ -485,6 +585,9 @@ namespace Spacewars.Runtime
                     error = roster.Edit(request.Id, device, host, request.Name, request.Team, request.Color,
                         request.HealthBonus, request.Difficulty);
                     break;
+                case LanSeatOperation.ChangeRole:
+                    error = roster.ChangeRole(request.Id, device, host, request.Team, Capacity);
+                    break;
                 case LanSeatOperation.Remove:
                     if (host && row?.Device == HostDevice && row.LocalControl == 0)
                         return "Хост должен остаться в комнате.";
@@ -504,6 +607,10 @@ namespace Spacewars.Runtime
             internetMatchProfile = internet == null ? null : profile;
             var routePort = authority.NavigationBinding.RoutePort;
             var ordered = roster.Ordered;
+            motionHistories = ordered.Select((seat, index) => (seat, index))
+                .Where(row => row.seat.Device != null && row.seat.Device != HostDevice)
+                .ToDictionary(row => OwnerId(row.index), row => new LanMotionHistory());
+            authority.BindLanMotion(motionHistories);
             routeInbox = routePort == null ? null : new LanHostRouteInbox(ordered.Select((seat, index) => (seat, index))
                 .Where(row => row.seat.Device != null && row.seat.Device != HostDevice).Select(row => OwnerId(row.index)));
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -518,10 +625,12 @@ namespace Spacewars.Runtime
             internetEliminated = 0;
             internet?.Changed();
             announcement.Free = 0;
+            announcement.SpectatorSpace = false;
             listing = LanPacket.Discovery(announcement);
             halfExtent = profile.ArenaHalfExtent;
             var finalSetup = runtime.LobbyConfiguration;
             var finalRoster = finalSetup.Participants.Select(LanStartSeat.From).ToArray();
+            matchNames = Enumerable.Range(0, finalRoster.Length).Select(finalSetup.ParticipantName).ToArray();
             directKeys.Clear();
             foreach (var peer in peers.Where(p => p.Membership != null))
             {
@@ -529,11 +638,14 @@ namespace Spacewars.Runtime
                     .Where(row => row.seat.Device == peer.Membership).Select(row => row.index).ToArray();
                 foreach (int index in peer.Seats)
                     peer.Commands.Add(index, new LanCommandAdmission(runtime.Generation, index, OwnerId(index)));
-                Send(peer, LanMessage.Start, new LanMatchStart { Generation = runtime.Generation, Seat = peer.Seats[0],
+                Send(peer, LanMessage.Start, new LanMatchStart { Generation = runtime.Generation, Seat = peer.Seats.Length == 0 ? -1 : peer.Seats[0], Spectator = peer.Seats.Length == 0,
+                    HostSpectatorName = roster.Spectator(HostDevice)?.Player.Name,
                     HostSeat = Array.FindIndex(ordered, seat => seat.Device == HostDevice && seat.LocalControl == 0),
                     Seats = peer.Seats, Controls = peer.Seats.Select(i => ordered[i].LocalControl).ToArray(),
                     ProfileId = profile.ProfileId, ProfileRevision = profile.Revision, MapId = profile.AuthoredMap.Id,
-                    MapKey = mapKey, Roster = finalRoster, Domination = finalSetup.Domination });
+                    MapKey = mapKey, Roster = finalRoster, Domination = finalSetup.Domination,
+                    ReplayId = replay?.Id ?? Guid.Empty, ReplayToken = replay?.For(peer.Membership),
+                    ReplayPin = replay?.Lan?.Pin, ReplayPort = replay?.Lan?.Port ?? 0 });
             }
             PublishDirectDirectory();
         }
@@ -572,7 +684,7 @@ namespace Spacewars.Runtime
         {
             void AddLink(ILanRoomConnection link)
             {
-                if (peers.Count >= MaxPending) link.Dispose();
+                if (peers.Count(peer => peer.Membership == null) >= MaxPending) link.Dispose();
                 else peers.Add(new Peer { Link = link, Expires = now + HandshakeSeconds, LastSeen = now });
             }
 
@@ -603,11 +715,19 @@ namespace Spacewars.Runtime
                 if (peer.Link == null) { peers.RemoveAt(i); continue; }
                 if (!peer.Rejecting && now - peer.LastSeen >= LostAfterSeconds) peer.Link.Dispose();
                 if (runtime != null && peer.Membership != null && peer.Link.Closed && !peer.LostAt.HasValue)
+                {
                     peer.LostAt = now;
+                    ObserverNotice(peer.Membership, "потерял связь");
+                    if (replay != null)
+                    {
+                        replay.Depart(peer.Membership, runtime.Latest?.Tick ?? 0);
+                        runtime.RequestReplayCheckpoint();
+                    }
+                }
                 if (peer.Rejecting || peer.Membership == null && now >= peer.Expires) peer.Link.Dispose();
                 if (!peer.Link.Closed || (runtime != null && peer.Membership != null)) continue;
                 peers.RemoveAt(i);
-                foreach (var seat in roster.Ordered.Where(seat => peer.Membership != null && seat.Device == peer.Membership))
+                foreach (var seat in roster.Members.Where(seat => peer.Membership != null && seat.Device == peer.Membership).ToArray())
                     changed |= roster.Remove(seat.Id, peer.Membership, host: false);
             }
             if (changed) Refresh();
@@ -622,9 +742,11 @@ namespace Spacewars.Runtime
                 }
                 return;
             }
-            if (!admitted && hostPrepared && peers.Where(p => p.Membership != null).All(p => p.Ready && !p.Link.Closed))
+            if (!admitted && hostPrepared && peers.Where(p => p.Commands.Count > 0).All(p => p.Ready && !p.Link.Closed))
             {
                 admitted = true;
+                announcement.Playing = true;
+                internet?.RecordStart();
             }
             SyncPause();
             if (now >= nextHeartbeat)
@@ -634,15 +756,19 @@ namespace Spacewars.Runtime
                     Send(peer, LanMessage.Heartbeat, null);
                 PublishPause(now);
             }
-            if (!resultSent && runtime.Result is MatchResult resultRecord)
+            var resultRecord = resultSent ? null : runtime.Result;
+            var current = runtime.OfflineFrame;
+            foreach (var peer in peers.Where(p => p.Membership != null && !p.Link.Closed))
+                SendMatchDepartures(peer, current, resultRecord);
+            if (resultRecord != null)
             {
                 resultSent = true;
+                announcement.Playing = false;
+                internet?.Changed();
                 var result = LanMatchResult.Project(runtime.Generation, resultRecord);
-                foreach (var peer in peers.Where(p => p.Commands.Count > 0 && !p.Link.Closed))
+                foreach (var peer in peers.Where(p => p.Membership != null && !p.Link.Closed))
                     Send(peer, LanMessage.Result, result);
             }
-            var current = runtime.OfflineFrame;
-            if (current == null) return;
             foreach (var peer in peers.Where(p => p.Ready && !p.Link.Closed))
                 foreach (var seat in peer.Seats)
                     if (!peer.DeliveredSurrenders.Contains(seat) && runtime.SurrenderResult(OwnerId(seat)) is MatchResult report)
@@ -683,12 +809,42 @@ namespace Spacewars.Runtime
                     peer.NextAiChat = message.Id;
                 }
             }
-            if (now < nextFrame || current.Sequence == lastFrameSequence) return;
+            if (now < nextFrame || current.Sequence == lastFrameSequence && (runtime.NetworkObserverFrame?.Overview.Sequence ?? -1) == observerSequence) return;
             lastFrameSequence = current.Sequence;
-            nextFrame = now + 0.10;
+            // Retain the clock phase when a Unity frame arrives a few milliseconds late.
+            nextFrame = Math.Max(now, nextFrame + FrameInterval);
+            if (nextFrame == now) nextFrame += FrameInterval;
+            var observerFrame = runtime.NetworkObserverFrame;
+            if (observerFrame != null && observerFrame.Overview.Sequence != observerSequence)
+            {
+                var observers = peers.Where(p => p.Membership != null && p.Seats?.Length == 0 && !p.Link.Closed).ToArray();
+                if (observers.Length > 0)
+                {
+                    var projection = MatchReplayTimeline.MatchReplayFrame.Project(observerFrame, compact: true);
+                    foreach (var view in projection.Players.Append(projection.Overview))
+                    {
+                        view.Signals = Array.Empty<PlayableTeamSignal>();
+                        view.AlliedOrders = Array.Empty<PlayableAlliedOrder>();
+                    }
+                    projection.CameraActivities = projection.Players.Select(row => runtime.BotCameraFocus(row.OwnerId)).Where(activity => activity != null).ToArray();
+                    var packet = LanPacket.Encode(LanMessage.SpectatorFrame, projection);
+                    foreach (var observer in observers)
+                        if (!observer.Link.TrySend(packet, replaceable: true)) observer.Link.Dispose();
+                }
+                observerSequence = observerFrame.Overview.Sequence;
+            }
             foreach (var peer in peers.Where(p => p.Commands.Count > 0 && !p.Link.Closed))
             {
-                var frames = peer.Seats.Select(index => LanOwnerFrame.Project(current.Views[OwnerId(index)])).ToArray();
+                var frames = peer.Seats.Select(index =>
+                {
+                    var view = current.Views[OwnerId(index)];
+                    var packet = LanOwnerFrame.Project(view);
+                    if (!peer.MarkReceipts.TryGetValue(index,out var receipt))
+                        peer.MarkReceipts.Add(index,receipt = new LanMarkReceipt());
+                    receipt.Prepare(packet);
+                    packet.Motion = motionHistories[view.OwnerId].Project(view);
+                    return packet;
+                }).ToArray();
                 if (frames.Length == 1) Send(peer, LanMessage.Frame, frames[0], replaceable: true);
                 else Send(peer, LanMessage.FrameBundle, new LanFrameBundle { Views = frames }, replaceable: true);
             }
@@ -718,20 +874,26 @@ namespace Spacewars.Runtime
                     case LanMessage.Resume when peer.Membership == null && !peer.Rejecting:
                         Resume(peer, LanPacket.Decode<LanHello>(data));
                         break;
-                    case LanMessage.Pause when peer.Commands.Count > 0:
+                    case LanMessage.Pause when peer.Membership != null && admitted:
                         var pause = LanPacket.Decode<LanMatchAction>(data);
                         if (pause.Generation == runtime.Generation && pause.Sequence > peer.PauseSequence &&
-                            peer.Commands.ContainsKey(pause.Seat) && !peer.LostAt.HasValue)
+                            (peer.Commands.ContainsKey(pause.Seat) || roster.Spectator(peer.Membership) != null && pause.Seat == -1) && !peer.LostAt.HasValue)
                         {
                             peer.PauseSequence = pause.Sequence;
-                            SetPause(pause.Seat, pause.Value, now);
+                            SetPause(pause.Seat, pause.Value, now, roster.Spectator(peer.Membership)?.Player.Name);
                         }
                         break;
-                    case LanMessage.Ready when peer.Commands.Count > 0 && data.Length == 1:
+                    case LanMessage.BattleMarksReceived when peer.Membership != null:
+                        var marksAck = LanPacket.Decode<LanMatchAction>(data);
+                        if (marksAck.Generation == runtime?.Generation && peer.MarkReceipts.TryGetValue(marksAck.Seat,out var marksReceipt))
+                            marksReceipt.Acknowledge(marksAck.Sequence);
+                        break;
+                    case LanMessage.Ready when peer.Membership != null && runtime != null && data.Length == 1:
                         peer.Ready = true;
                         if (peer.LostAt.HasValue)
                         {
                             peer.LostAt = null;
+                            ObserverNotice(peer.Membership, "вернулся в матч");
                             SyncPause();
                             PublishPause(now);
                         }
@@ -743,14 +905,23 @@ namespace Spacewars.Runtime
                         var error = Edit(peer.Membership, LanPacket.Decode<LanSeatRequest>(data), false);
                         if (error != null) Send(peer, LanMessage.Room, RoomFor(peer.Membership, error));
                         break;
+                    case LanMessage.LeaveSpectator when runtime != null && peer.Membership != null && roster.Spectator(peer.Membership) != null:
+                        ObserverNotice(peer.Membership, "покинул матч");
+                        replay?.Depart(peer.Membership, runtime.Latest?.Tick ?? 0);
+                        runtime.RequestReplayCheckpoint();
+                        roster.Remove(roster.Spectator(peer.Membership).Id, peer.Membership, false);
+                        peer.Membership = null;
+                        peer.Link.Dispose();
+                        internet?.Changed();
+                        break;
                     case LanMessage.Surrender when peer.Commands.Count > 0:
                         var surrender = LanPacket.Decode<LanMatchAction>(data);
                         if (runtime.Generation == surrender.Generation && peer.Commands.ContainsKey(surrender.Seat))
                             runtime.RequestSurrender(OwnerId(surrender.Seat));
                         break;
-                    case LanMessage.Return when peer.Commands.Count > 0:
+                    case LanMessage.Return when peer.Membership != null && runtime != null:
                         var request = LanPacket.Decode<LanMatchAction>(data);
-                        if (runtime.Generation == request.Generation && runtime.Result != null && peer.Commands.ContainsKey(request.Seat))
+                        if (runtime.Generation == request.Generation && runtime.Result != null && (peer.Commands.ContainsKey(request.Seat) || roster.Spectator(peer.Membership) != null))
                             ReturnRequested = true;
                         break;
                     case LanMessage.RoutePart when routeInbox != null && peer.Ready:
@@ -874,6 +1045,7 @@ namespace Spacewars.Runtime
 #endif
 
 #if UNITY_EDITOR || UNITY_INCLUDE_TESTS || DEVELOPMENT_BUILD
+        internal byte[] ListingForEvidence => listing;
         internal void SuspendInternetForEvidence(bool value)
         {
             if (internet == null) throw new InvalidOperationException("Internet room required.");
@@ -885,7 +1057,7 @@ namespace Spacewars.Runtime
 
         internal bool Exclude(string device, double now)
         {
-            var peer = peers.FirstOrDefault(candidate => candidate.LostAt.HasValue &&
+            var peer = peers.FirstOrDefault(candidate => candidate.LostAt.HasValue && candidate.Commands.Count > 0 &&
                 candidate.Seats[0].ToString() == device && !candidate.Excluded);
             if (peer == null || !peer.Link.Closed || now - peer.LostAt.Value < ExclusionAfterSeconds) return false;
             if (!runtime.RequestLanExclusion(peer.Seats.Select(OwnerId).ToArray())) return false;
@@ -909,18 +1081,23 @@ namespace Spacewars.Runtime
                 Reject(fresh, new LanRejection { Reason = "Место возврата недоступно." });
                 return;
             }
+            previous.MarkReceipts.Clear();
             previous.Link = fresh.Link;
             previous.LastSeen = fresh.LastSeen;
             previous.Ready = false;
             previous.DeliveredSurrenders.Clear();
+            previous.DeliveredDepartures.Clear();
             previous.RouteOffers.Clear();
             previous.Address = previous.Link.Remote.Address;
             previous.DirectPort = hello.DirectPort;
             fresh.Link = null;
-            lastFrameSequence = -1;
+            lastFrameSequence = observerSequence = -1;
+            replay?.Resume(previous.Membership);
             Send(previous, LanMessage.Resumed, new LanMatchAction { Generation = runtime.Generation });
             PublishDirectDirectory();
-            if (runtime.Result is MatchResult result)
+            var result = runtime.Result;
+            SendMatchDepartures(previous, runtime.OfflineFrame, result);
+            if (result != null)
                 Send(previous, LanMessage.Result, LanMatchResult.Project(runtime.Generation, result));
         }
 
@@ -930,13 +1107,21 @@ namespace Spacewars.Runtime
                 Reject(peer, new LanRejection{Reason="Несовместимые версии", HostVersion=announcement.Version,
                     GuestVersion=hello.Version?.Substring(0, Math.Min(72, hello.Version.Length))});
             else if (runtime != null || hello.RoomId != announcement.RoomId) Reject(peer, new LanRejection{Reason="Комната недоступна."});
-            else if (setup.Participants.Count >= Capacity) Reject(peer, new LanRejection{Reason="Все места заняты."});
+            else if (setup.Participants.Count >= Capacity && !roster.HasSpectatorSpace) Reject(peer, new LanRejection{Reason="Все места заняты."});
+            else if (announcement.RequiresPassword && peer.PasswordNonce == null)
+            {
+                peer.PasswordNonce = Guid.NewGuid().ToString("N");
+                Send(peer, LanMessage.PasswordChallenge, peer.PasswordNonce);
+            }
+            else if (announcement.RequiresPassword && !LanRoomPassword.Matches(
+                LanRoomPassword.Proof(roomPassword, announcement.RoomId, peer.PasswordNonce), hello.Proof))
+                Reject(peer, new LanRejection { Reason = LanRoomPassword.Incorrect });
             else if (string.IsNullOrWhiteSpace(hello.Name) || hello.Name.Length > 24 || hello.Name.Any(char.IsControl))
                 Reject(peer, new LanRejection{Reason="Укажите имя до 24 символов."});
             else
             {
                 string membership = Guid.NewGuid().ToString("N");
-                var error = roster.Add(membership, 0, hello.Name, Capacity);
+                var error = roster.Join(membership, hello.Name, Capacity);
                 if (error != null) Reject(peer, new LanRejection {Reason = error});
                 else
                 {
@@ -971,10 +1156,13 @@ namespace Spacewars.Runtime
         {
             internet?.Changed();
             announcement.Free = Capacity - setup.Participants.Count;
+            announcement.SpectatorSpace = roster.HasSpectatorSpace;
+            announcement.Capacity = Capacity;
+            announcement.Domination = setup.Domination;
             listing = LanPacket.Discovery(announcement);
             foreach (var peer in peers.Where(p => p.Membership != null))
             {
-                if (roster.Ordered.Any(seat => seat.Device == peer.Membership))
+                if (roster.Members.Any(seat => seat.Device == peer.Membership))
                     Send(peer, LanMessage.Room, RoomFor(peer.Membership));
                 else
                 {
@@ -999,8 +1187,9 @@ namespace Spacewars.Runtime
                 InternetDevice = internet != null ? peers.FirstOrDefault(peer => peer.Membership == device)?.Device ?? 0 : 0,
                 Seat = Array.FindIndex(seats, seat => seat.Device == device), Error = error,
                 Players = seats.Select(seat => seat.Player.Name).ToArray(),
-                Roster = seats.Select(seat => new LanLobbySeat
+                Roster = roster.Members.Select(seat => new LanLobbySeat
                 {
+                    CanWatch = seat.Player.Human && roster.HasSpectatorSpace && seats.Count(other => other.Device == seat.Device) == 1,
                     Id = seat.Id, LocalControl = seat.Device == device ? seat.LocalControl : -1,
                     Player = LanStartSeat.From(seat.Player)
                 }).ToArray()
@@ -1014,22 +1203,32 @@ namespace Spacewars.Runtime
             if (routePort != null) routePort.LanRoutes = null;
             routeInbox = null;
             runtime.BindLanAirRoutes(null);
+            runtime.BindLanMotion(null);
+            motionHistories = null;
             airRouteInbox = null;
             runtime = null;
             internetMatchProfile = null;
+            matchNames = null;
             announcement.InProgress = false;
-            foreach (var peer in peers) peer.DeliveredSurrenders.Clear();
+            announcement.Playing = false;
+            foreach (var peer in peers)
+            {
+                peer.DeliveredSurrenders.Clear();
+                peer.DeliveredDepartures.Clear();
+            }
             hostPrepared = admitted = resultSent = ReturnRequested = false;
             effectivePause = true;
             manualSeat = null;
+            observerSequence = -1;
             lastFrameSequence = -1;
             nextFrame = 0;
             var members = peers.Where(peer => peer.Membership != null && !peer.Link.Closed)
                 .Select(peer => peer.Membership).ToHashSet();
-            foreach (var seat in roster.Ordered.Where(seat => seat.Device != null && seat.Device != HostDevice && !members.Contains(seat.Device)))
+            foreach (var seat in roster.Members.Where(seat => seat.Device != null && seat.Device != HostDevice && !members.Contains(seat.Device)).ToArray())
                 roster.Remove(seat.Id, seat.Device, false);
             foreach (var peer in peers)
             {
+                peer.MarkReceipts.Clear();
                 peer.Commands.Clear();
                 peer.RouteOffers.Clear();
                 peer.Ready = false;
@@ -1096,6 +1295,7 @@ namespace Spacewars.Runtime
         internal double LostSeconds => LostAt.HasValue ? clock.Elapsed.TotalSeconds - LostAt.Value : 0;
         internal LanPauseState PauseState { get; private set; }
         internal string RoomId => roomId;
+        internal string ReplayAddress => endpoint.Address.ToString();
         internal bool CanCommunicateWhileWaiting => LostAt.HasValue && !explicitlyClosed &&
             (internet == null ? direct?.Available == true : InternetCommunicationsReady);
         internal bool CanReconnect => Start != null && link.Closed && !explicitlyClosed;
@@ -1103,7 +1303,8 @@ namespace Spacewars.Runtime
         internal LanRoomState Room { get; private set; }
         internal LanMatchStart Start { get; private set; }
         internal LanOwnerFrame[] Frames { get; private set; }
-        internal LanOwnerFrame Frame => Frames?[0];
+        internal MatchReplayTimeline.MatchReplayFrame ObserverFrame { get; private set; }
+        internal LanOwnerFrame Frame => ObserverFrame?.Overview ?? Frames?[0];
         internal string Failure { get; private set; }
         internal LanMatchResult Result { get; private set; }
         internal readonly Dictionary<int, LanMatchResult> SurrenderResults = new();
@@ -1118,15 +1319,19 @@ namespace Spacewars.Runtime
         internal long TransportSentBytes => (link as InternetRoomConnection)?.SentBytes ?? 0;
         internal long TransportReceivedBytes => (link as InternetRoomConnection)?.ReceivedBytes ?? 0;
 
-        internal LanRoomGuest(IPEndPoint endpoint, string roomId, string version, string name, InternetRoomService internet = null)
+        private string joinPassword;
+        private readonly LanHello joinHello;
+
+        internal LanRoomGuest(IPEndPoint endpoint, string roomId, string version, string name, InternetRoomService internet = null, string password = null)
         {
             this.internet = internet;
             this.endpoint = endpoint; this.roomId = roomId; this.version = version;
             if (internet == null) direct = new LanDirectChannel();
             try { link = internet == null ? LanRoomConnection.Connect(endpoint) : internet.Connect(roomId, resume: false); }
             catch { direct?.Dispose(); throw; }
-            link.TrySend(LanPacket.Encode(LanMessage.Join, new LanHello
-                { RoomId = roomId, Version = version, Name = name, DirectPort = direct?.Port ?? 0 }));
+            joinPassword = password;
+            joinHello = new LanHello { RoomId = roomId, Version = version, Name = name, DirectPort = direct?.Port ?? 0 };
+            link.TrySend(LanPacket.Encode(LanMessage.Join, joinHello));
         }
 
         internal bool Edit(LanSeatRequest request) => Start == null && link.TrySend(LanPacket.Encode(LanMessage.EditSeat, request));
@@ -1220,9 +1425,9 @@ namespace Spacewars.Runtime
         internal bool Pause(string owner, bool value)
         {
             int index = Start == null ? -1 : Array.FindIndex(Start.Seats, seat => LanRoomHost.OwnerId(seat) == owner);
-            return index >= 0 && !reconnecting && link.TrySend(LanPacket.Encode(LanMessage.Pause, new LanMatchAction
+            return (index >= 0 || Start?.Spectator == true) && !reconnecting && link.TrySend(LanPacket.Encode(LanMessage.Pause, new LanMatchAction
             {
-                Generation = Start.Generation, Seat = Start.Seats[index], Value = value, Sequence = ++pauseSequence
+                Generation = Start.Generation, Seat = index >= 0 ? Start.Seats[index] : -1, Value = value, Sequence = ++pauseSequence
             }));
         }
 
@@ -1244,12 +1449,21 @@ namespace Spacewars.Runtime
         }
 
         internal bool Surrender(string owner) => SendAction(LanMessage.Surrender, owner);
-        internal bool Return() => Start != null && SendAction(LanMessage.Return, LanRoomHost.OwnerId(Start.Seat));
+        internal bool Return() => Start?.Spectator == true ? link.TrySend(LanPacket.Encode(LanMessage.Return, new LanMatchAction { Generation = Start.Generation, Seat = -1 })) : Start != null && SendAction(LanMessage.Return, LanRoomHost.OwnerId(Start.Seat));
         private bool SendAction(LanMessage kind, string owner)
         {
             int index = Start == null ? -1 : Array.FindIndex(Start.Seats, seat => LanRoomHost.OwnerId(seat) == owner);
             return index >= 0 && link.TrySend(LanPacket.Encode(kind, new LanMatchAction
                 { Generation = Start.Generation, Seat = Start.Seats[index] }));
+        }
+
+        internal void LeaveSpectator()
+        {
+            if (Start?.Spectator != true || link.Closed) return;
+            var packet = LanPacket.Encode(LanMessage.LeaveSpectator);
+            if (link is InternetRoomConnection connection) connection.Close(packet);
+            else if (link.TrySend(packet)) link.Pump(_ => { });
+            explicitlyClosed = true;
         }
 
         internal void Ready() => link.TrySend(LanPacket.Encode(LanMessage.Ready));
@@ -1368,23 +1582,42 @@ namespace Spacewars.Runtime
             {
                 switch (LanPacket.Kind(data))
                 {
+                    case LanMessage.PasswordChallenge when Room == null:
+                        var nonce = LanPacket.Decode<string>(data);
+                        if (!Guid.TryParseExact(nonce, "N", out _) || joinHello.Proof != null) { link.Dispose(); return; }
+                        joinHello.Proof = LanRoomPassword.Proof(joinPassword ?? "", roomId, nonce);
+                        joinPassword = null;
+                        link.TrySend(LanPacket.Encode(LanMessage.Join, joinHello));
+                        break;
                     case LanMessage.Room when Start == null:
                         Room = LanPacket.Decode<LanRoomState>(data);
                         break;
                     case LanMessage.Start when Room != null && Start == null:
                         var start = LanPacket.Decode<LanMatchStart>(data);
-                        if (start.Seat != Room.Seat || start.Generation <= 0 || start.Roster == null || start.Roster.Length > 8 ||
-                            start.Seat < 1 || start.Seat >= start.Roster.Length || start.Seats == null || start.Controls == null ||
+                        if (start.Spectator ? !ValidSpectatorStart(start) : start.Seat != Room.Seat || start.Generation <= 0 || start.Roster == null || start.Roster.Length > 8 ||
+                            start.Seat < 0 || start.Seat >= start.Roster.Length || start.Seats == null || start.Controls == null ||
                             start.Seats.Length < 1 || start.Seats.Length > 4 || start.Controls.Length != start.Seats.Length ||
                             start.Seats[0] != start.Seat || start.Seats.Distinct().Count() != start.Seats.Length ||
-                            start.Seats.Any(seat => seat < 1 || seat >= start.Roster.Length || !start.Roster[seat].Human))
+                            start.Seats.Any(seat => seat < 0 || seat >= start.Roster.Length || !start.Roster[seat].Human))
                             throw new FormatException();
                         Start = start;
                         break;
-                    case LanMessage.Frame when Start != null:
+                    case LanMessage.Frame or LanMessage.FrameBundle or LanMessage.SpectatorFrame when Room != null && Start == null:
+                        // A replaceable frame may follow the reliable return-to-lobby message.
+                        break;
+                    case LanMessage.SpectatorFrame when Start?.Spectator == true:
+                        var observer = LanPacket.Decode<MatchReplayTimeline.MatchReplayFrame>(data);
+                        if (observer.Overview?.Generation == Start.Generation &&
+                            (ObserverFrame == null || observer.Overview.Sequence > ObserverFrame.Overview.Sequence || resumed))
+                        {
+                            ObserverFrame = observer;
+                            FinishReconnect();
+                        }
+                        break;
+                    case LanMessage.Frame when Start != null && !Start.Spectator:
                         SetFrames(new[]{LanPacket.Decode<LanOwnerFrame>(data)});
                         break;
-                    case LanMessage.FrameBundle when Start != null:
+                    case LanMessage.FrameBundle when Start != null && !Start.Spectator:
                         SetFrames(LanPacket.Decode<LanFrameBundle>(data).Views);
                         break;
                     case LanMessage.RouteOffer when Start != null:
@@ -1457,6 +1690,7 @@ namespace Spacewars.Runtime
                     case LanMessage.Lobby when Start != null:
                         Room = LanPacket.Decode<LanRoomState>(data);
                         Start = null;
+                        ObserverFrame = null;
                         Frames = null;
                         Result = null;
                         SurrenderResults.Clear();
@@ -1489,6 +1723,11 @@ namespace Spacewars.Runtime
             catch (InvalidDataException) { link.Dispose(); }
         }
 
+        private bool ValidSpectatorStart(LanMatchStart start) =>
+            Room.Roster.Any(row => row.LocalControl >= 0 && row.Player.Team == 0) &&
+            start.Generation > 0 && start.Seat == -1 && start.Seats?.Length == 0 && start.Controls?.Length == 0 &&
+            start.Roster != null && start.Roster.Length >= 2 && start.Roster.Length <= 8;
+
         private void SetFrames(LanOwnerFrame[] supplied)
         {
             if (supplied == null || supplied.Length != Start.Seats.Length || supplied.Any(frame => frame == null)) return;
@@ -1497,7 +1736,27 @@ namespace Spacewars.Runtime
                 if (frames[i].Generation != Start.Generation || (int)frames[i].Owner != Start.Seats[i] ||
                     frames[i].OwnerId != LanRoomHost.OwnerId(Start.Seats[i]) || frames[i].Tick != frames[0].Tick ||
                     frames[i].Sequence != frames[0].Sequence || frames[i].Paused != frames[0].Paused) return;
-            if (Frame == null || frames[0].Sequence > Frame.Sequence || refreshFrame && resumed) Frames = frames;
+            if (Frame != null && frames[0].Sequence <= Frame.Sequence && !(refreshFrame && resumed)) return;
+            for (int i = 0; i < frames.Length; ++i)
+            {
+                var frame = frames[i];
+                if (frame.MarkVersion <= 0) continue;
+                if (frame.BattleMarks == null)
+                {
+                    if (Frames == null || Frames[i].Generation != frame.Generation || Frames[i].MarkVersion != frame.MarkVersion) return;
+                    frame.ReuseBattleMarks(Frames[i]);
+                }
+                // A full payload means the host still needs an acknowledgement. Retry if the send queue was full.
+                else
+                    link.TrySend(LanPacket.Encode(LanMessage.BattleMarksReceived, new LanMatchAction {
+                        Seat=(int)frame.Owner,Generation=frame.Generation,Sequence=frame.MarkVersion }));
+            }
+            Frames = frames;
+            FinishReconnect();
+        }
+
+        private void FinishReconnect()
+        {
             if (refreshFrame && resumed)
             {
                 refreshFrame = reconnecting = resumed = false;

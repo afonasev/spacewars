@@ -135,6 +135,55 @@ namespace Spacewars.Tests.EditMode
             Assert.Zero(budget.ActiveScopes);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void InvalidLayeredProbeIsRejectedAndTheNextRequestIsServed(bool invalidOrigin)
+        {
+            var map = new MossHighlandMap(new MossHighlandProfileData());
+            var geometry = new NavGeometry(map.HalfExtent, map.MovementBlockers.ToArray(), map.Revision);
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), map);
+            var session = new NavigationSession(1, geometry, profile.Navigation, terrain: map)
+            {
+                UsesRecastGroundRoutes = true
+            };
+            var kernel = new CertifiedRouteKernel();
+            var valid = map.Sites(profile).First(s => s.Kind == PlayableBuildingKind.Headquarters).Position;
+            var outside = new NavPoint(geometry.HalfExtent + 1, 0);
+            try
+            {
+                var invalid = session.Probe(7, 1, profile.Navigation,
+                    invalidOrigin ? outside : valid, invalidOrigin ? valid : outside);
+                Assert.NotNull(invalid);
+                Assert.False((invalidOrigin ? invalid.StartLocation : invalid.GoalLocation).HasValue);
+                var following = session.Probe(8, 2, profile.Navigation, valid, valid);
+                Assert.NotNull(following);
+                Assert.True(following.StartLocation.HasValue && following.GoalLocation.HasValue);
+                NavigationAnswer rejected = null, next = null;
+                for (int step = 0; step < 240 && (rejected == null || next == null); step++)
+                {
+                    kernel.Pump(new PlayableRouteBinding(geometry, profile, session.Admission, session.RoutePort), 4);
+                    session.ApplyResults();
+                    while (session.TryProbeAnswer(out var answer))
+                    {
+                        if (answer.Request.Request == invalid.Request) rejected = answer;
+                        if (answer.Request.Request == following.Request) next = answer;
+                    }
+                }
+                Assert.AreEqual(NavSolveStatus.InvalidEndpoint, rejected?.Status);
+                Assert.AreEqual(invalid.Start, rejected.Request.Start);
+                Assert.AreEqual(invalid.Goal, rejected.Request.Goal);
+                Assert.NotNull(next, "A rejected probe must leave the following request serviceable.");
+                Assert.AreNotEqual(NavSolveStatus.InvalidEndpoint, next.Status);
+            }
+            finally
+            {
+                kernel.Clear();
+                session.ReleaseCommittedHostRoot();
+                session.DestroyNavigationAuthority();
+                Assert.Zero(session.PhysicalHostBudget.PhysicalBytes);
+            }
+        }
+
         [Test] public void RepeatedOrdinaryProvidersShareArrangementAndColdContinuationExactly()
         {
             var map=new FoundryMap(new FoundryProfileData());var geometry=new NavGeometry(map.HalfExtent,map.MovementBlockers.ToArray(),map.Revision);

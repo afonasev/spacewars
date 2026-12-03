@@ -78,7 +78,7 @@ namespace Spacewars.Presentation
             {
                 // A subset caused by deaths retains expansion; an explicit replacement starts compact.
                 bool deathsOnly=selectionMembership!=null&&selectionDockUnits.Length>1&&selectionDockUnits.All(e=>selectionMembership.Split(',').Contains(e.Id.ToString()));
-                if(!deathsOnly){selectionRosterExpanded=false;EndSelectionRosterFocus();}
+                if(!deathsOnly){selectionRosterExpanded=spectatorMode&&inspectionEntityId!=0;EndSelectionRosterFocus();}
                 selectionMembership=ids;
             }
             bool group=selectionDockUnits.Length>1,single=selectionDockUnits.Length==1;
@@ -124,7 +124,7 @@ namespace Spacewars.Presentation
                     }
                     tile.Q<ModelPortrait>().Set(RadialActionPresentation.UnitArtwork(entity.Kind,entity.Upgraded,entity.RocketLauncher));
                     tile.Q("unit-health").style.width=Length.Percent((float)(100*PlayableUnitRules.HealthRatio(profile,entity)));
-                    tile.tooltip=PlayableMenuDescriptions.Unit(profile,entity.Kind,view.OwnerResearch,entity,freeEconomy:provingGround!=null);
+                    tile.tooltip=PlayableMenuDescriptions.Unit(profile,entity.Kind,entity:entity,freeEconomy:provingGround!=null);
                 }
                 if(!selectionDockUnits.Any(e=>e.Id==selectionRosterFocusId))selectionRosterFocusId=selectionDockUnits[0].Id;
             }

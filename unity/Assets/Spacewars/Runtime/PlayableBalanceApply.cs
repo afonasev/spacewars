@@ -54,22 +54,22 @@ namespace Spacewars.Runtime
         internal bool PreparedBalanceRallyPaused=>rallyPaused;
         internal readonly struct BalanceRallySource
         {
-            internal readonly int Slot,Building,Kind,Candidate;internal readonly object Work,Intent;internal readonly NavGeometry Geometry;
-            internal readonly long Request,Generation,Sequence;internal readonly PlayableOwner Owner;internal readonly double X,Z;
-            internal BalanceRallySource(int slot,int building,object work,object intent,int kind,int candidate,NavGeometry geometry,long request,long generation,long sequence,PlayableOwner owner,double x,double z){Slot=slot;Building=building;Work=work;Intent=intent;Kind=kind;Candidate=candidate;Geometry=geometry;Request=request;Generation=generation;Sequence=sequence;Owner=owner;X=x;Z=z;}
+            internal readonly int Slot,Building;internal readonly RallyLane Tank,Explorer,Shkval;internal readonly object Work,Intent;internal readonly NavGeometry Geometry;
+            internal readonly long Generation,Sequence;internal readonly PlayableOwner Owner;internal readonly double X,Z;
+            internal BalanceRallySource(int slot,int building,object work,object intent,RallyLane[] lanes,NavGeometry geometry,long generation,long sequence,PlayableOwner owner,double x,double z){Slot=slot;Building=building;Work=work;Intent=intent;Tank=lanes[0];Explorer=lanes[1];Shkval=lanes[2];Geometry=geometry;Generation=generation;Sequence=sequence;Owner=owner;X=x;Z=z;}
         }
         internal void ObservePreparedBalanceRallies(BalanceRallySource[] rows)
         {
             if(rows.Length!=rallyWork.Count)throw new InvalidOperationException("Balance rally observation changed.");int n=0;
-            for(int slot=0;slot<rallyWork.SlotCount;slot++)if(rallyWork.TryReadSlot(slot,out int id,out var w)){var i=w.Intent;rows[n++]=new BalanceRallySource(slot,id,w,i,w.Kind,w.Candidate,w.Geometry,w.RequestSequence,i.Generation,i.Sequence,i.Owner,i.TargetX,i.TargetZ);}
+            for(int slot=0;slot<rallyWork.SlotCount;slot++)if(rallyWork.TryReadSlot(slot,out int id,out var w)){var i=w.Intent;rows[n++]=new BalanceRallySource(slot,id,w,i,w.Lanes,w.Geometry,i.Generation,i.Sequence,i.Owner,i.TargetX,i.TargetZ);}
         }
         internal bool PreparedBalanceRalliesCurrent(BalanceRallySource[] rows,bool paused)
         {
             if(rallyPaused!=paused||rallyWork.Count!=rows.Length)return false;
-            for(int n=0;n<rows.Length;n++){var r=rows[n];if(!rallyWork.TryReadSlot(r.Slot,out int id,out var w)||id!=r.Building||!ReferenceEquals(w,r.Work)||!ReferenceEquals(w.Intent,r.Intent)||w.Kind!=r.Kind||w.Candidate!=r.Candidate||!ReferenceEquals(w.Geometry,r.Geometry)||w.RequestSequence!=r.Request)return false;var i=w.Intent;if(i.Building!=r.Building||i.Generation!=r.Generation||i.Sequence!=r.Sequence||i.Owner!=r.Owner||BitConverter.DoubleToInt64Bits(i.TargetX)!=BitConverter.DoubleToInt64Bits(r.X)||BitConverter.DoubleToInt64Bits(i.TargetZ)!=BitConverter.DoubleToInt64Bits(r.Z))return false;}return true;
+            for(int n=0;n<rows.Length;n++){var r=rows[n];if(!rallyWork.TryReadSlot(r.Slot,out int id,out var w)||id!=r.Building||!ReferenceEquals(w,r.Work)||!ReferenceEquals(w.Intent,r.Intent)||!w.Lanes[0].Matches(r.Tank)||!w.Lanes[1].Matches(r.Explorer)||!w.Lanes[2].Matches(r.Shkval)||!ReferenceEquals(w.Geometry,r.Geometry))return false;var i=w.Intent;if(i.Building!=r.Building||i.Generation!=r.Generation||i.Sequence!=r.Sequence||i.Owner!=r.Owner||BitConverter.DoubleToInt64Bits(i.TargetX)!=BitConverter.DoubleToInt64Bits(r.X)||BitConverter.DoubleToInt64Bits(i.TargetZ)!=BitConverter.DoubleToInt64Bits(r.Z))return false;}return true;
         }
         internal void ApplyPreparedBalanceRallyPauseNoThrow(BalanceRallySource[] rows,bool paused)
-        {if(!paused)for(int n=0;n<rows.Length;n++){var w=(RallyWork)rows[n].Work;w.RequestSequence=0;w.Geometry=null;w.Kind=w.Candidate=0;}rallyPaused=true;}
+        {if(!paused)for(int n=0;n<rows.Length;n++){var w=(RallyWork)rows[n].Work;w.Reset();}rallyPaused=true;}
         internal readonly struct BalanceMobilitySource
         {
             internal readonly object Unit;internal readonly PlayableEntityKind Kind;internal readonly PlayableOwner Owner;internal readonly bool? Authored;internal readonly bool Upgraded;

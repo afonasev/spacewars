@@ -285,10 +285,12 @@ namespace Spacewars.Runtime
             if(!DeliverReady(domain,humanSequence,paused,true))
                 domain.Navigation.RoutePort.CancelCommandPreparation(scheduledAi:true);
         }
+        internal bool ProductionExpiredOnDelivery {get;private set;}
         internal bool DeliverReady(PlayableDomain domain,long humanSequence,bool paused,bool coverageReady)
         {
             ReconcileBudget(domain);
             bool awaitingRouteBoundary=false;
+            ProductionExpiredOnDelivery=false;
             // A path/host wait must not hide ready defense or economy work.
             foreach(var item in DeliveryOrder(domain.Tick))
                 if(pendingItems.Contains(item))DeliverSelected(domain,humanSequence,paused,item,coverageReady,ref awaitingRouteBoundary);
@@ -311,7 +313,12 @@ namespace Spacewars.Runtime
             if(domain.Tick<pending.DueTick)return;
             var item=pending;int itemIndex=pendingItems.IndexOf(item);pendingItems.Remove(item);
             var action=item.Action;
-            if(domain.Tick>item.Intent.ExpiresTick){Finish(item,0,0,PlayableAiDeliveryStatus.Stale,PlayableCommandStatus.StaleGeneration,"Intent expired before delivery.");return;}
+            if(domain.Tick>item.Intent.ExpiresTick)
+            {
+                ProductionExpiredOnDelivery |= item.PolicyName=="production" && AiProfile.BehaviorDifficulty(Difficulty)==AiDifficulty.Veteran;
+                Finish(item,0,0,PlayableAiDeliveryStatus.Stale,PlayableCommandStatus.StaleGeneration,"Intent expired before delivery.");
+                return;
+            }
             if(item.Intent.Conditions?.StartsWith(AiCombatMicroPolicy.PendingRepairHandoff,StringComparison.Ordinal)==true){
                 var current=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 if(!combatMicro.CanYieldPendingRepair(current,profile,nativeProfile,nativeConfig.Difficulty,armies,item.PolicyName,action))
@@ -338,6 +345,9 @@ namespace Spacewars.Runtime
             NavLocation? reinforcementEndpoint=null;
             PlayableAiObservation repairDelivery=null;
             try{
+            if(item.PolicyName==AiExplorerRaid.Policy&&
+                !AiExplorerRaid.CanDeliver(domain,action,profile,nativeProfile,knowledge.Capture(),armies,Difficulty,RaidReserved))
+            {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Explorer raid conditions changed.");return;}
             if(item.PolicyName==AiStrategicFallback.Policy&&action.Kind==PlayableCommandKind.Move&&
                 !AiStrategicFallback.CanDeliver(domain,action,profile,knowledge.Capture(),nativeProfile,Difficulty))
             {
@@ -465,7 +475,7 @@ namespace Spacewars.Runtime
                 var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
                 var rejection=action.UnitKind==PlayableEntityKind.Skat&&action.BuildingKind==PlayableBuildingKind.Hangar
                     ? (SkatHangarOpportunity(live)?null:"Repair support prerequisites changed.")
-                    : AiEconomicInvestmentPlanner.MixRejection(live,profile,nativeProfile,action.BuildingKind,action.SiteId,groundKind:action.UnitKind,
+                    : FundedOpeningRecovery(live,action,item.Intent.Credits)?null:AiEconomicInvestmentPlanner.MixRejection(live,profile,nativeProfile,action.BuildingKind,action.SiteId,groundKind:action.UnitKind,
                         fundedFactoryConversion:item.PolicyName=="infrastructure"&&infrastructure.IsRefineryToFactoryBuild(action));
                 if(rejection!=null){Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,rejection);return;}
             }
@@ -476,7 +486,8 @@ namespace Spacewars.Runtime
                 bool secondFactory=action.BuildingKind==PlayableBuildingKind.Factory;
                 var capacity=secondFactory?demand.Assess(live,profile,nativeProfile,budget.Available,roster,action.UnitKind):null;
                 bool outpost=secondFactory&&expansionFinancial.HasOutpostProspect(live,profile,nativeProfile,arbiter,expansion);
-                if(!AiInfrastructurePlanner.CanSellRefinery(live,profile,nativeProfile,action,budget.Available,capacity,outpost))
+                if(!AiInfrastructurePlanner.CanSellRefinery(live,profile,nativeProfile,action,budget.Available,capacity,outpost,
+                    missingGroundLine:secondFactory&&doctrine.NeedsGroundFactory(live,profile)))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Refinery replacement no longer supports the live economy.");return;}
             }
             if(action.Kind==PlayableCommandKind.BuildAt&&action.BuildingKind==PlayableBuildingKind.GaussTower||
@@ -723,7 +734,6 @@ namespace Spacewars.Runtime
         {
             return unit.Owner==o.Owner&&!PlayableUnitRules.Aircraft(unit.Kind)&&AiReinforcementPolicy.Available(unit)&&
                 unit.OrderStamp==null&&unit.TargetId==0&&AiReinforcementPolicy.Settled(unit)&&armies.ArmyFor(unit.Id)==0&&
-                unit.Id!=openingExecutor.ProtectedUnit&&unit.Id!=openingExecutor.GroundScout&&
                 !utilityReserved.Contains(unit.Id)&&!expansion.ClaimsActor(unit.Id)&&
                 AiOpponentSelector.Distance(unit.Position,FactoryReleaseRules.Exit(profile,factory.Position,factory.Heading,unit.Kind))<=profile.DefaultRallyDistance&&
                 AiOpponentSelector.Distance(unit.Position,point)>profile.Navigation.ArrivalSlotSpacing&&
@@ -898,6 +908,9 @@ namespace Spacewars.Runtime
             openingExecutor.Observe(view,null,null,nativeProfile);
         }
         private AiRaidPreparation raidPreparation;
+        private bool RaidReserved(int id)=>expansion.ClaimsActor(id)||raidPreparation?.HomeGuard.Contains(id)==true||
+            combatMicro.Reserves(id);
+
         private void BindUtilityReservations(PlayableAiObservation o,int preparationSite=0,bool considerProspectiveScout=false)
         {
             utilityReserved.Clear();
@@ -920,7 +933,7 @@ namespace Spacewars.Runtime
         {
             int minimum=(int)nativeProfile.Value("armies.minimumUnits");
             if(nativeConfig.Difficulty==AiDifficulty.Recruit||flankPlanner.Active||!openingExecutor.AllowsSecondMission(nativeConfig.Difficulty)||
-                o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0&&u.Id!=openingExecutor.ProtectedUnit&&!utilityReserved.Contains(u.Id)&&roster.For(u.Kind).lineWeight>0)<minimum*2)return Array.Empty<int>();
+                o.Entities.Count(u=>u.Owner==o.Owner&&u.Health>0&&!expansion.ClaimsActor(u.Id)&&!utilityReserved.Contains(u.Id)&&roster.For(u.Kind).lineWeight>0)<minimum*2)return Array.Empty<int>();
             if(AiArmyPlanner.CoordinatesStrikeGroups(nativeConfig.Difficulty)&&armyPlanner.Active)
             {
                 var mission=armyPlanner.Capture();
@@ -930,7 +943,7 @@ namespace Spacewars.Runtime
                     .Concat(AiRepairUsePolicy.Clients(mission.RepairClients)).ToHashSet();
                 return flankPlanner.ReserveSecondMission(o,armies,nativeProfile,main,unavailable,mission.TargetId);
             }
-            var members=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&u.Id!=openingExecutor.ProtectedUnit&&!utilityReserved.Contains(u.Id)&&
+            var members=o.Entities.Where(u=>u.Owner==o.Owner&&u.Health>0&&!expansion.ClaimsActor(u.Id)&&!utilityReserved.Contains(u.Id)&&
                 !u.Held&&!(u.CurrentOrder!=null&&u.OrderStamp?.Origin==PlayableOrderOrigin.Human)&&roster.For(u.Kind).lineWeight>0&&armies.ArmyFor(u.Id)==0).OrderBy(u=>u.Id).Take(minimum).Select(u=>u.Id).ToArray();
             // An incomplete second force cannot be admitted. Let these units
             // reinforce the existing army instead of reserving them indefinitely.
@@ -989,9 +1002,17 @@ namespace Spacewars.Runtime
             scoutPlanner.OpeningScout=openingExecutor.EarlyGroundPending?openingExecutor.GroundScout:0;
             armyPlanner.OpeningMinimum=openingExecutor.InitialAttackPending?openingExecutor.RequiredForce:0;
             armyPlanner.OpeningMembers=openingExecutor.InitialMembers(current,nativeProfile);
-            armyPlanner.ProtectedUnit=openingExecutor.GroundScout>0?openingExecutor.GroundScout:openingExecutor.ProtectedUnit;
+            int capturer=openingExecutor.ProtectedUnit;
+            int workingCapturer=capturer>0&&(expansion.ClaimsActor(capturer)||armies.IsScoutMember(capturer)||
+                pendingItems.Any(item=>item.Action.EntityIds.Contains(capturer)))?capturer:0;
+            armyPlanner.ProtectedUnit=workingCapturer;
+            armyPlanner.RecruitOpeningScouts=openingExecutor.InitialAttackPending&&openingExecutor.AllowsPressure;
+            armyPlanner.MassAssault=openingExecutor.Capture().Phase!=PlayableAiOpeningPhase.Active&&
+                midgame.Capture()?.Strategy==PlayableAiMidgameStrategy.MassAssault;
+            armyPlanner.ScoutBusy=id=>expansion.ClaimsActor(id)||combatMicro.Reserves(id)||
+                pendingItems.Any(item=>item.Action.EntityIds.Contains(id));
             scoutPlanner.ProtectedUnit=openingExecutor.ProtectedUnit;
-            defense.ProtectedUnit=openingExecutor.ProtectedUnit;
+            defense.ProtectedUnit=workingCapturer;
             expansion.AllowOutposts=openingExecutor.AllowsOutposts(current,nativeProfile);
             scoutPlanner.SurveyOutposts=expansion.AllowOutposts&&
                 !current.Sites.Any(s=>s.Site.Kind==PlayableBuildingKind.Outpost&&s.Owner==current.Owner&&s.Ready);
@@ -1039,7 +1060,7 @@ namespace Spacewars.Runtime
             BindUtilityReservations(current,preparationSite,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
             armyPlanner.PressureEnemyEconomy=flankPlanner.PressureEnemyEconomy=victory.Team>=0&&victory.Ready<0;
             armyPlanner.Observe(current,armies,nativeProfile,records,opening,openingExecutor.AllowsPressure,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
-            flankPlanner.ProtectedUnit=openingExecutor.ProtectedUnit;flankPlanner.OtherTargetId=armyPlanner.Active?armyPlanner.Capture().TargetId:0;
+            flankPlanner.ProtectedUnit=workingCapturer;flankPlanner.OtherTargetId=armyPlanner.Active?armyPlanner.Capture().TargetId:0;
             flankPlanner.Observe(current,armies,nativeProfile,records,opening,openingExecutor.AllowsPressure,current.Tick-lastDecisionTick>=DecisionIntervalTicks);
             bool newEmergency=defense.Observe(current,armies,profile,nativeProfile);
             // An applied, currently certified and sufficient defense already owns
@@ -1048,7 +1069,7 @@ namespace Spacewars.Runtime
             var flankReserve=FlankReservations(current);
             flankPlanner.SecondMissionSource=armyPlanner.Active?armyPlanner.Capture().ArmyId:0;
             flankPlanner.SecondMissionReserve=flankReserve.ToHashSet();
-            var unavailableTacticalActors=pendingItems.SelectMany(x=>x.Action.EntityIds).Concat(current.Entities.Where(u=>expansion.ClaimsActor(u.Id)).Select(u=>u.Id)).Concat(flankReserve).Concat(utilityReserved).Concat(new[]{openingExecutor.ProtectedUnit,openingExecutor.GroundScout}.Where(id=>id>0)).ToArray();
+            var unavailableTacticalActors=pendingItems.SelectMany(x=>x.Action.EntityIds).Concat(current.Entities.Where(u=>expansion.ClaimsActor(u.Id)).Select(u=>u.Id)).Concat(flankReserve).Concat(utilityReserved).ToArray();
             if(defense.Active&&!defense.Recovering)AiTacticalExecutor.Observe(current,armies,defense.ArmyId,profile,
                 defenseCovered?unavailableTacticalActors.Concat(current.Entities.Where(u=>u.Owner==current.Owner&&armies.ArmyFor(u.Id)==0).Select(u=>u.Id)):unavailableTacticalActors,AiDefensePlanner.Policy,records,nativeProfile,knowledge.Capture());
             else if(armyPlanner.Active)AiTacticalExecutor.Observe(current,armies,armyPlanner.Capture().ArmyId,profile,
@@ -1279,11 +1300,14 @@ namespace Spacewars.Runtime
                     relayProductionSite=armyAction?.SiteId>0?armyAction.SiteId:
                         mission.TargetKind==PlayableRouteTargetKind.PublicObjective&&
                         mission.Phase is AiArmyPhase.Forming or AiArmyPhase.Advancing or AiArmyPhase.Engaging?mission.TargetId:0;
-                Propose(AiArmyPlanner.Policy,armyAction,()=>
+                var armyIntent=Propose(AiArmyPlanner.Policy,armyAction,()=>
                 {
                     if(victoryAction!=null)armyPlanner.CommitVictory(observation,victoryAction,armies,finish,victory);
                     else armyPlanner.Commit(observation,armyAction,armies);
                 },armyPlanner.ObserveReceipt,victoryAction!=null?1:armyPlanner.ReinforcementPriority(observation,armies,armyAction));
+                if(armyIntent!=null)
+                    armyIntent.RecruitsScouts=victoryAction!=null||!armyPlanner.Active&&
+                        (armyPlanner.RecruitOpeningScouts||armyPlanner.MassAssault);
                 if(!openingExecutor.FirstWaveToBase && (AiArmyPlanner.CoordinatesStrikeGroups(nativeConfig.Difficulty)&&flankPlanner.Active||
                     armyPlanner.Active&&nativeConfig.Difficulty!=AiDifficulty.Recruit&&openingExecutor.AllowsSecondMission(nativeConfig.Difficulty)&&current.Entities.Count(u=>u.Owner==current.Owner&&u.Health>0&&!utilityReserved.Contains(u.Id)&&roster.For(u.Kind).lineWeight>0)>=nativeProfile.Value("armies.minimumUnits")*2))
                 {
@@ -1320,7 +1344,33 @@ namespace Spacewars.Runtime
             EconomyPlan=ComposeEconomy();
             var armyResearchPolicy=AiArmyResearchPolicy.Observe(observation,profile,nativeConfig.Difficulty,composition.Capture().Phase,arbiter);
             bool technologyEmergency=TechnologyEmergency(observation);
-            TechnologyPlan=technology.PlanWithProduction(observation,profile,nativeProfile,budget.Capture(),technologyEmergency,roster,technologyFunding.Preferred(arbiter),armyResearchPolicy,doctrine,usefulProductionPending:compositionAssessment.Candidates.Any(c=>c.Policy=="production"&&c.Legal),massAirThreat:massAir);
+            int nextProductionCost=0;
+            int dueProductionCost=0;
+            if(SeniorProduction&&EconomyContinuity)
+            {
+                var readyOrders=compositionAssessment.Candidates.Where(c=>c.Legal&&c.Policy=="production"&&PlayableUnitRules.ProductionKind(c.Action.Kind).HasValue)
+                    .Select(c=>(producer:c.Action.EntityIds[0],kind:c.Action.UnitKind));
+                var repeatOrders=observation.Buildings.Where(b=>b.Owner==observation.Owner&&b.Health>0&&!b.SystemsDisabled&&b.PrivateState?.Repeat==true&&
+                        b.Phase==ConstructionPhase.Ready&&b.PrivateState.Lifecycle?.Selling!=true&&b.PrivateState.Orders.Count<=1)
+                    .Select(b=>(producer:b.Id,kind:b.PrivateState.RepeatKind));
+                int room=observation.Population==null?0:observation.Population.Capacity-observation.Population.Living-observation.Population.Reserved;
+                var cycles=readyOrders.Concat(repeatOrders).Select(order=>(order.producer,
+                    price:PlayableUnitRules.Cost(profile,order.kind),population:roster.PopulationCost(order.kind,profile)))
+                    .Where(order=>order.population<=room).OrderBy(order=>order.price).ThenBy(order=>order.population).ThenBy(order=>order.producer)
+                    .GroupBy(order=>order.producer).Select(group=>group.First());
+                foreach(var cycle in cycles)
+                {
+                    if(room<cycle.population||launches.ContainsProducer(cycle.producer))continue;
+                    nextProductionCost+=cycle.price;
+                    var line=observation.Buildings.First(b=>b.Id==cycle.producer);
+                    var paidOrder=line.PrivateState?.Orders.FirstOrDefault();
+                    // The refinery competes with orders payable before income settles again.
+                    if(line.LaunchPhase==0&&(paidOrder?.Active!=true||paidOrder.Remaining<=profile.IncomeSettlementSeconds))
+                        dueProductionCost+=cycle.price;
+                    room-=cycle.population;
+                }
+            }
+            TechnologyPlan=technology.PlanWithProduction(observation,profile,nativeProfile,budget.Capture(),technologyEmergency,roster,technologyFunding.Preferred(arbiter),armyResearchPolicy,doctrine,usefulProductionPending:compositionAssessment.Candidates.Any(c=>c.Policy=="production"&&c.Legal),massAirThreat:massAir,nextProductionCost:nextProductionCost);
 #if UNITY_INCLUDE_TESTS
             if(FundingReadbacksEnabledFor("TechnologyPlanBeforeFunding"))FundingReadback("TechnologyPlanBeforeFunding",new{Emergency=technologyEmergency,Reason=TechnologyPlan.Reason,Action=TechnologyPlan.Action==null?null:new{TechnologyPlan.Action.Kind,TechnologyPlan.Action.ResearchKind,TechnologyPlan.Action.SiteId,TechnologyPlan.Action.SlotId},Goal=TechnologyPlan.FundingGoal==null?null:new{TechnologyPlan.FundingGoal.Research,TechnologyPlan.FundingGoal.Utility},Branches=TechnologyPlan.Branches.Select(b=>new{Research=b.Descriptor.Kind,Progress=b.Progress.ToString(),b.Utility,b.MissingCost,b.WaitingSeconds,b.AffectedValue}).ToArray()});
 #endif
@@ -1361,7 +1411,20 @@ namespace Spacewars.Runtime
             bool plans=nativeProfile.OpeningPlans;
             bool ownedOutpost=plans&&observation.Sites.Any(s=>s.Owner==observation.Owner&&s.Ready&&s.Site.Kind==PlayableBuildingKind.Outpost);
             if(ownedOutpost||plans&&opening.Opening==PlayableAiOpening.GreedySafe&&technologyEmergency)preferTwoProducers=true;
-            bool prioritizeSecond=preferTwoProducers&&oneProducer&&!hasScience&&!TechnologyPlan.PriorityResearch;
+            // On the last pad, compare the first science center with an optional
+            // complementary producer. The opening still owns missing essential lines.
+            bool lastSciencePad=Difficulty==AiDifficulty.Veteran&&plans&&oneProducer&&!hasScience&&!ownedOutpost&&!technologyEmergency&&
+                (openingExecutor.Air||doctrineProducers.Any(c=>c.Action.BuildingKind==PlayableBuildingKind.Hangar)||
+                 TechnologyPlan.PriorityResearch||doctrine.ScienceSupportDemand(observation,nativeProfile).HasValue||openingExecutor.FastTech)&&
+                AiEconomicInvestmentPlanner.ScienceIncomeRejection(observation,profile,nativeProfile)==null&&
+                !AiEconomicInvestmentPlanner.HasIncomeSlot(observation,nativeProfile,competingNextSlot:true);
+            if(lastSciencePad)preferTwoProducers=false;
+            // When both projects are funded, an unavailable second line cannot
+            // veto a useful science center on a spare pad indefinitely.
+            bool canFundBoth=SeniorProduction&&budget.Available>=scaling.StartupFund+
+                TerritoryRules.Cost(profile,PlayableBuildingKind.ScientificCenter);
+            bool waitForSecond=preferTwoProducers&&oneProducer&&(!canFundBoth||scaling.CanScale);
+            bool prioritizeSecond=waitForSecond&&!hasScience&&!TechnologyPlan.PriorityResearch;
             bool scienceBranch=(!AiProfile.UsesExpertPolicy(Difficulty)||plans)&&!preferTwoProducers&&oneProducer&&
                 (!outpostProspect||plans&&!ownedOutpost);
             if(plans&&scienceBranch&&!hasScience&&!technologyEmergency)doctrineProducers=Array.Empty<AiEconomyCandidate>();
@@ -1374,12 +1437,19 @@ namespace Spacewars.Runtime
             if(doctrineProducers.Any(c=>c.Legal||c.Reason=="insufficient credits")||openingExecutor.HasContinuationCommitment(nativeProfile)||!openingExecutor.Capture().InitialForceFulfilled||!plans&&openingExecutor.Air&& !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Kind==PlayableBuildingKind.Factory)||firstIncomeCost>0||
                 investment?.Candidate.Action.BuildingKind==PlayableBuildingKind.Factory&&(missingUsefulScience&&!prioritizeSecond||
                     scienceBranch&&!observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.ScientificCenterUpgraded&&b.Health>0&&b.Phase==ConstructionPhase.Ready)))investment=null;
+            // On a developed outpost an optional refinery can repeatedly spend the
+            // first center's budget even when its site and ongoing income are ready.
+            if(missingUsefulScience&&ownedOutpost&&investment?.Candidate.Action.BuildingKind==PlayableBuildingKind.Refinery&&
+                AiEconomicInvestmentPlanner.HasRefineryAndTwoWorkingFactories(observation,investment.Candidate.Action.SiteId)&&
+                new AiEconomyPlanner(roster).InfrastructureRequests(observation,profile,TechnologyPlan.FundingGoal,nativeProfile)
+                    .Any(c=>c.Legal||c.Reason=="insufficient credits"))
+                investment=null;
             AiEconomicInvestmentPlanner.RememberDemand(observation,profile,budget,investment);
             bool preserveScience=technologyFunding.HasAcceptedScience(budget,arbiter);
             bool priorityResearch=TechnologyPlan.PriorityResearch;
             bool deferTechnology=!preserveScience&&!priorityResearch&&(prioritizeSecond||investment!=null&&
                 (investment.Candidate.Action.BuildingKind==PlayableBuildingKind.Factory||!missingUsefulScience));
-            if(plans&&!hasScience&&(ownedOutpost||preferTwoProducers&&oneProducer))
+            if(plans&&!hasScience&&(ownedOutpost||waitForSecond))
                 deferTechnology=ownedOutpost?AiEconomicInvestmentPlanner.ScienceIncomeRejection(observation,profile,nativeProfile)!=null:true;
             int protectedFunds=0;
 #if UNITY_INCLUDE_TESTS
@@ -1418,7 +1488,7 @@ namespace Spacewars.Runtime
             int commonProtection=protectedFunds;
             protectedFunds=Math.Max(commonProtection,checked(initialForceProtection+openingProtection));
             int positionProtectedFunds=checked(protectedFunds+scoutProtection);
-            int startupProtectionQuote=localMineCost==0&&!priorityResearch&&(scaling.CanScale||scaling.ScalingReason=="factory startup fund unavailable")?(int)scaling.StartupFund:0;
+            int startupProtectionQuote=localMineCost==0&&!lastSciencePad&&!priorityResearch&&!(missingUsefulScience&&AiEconomicInvestmentPlanner.ProducerCount(observation)>=2)&&(scaling.CanScale||scaling.ScalingReason=="factory startup fund unavailable")?(int)scaling.StartupFund:0;
             int investmentProtection=investment!=null&&!preserveScience&&!priorityResearch?investment.Credits:0;
             int ProtectGrowth(int openingQuote,bool includeStartup=true)
             {
@@ -1449,16 +1519,37 @@ namespace Spacewars.Runtime
                 !openingExecutor.MissingEssentialEconomy(observation,nativeProfile);
             var positionChoices=AiPositionDevelopmentPlanner.Plan(observation,profile,nativeProfile,opening.WithPhase(positionPhase),
                 positionKnowledge,true,openingExecutor.Air,pendingItems.Select(item=>item.Action).ToArray(),nativeConfig.Difficulty,raidPreparation.NeedsSentry?raidPreparation.Bearing:(NavPoint?)null);
+            int NextOrdersCost()
+            {
+                var readyStudy=TechnologyPlan.Action;
+                if(readyStudy?.Kind!=PlayableCommandKind.QueueResearch||
+                    observation.OwnerResearch.Any(r=>r.Active&&r.CenterId==readyStudy.EntityIds[0]))
+                    return dueProductionCost;
+                // Once first military science is in use, its next unreserved study
+                // can compete with the first income retrofit on equal terms.
+                bool firstRetrofit=observation.OwnerResearch.Any(r=>r.Complete&&r.Kind!=PlayableResearchKind.ScientificCenterUpgrade)&&
+                    !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Health>0&&b.Kind==PlayableBuildingKind.Refinery&&
+                        (b.RefineryUpgraded||b.PrivateState?.Upgrade?.Active==true));
+                if(firstRetrofit)return dueProductionCost;
+                double uncovered=Math.Max(0,PlayableResearchRules.Cost(profile,readyStudy.ResearchKind)-
+                    AiTechnologyFunding.CoveredAmount(budget.Capture(),readyStudy.ResearchKind,profile));
+                return checked(dueProductionCost+(int)Math.Ceiling(uncovered));
+            }
+            int nextOrderProtection=NextOrdersCost();
             var positionSaving=AiPositionDevelopmentFunding.Quote(observation,profile,nativeProfile,arbiter,
                 positionChoices.Where(c=>c.Action.Kind==PlayableCommandKind.UpgradeRefinery).ToArray(),positionProtectedFunds,
                 continuationProtection==0&&!urgentRepair&&!openingExecutor.MissingEssentialEconomy(observation,nativeProfile)&&
-                !pendingItems.Any(p=>p.PolicyName=="economy")&&!priorityResearch&&firstIncomeCost==0);
+                !pendingItems.Any(p=>p.PolicyName=="economy")&&!priorityResearch&&firstIncomeCost==0&&
+                (nextOrderProtection==0||budget.Available>=Math.Max(nextOrderProtection,positionProtectedFunds)+profile.RefineryUpgradeCost));
             int positionPrice=positionSaving?.Credits??0;
             int discretionaryProtection=Math.Max(continuationProtection,Math.Max(doctrineCoreProtection,positionSaving!=null?checked(positionProtectedFunds+positionPrice):0));
             int? discretionaryFundingGuard=discretionaryProtection>0?(int?)discretionaryProtection:null;
             // Reconcile only unaccepted discretionary research through its existing
             // allocator; accepted science, invoices and startup reservations stay owned.
             technologyFunding.Observe(observation,profile,nativeProfile,budget,arbiter,TechnologyPlan,CanFundTechnology(observation,urgentRepair,essentialScale&&!priorityResearch&&!missingUsefulScience)&&!deferTechnology,protectedFunds,Math.Max(firstIncomeCost,positionPrice));
+            // The chosen upgrade pays its own quote. Only competing decisions
+            // must keep that price on top of the other protected funds.
+            int positionPurchaseProtection=protectedFunds;
             if(positionSaving!=null)
             {
                 int positionProtection=checked(positionProtectedFunds+positionPrice);
@@ -1503,7 +1594,7 @@ namespace Spacewars.Runtime
                 PreviousFinancial=previousFinancial,BeforeFinanceDetach=beforeFinanceDetach,AfterTechnologyAllocation=afterTechnologyAllocation,AfterFinancialAllocation=budget.Capture()});
 #endif
             EconomyPlan=ComposeEconomy(); // Real ledger after allocation, never the preflight band.
-            TechnologyPlan=technology.PlanWithProduction(observation,profile,nativeProfile,budget.Capture(),TechnologyEmergency(observation),roster,technologyFunding.Preferred(arbiter),armyResearchPolicy,doctrine,usefulProductionPending:compositionAssessment.Candidates.Any(c=>c.Policy=="production"&&c.Legal),massAirThreat:massAir);
+            TechnologyPlan=technology.PlanWithProduction(observation,profile,nativeProfile,budget.Capture(),TechnologyEmergency(observation),roster,technologyFunding.Preferred(arbiter),armyResearchPolicy,doctrine,usefulProductionPending:compositionAssessment.Candidates.Any(c=>c.Policy=="production"&&c.Legal),massAirThreat:massAir,nextProductionCost:nextProductionCost);
 #if UNITY_INCLUDE_TESTS
             if(FundingReadbacksEnabledFor("TechnologyPlanAfterFunding"))FundingReadback("TechnologyPlanAfterFunding",new{Reason=TechnologyPlan.Reason,Action=TechnologyPlan.Action==null?null:new{TechnologyPlan.Action.Kind,TechnologyPlan.Action.ResearchKind},Goal=TechnologyPlan.FundingGoal==null?null:new{TechnologyPlan.FundingGoal.Research,TechnologyPlan.FundingGoal.Utility},Branches=TechnologyPlan.Branches.Select(b=>new{Research=b.Descriptor.Kind,Progress=b.Progress.ToString(),b.Utility,b.MissingCost,b.WaitingSeconds,b.AffectedValue}).ToArray()});
 #endif
@@ -1633,8 +1724,11 @@ namespace Spacewars.Runtime
                 Propose("economy",planner.Admit(observation,sentry.Action),()=>economy=planner,planner.ObserveReceipt,2);
             }
             if(continuationProtection==0)
-                ProposePositionDevelopment(observation,proposals,protectedFunds,urgentRepair,
-                    positionChoices.Where(c=>!RaidSentry(c.Action)&&(discretionaryDefense||c.Action.Kind==PlayableCommandKind.UpgradeRefinery)).ToArray(),positionSaving);
+            {
+                ProposePositionDevelopment(observation,proposals,positionPurchaseProtection,urgentRepair,
+                    positionChoices.Where(c=>!RaidSentry(c.Action)&&(discretionaryDefense||c.Action.Kind==PlayableCommandKind.UpgradeRefinery)).ToArray(),
+                    positionSaving,NextOrdersCost());
+            }
             var defenseRetrofit=discretionaryDefense&&!threatened&&positionPhase==PlayableAiOpeningPhase.Complete&&
                 infrastructure.Capture().SiteId==0&&!pendingItems.Any(item=>item.Action.Kind==PlayableCommandKind.BuildAt&&TerritoryRules.Defensive(item.Action.BuildingKind))?
                 AiPositionDevelopmentPlanner.Retrofit(observation,profile,nativeProfile,positionKnowledge,nativeConfig.Difficulty,
@@ -1642,17 +1736,24 @@ namespace Spacewars.Runtime
             IEnumerable<AiEconomyCandidate> infrastructureChoices=infrastructure.Plan(observation,profile,nativeProfile,scaling,
                 financialAllowed?Math.Max(0,budget.Available-protectedFunds):0,
                 doctrine.Ready?doctrine.GroundProductionKind(observation,nativeProfile):PlayableEntityKind.Tank,TechnologyPlan.FundingGoal,
-                factoryOutpostProspect,financialAllowed?Math.Max(0,budget.Available-ProtectGrowth(openingProtection,includeStartup:false)):0);
+                factoryOutpostProspect,financialAllowed?Math.Max(0,budget.Available-ProtectGrowth(openingProtection,includeStartup:false)):0,
+                missingGroundLine:SeniorProduction&&doctrine.NeedsGroundFactory(observation,profile));
             if(defenseRetrofit!=null)
                 infrastructureChoices=infrastructureChoices.Append(new AiEconomyCandidate("infrastructure",defenseRetrofit,null,0));
             foreach(var candidate in infrastructureChoices.Where(c=>c.Legal&&
                 (c.Action.Kind!=PlayableCommandKind.SellBuilding||!launches.ContainsProducer(c.Action.EntityIds.Single()))))
             {if(!Available("infrastructure"))break;var ip=infrastructure.Fork();Propose("infrastructure",ip.Admit(observation,candidate.Action,budget),()=>infrastructure=ip,ip.ObserveReceipt,candidate.Priority,candidate.Priority==0?discretionaryFundingGuard:null);}
-            var upgrade=financialAllowed&&homeEconomyReady&&openingExecutor.Capture().InitialForceFulfilled&&
-                !initialGrowthCommitmentPending&&!missingScout?
-                AiEconomicInvestmentPlanner.BuildingUpgrade(observation,profile,nativeProfile,
-                    doctrine.Ready?doctrine.GroundProductionKind(observation,nativeProfile):PlayableEntityKind.Tank,
-                    Math.Max(0,budget.Available-protectedFunds),!scienceBranch&&(TechnologyPlan.FundingGoal!=null||TechnologyPlan.Action!=null),prioritizeAirDefense:massAir):null;
+            var upgradeGroundKind=doctrine.Ready?doctrine.GroundProductionKind(observation,nativeProfile):PlayableEntityKind.Tank;
+            bool considerProducerUpgrade=financialAllowed&&homeEconomyReady&&openingExecutor.Capture().InitialForceFulfilled&&
+                !initialGrowthCommitmentPending&&!missingScout;
+            bool productiveUpgrade=SeniorProduction&&!priorityResearch&&observation.OwnerResearch.Any(r=>r.Active||r.Complete)&&
+                scaling.MeasuredTicks>=AiProfile.SecondsToTicks(nativeProfile.Value("economy.incomeWindowSeconds"),30)&&
+                scaling.Utilization>=nativeProfile.Value("economy.factoryUtilization")&&scaling.BlockedExits==0&&
+                scaling.PopulationWaitingLines==0&&budget.Available-protectedFunds>=nextProductionCost+
+                    PlayableResearchRules.Cost(profile,PlayableResearchKind.ScientificCenterUpgrade);
+            var upgrade=considerProducerUpgrade?
+                AiEconomicInvestmentPlanner.BuildingUpgrade(observation,profile,nativeProfile,upgradeGroundKind,
+                    Math.Max(0,budget.Available-protectedFunds),!scienceBranch&&!productiveUpgrade&&(TechnologyPlan.FundingGoal!=null||TechnologyPlan.Action!=null),prioritizeAirDefense:massAir,waitingProductionCost:Math.Max(0,nextProductionCost-protectedFunds)):null;
             AiIntent producerUpgrade=null;
             if(upgrade?.Kind==PlayableCommandKind.UpgradeProducer&&Available("economy"))
             {
@@ -1694,7 +1795,33 @@ namespace Spacewars.Runtime
                         openingIncomeAlternative:refinery&&earlyMineProposed);
                 }
                 else
-                {var pr=production.Fork();Propose("production",pr.Admit(observation,candidate.Action),()=>production=pr,pr.ObserveReceipt,launches.ReservationFor(candidate.Action)!=null?1:candidate.Priority);}
+                {
+                    var producer=observation.Buildings.First(b=>b.Id==candidate.Action.EntityIds[0]);
+                    bool extraCycle=producer.QueueCount>0&&!PlayableUnitRules.RequiresTierThree(candidate.Action.UnitKind);
+                    // Let the line empty when its affordable speed upgrade is next.
+                    if(extraCycle && (!openingExecutor.Capture().InitialForceFulfilled ||
+                        !producer.ProducerUpgraded && PlayableResearchRules.UpgradedCenterReady(observation.Buildings,observation.Owner) &&
+                        financialAllowed && budget.Available-protectedFunds>=profile.ProducerUpgradeCost(producer.Kind)))continue;
+                    var pr=production.Fork();
+                    Propose("production",pr.Admit(observation,candidate.Action),()=>production=pr,pr.ObserveReceipt,
+                        launches.ReservationFor(candidate.Action)!=null?1:candidate.Priority,extraCycle?protectedFunds:null);
+                }
+            }
+            // A failed opening may still be saving for its missing original producer.
+            // Keep the rebuilding quote, but let a different ready line use the surplus.
+            if(SeniorProduction&&openingExecutor.Capture().Phase==PlayableAiOpeningPhase.Aborted&&
+                Available("production")&&!proposals.Any(intent=>intent.Policy=="production")&&
+                !EconomyPlan.Candidates.Any(c=>c.Policy=="production"&&c.Legal))
+            {
+                int recoveryQuote=Math.Max(protectedFunds,TerritoryRules.Cost(profile,openingExecutor.Producer));
+                foreach(var candidate in compositionAssessment.Candidates.Where(c=>c.Policy=="production"&&c.Legal))
+                {
+                    var line=observation.Buildings.First(b=>b.Id==candidate.Action.EntityIds[0]);
+                    if(line.QueueCount!=0||line.Kind==openingExecutor.Producer||line.SystemsDisabled)continue;
+                    var pr=production.Fork();
+                    if(Propose("production",pr.Admit(observation,candidate.Action),()=>production=pr,
+                        pr.ObserveReceipt,candidate.Priority,recoveryQuote)!=null)break;
+                }
             }
             if (!threatened && !urgentRepair && Available("production") && openingExecutor.Capture().InitialForceFulfilled)
             {
@@ -1721,11 +1848,16 @@ namespace Spacewars.Runtime
                 Propose("production", planner.Admit(observation, repairSupport), () => production = planner,
                     planner.ObserveReceipt, 1, protectedFunds);
             }
+            var raid=AiExplorerRaid.Plan(observation,profile,nativeProfile,knowledge.Capture(),armies,
+                id=>RaidReserved(id)||committedRelayActors.Contains(id)||race?.Strike.Contains(id)==true&&race.Continue);
+            if(raid!=null)Propose(AiExplorerRaid.Policy,raid,()=>{},_=>{},
+                raid.SlotId==AiExplorerRaid.EscapeSlot||raid.Kind==PlayableCommandKind.Stop?2:1);
             var sc=scout.Fork();
             // Detached candidates compete through the arbiter's shared recipient
             // claims; an unselected expansion does not own its proposed actor.
             committedRelayActors.UnionWith(AiRelayObjectives.CaptureGuards(observation,profile));
             committedRelayActors.UnionWith(raidPreparation.HomeGuard);
+            committedRelayActors.UnionWith(observation.Entities.Where(u=>u.Owner==observation.Owner&&AiExplorerRaid.Busy(u)).Select(u=>u.Id));
             var scoutAction=sc.Admit(observation,scoutPlanner.Plan(observation,knowledge.Capture(),armies,profile,nativeProfile,ScoutBudget,preparationScoutSite,reservedActors:committedRelayActors));
             bool scoutDisengagement=scoutAction!=null&&scoutAction.Kind!=PlayableCommandKind.Attack&&
                 observation.Entities.Any(u=>scoutAction.EntityIds.Contains(u.Id)&&u.CurrentOrder?.Kind==PlayableTacticalOrderKind.Attack&&armies.IsScoutMember(u.Id));
@@ -1735,7 +1867,7 @@ namespace Spacewars.Runtime
             // science infrastructure AND QueueResearch; opening/scout/ledger bands remain.
             int researchProtection=Math.Max(priorityResearch?0:continuationProtection,Math.Max(doctrineCoreProtection,positionSaving!=null&&!priorityResearch&&!technologyFunding.HasAcceptedScience(budget,arbiter)?checked(positionProtectedFunds+positionPrice):0));
             var researchAction=TechnologyPlan.Action;
-            if(upgrade?.Kind==PlayableCommandKind.QueueResearch&&(researchAction==null||(scienceBranch||massAir)&&!priorityResearch))
+            if(upgrade?.Kind==PlayableCommandKind.QueueResearch&&(researchAction==null||(scienceBranch||massAir||productiveUpgrade)&&!priorityResearch))
             {
                 researchAction=upgrade;
                 researchProtection=Math.Max(researchProtection,protectedFunds);
@@ -1746,6 +1878,23 @@ namespace Spacewars.Runtime
             if(microPlan!=null)Propose(AiCombatMicroPolicy.Policy,microPlan.Action,()=>combatMicro.Commit(microPlan,Generation,observation.Tick),combatMicro.Receipt,microPlan.Survival?2:0);
 
             var free=observation.Population==null?0:Math.Max(0,observation.Population.Capacity-observation.Population.Living-observation.Population.Reserved);
+            if(SeniorProduction)
+            {
+                productionProtection=Math.Max(Math.Max(protectedFunds,researchProtection),investment?.Credits??0);
+                var state=openingExecutor.Capture();
+                if(state.Phase==PlayableAiOpeningPhase.Aborted&&!state.InitialForceFulfilled&&
+                    !observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Kind==openingExecutor.Producer&&
+                        (b.Health>0||b.Phase==ConstructionPhase.Pending)&&b.PrivateState?.Lifecycle?.Selling!=true))
+                    productionProtection=Math.Max(productionProtection.Value,TerritoryRules.Cost(profile,openingExecutor.Producer));
+                productionReviewUntil=observation.Tick+AiProfile.SecondsToTicks(nativeProfile.Value("economy.incomeWindowSeconds"),30);
+                upgradeProducerWhenIdle=considerProducerUpgrade&&AiEconomicInvestmentPlanner.SupportsBuildingUpgrade(observation,profile,nativeProfile,upgradeGroundKind)&&
+                    PlayableResearchRules.UpgradedCenterReady(observation.Buildings,observation.Owner)?
+                    observation.Buildings.Where(b=>b.Owner==observation.Owner&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&
+                        !b.ProducerUpgraded&&!b.SystemsDisabled&&b.PrivateState?.Lifecycle?.Selling!=true&&
+                        b.Kind is PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar&&
+                        budget.Available-protectedFunds>=profile.ProducerUpgradeCost(b.Kind)).OrderBy(b=>b.Id)
+                        .Select(b=>b.Id).FirstOrDefault():0;
+            }
             int availableActions=actionLimit-pendingItems.Count;
             if(availableActions==0&&da!=null)
             {
@@ -1786,28 +1935,32 @@ namespace Spacewars.Runtime
             economyDecision=new AiEconomyDecision(observation,profile,nativeProfile,decision,EconomyPlan,selected,arbiter.Rejections,budget);
             foreach(var chosenIntent in selected)
             {
-                var intent=chosenIntent;
-                if(expansionFinancial.ShouldConsume(intent,budget,arbiter,profile))intent=expansionFinancial.Consume(intent,budget,arbiter,profile);
-                bool scoutReusesBuiltExpansion=intent.Policy=="scout"&&intent.Action.Kind==PlayableCommandKind.Move&&intent.Action.EntityIds.Any(expansion.AllowsScoutReuse);
-                if(intent.Policy!="expansion"&&!scoutReusesBuiltExpansion&&intent.Action.EntityIds.Any(expansion.ClaimsActor)){expansion.Release("survival preemption");expansion.ReconcileFunding(budget,profile,authorityTick);}
-                bool quickReturn=intent.Policy==AiCombatMicroPolicy.Policy&&
-                    combatMicro.IsQuickRecovery(observation,profile,nativeProfile,Difficulty,intent.Action);
-                intent.Commit();
                 var identity=new AiReceiptIdentity(Generation,OwnerId,decision,++actionOrdinal);
-                bool fundedTechnology=intent.ReservationId!=null&&intent.ReservationId.StartsWith(AiTechnologyFunding.Purpose+":",StringComparison.Ordinal);
-                if(fundedTechnology)
-                {if(!technologyFunding.Accept(intent,identity,observation,profile,budget,arbiter))throw new InvalidOperationException("Selected technology goal exceeds owner budget.");}
-                else
-                {
-                    if(intent.Policy=="infrastructure")infrastructure.Use(intent,budget);
-                    else if(intent.Policy=="expansion")expansion.UseFunding(intent,budget);else launches.Use(intent,identity,budget,profile);
-                    if(!budget.Accept(new AiBudgetEntry(intent.Id,intent.Policy,intent.Action,intent.Credits,intent.Priority,snapshot.Tick,intent.ExpiresTick,
-                        "terminal receipt / invalid target / expiry",intent.Claims,BudgetTerms,identity)))throw new InvalidOperationException("Selected intent exceeds owner budget.");
-                }
-                if(intent.Policy=="expansion")expansion.BeginFunding(intent,budget,profile);else launches.Begin(intent,identity,snapshot.Tick,budget,profile,nativeProfile);
-                EnqueueIntent(intent,identity,observation,humanSequence,quickReturn);
+                CommitSelectedIntent(chosenIntent,identity,observation,humanSequence);
             }
             Checkpoint=Capture().BindNativeProfile(nativeProfile,nativeConfig);
+        }
+        private void CommitSelectedIntent(AiIntent intent,AiReceiptIdentity identity,PlayableAiObservation observation,long humanSequence)
+        {
+            if(expansionFinancial.ShouldConsume(intent,budget,arbiter,profile))intent=expansionFinancial.Consume(intent,budget,arbiter,profile);
+            bool scoutReusesBuiltExpansion=intent.Policy=="scout"&&intent.Action.Kind==PlayableCommandKind.Move&&intent.Action.EntityIds.Any(expansion.AllowsScoutReuse);
+            if(intent.Policy!="expansion"&&!scoutReusesBuiltExpansion&&intent.Action.EntityIds.Any(expansion.ClaimsActor)){expansion.Release("survival preemption");expansion.ReconcileFunding(budget,profile,authorityTick);}
+            bool quickReturn=intent.Policy==AiCombatMicroPolicy.Policy&&
+                combatMicro.IsQuickRecovery(observation,profile,nativeProfile,Difficulty,intent.Action);
+            intent.Commit();
+            intent.RecruitsScouts=false; // Delivery must see the new tactical owner.
+            bool fundedTechnology=intent.ReservationId!=null&&intent.ReservationId.StartsWith(AiTechnologyFunding.Purpose+":",StringComparison.Ordinal);
+            if(fundedTechnology)
+            {if(!technologyFunding.Accept(intent,identity,observation,profile,budget,arbiter))throw new InvalidOperationException("Selected technology goal exceeds owner budget.");}
+            else
+            {
+                if(intent.Policy=="infrastructure")infrastructure.Use(intent,budget);
+                else if(intent.Policy=="expansion")expansion.UseFunding(intent,budget);else launches.Use(intent,identity,budget,profile);
+                if(!budget.Accept(new AiBudgetEntry(intent.Id,intent.Policy,intent.Action,intent.Credits,intent.Priority,observation.Tick,intent.ExpiresTick,
+                    "terminal receipt / invalid target / expiry",intent.Claims,BudgetTerms,identity)))throw new InvalidOperationException("Selected intent exceeds owner budget.");
+            }
+            if(intent.Policy=="expansion")expansion.BeginFunding(intent,budget,profile);else launches.Begin(intent,identity,observation.Tick,budget,profile,nativeProfile);
+            EnqueueIntent(intent,identity,observation,humanSequence,quickReturn);
         }
         private void EnqueueIntent(AiIntent intent,AiReceiptIdentity identity,PlayableAiObservation observation,long humanSequence,bool quickReturn)
         {
@@ -1916,15 +2069,24 @@ namespace Spacewars.Runtime
             action.EntityIds.All(id=>observation.Entities.Any(x=>x.Id==id&&x.Owner==observation.Owner&&x.Health>0)||observation.Buildings.Any(x=>x.Id==id&&x.Owner==observation.Owner&&x.Health>0))&&
             (action.Kind!=PlayableCommandKind.BuildAt||observation.Sites.Any(x=>x.Site.Id==action.SiteId&&(x.Owner==observation.Owner||action.SlotId==0&&x.Claimant==observation.Owner&&x.Progress>=1))&&
                 (action.ParentId==0||observation.Buildings.Any(x=>x.Id==action.ParentId&&x.Owner==observation.Owner&&x.Health>0)));
+        private bool FundedOpeningRecovery(PlayableAiObservation view,PlayableAiAction action,long acceptedCost=0)
+        {
+            if(!SeniorProduction||action.Kind!=PlayableCommandKind.BuildAt||action.BuildingKind!=openingExecutor.Producer)return false;
+            var start=openingExecutor.Capture();
+            if(start.Phase!=PlayableAiOpeningPhase.Aborted||start.InitialForceFulfilled)return false;
+            long cash=(long)view.Credits-budget.SafetyReserve-budget.Reserved-budget.Unpaid+acceptedCost;
+            return AiEconomicInvestmentPlanner.CanFinanceMissingProducer(view,profile,nativeProfile,action.BuildingKind,cash);
+        }
         private AiIntent Proposal(string policyName,PlayableAiAction action,PlayableAiObservation o,int priority,bool pendingRepairHandoff=false,bool openingIncomeAlternative=false)
         {
             bool refineryReplacement=policyName=="infrastructure"&&infrastructure.IsRefineryToFactoryBuild(action);
+            bool openingRecovery=FundedOpeningRecovery(o,action);
             if(nativeProfile.OpeningPlans && action.Kind==PlayableCommandKind.BuildAt&&!refineryReplacement)
             {
                 bool producer=action.BuildingKind is PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar;
                 int lines=AiEconomicInvestmentPlanner.ProducerCount(o);
                 if(openingExecutor.AssaultSpending&&openingExecutor.HomeEconomyReady(o,nativeProfile))return null;
-                if(producer&&lines==1)
+                if(producer&&lines==1&&!openingRecovery)
                 {
                     bool needsCapturer=!o.Entities.Any(u=>u.Owner==o.Owner&&u.Health>0&&u.Kind==PlayableEntityKind.Explorer);
                     var first=o.Buildings.First(b=>b.Owner==o.Owner&&b.Kind is (PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar)&&
@@ -1958,7 +2120,7 @@ namespace Spacewars.Runtime
             var actualAdmissionRejection=(action.Kind==PlayableCommandKind.BuildAt?
                 action.UnitKind==PlayableEntityKind.Skat&&action.BuildingKind==PlayableBuildingKind.Hangar
                     ? (SkatHangarOpportunity(o)?null:"Repair support prerequisites changed.")
-                    : AiEconomicInvestmentPlanner.MixRejection(o,profile,nativeProfile,action.BuildingKind,action.SiteId,
+                    : openingRecovery?null:AiEconomicInvestmentPlanner.MixRejection(o,profile,nativeProfile,action.BuildingKind,action.SiteId,
                         groundKind:action.UnitKind,fundedFactoryConversion:refineryReplacement):null)??
                 AiEconomyAdmission.Reject(o,profile,action,catalog:roster);
             if (actualAdmissionRejection == null && action.Kind == PlayableCommandKind.QueueIgla)

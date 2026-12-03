@@ -48,6 +48,11 @@ public sealed class PlayableRallyFlagTests
         var selection=new HashSet<int>{7};world.RenderRallyFlags(View(Building()),selection);var flag=world.RallyFlags[7];
         world.RenderRallyFlags(View(Building(rally:new NavPoint(-1,3),pending:new NavPoint(9,9))),selection);
         Assert.AreSame(flag,world.RallyFlags[7]);Assert.AreEqual(new Vector3(-1,.03f,3),flag.position,"Pending point must not replace accepted point");
+        var pending=world.PendingRallyFlags[7];
+        Assert.AreEqual(new Vector3(9,.03f,9),pending.position);
+        Assert.Less(pending.localScale.x,flag.localScale.x);
+        world.RenderRallyFlags(View(Building(rally:new NavPoint(-1,3))),selection);
+        Assert.IsEmpty(world.PendingRallyFlags);Assert.AreSame(flag,world.RallyFlags[7]);
         world.Remove(7);Assert.IsEmpty(world.RallyFlags);Assert.IsFalse(flag.gameObject.activeSelf);
         world.RenderRallyFlags(View(Building()),selection);world.Clear();Assert.IsEmpty(world.RallyFlags);
         world.RenderRallyFlags(View(Building()),selection);world.Rebind(PlayableProfile.Default);Assert.IsEmpty(world.RallyFlags);
@@ -104,6 +109,8 @@ public sealed class PlayableRallyFlagTests
             Capture(camera,target,"deselected-factory.png");
             world.RenderRallyFlags(View(Building(rally:new NavPoint(1,-2))),selected);factory.Selection.SetActive(true);yield return null;
             Capture(camera,target,"replaced-rally.png");
+            world.RenderRallyFlags(View(Building(rally:new NavPoint(1,-2),pending:new NavPoint(3,1))),selected);yield return null;
+            Capture(camera,target,"pending-rally.png");
         }
         finally{RenderSettings.ambientLight=oldAmbient;camera.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);}
     }

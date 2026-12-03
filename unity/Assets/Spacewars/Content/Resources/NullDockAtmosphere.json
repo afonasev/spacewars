@@ -1,0 +1,7 @@
+{
+  "id": "null-dock-orbital-light",
+  "revision": 1,
+  "orbitalSun": true,
+  "cycleMinutes": 60,
+  "startMinutes": [0]
+}

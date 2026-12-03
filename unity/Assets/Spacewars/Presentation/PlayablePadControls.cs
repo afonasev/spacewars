@@ -37,7 +37,7 @@ namespace Spacewars.Presentation
             SetSystemCursorHidden(localInputFocused&&!MouseCursorVisible);
         }
         private void OnDisable()=>SetSystemCursorHidden(false);
-        private bool WorldPadOwnsToolkit=>orbitalOpen||orbitalReleaseGate||selectionRosterPadFocus||selectionRosterReleaseGate||!orbitalOpen&&!signalWheelOpen&&input?.WorldInputEnabled==true&&SeatPad!=null&&(SeatPad.leftStick.ReadValue().magnitude>NativeDevicePreferences.Deadzone||SeatPad.dpad.ReadValue().sqrMagnitude>0||SeatPad.buttonSouth.isPressed||SeatPad.buttonSouth.wasReleasedThisFrame||SeatPad.buttonEast.isPressed||SeatPad.buttonEast.wasReleasedThisFrame||SeatPad.buttonWest.isPressed||SeatPad.buttonWest.wasReleasedThisFrame||SeatPad.buttonNorth.isPressed||SeatPad.buttonNorth.wasReleasedThisFrame);
+        private bool WorldPadOwnsToolkit=>lanSignalPad||orbitalOpen||orbitalReleaseGate||selectionRosterPadFocus||selectionRosterReleaseGate||!orbitalOpen&&!signalWheelOpen&&input?.WorldInputEnabled==true&&SeatPad!=null&&(SeatPad.leftStick.ReadValue().magnitude>NativeDevicePreferences.Deadzone||SeatPad.dpad.ReadValue().sqrMagnitude>0||SeatPad.buttonSouth.isPressed||SeatPad.buttonSouth.wasReleasedThisFrame||SeatPad.buttonEast.isPressed||SeatPad.buttonEast.wasReleasedThisFrame||SeatPad.buttonWest.isPressed||SeatPad.buttonWest.wasReleasedThisFrame||SeatPad.buttonNorth.isPressed||SeatPad.buttonNorth.wasReleasedThisFrame);
         private bool PadAuxiliaryWheel=>battleGestures.Mode=="groupWheel"||battleGestures.Mode=="groupAssign"||battleGestures.Mode=="baseWheel";
         private void EnsureOrdinaryPadUi()
         {
@@ -154,13 +154,10 @@ namespace Spacewars.Presentation
             if((!roster&&!scanTargeting&&battleGestures.Blocked)||PadAuxiliaryWheel||
                 battleGestures.Mode=="buildingWheel"||(!roster&&pad.rightShoulder.isPressed))return;
 
-            float Axis(float value)=>Mathf.Abs(value)<=NativeDevicePreferences.Deadzone?0:Mathf.Sign(value)*(Mathf.Abs(value)-NativeDevicePreferences.Deadzone)/(1-NativeDevicePreferences.Deadzone);
             float dt=Time.unscaledDeltaTime;
             if(mapOpen)
             {
-                float speed=LocalControlSettings.MapCursorSpeed*tacticalMap.contentRect.width*dt;
-                var direction=new Vector2(Axis(ls.x),-Axis(ls.y));
-                if(direction.sqrMagnitude>0)padCursorGround=tacticalMap.Ground(tacticalMap.Point(padCursorGround)+direction*speed);
+                MovePadMapCursor(ls);
                 return;
             }
             if(pad.rightStickButton.wasPressedThisFrame)
@@ -172,16 +169,29 @@ namespace Spacewars.Presentation
 
             var right=Vector3.ProjectOnPlane(cameraView.transform.right,Vector3.up).normalized;
             var forward=Vector3.ProjectOnPlane(cameraView.transform.forward,Vector3.up).normalized;
-            var pan=(right*Axis(ls.x)*(NativeDevicePreferences.InvertX?-1:1)+forward*Axis(ls.y)*(NativeDevicePreferences.InvertY?-1:1))*LocalControlSettings.CameraSpeed*dt;
+            var pan=(right*PadAxis(ls.x)*(NativeDevicePreferences.InvertX?-1:1)+forward*PadAxis(ls.y)*(NativeDevicePreferences.InvertY?-1:1))*LocalControlSettings.CameraSpeed*dt;
             PanCameraManually(pan);
             if(pan.sqrMagnitude>0)battleCursor=SeatScreenCenter;
-            float yaw=Axis(rs.x)*battleInputProfile.rotationSpeed*Mathf.Rad2Deg*dt;
+            float yaw=PadAxis(rs.x)*battleInputProfile.rotationSpeed*Mathf.Rad2Deg*dt;
             if(yaw!=0)RotatePadCamera(yaw);
 
-            float zoom=Axis(rs.y);
+            float zoom=PadAxis(rs.y);
             if(zoom!=0)
                 ZoomCameraManually(Mathf.Clamp(cameraView.orthographicSize-zoom*battleInputProfile.zoomSpeed*dt,
                     (float)profile.CameraMinZoom,(float)profile.CameraMaxZoom));
+        }
+        private static float PadAxis(float value)
+        {
+            float deadzone=NativeDevicePreferences.Deadzone;
+            return Mathf.Abs(value)<=deadzone?0:Mathf.Sign(value)*(Mathf.Abs(value)-deadzone)/(1-deadzone);
+        }
+        private void MovePadMapCursor(Vector2 stick)
+        {
+            var bounds=tacticalMap.contentRect;
+            if(bounds.width<=0||bounds.height<=0)return;
+            float speed=LocalControlSettings.MapCursorSpeed*bounds.width*Time.unscaledDeltaTime;
+            var direction=new Vector2(PadAxis(stick.x),-PadAxis(stick.y));
+            if(direction.sqrMagnitude>0)padCursorGround=tacticalMap.Ground(tacticalMap.Point(padCursorGround)+direction*speed);
         }
         private void RotatePadCamera(float degrees)
         {
@@ -239,6 +249,7 @@ namespace Spacewars.Presentation
             if(localBinding!=null)battleController=!SeatUsesKeyboard&&pad?.added==true;
             if(SeatUsesKeyboard&&input?.AssignedMouse?.delta.ReadValue().sqrMagnitude>0)battleController=false;
             if(pad!=previousSeatPad){bool lost=previousSeatPad!=null&&!previousSeatPad.added;CancelTacticalRt();battleGestures.Cancel();previousSeatPad=pad;if(lost&&!paused){(localCoordinator??this).PauseFrom(this,true);notice="Геймпад отключён. Подключите устройство и продолжите матч.";}}
+            if(PollLanSignalPad(pad))return;
             if(pad==null||!pad.added||chatOpen||paused||!localInputFocused||input?.WorldInputEnabled!=true){CancelTacticalRt();CancelTeamSignal();battleGestures.Cancel();EndSelectionRosterFocus();selectionRosterReleaseGate=false;HideOrdinaryPadUi();return;}
             EnsureOrdinaryPadUi();
             if(!padCursorInitialized)
@@ -253,7 +264,7 @@ namespace Spacewars.Presentation
             }
             if(PollOrbitalPad(pad)){CancelTacticalRt();return;}
             var rs=new Vector2(pad.rightStick.x.ReadValue(),pad.rightStick.y.ReadValue());
-            if(inspectionEntityId!=0&&!spectatorMode&&pad.buttonEast.wasPressedThisFrame&&!mapOpen&&!PadAuxiliaryWheel&&!scanTargeting&&!signalWheelOpen)
+            if(inspectionEntityId!=0&&pad.buttonEast.wasPressedThisFrame&&!mapOpen&&!PadAuxiliaryWheel&&!scanTargeting&&!signalWheelOpen)
             {
                 CloseBattleContext();selectionRosterReleaseGate=true;return;
             }
@@ -300,6 +311,12 @@ namespace Spacewars.Presentation
                 if(pad.dpad.up.wasPressedThisFrame)FocusMatchNotification(true);
             }
             ClampOrdinaryPadCursor();
+            if(spectatorMode&&!mapOpen&&!battleGestures.Blocked&&MapAt(battleCursor)==0&&pad.buttonSouth.wasPressedThisFrame)
+            {
+                InspectAsSpectator(Pick(battleCursor,false));
+                RenderOrdinaryPadCursor();
+                return;
+            }
             if(PollScanTargetPad(pad))return;
             var actions=OrdinaryPadActions(out int pages);int? sector=OfflinePadWorldActions.RingSector(actions,ls.x,-ls.y,battleInputProfile.radialDeadzone);battleSector=sector.HasValue?actions[sector.Value].Sector.Id:null;
             var focusedAction=sector.HasValue?actions[sector.Value]:null;

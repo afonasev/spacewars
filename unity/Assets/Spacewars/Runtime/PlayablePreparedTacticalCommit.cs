@@ -81,17 +81,24 @@ namespace Spacewars.Runtime
             }
             return true;
         }
-        private enum InternalTacticalKind { Deferred,Skipped,Park,Combat,WreckWait,WreckResume,CancelRepair,RelocateArrival }
+        private enum InternalTacticalKind { Deferred,Skipped,Park,Combat,WreckWait,WreckResume,CancelRepair,RelocateArrival,ContinueAttack }
         private bool CommitInternalTactical(QueueIssuance original,int[] ids,InternalTacticalKind kind,NavPoint goal=default,long activationRevision=0,NavLocation? wreckSlot=null)
+            => CommitInternalTactical(original, ids, kind, goal, activationRevision, wreckSlot, null, out _);
+
+        private bool CommitInternalTactical(QueueIssuance original, int[] ids, InternalTacticalKind kind, NavPoint goal,
+            long activationRevision, NavLocation? wreckSlot, PlayableCommand continuation, out bool invalidDestination)
         {
-            var command=RecipientCommand(original.Command,ids);
+            invalidDestination = false;
+            bool continuing = kind == InternalTacticalKind.ContinueAttack;
+            var command=continuation??RecipientCommand(original.Command,ids);
             bool resolveDestination=kind==InternalTacticalKind.Deferred&&IsSingleHumanMove(original.Command);
             if(resolveDestination)command=ResolveSingleHumanMove(command);
-            long revision=kind==InternalTacticalKind.Deferred||kind==InternalTacticalKind.Skipped?nextOrderRevision:activationRevision>0?activationRevision:original.Revision;
+            long revision=continuing||kind==InternalTacticalKind.Deferred||kind==InternalTacticalKind.Skipped?nextOrderRevision:activationRevision>0?activationRevision:original.Revision;
             PreparedTacticalCommit payload=null;Exception primary=null;
             try{
                 try{payload=PreparedTacticalCommit.Create(this);}catch(InvalidOperationException e)when(e.Message=="Physical storage exceeds prepared reservation."){return false;}if(payload==null)return false;
-                navigation.PrepareCommandGroup(command,revision,Tick,TeamOf(units[ids[0]].Owner),original.GroupId,original.Revision,original.Tick);
+                if (continuing) navigation.PrepareCommandGroup(command, revision, Tick, TeamOf(units[ids[0]].Owner));
+                else navigation.PrepareCommandGroup(command,revision,Tick,TeamOf(units[ids[0]].Owner),original.GroupId,original.Revision,original.Tick);
                 if (!TryCaptureTacticalNavigationInputs(payload)) return false;
                 bool staged;
                 if(kind==InternalTacticalKind.Skipped){navigation.StageTacticalMetadata(ids,payload.NavigationInputs);staged=payload.BeginProposal();}
@@ -109,14 +116,25 @@ namespace Spacewars.Runtime
                         u.WreckWaiting=kind==InternalTacticalKind.WreckWait;InterruptBurst(u);u.Target=clear?0:command.TargetId;
                         u.ExplicitTarget=!clear;u.HasAttackMove=false;u.CurrentOrder=clear?null:Order(u,original);
                     }
-                }else staged=ApplyCore(command,out _,payload,
-                    preserveFormation:kind==InternalTacticalKind.Deferred&&original.Command.EntityIds.Count>1)==PlayableCommandStatus.Applied;
+                }
+                else
+                {
+                    var status = ApplyCore(command, out _, payload,
+                        preserveFormation:(continuing||kind==InternalTacticalKind.Deferred)&&original.Command.EntityIds.Count>1);
+                    staged = status == PlayableCommandStatus.Applied;
+                    invalidDestination = status == PlayableCommandStatus.InvalidTarget;
+                }
                 payload.CaptureProposalAndRestore();
                 if(!staged){navigation.AbortTacticalPreparation();return false;}
                 var candidate=navigation.PreparedTacticalCandidate;if(candidate==null)throw new InvalidOperationException("Internal tactical operation did not stage Nav.");
                 payload.PrepareResult(command,ids,()=>{
                     QueueIssuance issuance=null;
-                    if(kind==InternalTacticalKind.Deferred||kind==InternalTacticalKind.Skipped){
+                    if (continuing)
+                    {
+                        issuance = NewIssuance(command, nextOrderRevision++);
+                        issuance.GroupId = candidate.Groups[candidate.MemberGroups[ids[0]]].GroupId;
+                    }
+                    else if(kind==InternalTacticalKind.Deferred||kind==InternalTacticalKind.Skipped){
                         var first=tacticalQueues[ids[0]];if(first.Deferred.Count==0||first.Deferred[0].Id!=original.Id)throw new InvalidOperationException("Deferred source issuance changed.");
                         issuance=first.Deferred[0];
                         if(resolveDestination)issuance.Command=DomainCommand(command);
@@ -154,13 +172,24 @@ namespace Spacewars.Runtime
                             continue;
                         }
                         if(kind==InternalTacticalKind.Park){q.Active=null;u.CurrentOrder=null;u.HasAttackMove=false;u.Target=0;u.ExplicitTarget=false;CancelSpatialExecution(id,candidate.Pending.ContainsKey(id)||candidate.Allocating.ContainsKey(id));StageOriginalQueue(command,id,q);continue;}
-                        if(q.Deferred.Count==0||q.Deferred[0].Id!=original.Id)throw new InvalidOperationException("Deferred source issuance changed.");
-                        q.Deferred.RemoveAt(0);u.LastOrder=Stamp(u,issuance,revision);
+                        if (continuing)
+                        {
+                            q.Active = null;
+                            q.OldMotionSuspended = false;
+                        }
+                        else
+                        {
+                            if(q.Deferred.Count==0||q.Deferred[0].Id!=original.Id)throw new InvalidOperationException("Deferred source issuance changed.");
+                            q.Deferred.RemoveAt(0);
+                        }
+                        u.LastOrder=Stamp(u,issuance,revision);
                         if(kind==InternalTacticalKind.Skipped){q.Completion=new PlayableTacticalCompletion(u.LastOrder,issuance.Id,issuance.GroupId,TryActor(id,out var actor)?actor.Incarnation:0,Tick,Tick,targetId:command.TargetId);StageOriginalQueue(command,id,q);continue;}
                         q.Completion=null;var member=candidate.Groups[candidate.MemberGroups[id]].Members.Single(m=>m.Entity==id);
                         var execution=new QueueExecution{Issuance=issuance,Stamp=u.LastOrder,Incarnation=member.Incarnation,Assigned=DomainLocation(member.GoalLocation)};
                         if(command.Kind==PlayableCommandKind.Attack||u.WreckWaiting){if(u.WreckWaiting)execution.Assigned=DomainLocation(command.TargetLocation);execution.ActivationTick=Tick;q.Active=execution;q.Pending=null;InstallExecution(u,execution);CancelSpatialExecution(id,false);}
                         else{var request=candidate.Pending.TryGetValue(id,out var pending)?pending:candidate.Allocating[id];execution.AttemptRequest=request.Request;execution.AttemptOrder=request.Order;execution.AttemptLocation=DomainLocation(request.GoalLocation);q.Pending=execution;AdmitSpatialExecution(u,candidate);u.CurrentOrder=null;u.Target=0;u.HasAttackMove=false;}
+                        if (command.Kind == PlayableCommandKind.Attack && kind == InternalTacticalKind.Deferred &&
+                            TryObserveDirectAttack(u.Owner, command.TargetId, out var lastSeen)) RememberDirectAttack(u, lastSeen);
                         StageOriginalQueue(command,id,q);
                     }
                 });

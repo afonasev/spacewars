@@ -14,7 +14,7 @@ using UnityEngine.UIElements;
 public sealed class ProvingResearchCycleTests
 {
     const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
-    static readonly PlayableResearchKind[][] Chains={new[]{PlayableResearchKind.TankChassis},new[]{PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ExplorerRocketLauncher},new[]{PlayableResearchKind.ShkvalGuidance},new[]{PlayableResearchKind.HawkSalvoSystems},new[]{PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.AdvancedWeaponSystems,PlayableResearchKind.UltimateWeaponSystems},new[]{PlayableResearchKind.ImprovedDefensiveSystems,PlayableResearchKind.AdvancedDefensiveSystems,PlayableResearchKind.UltimateDefensiveSystems},new[]{PlayableResearchKind.ReinforcedConcrete,PlayableResearchKind.AdvancedReinforcedConcrete}};
+    static readonly PlayableResearchKind[][] Chains={new[]{PlayableResearchKind.TankChassis,PlayableResearchKind.TankHull},new[]{PlayableResearchKind.ExplorerAssaultGuns,PlayableResearchKind.ExplorerRocketLauncher},new[]{PlayableResearchKind.ShkvalGuidance},new[]{PlayableResearchKind.HawkSalvoSystems,PlayableResearchKind.HawkWarheads},new[]{PlayableResearchKind.IglaPiercing},new[]{PlayableResearchKind.ImprovedWeaponSystems,PlayableResearchKind.AdvancedWeaponSystems,PlayableResearchKind.UltimateWeaponSystems},new[]{PlayableResearchKind.ImprovedDefensiveSystems,PlayableResearchKind.AdvancedDefensiveSystems,PlayableResearchKind.UltimateDefensiveSystems},new[]{PlayableResearchKind.ReinforcedConcrete,PlayableResearchKind.AdvancedReinforcedConcrete}};
     GameObject host;PlayableBootstrap hud;PlayableRuntime runtime;ProvingGroundSetup setup;RenderTexture target;
     T Get<T>(string n)=>(T)typeof(PlayableBootstrap).GetField(n,Flags).GetValue(hud);
     void Set(string n,object v)=>typeof(PlayableBootstrap).GetField(n,Flags).SetValue(hud,v);
@@ -27,7 +27,10 @@ public sealed class ProvingResearchCycleTests
     IEnumerator Drain(){yield return Until(()=>!runtime.ProvingGroundEditsPending);Set("view",runtime.Latest);Call("UpdateProvingGroundUi");}
     [UnitySetUp] public IEnumerator Setup()
     {
-        setup=new ProvingGroundSetup(PlayableProfile.Default);runtime=new PlayableRuntime(setup.Configuration(),112);
+        var path=Path.Combine(Application.temporaryCachePath,"proving-cycles-"+Guid.NewGuid()+".json");
+        var balance=new NativeBalanceStore(PlayableProfile.Default,path:path,authoring:false,startOnRelease:true);
+        TestContext.WriteLine("Profile "+balance.ActiveIdentity);
+        setup=new ProvingGroundSetup(balance.Active);runtime=new PlayableRuntime(setup.Configuration(),112);
         host=new GameObject("cycling proving UI");hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;
         Set("profile",setup.Profile);Call("CreateHud");yield return Until(()=>runtime.IsPrepared&&runtime.Latest!=null);
         Set("runtime",runtime);Set("provingGround",setup);Set("view",runtime.Latest);var tabs=Get<string[]>("provingTabs");tabs[0]=tabs[1]="Исследования";Call("CreateProvingGroundUi");Call("UpdateProvingGroundUi");
@@ -37,6 +40,22 @@ public sealed class ProvingResearchCycleTests
         runtime?.RequestStop();Set("runtime",null);
         if(target!=null){host.GetComponent<UIDocument>().panelSettings.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);}
         UnityEngine.Object.DestroyImmediate(host);
+    }
+    [UnityTest] public IEnumerator FactionSwitchesFilterOnlyTheSelectedPlacementPanel()
+    {
+        var nav=Get<NativeMenuNavigation>("menuNavigation");
+        VisualElement Layer()=>Get<VisualElement>("provingGroundLayer");
+        for(int side=0;side<2;side++)nav.ActivateElement(Layer().Q<Button>("proving-tab-"+side+"-units"));
+        nav.ActivateElement(Layer().Q<Button>("proving-faction-0-Guardians"));
+        var row=Layer().Q<Button>("proving-unit-0-Breacher");
+        Assert.NotNull(row);Assert.AreEqual("breacher",row.Q<Image>("proving-unit-portrait").image.name);
+        Assert.IsNull(Layer().Q("proving-unit-0-Tank"));Assert.IsNull(Layer().Q("proving-unit-1-Breacher"));
+        Assert.NotNull(Layer().Q("proving-unit-1-Tank"));
+        nav.ActivateElement(row);
+        Assert.AreEqual(PlayableEntityKind.Breacher,Get<PlayableEntityKind?>("provingUnit"));
+        nav.ActivateElement(Layer().Q<Button>("proving-faction-0-Federation"));
+        Assert.IsNull(Get<PlayableEntityKind?>("provingUnit"));Assert.NotNull(Layer().Q("proving-unit-0-Tank"));
+        yield return null;
     }
     [UnityTest] public IEnumerator EveryChainCyclesAllStagesAndRapidClicksKeepTheirCount()
     {
@@ -65,9 +84,9 @@ public sealed class ProvingResearchCycleTests
         CollectionAssert.AreEquivalent(new[]{PlayableResearchKind.ImprovedWeaponSystems},runtime.ProvingGroundResearchSelection(0));Assert.AreEqual("I",Badge(0,PlayableResearchKind.ImprovedWeaponSystems));
         runtime.RequestPause(true);yield return Until(()=>runtime.Latest.Paused);Click(0,PlayableResearchKind.ImprovedWeaponSystems);Assert.AreEqual("I",Badge(0,PlayableResearchKind.ImprovedWeaponSystems));
     }
-    [UnityTest] public IEnumerator SevenRowsFitWithoutScrollingAtSupportedWindowSizes()
+    [UnityTest] public IEnumerator ResearchRowsFitWithoutScrollingAtSupportedWindowSizes()
     {
-        var chosen=new[]{1,2,0,1,2,3,1};for(int side=0;side<2;side++)for(int i=0;i<Chains.Length;i++)for(int click=0;click<chosen[i];click++)Click(side,Chains[i][0]);yield return Drain();
+        var chosen=new[]{1,2,0,2,1,2,3,1};for(int side=0;side<2;side++)for(int i=0;i<Chains.Length;i++)for(int click=0;click<chosen[i];click++)Click(side,Chains[i][0]);yield return Drain();
         var root=Get<VisualElement>("root");var panel=host.GetComponent<UIDocument>().panelSettings;
         foreach(var size in new[]{new Vector2Int(800,620),new Vector2Int(1280,800),new Vector2Int(1600,1000)})
         {
@@ -77,12 +96,16 @@ public sealed class ProvingResearchCycleTests
             for(int side=0;side<2;side++)
             {
                 var sidePanel=Get<VisualElement>("provingGroundLayer").Q("proving-side-"+side);var viewport=sidePanel.Q<ScrollView>().contentViewport.worldBound;
-                Assert.AreEqual(7,sidePanel.Query<Button>().ToList().Count(b=>b.name.StartsWith("proving-research-")));
+                Assert.AreEqual(Chains.Length,sidePanel.Query<Button>().ToList().Count(b=>b.name.StartsWith("proving-research-")));
+                Assert.IsNull(Control(side,PlayableResearchKind.HawkWarheads));
+                Assert.AreEqual("Ястреб",Control(side,PlayableResearchKind.HawkSalvoSystems).Q<Label>(
+                    "proving-research-label-"+side+"-"+PlayableResearchKind.HawkSalvoSystems).text);
+                Assert.AreEqual("II",Badge(side,PlayableResearchKind.HawkSalvoSystems));
                 foreach(var chain in Chains)
                 {
                     var button=Control(side,chain[0]);var label=button.Q<Label>("proving-research-label-"+side+"-"+chain[0]);
                     Assert.AreEqual(WhiteSpace.NoWrap,label.resolvedStyle.whiteSpace);Assert.LessOrEqual(label.worldBound.height,button.worldBound.height+.5f,"Captions must remain on one line");
-                    Assert.GreaterOrEqual(button.worldBound.yMin,viewport.yMin-.5f);Assert.LessOrEqual(button.worldBound.yMax,viewport.yMax+.5f,"All seven rows must fit at "+size);
+                    Assert.GreaterOrEqual(button.worldBound.yMin,viewport.yMin-.5f);Assert.LessOrEqual(button.worldBound.yMax,viewport.yMax+.5f,"All research rows must fit at "+size);
                     Assert.LessOrEqual(button.Q<Label>("proving-research-label-"+side+"-"+chain[0]).worldBound.xMax,button.Q<Label>("proving-research-stage-"+side+"-"+chain[0]).worldBound.xMin+.5f);
                 }
                 Assert.AreEqual(0,sidePanel.Q<ScrollView>().scrollOffset.y);

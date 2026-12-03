@@ -24,13 +24,21 @@ namespace Spacewars.Runtime
             if(samples.Count>0&&samples[samples.Count-1].Tick==o.Tick)return;
             if(samples.Count>0&&(samples[samples.Count-1].Tick>o.Tick||samples[samples.Count-1].Income>o.SettledIncome))throw new InvalidOperationException("Income history regressed.");
             var lines=Lines(o).ToArray();
+            bool upgradingOnlyLine=lines.Length==1 && AiProfile.BehaviorDifficulty(o.Difficulty)==AiDifficulty.Veteran &&
+                lines[0].PrivateState.Orders.FirstOrDefault()?.IsUpgrade==true;
             foreach(var id in idleSince.Keys.Where(id=>!lines.Any(b=>b.Id==id)).ToArray())idleSince.Remove(id);
             foreach(var b in lines)
             {
-                if(b.PrivateState.QueueCount>0)idleSince.Remove(b.Id);
+                if(b.PrivateState.QueueCount>0||Closing(b))idleSince.Remove(b.Id);
                 else if(!idleSince.ContainsKey(b.Id))idleSince.Add(b.Id,o.Tick);
             }
-            samples.Add(new Sample{Tick=o.Tick,Income=o.SettledIncome,Bank=o.Credits,Lines=lines.Length,Busy=lines.Count(Productive)});
+            // During a speed upgrade the only line cannot produce units. Start its
+            // utilization window at the first observation of the upgraded factory.
+            bool firstUpgradedSample=lines.Length==1 && lines[0].ProducerUpgraded &&
+                samples.Count==1 && samples[0].Lines==0;
+            if(upgradingOnlyLine||firstUpgradedSample)samples.Clear();
+            samples.Add(new Sample{Tick=o.Tick,Income=o.SettledIncome,Bank=o.Credits,
+                Lines=upgradingOnlyLine?0:lines.Length,Busy=upgradingOnlyLine?0:lines.Count(b=>Productive(b)||Closing(b))});
             // Retain the boundary sample so the full interval's settlements remain exact.
             while(samples.Count>1&&samples[1].Tick<=o.Tick-window)samples.RemoveAt(0);
         }
@@ -42,6 +50,8 @@ namespace Spacewars.Runtime
             return head?.Active==true&&!head.IsUpgrade&&head.Remaining<=0&&head.BlockedReason!=PlayableDomain.ProducerPopulationExceeded&&
                 (b.LaunchPhase==0||head.BlockedReason==PlayableDomain.ProducerExitObstructed);
         }
+        private static bool Closing(PlayableBuildingSnapshot b)=>
+            b.Kind==PlayableBuildingKind.Factory&&b.LaunchPhase==FactoryReleaseRules.Closing;
         internal static bool Productive(PlayableBuildingSnapshot b)
         {
             var head=b.PrivateState.Orders.FirstOrDefault();
@@ -72,8 +82,8 @@ namespace Spacewars.Runtime
             double utilization=lineTime==0?0:busyTime/lineTime;
             long fund=(long)TerritoryRules.Cost(p,PlayableBuildingKind.Factory)+(long)ai.Value("economy.factoryLaunchCycles")*PlayableUnitRules.Cost(p,productionKind);
             bool constructing=o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.Factory&&b.Health>0&&b.Phase!=ConstructionPhase.Ready);
-            double projectedSpend=AiEconomicInvestmentPlanner.QueueSpend(o,p,productionKind)+AiEconomicInvestmentPlanner.UnitSpend(p,productionKind);
-            string reason=lines.Length==0?"no existing live line":blocked>0?"producer exit blocked":waiting>0||free<pop?"population capacity":constructing?"factory construction pending":lines.Any(b=>b.PrivateState.QueueCount==0)?"fill existing idle line":span<window?"income window warming":utilization<ai.Value("economy.factoryUtilization")?"line utilization below scaling threshold":!AiEconomicInvestmentPlanner.CoversSpend(AiEconomicInvestmentPlanner.SustainableIncome(o,p,ai),projectedSpend,ai)?"recurring income below projected production spend":o.Credits<=samples[0].Bank?"bank not growing":available<fund?"factory startup fund unavailable":null;
+            double projectedSpend=AiEconomicInvestmentPlanner.ExpandedQueueSpend(o,p,ai,productionKind,productionKind);
+            string reason=lines.Length==0?"no existing live line":blocked>0?"producer exit blocked":waiting>0||free<pop?"population capacity":constructing?"factory construction pending":lines.Any(b=>b.PrivateState.QueueCount==0&&!Closing(b))?"fill existing idle line":span<window?"income window warming":utilization<ai.Value("economy.factoryUtilization")?"line utilization below scaling threshold":!AiEconomicInvestmentPlanner.CoversSpend(AiEconomicInvestmentPlanner.SustainableIncome(o,p,ai),projectedSpend,ai)?"recurring income below projected production spend":o.Credits<=samples[0].Bank?"bank not growing":available<fund?"factory startup fund unavailable":null;
             bool growingBusyLine=lines.Length==1&&lines[0].Kind==PlayableBuildingKind.Factory&&!lines[0].SystemsDisabled&&!constructing&&blocked==0&&waiting==0&&
                 free>=pop&&Productive(lines[0])&&!lines[0].PrivateState.Orders[0].IsUpgrade&&span>=window&&
                 utilization>=ai.Value("economy.factoryUtilization")&&o.Credits>samples[0].Bank;

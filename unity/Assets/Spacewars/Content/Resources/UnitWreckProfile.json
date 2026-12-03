@@ -1,1 +1,13 @@
-{"id":"native-unit-wreck-v1","revision":1,"lifetimeSeconds":30}
+{
+  "id": "native-unit-wreck-v1",
+  "revision": 4,
+  "lifetimeSeconds": 30,
+  "hawkSpiralRadii": 1.6,
+  "hawkBankDegrees": 53,
+  "skatBankDegrees": 26,
+  "burstTailTicks": 8,
+  "burstSpacing": 1.6,
+  "skatHoverBankDegrees": 72,
+  "skatDiveDegrees": 29,
+  "skatSettleTicks": 6
+}

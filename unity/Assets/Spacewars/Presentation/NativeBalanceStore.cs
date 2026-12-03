@@ -285,6 +285,8 @@ namespace Spacewars.Presentation
         {
             var values=JObject.Parse(Resources.Load<TextAsset>("ModelDetailProfile").text);
             void Apply(JToken data){if(data==null)return;if(!(data is JObject obj))throw new FormatException("Неверный профиль modelDetail.");foreach(var pair in obj.Properties()){
+                // Older saved profiles can include the retired medium-group settings.
+                if(pair.Name=="trailCrowdThreshold"||pair.Name=="trailCrowdDivisor")continue;
                 var field=typeof(ModelDetailProfile).GetField(pair.Name);if(field==null||field.IsStatic)throw new FormatException("Неизвестный параметр modelDetail."+pair.Name);
                 if(field.FieldType==typeof(string)){if(pair.Value.Type!=JTokenType.String)throw new FormatException("Ожидается строка modelDetail."+pair.Name);}
                 else if(pair.Value.Type!=JTokenType.Float&&pair.Value.Type!=JTokenType.Integer)throw new FormatException("Ожидается число modelDetail."+pair.Name);

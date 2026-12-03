@@ -12,9 +12,9 @@ namespace Spacewars.Tests.EditMode
         [Test] public void ProvingGroundUnlocksOnlyImplementedAbilitiesWithIndependentExactCooldowns()
         {
             var p=PlayableProfile.Default.CopyData();var state=new OrbitalEscalationState(provingGround:true);
-            CollectionAssert.AreEqual(new[]{1,2,8,3,OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike},state.Snapshot(p).Abilities.Select(a=>a.Id));
+            CollectionAssert.AreEqual(new[]{1,2,8,3,OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike,OrbitalAbilities.ProtectiveMatrix},state.Snapshot(p).Abilities.Select(a=>a.Id));
             Assert.Zero(state.PendingLevel);Assert.IsEmpty(state.Options());Assert.False(state.Choose(4));
-            foreach(int id in new[]{1,2,8,3,OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike}){Assert.True(state.CanUse(id));Assert.True(state.Use(id,p));Assert.False(state.CanUse(id));}
+            foreach(int id in new[]{1,2,8,3,OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike,OrbitalAbilities.ProtectiveMatrix}){Assert.True(state.CanUse(id));Assert.True(state.Use(id,p));Assert.False(state.CanUse(id));}
             Assert.False(state.Use(7,p));
             Assert.Zero(state.CommonRemaining);Assert.True(state.Snapshot(p).Abilities.All(a=>a.Duration==5&&a.Remaining==5));
             state.Advance(4.999,p);Assert.True(state.Snapshot(p).Abilities.All(a=>a.Remaining>0));
@@ -23,7 +23,8 @@ namespace Spacewars.Tests.EditMode
             restored.RestoreProvingGroundRepair(state.ProvingGroundRepairRecovery);
             restored.RestoreProvingGroundProduction(state.ProvingGroundProductionRecovery);
             restored.RestoreProvingGroundNuclear(state.ProvingGroundNuclearRecovery);
-            restored.Advance(.001,p);foreach(int id in new[]{1,2,8,3,OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike})Assert.True(restored.CanUse(id));
+            restored.RestoreMatrixRecovery(state.MatrixRecovery);
+            restored.Advance(.001,p);foreach(int id in new[]{1,2,8,3,OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike,OrbitalAbilities.ProtectiveMatrix})Assert.True(restored.CanUse(id));
             p.provingGroundOrbitalSeconds=7;Assert.True(restored.Use(8,p));Assert.AreEqual(7,restored.Snapshot(p).Abilities.Single(a=>a.Id==8).Remaining);
             var field=PlayableProfileMetadata.Fields.Single(f=>f.FieldName=="provingGroundOrbitalSeconds");Assert.AreEqual("с",field.Unit);
             p.provingGroundOrbitalSeconds=0;Assert.Throws<ArgumentException>(()=>PlayableProfile.Create(p));
@@ -66,7 +67,7 @@ namespace Spacewars.Tests.EditMode
             var p=new PlayableProfileData();var s=new OrbitalEscalationState();s.Damage(15750,p);
             Assert.AreEqual(1,s.PendingLevel);Assert.False(s.Choose(3));Assert.True(s.Choose(2));
             CollectionAssert.AreEqual(new[]{1,8},s.Options());Assert.False(s.Choose(2));Assert.True(s.Choose(8));
-            CollectionAssert.AreEqual(new[]{3,4,5,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction},s.Options());Assert.True(s.Choose(4));CollectionAssert.AreEqual(new[]{3,5,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction},s.Options());Assert.False(s.Choose(4));Assert.True(s.Choose(3));CollectionAssert.AreEqual(new[]{OrbitalAbilities.NuclearStrike},s.Options());Assert.True(s.Choose(OrbitalAbilities.NuclearStrike));Assert.Zero(s.PendingLevel);Assert.False(s.Choose(1));
+            CollectionAssert.AreEqual(new[]{3,4,5,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction},s.Options());Assert.True(s.Choose(4));CollectionAssert.AreEqual(new[]{3,5,OrbitalAbilities.RepairNanobots,OrbitalAbilities.AcceleratedProduction},s.Options());Assert.False(s.Choose(4));Assert.True(s.Choose(3));CollectionAssert.AreEqual(new[]{OrbitalAbilities.NuclearStrike,OrbitalAbilities.ProtectiveMatrix},s.Options());Assert.True(s.Choose(OrbitalAbilities.NuclearStrike));Assert.Zero(s.PendingLevel);Assert.False(s.Choose(1));
             CollectionAssert.AreEqual(new[]{2,8,4,3,OrbitalAbilities.NuclearStrike},s.Snapshot(p).Abilities.Select(a=>a.Id));
         }
         [Test] public void IndependentAbilityTimersSharedIntervalAndOnlyMaxAcceleratesRecovery()

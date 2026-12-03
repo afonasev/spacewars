@@ -20,6 +20,12 @@ namespace Spacewars.Runtime
             Facts = result.Facts.Where(fact => fact.Kind != MatchFactKind.AiDecision).Select(LanResultFact.Project).ToArray()
         };
 
+        internal LanMatchResult Through(long tick) => new LanMatchResult
+        {
+            Generation = Generation, Tick = tick, Duration = PlayableRuntime.MatchSecondsAt(tick),
+            Domination = Domination, Facts = Facts.Where(fact => fact.Tick <= tick).ToArray()
+        };
+
         internal MatchResult Materialize(PlayableProfile profile, NativeLobbyConfiguration roster)
         {
             var facts = Facts.Select(fact => fact.Materialize()).ToArray();

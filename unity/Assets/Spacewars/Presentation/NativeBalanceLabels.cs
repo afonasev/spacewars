@@ -53,6 +53,7 @@ namespace Spacewars.Presentation
             if(n.StartsWith("turret"))return "Пулемётная турель";
             if(n.StartsWith("leviathan"))return "Левиафан";
             if(n.StartsWith("igla"))return "Игла";
+            if(n.StartsWith("breacher"))return "Проломщик";
             if(n.StartsWith("cerberus"))return "Цербер";
             if(n.StartsWith("skat"))return "Скат";
             if(n.StartsWith("hawk"))return "Ястреб";
@@ -96,7 +97,7 @@ namespace Spacewars.Presentation
             if(ResearchEntity(f)!=null||f.Path.StartsWith("research."))return Research;
             if(f.Path.StartsWith("production.")||f.Group=="Capture"||f.Group=="Construction"||f.Group.StartsWith("Здания · Жизненный"))return Mechanics;
             var obj=ObjectEntity(f);
-            if(obj!=null)return obj==OfflinePadWorldActions.VeprName||obj=="Исследователь"||obj=="Шквал"||obj=="Ястреб"||obj=="Скат"||obj=="Цербер"||obj=="Игла"||obj=="Левиафан"?"Юниты":"Здания";
+            if(obj!=null)return obj==OfflinePadWorldActions.VeprName||obj=="Исследователь"||obj=="Шквал"||obj=="Ястреб"||obj=="Скат"||obj=="Цербер"||obj=="Игла"||obj=="Левиафан"||obj=="Проломщик"?"Юниты":"Здания";
             if(f.Group=="Economy")return "Экономика";
             return Mechanics;
         }
@@ -104,7 +105,7 @@ namespace Spacewars.Presentation
         {
             string section=Section(f);
             if(f.Path.StartsWith("presentation.aiChat."))return "Коммуникация ботов";
-            if(section==Escalation){string name=f.FieldName??"";return name.StartsWith("orbitalNuclear",StringComparison.Ordinal)?"Ядерный удар":name.StartsWith("orbitalBoost",StringComparison.Ordinal)?"Ускоренная выработка":name.StartsWith("orbitalNanobots",StringComparison.Ordinal)?"Ремонтные нанороботы":name.StartsWith("orbitalStasis",StringComparison.Ordinal)?"Стазис":name.StartsWith("orbitalReinforcement",StringComparison.Ordinal)?"Призыв подкрепления":name.StartsWith("orbitalSystemFailure",StringComparison.Ordinal)?"Сбой систем":name.StartsWith("orbitalMine",StringComparison.Ordinal)?"Мина-ловушка":name.StartsWith("orbitalHack",StringComparison.Ordinal)?"Взлом управления":name.StartsWith("orbitalScan",StringComparison.Ordinal)?"Сканирование":(name.StartsWith("orbitalThreshold",StringComparison.Ordinal))?"Пороги уровней":name.StartsWith("orbitalUi",StringComparison.Ordinal)||name.StartsWith("orbitalCard",StringComparison.Ordinal)||name=="orbitalPanelWidth"||name=="orbitalIconSize"||name=="orbitalLevelFontSize"?"Панель":"Перезарядка";}
+            if(section==Escalation){string name=f.FieldName??"";return name.StartsWith("orbitalMatrix",StringComparison.Ordinal)?"Защитная матрица":name.StartsWith("orbitalNuclear",StringComparison.Ordinal)?"Ядерный удар":name.StartsWith("orbitalBoost",StringComparison.Ordinal)?"Ускоренная выработка":name.StartsWith("orbitalNanobots",StringComparison.Ordinal)?"Ремонтные нанороботы":name.StartsWith("orbitalStasis",StringComparison.Ordinal)?"Стазис":name.StartsWith("orbitalReinforcement",StringComparison.Ordinal)?"Призыв подкрепления":name.StartsWith("orbitalSystemFailure",StringComparison.Ordinal)?"Сбой систем":name.StartsWith("orbitalMine",StringComparison.Ordinal)?"Мина-ловушка":name.StartsWith("orbitalHack",StringComparison.Ordinal)?"Взлом управления":name.StartsWith("orbitalScan",StringComparison.Ordinal)?"Сканирование":(name.StartsWith("orbitalThreshold",StringComparison.Ordinal))?"Пороги уровней":name.StartsWith("orbitalUi",StringComparison.Ordinal)||name.StartsWith("orbitalCard",StringComparison.Ordinal)||name=="orbitalPanelWidth"||name=="orbitalIconSize"||name=="orbitalLevelFontSize"?"Панель":"Перезарядка";}
             if(section==Research)return ResearchEntity(f)??"Прочие исследования";
             if(section=="ИИ")return f.Path.StartsWith("ai.research.")?"Исследования":"Боевое поведение";
             if(section==Mechanics)return SharedEntity(f);
@@ -122,7 +123,7 @@ namespace Spacewars.Presentation
             "Научный центр"=>new[]{"Улучшение научного центра","Усиленный бетон","Оружейные системы","Защитные системы"},
             _=>Array.Empty<string>()};
         internal static string Glyph(string name)=>name switch {
-            "Левиафан"=>"leviathan","Игла"=>"igla","Цербер"=>"cerberus","Скат"=>"skat",
+            "Проломщик"=>"breacher","Левиафан"=>"leviathan","Игла"=>"igla","Цербер"=>"cerberus","Скат"=>"skat",
             "Ракетная установка"=>ModelPortrait.RocketLauncherArtwork,
             "Ретранслятор"=>"relay-tower","Пулемётная турель"=>"sentry-turret","Панцирь"=>"gauss-tower","Ремонтная вышка"=>"repair-tower",
             "Усиленный бетон"=>"reinforced-concrete","Ястреб"=>"hawk",OfflinePadWorldActions.VeprName=>"tankHybrid","Исследователь"=>"explorer","Шквал"=>"shkval","Штаб"=>"headquarters","Форпост"=>"outpost","Шахта"=>"mine","Фабрика"=>"factory","Ангар"=>"hangar","Переработчик"=>"refinery","Научный центр"=>"science","Улучшение научного центра"=>"science","Оружейные системы"=>"weapon-systems-1","Защитные системы"=>"defensive-systems-1",
@@ -137,16 +138,22 @@ namespace Spacewars.Presentation
                 return (1,"Здоровье","Максимальный запас здоровья базового объекта.");
             if(name.EndsWith("Vision")||name.EndsWith("VisionRange"))
                 return (2,"Радиус обзора","Радиус, в котором объект открывает местность и противников для своей команды.");
+            if(name=="breacherCreditCost")return (3,"Стоимость на полигоне","Вклад одной машины в стоимость армии на полигоне.");
             if(name.EndsWith("CreditCost"))
                 return (3,unit?"Цена производства":"Цена строительства","Кредиты, списываемые при заказе.");
             if(unit&&(name.EndsWith("ProductionSeconds")||name.EndsWith("ProductionDurationSec")||name is "iglaDuration" or "cerberusDuration"))
                 return (4,"Время производства","Время активного производства до выпуска. Ожидание в очереди считается отдельно.");
             if(!unit&&name.EndsWith("BuildSeconds"))
                 return (4,"Время строительства","Время от начала строительства до готовности здания.");
-            if(unit&&(name.EndsWith("PopulationCost")||name is "iglaPopulation" or "cerberusPopulation"))
+            if(unit&&(name.EndsWith("PopulationCost")||name is "iglaPopulation" or "cerberusPopulation" or "breacherPopulation"))
                 return (5,"Место в армии","Часть лимита армии, которую занимает один юнит.");
             return name switch
             {
+                "breacherSpeed" => (6,"Скорость шага",null),
+                "breacherReach" => (8,"Дистанция удара",null),
+                "breacherDamage" => (10,"Урон ударом",null),
+                "breacherRamDamage" => (11,"Урон тараном",null),
+                "breacherReload" => (14,"Интервал ударов",null),
                 "tankSpeed" or "explorerSpeed" or "shkvalSpeed" or "hawkSpeed" or "iglaSpeed" or "cerberusSpeed" or "skatSpeed" => (6,"Максимальная скорость","Предельная скорость движения вперёд."),
                 "tankTurnSpeed" or "explorerTurnSpeed" or "shkvalTurnSpeed" or "hawkYawSpeed" or "iglaHullTurn" or "cerberusTurn" or "skatYawSpeed" => (7,"Скорость поворота корпуса","Предельная угловая скорость поворота корпуса."),
                 "tankTurretTurnSpeed" or "explorerTurretTurnSpeed" or "shkvalTurretTurnSpeed" or "turretYawSpeed" => (8,"Скорость поворота башни","Предельная скорость горизонтального поворота башни к цели."),

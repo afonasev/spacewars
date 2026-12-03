@@ -23,6 +23,47 @@ def mix(source, target, coverage):
     return source * (1-a) + target * a
 
 
+def nereida_deck(tone, noise, texels):
+    # Radial steel panels meet a removable outer service ring. Keep the snow
+    # streaks continuous across the joints; the brushed finish follows each panel.
+    sector = np.floor((angle + np.pi/8) / (np.pi/4))
+    local = angle - sector*np.pi/4
+    along, across = r*np.cos(local), r*np.sin(local)
+    brush = np.sin(across*410 + .6*np.sin(along*29)) + .55*np.cos(across*217)
+    tone += (3.4*np.cos(sector*1.7) + 1.8*brush)[...,None]
+
+    def band(distance, half_width):
+        return np.clip((half_width - abs(distance))*texels + .5, 0, 1)
+
+    spoke = np.abs(r*np.sin(np.pi/8-np.abs(local)))
+    seams = np.maximum(band(spoke,.0055), band(r-.775,.009))
+    tone = mix(tone, layer((31,49,61),noise*2), seams)
+    tone = mix(tone, layer((77,99,110),noise*3), band(r-.792,.004))
+    tone = mix(tone, layer((53,75,89),noise*4 + grain), r>.813)
+    tone = mix(tone, layer((37,56,70),noise*2), band(r-.837,.013))
+    # Paired retaining bolts are large enough to catch the light at normal zoom.
+    bolts = np.hypot(along-.737,np.abs(across)-.205)
+    tone = mix(tone, layer((31,48,59)), band(bolts,.014))
+    tone = mix(tone, layer((111,131,140)), band(bolts,.0075))
+
+    # Wind-scoured rime gathers at the shoulder and in a few exposed seams.
+    wind = .54*x+.84*z
+    cross = .84*x-.54*z
+    streak = np.sin(cross*82 + np.sin(wind*4)*1.8 + .6*noise)
+    frost = np.clip((r-.61)*1.8,0,.62) * np.clip(.25+.55*noise+.45*streak,0,1)
+    tone = mix(tone,layer((141,166,177),grain*3),frost*.68)
+    tone = mix(tone,layer((83,107,120),noise*3),band(r-.985,.014))
+
+    # Six short ceramic inlays mark the capture boundary on the dark rim.
+    arc = np.mod(angle+np.pi/6,np.pi/3)-np.pi/6
+    end = np.maximum(abs(arc)-.112,0)*.92
+    insert = np.hypot(r-.924,end)
+    tone = mix(tone,layer((34,53,64),noise*2),band(insert,.031))
+    tone = mix(tone,layer((163,193,201),noise*3),band(insert,.0165))
+    # Keep a mip guard around the disk and avoid storing grain in empty pixels.
+    return np.where((r < 1.05)[...,None],tone,(62,85,101))
+
+
 def art(name, tint, texture):
     photo = Image.open(ROOT / texture).convert('L').resize((SIZE, SIZE))
     raw = np.asarray(photo, dtype=float)
@@ -79,6 +120,8 @@ def art(name, tint, texture):
         tone = mix(tone,layer((96,100,101),noise*4),footing<.32)
         tone = mix(tone,layer((161,148,126),noise*4),(footing<.32)&(footing>.29))
         tone = mix(tone,layer((128,125,122),noise*6),rim)
+    elif name == 'Nereida':
+        tone = nereida_deck(tone, noise, texels)
     elif name == 'Meridian':
         # The painting spans four capture radii; r == 1 is the gameplay boundary.
         # Six concrete sectors meet a bronze rim. The inlays sit inside that rim.
@@ -149,13 +192,13 @@ def art(name, tint, texture):
         fan += .05*noise
         edge = np.maximum(edge,fan)
         tone = mix(tone,layer((151,133,120),noise*17+grain*6),r>1)
-    elif name not in ('Test','Meridian'):
+    elif name not in ('Test','Meridian','Nereida'):
         color = {'Foundry':(205,155,71),'Highland':(172,161,125),'City':(174,196,205),
                  'Observatory':(188,173,143),'Crossings':(202,188,153)}[name]
         tone = mix(tone,layer(color,noise*4),1. if name == 'Crossings' else arcs)
     feather = .095 if name in ('Highland','Crossings') else .01
     alpha = np.clip(edge/feather+.5,0,1)*opacity
-    if name == 'Meridian':
+    if name in ('Meridian','Nereida'):
         alpha = np.clip((1-r)*texels+.5,0,1)
     elif name == 'Crossings':
         # Only paint the marks. Both approaches show the underlying road.
@@ -170,6 +213,7 @@ if __name__ == '__main__':
     for style, tint, texture in [
         ('Highland',(113,115,98),'MossHighlandArt/RockyMoss.png'),
         ('Meridian',(160,146,128),'Environment/NaturalFrontier/Concrete.png'),
+        ('Nereida',(62,85,101),'Environment/NaturalFrontier/Steel.png'),
         ('Foundry',(100,89,78),'Environment/NaturalFrontier/Steel.png'),
         ('City',(68,84,100),'Environment/NaturalFrontier/Concrete.png'),
         ('Basin',(176,161,148),'Environment/NaturalFrontier/Rock.png'),

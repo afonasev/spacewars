@@ -9,7 +9,7 @@ namespace Spacewars.Presentation
         public static int Divisor(PlayableSnapshot view,ModelDetailProfile profile)
         {
             int count=VisibleMovingGroundCount(view);
-            return count>=profile.trailLargeCrowdThreshold?(int)profile.trailLargeCrowdDivisor:count>=profile.trailCrowdThreshold?(int)profile.trailCrowdDivisor:1;
+            return count >= profile.trailLargeCrowdThreshold ? (int)profile.trailLargeCrowdDivisor : 1;
         }
         internal static ulong SourceSeed(PlayableGroundTrail sample)
         {

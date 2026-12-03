@@ -6,75 +6,126 @@ namespace Spacewars.Runtime
     {
         private NavPoint? GroundProductionEscape(NavUnit actor)
         {
-            if(units.TryGetValue(actor.Id,out var unit)&&Materializing(unit))return null;
+            if(!units.TryGetValue(actor.Id,out var unit)||Materializing(unit)||Frozen(unit))return null;
+            bool availableForParking=!actor.Moving&&!actor.Held&&unit.CurrentOrder==null&&unit.Target==0;
             foreach(var b in buildings.Values)
             {
-                if(b.Kind!=PlayableBuildingKind.Factory||!b.Ready||b.Sale!=null||b.Orders.Count==0||b.LaunchPhase==FactoryReleaseRules.Closing)continue;
-                var order=b.Orders[0];if(!order.Active||order.Remaining>0)continue;
-                double unitRadius=PlayableUnitRules.Radius(profile,order.Kind);
-                if(!TryFactoryRollout(b,order.Kind,unitRadius,out var exit,out _))continue;
+                if(b.Kind!=PlayableBuildingKind.Factory||!b.Ready||b.Sale!=null)continue;
+                var order=b.Orders.Count>0?b.Orders[0]:null;
+                bool releaseReady=order!=null&&order.Active&&!order.IsUpgrade&&order.Remaining<=0&&
+                    b.LaunchPhase!=FactoryReleaseRules.Closing;
+                // Continue spacing the idle apron after release, including a
+                // single unit whose factory has no next order.
+                bool friendlyIdle=availableForParking&&actor.Team==TeamOf(b.Owner);
+                if(!releaseReady&&(!friendlyIdle||b.LaunchedId==0||actor.Outcome==NavigationOutcome.Arrived))continue;
+                var kind=releaseReady?order.Kind:units.TryGetValue(b.LaunchedId,out var last)?last.Kind:PlayableEntityKind.Tank;
+                double apron=profile.DefaultRallyDistance;
+                if(!releaseReady&&Distance(actor.Position,b.Position)>2*apron+FactoryReleaseRules.ExitDistance(profile,kind))continue;
+                double unitRadius=PlayableUnitRules.Radius(profile,kind);
+                if(!TryFactoryRollout(b,kind,unitRadius,out var exit,out double length))continue;
                 double radius=actor.Radius+unitRadius+profile.FactoryAssemblyGap;
                 bool inCorridor=SegmentDistance(actor.Position,b.Position,exit)<radius;
                 if(!inCorridor)
                 {
-                    // Idle apron occupants finish parking while the paid release
-                    // is active. Moving orders only yield inside the actual exit.
+                    if(!friendlyIdle)continue;
                     double x=actor.Position.X-exit.X,z=actor.Position.Z-exit.Z;
                     double along=x*Math.Cos(b.Heading)+z*Math.Sin(b.Heading);
-                    if(actor.Moving||along< -actor.Radius||x*x+z*z>profile.DefaultRallyDistance*profile.DefaultRallyDistance)continue;
+                    double reach=releaseReady?apron:2*apron;
+                    if(along<-length||x*x+z*z>reach*reach)continue;
+                    if(!releaseReady&&b.LaunchedId!=actor.Id&&!NeedsFactorySpacing(actor))continue;
                 }
-                var parking=FactoryClearanceTarget(b,actor,exit,radius);
+                // During quiet parking, let ordered traffic use the narrow apron
+                // first. Imminent production can still clear an occupied gate.
+                if(!releaseReady&&FactoryApronHasTraffic(exit,apron))continue;
+                var parking=FactoryClearanceTarget(b,actor,exit,length,radius,friendlyIdle,allowChain:releaseReady);
                 if(parking.HasValue)
                 {
                     var delta=new NavPoint(parking.Value.X-actor.Position.X,parking.Value.Z-actor.Position.Z);
                     if(!inCorridor&&delta.X*delta.X+delta.Z*delta.Z<=profile.Navigation.ArrivalTolerance*profile.Navigation.ArrivalTolerance)continue;
                     return delta;
                 }
-                // A blind push in a narrow passage takes priority over route
-                // repair. An ordered actor can use its certified detour instead.
-                if(!inCorridor||actor.Moving)continue;
+                // An ordered unit can still use its route around a tight passage.
+                if(!releaseReady||!inCorridor||actor.Moving)continue;
                 var away=new NavPoint(actor.Position.X-b.Position.X,actor.Position.Z-b.Position.Z);
                 return away.Equals(default(NavPoint))?new NavPoint(Math.Cos(b.Heading),Math.Sin(b.Heading)):away;
             }
             return null;
         }
-        private NavPoint? FactoryClearanceTarget(Building b,NavUnit actor,NavPoint exit,double corridorRadius)
+        private bool NeedsFactorySpacing(NavUnit actor)
         {
-            // A square lattice is only a deterministic free-space preference,
-            // not an assigned formation or a replacement for the unit's order.
-            // Recompute from current occupancy: no transient parking intent to save.
+            foreach(var peer in navigation.Crowd.Units)
+            {
+                if(peer.Id==actor.Id)continue;
+                double gap=actor.Radius+peer.Radius+profile.FactoryAssemblyGap;
+                if(Distance(actor.Position,peer.Position)<gap-1e-8)return true;
+            }
+            return false;
+        }
+        private bool FactoryApronHasTraffic(NavPoint exit,double radius)
+        {
+            foreach(var peer in navigation.Crowd.Units)
+                if(peer.Moving&&Distance(peer.Position,exit)<=radius)return true;
+            return false;
+        }
+        private NavPoint? FactoryClearanceTarget(Building b,NavUnit actor,NavPoint exit,double length,double corridorRadius,bool compact,bool allowChain)
+        {
+            // Derive parking from today's occupancy so it never replaces orders
+            // or adds transient destinations that have to survive a save.
             double largest=Math.Max(profile.TankCollisionRadius,Math.Max(profile.ExplorerCollisionRadius,profile.ShkvalCollisionRadius));
-            // Leave room for both settled actors' arrival tolerances and
-            // for the full release corridor when the outgoing hull is wider.
             double tolerance=profile.Navigation.ArrivalTolerance;
             double spacing=Math.Max(2*Math.Max(largest,actor.Radius)+profile.FactoryAssemblyGap+2*tolerance,
                 corridorRadius+tolerance);
             double forwardX=Math.Cos(b.Heading),forwardZ=Math.Sin(b.Heading);
             int extent=(int)Math.Ceiling(Math.Sqrt(navigation.Crowd.Units.Count+1));
+            int rearRows=compact?Math.Min(extent,(int)Math.Floor(length/spacing)):0;
             NavPoint? best=null;double bestCost=double.PositiveInfinity;
             int preferredSide=(actor.Id&1)==0?1:-1;
-            for(int row=0;row<=extent;row++)for(int column=0;column<=extent;column++)for(int side=0;side<(column==0?1:2);side++)
+            for(int row=-rearRows;row<=extent;row++)for(int column=0;column<=extent;column++)for(int side=0;side<(column==0?1:2);side++)
             {
-                if(row==0&&column==0)continue; // Keep the release throat open.
+                if(row<=0&&column==0)continue;
                 int signedColumn=column*(side==0?preferredSide:-preferredSide);
                 var target=new NavPoint(exit.X+forwardX*row*spacing-forwardZ*signedColumn*spacing,
                     exit.Z+forwardZ*row*spacing+forwardX*signedColumn*spacing);
+                // Prefer a compact apron and park off the centerline when an
+                // equally close side cell is open. Forward cells still let a
+                // unit reach free space beyond a narrow exit.
+                double compactness=compact?spacing*spacing*(row*row+column*column+(column==0?1:0)):0;
+                Consider(target,compactness);
+            }
+
+            // In a dense apron a free gap can lie between the lattice cells.
+            // Sample space around the idle unit before leaving it in the crowd.
+            if(!best.HasValue&&!allowChain)
+            {
+                int directions=profile.Navigation.CrowdHeadingIntervals;
+                for(int sample=0;sample<directions;sample++)
+                {
+                    double angle=b.Heading+sample*2*Math.PI/directions;
+                    var target=new NavPoint(actor.Position.X+Math.Cos(angle)*spacing/2,
+                        actor.Position.Z+Math.Sin(angle)*spacing/2);
+                    double distance=Distance(target,exit);
+                    Consider(target,distance*distance);
+                }
+            }
+            return best;
+
+            void Consider(NavPoint target,double compactness)
+            {
                 double x=target.X-actor.Position.X,z=target.Z-actor.Position.Z;
-                double cost=x*x+z*z;
-                if(cost>=bestCost||!Geometry.SegmentFree(actor.Position,target,actor.Radius))continue;
-                bool clear=true;
+                double cost=x*x+z*z+compactness;
+                if(cost>=bestCost||!Geometry.SegmentFree(actor.Position,target,actor.Radius)||
+                    compact&&(SegmentDistance(target,b.Position,exit)<corridorRadius+tolerance||
+                        !navigation.Crowd.Traverse(actor.Location,target,actor.Radius,out _)))return;
                 foreach(var peer in navigation.Crowd.Units)
                 {
                     if(peer.Id==actor.Id)continue;
-                    double gap=actor.Radius+peer.Radius+profile.FactoryAssemblyGap+profile.Navigation.ArrivalTolerance;
+                    double gap=actor.Radius+peer.Radius+profile.FactoryAssemblyGap+tolerance;
                     double px=peer.Position.X-target.X,pz=peer.Position.Z-target.Z;
-                    if(px*px+pz*pz<gap*gap){clear=false;break;}
+                    if(px*px+pz*pz<gap*gap||!allowChain&&
+                        SegmentDistance(peer.Position,actor.Position,target)<actor.Radius+peer.Radius-1e-8)return;
                 }
-                if(clear){best=target;bestCost=cost;}
+                best=target;bestCost=cost;
             }
-            // Only static geometry and endpoint space select a cell. Any peers
-            // encountered en route use the original safe physical chain policy.
-            return best;
         }
         private bool TryFactoryRollout(Building b,PlayableEntityKind kind,double radius,out NavPoint exit,out double length)
         {
@@ -105,20 +156,32 @@ namespace Spacewars.Runtime
         }
 
         private bool FactoryCorridorFree(Building b,PlayableEntityKind kind,out NavPoint exit,out double length)
+            =>FactoryCorridorFree(b,kind,out exit,out length,out _,measureObstruction:false);
+
+        private bool FactoryCorridorFree(Building b,PlayableEntityKind kind,out NavPoint exit,out double length,
+            out double obstruction,bool measureObstruction)
         {
+            obstruction=double.PositiveInfinity;
             double radius=PlayableUnitRules.Radius(profile,kind);
-            if(!TryFactoryRollout(b,kind,radius,out exit,out length)||!navigation.Crowd.CanPlace(exit,radius))return false;
+            if(!TryFactoryRollout(b,kind,radius,out exit,out length))return false;
             double dx=Math.Cos(b.Heading),dz=Math.Sin(b.Heading);
             // The factory footprint owns the inside of the bay. Observe all current
             // ground occupants along the outward corridor. Normal movement clears
             // production pressure before this readiness check; never spawn overlaps.
+            double overlap=0;
             foreach(var actor in navigation.Crowd.Units)
             {
                 double x=actor.Position.X-b.Position.X,z=actor.Position.Z-b.Position.Z;
                 double along=Math.Max(0,Math.Min(length,x*dx+z*dz));
                 double sx=x-along*dx,sz=z-along*dz,r=actor.Radius+radius+profile.FactoryAssemblyGap;
-                if(sx*sx+sz*sz<r*r)return false;
+                double distanceSquared=sx*sx+sz*sz;
+                if(distanceSquared>=r*r)continue;
+                if(!measureObstruction)return false;
+                overlap=Math.Max(overlap,r-Math.Sqrt(distanceSquared));
             }
+            if(overlap>0){obstruction=overlap;return false;}
+            if(!navigation.Crowd.CanPlace(exit,radius))return false;
+            obstruction=0;
             return true;
         }
         private void AdvanceFactoryRelease(Building b,double dt)

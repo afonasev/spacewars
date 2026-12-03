@@ -65,7 +65,7 @@ AREAS = {
     },
     'maps': {
         'PlayMode': {
-            PLAY + 'RelayAllMapsOrdinaryTests.PreparedRelayGroundLoadsFromLobbyTwice': 11,
+            PLAY + 'RelayAllMapsOrdinaryTests.PreparedRelayGroundLoadsFromLobbyTwice': 12,
             'AntennaCityPreparedTests.PackagedCityLoadsFromLobbyAndMatchesGeneratedGeometry': 1,
         },
     },

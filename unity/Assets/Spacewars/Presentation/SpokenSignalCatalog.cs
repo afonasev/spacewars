@@ -7,7 +7,7 @@ namespace Spacewars.Presentation
     {
         public const string NuclearLaunchKey="system-nuclear-launch";
         public static readonly IReadOnlyDictionary<string,string> Phrases=new Dictionary<string,string>{
-            {NuclearLaunchKey,"Запущена ядерная ракета"},{"system-building-attacked","Здание атаковано"},{"system-units-attacked","Юниты атакованы"},
+            {"system-matrix-activated","Активирована защитная матрица"},{NuclearLaunchKey,"Запущена ядерная ракета"},{"system-building-attacked","Здание атаковано"},{"system-units-attacked","Юниты атакованы"},
             {"system-building-ready","Здание готово"},{"system-unit-ready","Юнит готов"},{"system-research-ready","Исследование готово"},
             {"system-unit-captured","Юнит захвачен"},{"system-mine-captured","Шахта захвачена"},{"system-mine-depleted","Шахта истощена"},{"system-relay-lost","Вышка потеряна"},
             {"system-relay-captured","Вышка захвачена"},
@@ -22,6 +22,7 @@ namespace Spacewars.Presentation
         public static string Key(MatchEventKind kind)
         {
             switch(kind){
+                case MatchEventKind.MatrixActivated:return "system-matrix-activated";
                 case MatchEventKind.NuclearLaunch:return NuclearLaunchKey;
                 case MatchEventKind.BuildingAttacked:return "system-building-attacked";
                 case MatchEventKind.UnitsAttacked:return "system-units-attacked";
@@ -47,7 +48,7 @@ namespace Spacewars.Presentation
             }
         }
         public static string Key(TeamSignalKind kind)=>kind==TeamSignalKind.Attack?"ally-attack":kind==TeamSignalKind.Defend?"ally-defend":"ally-recon";
-        internal static bool IsUrgent(string key)=>key is NuclearLaunchKey or "system-domination-ninety" or "system-domination-ten";
+        internal static bool IsUrgent(string key)=>key is NuclearLaunchKey or "system-matrix-activated" or "system-domination-ninety" or "system-domination-ten";
         internal static bool IsDomination(string key)=>key.StartsWith("system-domination",System.StringComparison.Ordinal);
         // Categorical urgency, not designer balance: loss/mine hit > combat > coordination > completion.
         public static int Priority(MatchEventKind kind)=>IsUrgent(Key(kind))?5:kind is MatchEventKind.RelayCaptured or MatchEventKind.DominationGained or MatchEventKind.DominationLost?4:kind==MatchEventKind.MineHit||kind==MatchEventKind.UnitCaptured||kind==MatchEventKind.MineCaptured||kind==MatchEventKind.RelayControlLost?4:

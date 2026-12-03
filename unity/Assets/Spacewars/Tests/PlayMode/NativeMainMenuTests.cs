@@ -48,6 +48,32 @@ public sealed class NativeMainMenuTests
         }
         finally{UnityEngine.Object.DestroyImmediate(go);Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",saved);}
     }
+    [UnityTest]
+    public IEnumerator ReplaysOpenAboveSettings()
+    {
+        var host = new GameObject("replay menu route");
+        try
+        {
+            bool opened = false;
+            var menu = host.AddComponent<NativeMainMenu>();
+            menu.Replays = () => opened = true;
+            yield return null;
+            var replays = menu.ScreenRoot.Q<Button>("main-replays");
+            var settings = menu.ScreenRoot.Q<Button>("main-settings");
+            Assert.That(replays, Is.Not.Null);
+            Assert.That(replays.parent, Is.SameAs(settings.parent));
+            Assert.That(replays.parent.IndexOf(replays) + 1, Is.EqualTo(settings.parent.IndexOf(settings)));
+            menu.Navigation.ActivateElement(replays);
+            double deadline = Time.realtimeSinceStartupAsDouble + 2;
+            while (!opened && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            Assert.That(opened, Is.True);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(host);
+        }
+    }
+
     [TestCase(true, true, true)]
     [TestCase(true, null, true)]
     [TestCase(null, true, true)]

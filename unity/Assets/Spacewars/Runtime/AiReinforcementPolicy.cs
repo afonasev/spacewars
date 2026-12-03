@@ -129,12 +129,25 @@ namespace Spacewars.Runtime
 
         // A fast member can outrun a viable column even on a clear certified path.
         // Only wait for an actual cluster advancing toward the same objective.
-        internal static HashSet<int> AdvanceScreen(PlayableAiObservation o,AiArmyState army,NavPoint goal,AiProfile ai)
+        internal static HashSet<int> AdvanceScreen(PlayableAiObservation o,AiArmyState army,NavPoint goal,PlayableProfile p,AiProfile ai,Func<PlayableEntitySnapshot,bool> onMarch)
         {
             var waiting=new HashSet<int>();
             var core=Core(o,army);
-            if(core.Length<=army.MinimumViableForce)return waiting;
             double radius=ai.Value("safeReinforcements.coreRadius");
+            // In a small sortie the escort may be a single slower unit. Two fast
+            // scouts ahead of it do not make a separate assault group.
+            if(core.Length<=army.MinimumViableForce+1)
+            {
+                foreach(var escortUnit in core.Where(u=>u.Moving&&onMarch(u)))
+                {
+                    double frontLimit=Distance(escortUnit.Position,goal)-radius;
+                    double speed=PlayableUnitRules.Speed(p,escortUnit);
+                    foreach(var unit in core)
+                        if(PlayableUnitRules.Speed(p,unit)>speed&&Distance(unit.Position,goal)<frontLimit)
+                            waiting.Add(unit.Id);
+                }
+            }
+            if(core.Length<=army.MinimumViableForce)return waiting;
             // Prefer the main body over a smaller viable pocket that happens to be farther forward.
             int escort=army.MinimumViableForce;
             if(AiArmyPlanner.CoordinatesStrikeGroups(o.Difficulty))
@@ -157,9 +170,11 @@ namespace Spacewars.Runtime
             bool NearEnemy(PlayableEntitySnapshot u)
             {
                 double approach=PlayableUnitRules.Vision(p,u.Kind)+radius;
-                return o.Entities.Any(e=>o.IsHostile(e.Owner)&&e.Health>0&&Distance(e.Position,u.Position)<=approach)||
+                var target=PlayableUnitRules.TargetFor(u.Kind);
+                return o.Entities.Any(e=>o.IsHostile(e.Owner)&&e.Health>0&&PlayableUnitRules.CanDamage(e.Kind,target)&&
+                        Distance(e.Position,u.Position)<=approach)||
                     o.Buildings.Any(b=>o.IsHostile(b.Owner)&&b.Health>0&&o.Vision?.IsVisible(b.Position)==true&&
-                        Distance(b.Position,u.Position)<=approach);
+                        b.Phase==ConstructionPhase.Ready&&PlayableUnitRules.DefenseWeapon(p,b.Kind,target).Dps>0&&Distance(b.Position,u.Position)<=approach);
             }
             var front=core.Where(NearEnemy).ToArray();
             return front.Length>0&&!front.Any(u=>core.Count(peer=>Distance(u.Position,peer.Position)<=radius)>=army.MinimumViableForce);
@@ -223,6 +238,33 @@ namespace Spacewars.Runtime
                 sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
         }
 
+        internal const string FailedRegroupPrefix="regroup-failed:";
+        private static string FailedLegKey(PlayableRouteProof route,NavPoint goal) =>
+            FormattableString.Invariant($"{FailedRegroupPrefix}{route.UnitId}:{route.GeometryRevision}:{route.Origin.X:R},{route.Origin.Z:R}:{goal.X:R},{goal.Z:R}");
+
+        internal static void RememberFailedRegroupLegs(PlayableAiObservation o,AiArmyState army,long since,
+            IEnumerable<PlayableAiTraceRecord> records,IDictionary<string,long> memory)
+        {
+            foreach(var unit in o.Entities.Where(u=>army.Members.Contains(u.Id)&&u.Owner==o.Owner&&Available(u)&&u.Queue?.PendingRouteFailed==true))
+            {
+                var pending=unit.Queue.Pending;
+                if(pending?.Kind!=PlayableCommandKind.Move||pending.AiActionId<=0||!pending.Anchor.HasValue)continue;
+                var receipt=(records??Array.Empty<PlayableAiTraceRecord>()).FirstOrDefault(r=>r.OwnerId==o.OwnerId&&r.ReceiptIdentity?.Generation==o.Generation&&
+                    r.Policy==army.TacticalOwner&&r.Kind==PlayableCommandKind.Move&&r.CommandSequence==pending.CommandSequence&&
+                    r.ActionId==pending.AiActionId&&r.ApplicationTick>=since&&r.SourceIdentity==PlayableAiOpeningComposition.SourceIdentity&&
+                    r.Status==PlayableAiDeliveryStatus.Applied&&r.RuntimeStatus==PlayableCommandStatus.Applied);
+                if(receipt==null)continue;
+                // The queue retains its failure while the world may change. Bind
+                // the refusal once so a new origin or geometry can be tried.
+                string seen=FailedRegroupPrefix+"receipt:"+unit.Id;
+                if(memory.TryGetValue(seen,out var tick)&&tick==receipt.ApplicationTick)continue;
+                var route=o.RouteProofs.FirstOrDefault(r=>r.UnitId==unit.Id&&r.Origin.Equals(unit.Position)&&Home(o,r));
+                if(route==null)continue;
+                memory[FailedLegKey(route,pending.Anchor.Value.Position)]=o.Tick;
+                memory[seen]=receipt.ApplicationTick;
+            }
+        }
+
         internal static PlayableAiAction Gather(PlayableAiObservation o,AiArmyState army,PlayableProfile p,long id,IEnumerable<PlayableAiTraceRecord> records,AiKnowledgeState knowledge=null,long regroupTick=0,AiProfile ai=null,System.Collections.Generic.IDictionary<string,long> memory=null)
         {
             var members=o.Entities.Where(u=>u.Owner==o.Owner&&Available(u)&&army.Members.Contains(u.Id)).OrderBy(u=>u.Id).ToArray();
@@ -240,7 +282,7 @@ namespace Spacewars.Runtime
             var home=safeHomeLegs.SelectMany(g=>g)
                 .GroupBy(r=>r.TargetId).OrderByDescending(g=>g.Select(r=>r.UnitId).Distinct().Count()).ThenBy(g=>g.Key).FirstOrDefault();
             bool Exposed(PlayableEntitySnapshot u)=>!AiTacticalExecutor.SafePathForUnit(o,u.Position,new[]{u.Position},PlayableUnitRules.Radius(p,u.Kind),p,PlayableUnitRules.Aircraft(u.Kind))||!AiStaticDefenseSafety.Withdrawal(o,p,u,new[]{u.Position},knowledge);
-            foreach(var unit in members.OrderByDescending(Exposed).ThenBy(u=>u.CurrentOrder!=null).ThenByDescending(u=>army.Reinforcements.Contains(u.Id)).ThenBy(u=>u.Id))
+            foreach(var unit in members.OrderByDescending(Exposed).ThenBy(u=>u.Queue?.PendingRouteFailed==true).ThenBy(u=>u.CurrentOrder!=null).ThenByDescending(u=>army.Reinforcements.Contains(u.Id)).ThenBy(u=>u.Id))
             {
                 if(!Exposed(unit)&&AssembledAtHome(o,army,unit,p,ai??AiProfile.Initial,records,memory,knowledge))continue;
                 var pending=unit.Queue?.Pending;
@@ -256,13 +298,31 @@ namespace Spacewars.Runtime
                     var current=o.RouteProofs.Where(r=>r.UnitId==unit.Id&&Home(o,r)&&r.Goal.Equals(order.Destination)).ToArray();
                     if(current.Length==0||current.Any(r=>SafeHomeLeg(r,unit)))continue;
                 }
-                var routes=safeHomeLegs[unit.Id];
-                var route=routes.OrderBy(r=>r.TargetId!=home?.Key)
-                    .ThenBy(r=>r.Path.Zip(r.Path.Skip(1),(a,b)=>Distance(a,b)).Sum()+Distance(r.Origin,r.Path.First()))
-                    .ThenBy(r=>r.TargetId).FirstOrDefault();
-                if(route==null||order?.Kind==PlayableTacticalOrderKind.Move&&order.Destination.Equals(route.Goal)&&unit.Moving||
+                var routes=safeHomeLegs[unit.Id].OrderBy(r=>r.TargetId!=home?.Key)
+                    .ThenBy(AiTacticalExecutor.RouteLength).ThenBy(r=>r.TargetId).ToArray();
+                bool Failed(PlayableRouteProof leg,NavPoint point)=>memory?.ContainsKey(FailedLegKey(leg,point))==true;
+                var route=routes.FirstOrDefault(r=>!Failed(r,r.Goal));
+                NavPoint goal;
+                if(route!=null)goal=route.Goal;
+                else
+                {
+                    // All direct home legs failed from this position. Use a safe
+                    // intermediate point on the observed path, then replan after motion.
+                    route=null;
+                    goal=default;
+                    foreach(var leg in routes)
+                    {
+                        var first=leg.Path[0];
+                        var step=first.Equals(leg.Goal)?new NavPoint((leg.Origin.X+first.X)/2,(leg.Origin.Z+first.Z)/2):first;
+                        if(Failed(leg,step)||!AiTacticalExecutor.WithdrawalLeg(o,leg,p,step)||
+                            !AiStaticDefenseSafety.Withdrawal(o,p,unit,new[]{step},knowledge))continue;
+                        route=leg;goal=step;break;
+                    }
+                    if(route==null)continue;
+                }
+                if(order?.Kind==PlayableTacticalOrderKind.Move&&order.Destination.Equals(goal)&&unit.Moving||
                     AtHome(o,unit,p,knowledge)&&AppliedAssembly(o,army,unit,records))continue;
-                return new PlayableAiAction(id,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.Move,new[]{unit.Id},route.Goal,parentId:route.TargetId,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
+                return new PlayableAiAction(id,o.OwnerId,o.ProfileId,o.ProfileRevision,o.Generation,o.SnapshotSequence,PlayableCommandKind.Move,new[]{unit.Id},goal,parentId:route.TargetId,seed:o.Seed,sourceIdentity:PlayableAiOpeningComposition.SourceIdentity);
             }
             return null;
         }

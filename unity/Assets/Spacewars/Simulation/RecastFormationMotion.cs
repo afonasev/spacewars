@@ -9,7 +9,7 @@ namespace Spacewars.Simulation
         internal int TargetLeg;
         internal double ForwardLimit,DirectionalBankReach;
         internal byte Flags;
-        internal bool DirectArrival,SingleMoveDirect;
+        internal bool DirectArrival,SingleMoveDirect,CarriedRoute;
         internal const byte Guide=1,Wait=2,Bound=4,PolicyWait=8,StagingFeed=16,PreEntry=32,Directional=64,StrictBankEntry=128;
     }
     internal static class RecastFormationMotion

@@ -25,10 +25,14 @@ Shader "Spacewars/CrimsonGroveSurface" {
  HLSLPROGRAM
  #pragma vertex vert
  #pragma fragment frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ SPACEWARS_ENHANCED_SURFACES
  #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
  #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
+ #include "HighlandWeather.hlsl"
  #include "MapDetailProjection.hlsl"
  TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
  TEXTURE2D(_EarthTex);TEXTURE2D(_EarthTexB);TEXTURE2D(_EarthTexC);SAMPLER(sampler_EarthTex);
@@ -148,7 +152,9 @@ Shader "Spacewars/CrimsonGroveSurface" {
  if(!any(slope!=slope)){slope=clamp(slope,-_RockFinish.w,_RockFinish.w);slope*=min(1,_RockFinish.w/max(length(slope),.0001));n=normalize(n-slope);}
  }
  Light sun=GetMainLight(TransformWorldToShadowCoord(v.p+normalize(v.n)*.025));
- float3 lit=albedo*(SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);
+ sun.color *= HighlandSunlight(v.p);
+ float3 lit=albedo*(FrontierLocalIrradiance(v.p,n)+SampleSH(n)+sun.color*saturate(dot(n,sun.direction))*sun.shadowAttenuation);
+ lit=FrontierSurface(lit,n,v.p,sun,_Role>1.5&&_Role<2.5?.66:.16,1);
  if(_Role>1.5&&_Role<2.5){float spec=pow(saturate(dot(reflect(-sun.direction,n),normalize(_WorldSpaceCameraPos-v.p))),32);lit+=sun.color*spec*.18;}
  float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,mapUV).r;
  return half4(lerp(lit,_FogColor.rgb,fog),1);

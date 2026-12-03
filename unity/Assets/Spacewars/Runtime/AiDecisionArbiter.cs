@@ -27,6 +27,7 @@ namespace Spacewars.Runtime
             Priority=priority;Utility=utility;Conditions=conditions;Reason=reason;
         }
         public string Id{get;} public string Policy{get;} public PlayableAiAction Action{get;} public long ExpiresTick{get;}
+        internal bool RecruitsScouts { get; set; }
         public bool Overdue{get;} public string ReservationId{get;} public long StartupFund{get;} public int Credits{get;} public int Population{get;} public IReadOnlyList<string> Claims=>Array.AsReadOnly(claims);
         public int Priority{get;} public double Utility{get;} public string Conditions{get;} public string Reason{get;}
         internal Action Commit; internal Action<PlayableAiTraceRecord> Feedback;

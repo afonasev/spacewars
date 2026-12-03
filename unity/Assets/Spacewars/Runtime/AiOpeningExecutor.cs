@@ -127,9 +127,8 @@ namespace Spacewars.Runtime
             (int)(HawkAllIn?profile.Value("plans.hawkAllInFirstWave"):V(profile,ordinaryField));
         private bool GroundRush=>!air&&(opening.Opening==PlayableAiOpening.BlindRush||opening.Opening==PlayableAiOpening.ExplorerAllIn);
         internal bool EarlyGroundPending=>GroundRush&&started>=0&&phase==PlayableAiOpeningPhase.Active&&InitialAttackPending;
-        // Keep the starter out of automatic reinforcement after the first field
-        // order. A scout or mine worker must not turn into the first assault's filler.
-        internal int GroundScout=>GroundRush?capturer:0;
+        // Production counts the paid opening force separately from its scout escort.
+        internal int GroundScout=>GroundRush&&InitialAttackPending?capturer:0;
         internal bool DrawLocalMine(AiProfile ai)=>Sample("opening-local-mine")*100<ai.Value("economy.openingLocalMinePercent");
         internal bool PreferOpeningMine(PlayableAiObservation o,AiProfile ai)=>GroundRush&&initialForceFulfilled&&
             HomeEconomyReady(o,ai)&&(InitialAttackPending||HasContinuationCommitment(ai))&&

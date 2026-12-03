@@ -62,6 +62,14 @@ namespace Spacewars.Simulation
                     if(starts.Length!=roster.Length||!roster.Select((p,i)=>starts.Any(s=>s.SiteId==ids[i]&&s.PinnedLogicalPlayer==p.LogicalPlayer)).All(valid=>valid))
                         throw new ArgumentException("Invalid lunar observatory start binding.");
                 }
+                if (profile.AuthoredMap is ThermalRiftMap)
+                {
+                    if(source!="native-thermal-rift-v1" || starts.Length!=roster.Length ||
+                        !roster.All(p=>starts.Any(s=>s.PinnedLogicalPlayer==p.LogicalPlayer)))
+                        throw new ArgumentException("Invalid Thermal Rift starting roster.");
+                    var occupiedHomes=starts.Select(s=>s.SiteId).ToHashSet();
+                    expected=expected.Where(s=>s.Kind!=PlayableBuildingKind.Headquarters || occupiedHomes.Contains(s.Id)).ToArray();
+                }
                 if (profile.AuthoredMap is NereidaMap && source == "native-nereida-lobby-v1")
                 {
                     var assignment = NereidaMap.AssignLobbyStarts(roster, unchecked((uint)seed));
@@ -89,7 +97,7 @@ namespace Spacewars.Simulation
             for(int i=0;i<envelopes.Count;i++){var e=envelopes[i];if(!geometry.IsFree(e.Item1,e.Item2*Math.Sqrt(2)+profile.ExplorerCollisionRadius))throw new ArgumentException("Unsupported site envelope.");for(int j=0;j<i;j++)if(!(e.Item3==envelopes[j].Item3&&(e.Item4||envelopes[j].Item4))&&Distance(e.Item1,envelopes[j].Item1)<e.Item2+envelopes[j].Item2)throw new ArgumentException("Overlapping authored envelopes.");}
             foreach(var start in starts){var site=sites.SingleOrDefault(x=>x.Id==start.SiteId);if(!Finite(start.Position.X)||!Finite(start.Position.Z)||!Finite(start.ExplorerAnchor.X)||!Finite(start.ExplorerAnchor.Z)||(!CampaignOpening&&(site==null||(site.Kind!=PlayableBuildingKind.Headquarters&&!(profile.AuthoredMap is ThreeCrossingsMap&&source=="native-crossings-lobby-v1"&&site.Kind==PlayableBuildingKind.Outpost))||!site.Position.Equals(start.Position)))||!Finite(start.Heading)||(start.PinnedLogicalPlayer.HasValue&&(start.PinnedLogicalPlayer<1||start.PinnedLogicalPlayer>starts.Length))||!geometry.IsFree(start.ExplorerAnchor,profile.ExplorerCollisionRadius)||envelopes.Any(e=>Distance(e.Item1,start.ExplorerAnchor)<e.Item2+profile.ExplorerCollisionRadius))throw new ArgumentException("Invalid start/anchor/pin.");}
             var airPlacement = provingGround == null || obstacles.Length == 0 ? geometry : new NavGeometry(profile.ArenaHalfExtent, Array.Empty<NavObstacle>(), 1);
-            foreach(var unit in scenario)if(unit==null||!Finite(unit.Position.X)||!Finite(unit.Position.Z)||unit.LogicalPlayer<1||unit.LogicalPlayer>starts.Length||!Enum.IsDefined(typeof(PlayableEntityKind),unit.Kind)||!Finite(unit.Heading)||!(PlayableUnitRules.Aircraft(unit.Kind)?airPlacement:geometry).IsFree(unit.Position,PlayableUnitRules.Radius(profile,unit.Kind))||envelopes.Any(e=>Distance(e.Item1,unit.Position)<e.Item2+PlayableUnitRules.Radius(profile,unit.Kind)))throw new ArgumentException("Unsupported scenario unit.");
+            foreach(var unit in scenario)if(unit==null||(provingGround==null&&unit.Kind==PlayableEntityKind.Breacher)||!Finite(unit.Position.X)||!Finite(unit.Position.Z)||unit.LogicalPlayer<1||unit.LogicalPlayer>starts.Length||!Enum.IsDefined(typeof(PlayableEntityKind),unit.Kind)||!Finite(unit.Heading)||!(PlayableUnitRules.Aircraft(unit.Kind)?airPlacement:geometry).IsFree(unit.Position,PlayableUnitRules.Radius(profile,unit.Kind))||envelopes.Any(e=>Distance(e.Item1,unit.Position)<e.Item2+PlayableUnitRules.Radius(profile,unit.Kind)))throw new ArgumentException("Unsupported scenario unit.");
             for(int a=0;a<starts.Length;a++)for(int b=0;b<starts.Length;b++)if(costs[a,b]<0||!Finite(costs[a,b])||costs[a,b]!=costs[b,a]||(a==b&&costs[a,b]!=0))throw new ArgumentException("Invalid route-cost binding.");
             SourceIdentity=source;MapIdentity=map;RouteProvenance=routeProvenance;Seed=seed;Roster=Array.AsReadOnly((OfflineParticipant[])roster.Clone());Spectators=Array.AsReadOnly((string[])spectators.Clone());Starts=Array.AsReadOnly((OfflineStart[])starts.Clone());Sites=Array.AsReadOnly((TerritorySite[])sites.Clone());Obstacles=Array.AsReadOnly((NavObstacle[])obstacles.Clone());ScenarioUnits=Array.AsReadOnly((OfflineScenarioUnit[])scenario.Clone());routeCosts=(double[,])costs.Clone();Assignments=Array.AsReadOnly(OfflineStartAssignment.Resolve(Starts,Roster,seed,routeCosts));Profile=profile;ScenarioBuildings=Array.AsReadOnly((OfflineScenarioBuilding[])scenarioBuildings.Clone());
             var occupied=new HashSet<string>();foreach(var b in ScenarioBuildings){

@@ -9,7 +9,7 @@ namespace Spacewars.Runtime
     {
         private const string Subject = "CN=Spacewars room";
 
-        internal static X509Certificate2 Create()
+        internal static X509Certificate2 Create(int lifetimeDays = 2)
         {
             using (var key = RSA.Create(2048))
             {
@@ -17,12 +17,12 @@ namespace Spacewars.Runtime
                 try
                 {
                     var request = new CertificateRequest(Subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                    using (var generated = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(2)))
+                    using (var generated = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(lifetimeDays)))
                         return new X509Certificate2(generated.Export(X509ContentType.Pkcs12));
                 }
                 catch (PlatformNotSupportedException)
                 {
-                    return CreateWithUnityMono(key, now.UtcDateTime);
+                    return CreateWithUnityMono(key, now.UtcDateTime, lifetimeDays);
                 }
             }
         }
@@ -30,7 +30,7 @@ namespace Spacewars.Runtime
         // Unity's Mono exposes CertificateRequest in its reference assemblies,
         // but its constructor is a stub. Use the certificate builder included
         // in that runtime, keeping the per-room private key on the host.
-        private static X509Certificate2 CreateWithUnityMono(RSA key, DateTime now)
+        private static X509Certificate2 CreateWithUnityMono(RSA key, DateTime now, int lifetimeDays)
         {
             var mono = Assembly.Load("Mono.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=0738eb9f132ed756");
             var builder = mono.GetType("Mono.Security.X509.X509CertificateBuilder", true);
@@ -43,7 +43,7 @@ namespace Spacewars.Runtime
             Set("IssuerName", Subject);
             Set("SubjectName", Subject);
             Set("NotBefore", now.AddMinutes(-5));
-            Set("NotAfter", now.AddDays(2));
+            Set("NotAfter", now.AddDays(lifetimeDays));
             Set("SubjectPublicKey", key);
             Set("Hash", "SHA256");
             var bytes = (byte[])builder.GetMethod("Sign", new[] { typeof(RSA) }).Invoke(draft, new object[] { key });

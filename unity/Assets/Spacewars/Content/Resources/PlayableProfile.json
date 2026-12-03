@@ -1,4 +1,5 @@
 {
+  "groundTrailLifetimeSeconds": 60,
   "cerberusHealth": 400,
   "cerberusCreditCost": 400,
   "cerberusPopulation": 10,

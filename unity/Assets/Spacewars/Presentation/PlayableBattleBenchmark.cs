@@ -29,6 +29,13 @@ namespace Spacewars.Presentation
             int arg=Array.IndexOf(args,"-battleBenchmark");
             if(evidence==null||arg+1>=args.Length)throw new ArgumentException("Supply -playableEvidence directory and -battleBenchmark lineup");
             string lineup=args[arg+1];
+            int marksArg=Array.IndexOf(args,"-battleMarkMode");
+            if (marksArg>=0)
+            {
+                int mode=int.Parse(args[marksArg+1]);
+                if (mode<0 || mode>3) throw new ArgumentOutOfRangeException(nameof(mode));
+                NativeGraphicsSettings.BattleMarkBenchmarkMode=mode;
+            }
             int durationArg=Array.IndexOf(args,"-battleSeconds");
             int seconds=durationArg<0?30:int.Parse(args[durationArg+1]);
             if(seconds<1||seconds>120)throw new ArgumentOutOfRangeException(nameof(seconds));
@@ -73,24 +80,32 @@ namespace Spacewars.Presentation
             StartProvingGround();
             if(!provingGroundBattle)throw new InvalidOperationException("Opening attack rejected");
             long firstCombatTick=-1;
-            int firstCombatFrame=-1,peakProjectiles=0,peakVisibleWrecks=0;
+            int firstCombatFrame=-1,peakProjectiles=0,peakVisibleWrecks=0,peakVisibleMarks=0;
             while(Time.realtimeSinceStartupAsDouble-start<seconds){
                 yield return null;
                 if(runtime.IsStopped||!string.IsNullOrEmpty(view.Failure))throw new InvalidOperationException(view.Failure??"Host stopped");
                 peakVisibleWrecks=Math.Max(peakVisibleWrecks,view.Wrecks.Count);
+                peakVisibleMarks=Math.Max(peakVisibleMarks,view.BattleMarks.Count);
                 peakProjectiles=Math.Max(peakProjectiles,view.Projectiles.Count);
                 if(firstCombatTick<0&&(runtime.DiagnosticGlobalUnits<2*count||view.Entities.Any(e=>e.Health<e.MaxHealth))){
                     firstCombatTick=view.Tick;
                     firstCombatFrame=Time.frameCount;
                 }
             }
-            var result=new{lineup,count,seconds,profile=profile.DisplayName,profileRevision=profile.Revision,view.Seed,view.Generation,
+            var result=new{lineup,count,seconds,peakVisibleMarks,markMode=NativeGraphicsSettings.BattleMarksMode,profileId=profile.ProfileId,profile=profile.DisplayName,profileRevision=profile.Revision,view.Seed,view.Generation,
                 width=Screen.width,height=Screen.height,startRealtime=start,startTick,endTick=view.Tick,startFrame,endFrame=Time.frameCount,
                 elapsed=Time.realtimeSinceStartupAsDouble-start,firstCombatTick,firstCombatFrame,peakProjectiles,peakVisibleWrecks,noWrecks=Array.IndexOf(args,"-battleNoWrecks")>=0,
                 endUnits=runtime.DiagnosticGlobalUnits,errors=view.Metrics.Errors,dropped=routeFrames.Dropped};
             File.WriteAllText(Path.Combine(evidence,"battle.json"),JsonConvert.SerializeObject(result,Formatting.Indented));
             if(firstCombatTick<0||view.Tick<=startTick||view.Metrics.Errors!=0||routeFrames.Dropped!=0)
                 throw new InvalidOperationException("Incomplete combat sample: "+JsonConvert.SerializeObject(result));
+            if (Array.IndexOf(args,"-battleScreenshot")>=0)
+            {
+                yield return new WaitForEndOfFrame();
+                var capture=ScreenCapture.CaptureScreenshotAsTexture();
+                try { File.WriteAllBytes(Path.Combine(evidence,"battle.png"),capture.EncodeToPNG()); }
+                finally { Destroy(capture); }
+            }
             Quit();
         }
     }

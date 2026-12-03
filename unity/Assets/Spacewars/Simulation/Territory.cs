@@ -54,6 +54,12 @@ namespace Spacewars.Simulation
     }
     public static class TerritoryRules
     {
+        public static bool InFootprint(NavPoint center,double buildingRadius,NavPoint point,double unitRadius)
+        {
+            double radius=buildingRadius+unitRadius;
+            return Math.Abs(point.X-center.X)<=radius&&Math.Abs(point.Z-center.Z)<=radius;
+        }
+
         public static double MineIncome(PlayableProfile profile,double? reserve,double seconds)
         {
             double full=profile.MineIncomePerPeriod/profile.IncomePeriodSeconds*seconds;

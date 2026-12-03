@@ -9,6 +9,8 @@ import random
 
 import numpy as np
 from PIL import Image, ImageDraw
+from lunar_bridge_finish import paint_bridge_finishes
+from lunar_repair_yard import paint_repair_yard
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'unity/Assets/Spacewars/Content/Resources/Environment/MirrorDistricts.png'
@@ -52,15 +54,13 @@ district = mix(district, banks((174, 121, 99), (190, 160, 108)), south)
 ground = mix(ground, district, side)
 
 # Long mineral beds follow different directions on each bank. The fan's rays
-# originate outside the playable corner, and the old crater has a broken rim.
+# originate outside the playable corner.
 rays = np.arctan2(z-107, x+219)
 fan = np.cos(rays*31 + 1.5*fold)
 flow = np.sin(z*.36 + np.sin(x*.056)*4 + np.sin(x*.13+z*.04) + 3*fold)
 beds = np.sin((z-.35*x)*.44 + 2.4*broad + 2.5*fold)
-ring = np.hypot((x-132)/1.18, z+2)
-ghost = np.exp(-((ring-29-4*broad)/1.6)**2) * fade(-.36,.22,fold)
 detail = np.where(west, north*fan*7+(1-north)*flow*8,
-                  north*np.maximum(0,beds-.58)*29 + south*beds*8 + (1-north-south)*ghost*20)
+                  north*np.maximum(0,beds-.58)*29 + south*beds*8)
 # Narrow streaks run inside the broad beds, breaking up where later dust buried them.
 streaks = np.sin(z*1.13 + np.sin(x*.058)*11 + np.sin(x*.135+z*.06)*2.4 + 9*fold + grit)
 west_lamina = fade(.55,.98,streaks)*fade(-.2,.22,fold)*(1-north)
@@ -70,7 +70,8 @@ ground += (side*detail + broad*19 + fold*10 + grit*5)[..., None]
 
 # Indexed pavement makes a single footprint for rendering, minimap and vehicle trails.
 materials = [(0,0,0),(131,129,125),(157,151,142),(109,111,116),(89,96,103),
-             (151,131,115),(149,143,135),(172,161,139)]
+             (151,131,115),(149,143,135),(172,161,139),
+             (144,150,151),(191,185,173),(52,56,60)]
 # Subpixel slab edges, grilles and cables share one indexed source for colour and coverage.
 PAINT_SCALE = 2*SCALE
 paint = Image.new('P', (2*WIDTH, 2*HEIGHT))
@@ -149,7 +150,7 @@ for px in [108,127,146]:
 for px in [111,134]:
     lane((px,-103),(px+39,-74),4.6,True)
 
-# Small islands of hexagonal repair slabs leave much of the ancient crater exposed.
+# Small islands of hexagonal repair slabs taper into the surrounding regolith.
 yard_cover = Image.new('L',paint.size)
 yard_draw = ImageDraw.Draw(yard_cover)
 for ix in range(6):
@@ -168,14 +169,43 @@ for ix in range(6):
         tile(slab(4.71),placement.choice([1,5,6]))
         yard_draw.polygon([((px+224)*PAINT_SCALE,(112-pz)*PAINT_SCALE) for px,pz in slab(4.96)],fill=255)
 
+def central_relay_apron():
+    # Paired edges follow the conduit elbow. The east end tucks under the capture ring.
+    sections = [((-13.7, 3.03), (-13.7, .98)),
+                ((-13.35, 3.36), (-13.35, .63)),
+                ((-9.40, 3.36), (-9.40, .63)),
+                ((-6.64, 1.52), (-7.36, -1.42)),
+                ((-5.85, 1.52), (-5.85, -1.42))]
+    for (top, bottom), (next_top, next_bottom) in zip(sections, sections[1:]):
+        tile([top, next_top, next_bottom, bottom], 3)
+        tile([(top[0], top[1]-.12), (next_top[0], next_top[1]-.12),
+              (next_bottom[0], next_bottom[1]+.12), (bottom[0], bottom[1]+.12)], 9)
+    # Expansion joints between the hatch plinth, the angled slab and the threshold.
+    for top, bottom in sections[2:4]:
+        tile([top, (top[0]+.14, top[1]), (bottom[0]+.14, bottom[1]), bottom], 3)
+
+    # A thin collar of disturbed regolith peters out into the surrounding soft soil.
+    rows = slice(int((112-6)*SCALE), math.ceil((112+4)*SCALE))
+    cols = slice(int((224-17)*SCALE), math.ceil((224-5)*SCALE))
+    px, pz = x[rows, cols], z[rows, cols]
+    center = np.interp(px, [-13.7, -9.4, -6.9], [2, 2, 0])
+    offset = np.hypot(np.maximum(-13.1-px, 0), pz-center)
+    margin = (1-fade(1.35, 2.8, offset+.55*grit[rows, cols])) * (1-fade(-7.3, -6, px))
+    ground[rows, cols] += (margin*(9+6*grit[rows, cols]))[..., None]
+
+
 # A flush cable trench and a single maintenance hatch connect each relay to its ground equipment.
 for rz in [81.6,0,-81.6]:
     side=-1 if rz<0 else 1
     route=[(0,rz),(-7*side,rz),(-9*side,rz+2*side),(-12*side,rz+2*side)]
+    if rz == 0:
+        central_relay_apron()
     for a,b in zip(route,route[1:]):
         dx,dz=b[0]-a[0],b[1]-a[1]
         length=math.hypot(dx,dz)
-        for half,material in ((.39,3),(.19,6)):
+        # Two graphite covers with a recessed centre joint run to the central hatch.
+        bands = ((.49,10),(.38,8),(.12,10)) if rz == 0 else ((.39,3),(.19,6))
+        for half,material in bands:
             u,v=-dz*half/length,dx*half/length
             tile([(a[0]+u,a[1]+v),(b[0]+u,b[1]+v),(b[0]-u,b[1]-v),(a[0]-u,a[1]-v)],material)
     hx,hz=route[-1]
@@ -194,9 +224,9 @@ for turn in (-1, 1):
         distance = direction*(local_z-bank_z)
         def at(t, outward):
             return turn*(left+(right-left)*t), turn*(start+(end-start)*t+direction*outward)
-        for j in range(5):
-            lo,hi=j/5+.002,(j+1)/5-.002
-            tile([at(lo,-.10),at(hi,-.10),at(hi,1.75),at(lo,1.75)],6)
+        # Steel runs onto existing ground. The two outside corners are clipped.
+        tile([at(0,-.12),at(1,-.12),at(1,2),at(.95,3.4),at(.05,3.4),at(0,2)],4)
+        tile([at(0,0),at(1,0),at(1,-8.2),at(0,-8.2)],4)
         lateral = local_x-(left+right)/2
         bend = distance*.07 + fold*.75
         tracks = np.exp(-((abs(lateral-bend)-4.6)/(1.17+.04*np.clip(distance,0,18)))**2)
@@ -224,5 +254,74 @@ burial = np.clip(outer*(.32+.69*fold+.78*grit),0,1)
 paving = mix(paving,ground,fade(.06,.67,burial))
 coverage *= burial < .64
 rgb = mix(ground,paving,coverage)
+# Finish the western observatory in RGB only. Its existing hard-cover footprint
+# also governs dust and vehicle tracks. Work inside the northwest district crop.
+def finish_west_observatory():
+    rows = slice(0, math.ceil((112 - 39) * SCALE))
+    cols = slice(0, math.ceil((-141 + 224) * SCALE))
+    area = (rows, cols)
+    px, pz = x[area], z[area]
+    ripple, grain = fold[area], grit[area]
+    hard = coverage[area]
+    surface = rgb[area]
+    # Two asymmetric impact fans with broken rays, leaving quiet dust near the HQ.
+    for cx, cz, radius, heading in [(-186, 103, 2.15, -.41), (-150, 88, 1.15, 2.65)]:
+        dx, dz = px - cx, pz - cz
+        angle = np.arctan2(dz, dx)
+        radial = np.hypot(dx, dz) / radius
+        rim = radial + .085*np.sin(3*angle) + .08*ripple
+        ray = (.5 + .5*np.cos(13*angle + 1.6*np.sin(7*angle+.3) + 2.4*ripple + .12*radial))**3
+        plume = np.maximum(0, np.cos(angle-heading))**2
+        ejecta = (1-fade(1, 2+5*plume+2.6*ray, radial)) * fade(.8, 1.2, radial)
+        sunward = np.cos(angle-.92)
+        shade = 18*ejecta*(.22+.78*ray)*(.36+.64*plume)
+        shade += (14+20*sunward)*np.exp(-((rim-1)/.16)**2)
+        shade -= (15+13*sunward)*(1-fade(.60, .98, rim))
+        surface += ((1-hard)*shade)[..., None]
+
+    # Precast wedge slabs on the existing octagonal apron. Use the actual
+    # octagon support lines to align rings and expansion joints with the curb.
+    dx, dz = px + 203.2, pz - 82.8
+    abs_x, abs_z = abs(dx), abs(dz)
+    octagon = np.maximum(np.maximum(abs_x, abs_z), (abs_x+abs_z)/math.sqrt(2))
+    bearing = np.arctan2(dz, dx)
+    phase = (bearing + math.pi/8) / (math.pi/8)
+    radial_joint = abs(phase-np.rint(phase))*math.pi/8*np.hypot(dx, dz)
+    band_joint = abs(octagon-13.2)
+    joints = 1-fade(.08, .28, np.minimum(radial_joint, band_joint))
+    bevel = np.exp(-((np.minimum(radial_joint, band_joint)-.32)/.14)**2)
+    slab = np.cos(2.4*np.floor(phase) + 1.7*(octagon>13.2))
+    # Retain low, irregular dust along the outer edges of the concrete.
+    dust = fade(14.55, 16.25, octagon + ripple*1.1 + grain*.4)
+    concrete = np.array([146, 150, 149]) + (5*slab + 11*ripple + 7*grain - 37*joints + 9*bevel)[..., None]
+    concrete = mix(concrete, ground[area], dust*.65)
+    apron = hard * (1-fade(16.05, 16.43, octagon))
+    surface[:] = mix(surface, concrete, apron)
+
+    # Faded ochre paint is confined to the hard approach at the south entry.
+    marks = (1-fade(.12, .26, abs(abs(dx)-2.15))) * (1-fade(.78, 1.0, abs(dz+16.9)))
+    surface[:] = mix(surface, np.array([201, 168, 102]), marks*hard*(.77+.22*grain))
+
+    # Engraved graduations follow the three existing calibration arcs, with
+    # longer marks at each fifth division, masked by the original slab gaps.
+    ax, az = px + 213, pz - 103
+    radius = np.hypot(ax, az)
+    theta = np.degrees(np.arctan2(az, ax))
+    sweep = fade(-81, -80.3, theta)*(1-fade(-5.7, -5, theta))
+    for arc_radius in (37, 48, 61):
+        offset = radius-arc_radius
+        division = (theta+81)*arc_radius*math.pi/180 / 1.32
+        number = np.rint(division)
+        line = 1-fade(.055, .15, abs(division-number)*1.32)
+        length = np.where(number % 5 == 0, .98, .51)
+        groove = line*fade(-.82, -.65, offset)*(1-fade(-.72+length, -.58+length, offset))
+        face = (1-fade(.68, .99, abs(offset)))*hard*sweep
+        finish = np.array([143, 145, 141]) + (11*ripple + 8*grain - 45*groove)[..., None]
+        surface[:] = mix(surface, finish, face*.88)
+
+
+finish_west_observatory()
+paint_bridge_finishes(rgb, x, z, coverage, fold, grit, fade, mix)
+paint_repair_yard(rgb, x, z, coverage, fold, grit, fade, mix)
 rgba = np.dstack((np.clip(rgb,0,255).astype('uint8'),np.rint(coverage*255).astype('uint8')))
 Image.fromarray(rgba).save(OUTPUT)

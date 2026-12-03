@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -12,6 +13,352 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class LanRoomTests
     {
+        [Test]
+        public void SpectatorCapacityIsIndependentOfStartsAndRoleChangesPreserveMembers()
+        {
+            var setup = new NativeLobbyConfiguration();
+            setup.InitializeParticipants();
+            setup.Participants.Clear();
+            var roster = new LanSeatRoster(setup, "host");
+            for (int i = 0; i < 12; i++)
+                Assert.IsNull(roster.Join("device" + i, "Pilot" + i, 4));
+            Assert.AreEqual(4, roster.Ordered.Length);
+            Assert.AreEqual(12, roster.Members.Count());
+            Assert.NotNull(roster.Join("extra", "Extra", 4));
+            var first = roster.Ordered.First();
+            Assert.NotNull(roster.ChangeRole(first.Id, first.Device, false, 0, 4));
+            var observer = roster.Spectator("device4");
+            Assert.NotNull(roster.ChangeRole(observer.Id, observer.Device, false, 2, 4));
+            Assert.True(roster.Remove(first.Id, first.Device, false));
+            Assert.IsNull(roster.ChangeRole(observer.Id, observer.Device, false, 2, 4));
+            Assert.IsNull(roster.ChangeRole(observer.Id, "host", true, 0, 4));
+            Assert.AreEqual(-1, observer.Player.Color);
+            Assert.AreEqual(3, roster.Ordered.Length);
+            Assert.NotNull(roster.Add(observer.Device, 1, "Second", 4));
+        }
+
+        [Test]
+        public void FourPlayingHumansAndEightViewersJoinOneProtectedRoom()
+        {
+            var setup = new NativeLobbyConfiguration();
+            setup.InitializeParticipants();
+            setup.Participants.RemoveRange(1, setup.Participants.Count - 1);
+            using var host = new LanRoomHost("12", "Room for twelve", "Moss", 4, setup, password: "pass");
+            var listing = LanJson.Read<LanAnnouncement>(LanPacket.Text(host.ListingForEvidence));
+            var endpoint = new IPEndPoint(IPAddress.Loopback, listing.Port);
+            var clock = Stopwatch.StartNew();
+            var clients = new System.Collections.Generic.List<LanRoomGuest>();
+            try
+            {
+                void Pump() { host.Pump(clock.Elapsed.TotalSeconds); foreach (var client in clients) client.Pump(); }
+                LanRoomGuest Connect()
+                {
+                    var client = new LanRoomGuest(endpoint, listing.RoomId, listing.Version,
+                        "Guest " + (clients.Count + 1), password: "pass");
+                    clients.Add(client);
+                    return client;
+                }
+
+                for (int i = 0; i < 2; i++)
+                {
+                    var player = Connect();
+                    Wait(() => { Pump(); return player.Room != null; });
+                    Assert.That(player.Room.Seat, Is.GreaterThanOrEqualTo(0));
+                }
+
+                var contenders = new[] { Connect(), Connect() };
+                Wait(() => { Pump(); return contenders.All(client => client.Room != null); });
+                Assert.AreEqual(1, contenders.Count(client => client.Room.Seat >= 0),
+                    "Only one guest can occupy the final playing seat.");
+                Assert.AreEqual(1, contenders.Count(client => client.Room.Seat == -1));
+
+                for (int i = 0; i < 6; i++)
+                {
+                    var viewer = Connect();
+                    Wait(() => { Pump(); return viewer.Room != null; });
+                    Assert.AreEqual(-1, viewer.Room.Seat);
+                }
+
+                contenders = new[] { Connect(), Connect() };
+                Wait(() => { Pump(); return contenders.All(client => client.Room != null || client.Failure != null); });
+                Assert.AreEqual(1, contenders.Count(client => client.Room?.Seat == -1),
+                    "Only one guest can occupy the final spectator seat.");
+                Assert.AreEqual(1, contenders.Count(client => client.Room == null && client.Failure != null));
+                Assert.AreEqual(12, host.Room.Roster.Length);
+                Assert.AreEqual(4, host.Setup.Participants.Count);
+            }
+            finally { foreach (var client in clients) client.Dispose(); }
+        }
+
+        [Test]
+        public void SpectatorReceivesLiveViewsAndCanPauseLeaveAndReconnectWithoutStoppingPlayers()
+        {
+            var setup = new NativeLobbyConfiguration();
+            setup.InitializeParticipants();
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), new MossHighlandMap());
+            using var host = new LanRoomHost("observer", "Observer room", "Moss", setup.Participants.Count, setup);
+            var listing = LanJson.Read<LanAnnouncement>(LanPacket.Text(host.ListingForEvidence));
+            using var guest = new LanRoomGuest(new IPEndPoint(IPAddress.Loopback, listing.Port), listing.RoomId, listing.Version, "Observer");
+            var clock = Stopwatch.StartNew();
+            void Pump() { host.Pump(clock.Elapsed.TotalSeconds); guest.Pump(); }
+            Wait(() => { Pump(); return guest.Room != null; });
+            Assert.AreEqual(-1, guest.Room.Seat);
+            using var match = PlayableRuntime.CreateLobbyMatch(profile, 31, host.Setup, startPaused: true);
+            using var routes = new Spacewars.Presentation.UnityHostRouteService();
+            host.Begin(match, profile);
+            host.MarkHostPrepared();
+            void Advance() { Pump(); routes.Service(match, profile.NavigationRequestsPerFrame); }
+            Wait(() => { Advance(); return guest.Frame?.Tick > 0; });
+            Assert.True(host.Started);
+            Assert.AreEqual(setup.Participants.Count, guest.ObserverFrame.Players.Length);
+            var frame = guest.ObserverFrame.Materialize(profile, match.MatchConfiguration.Roster.ToArray());
+            Assert.AreEqual(frame.Overview.Tick, frame.Players[0].Tick);
+            guest.Ready();
+            Assert.True(guest.Pause(null, true));
+            Wait(() => { Advance(); return guest.PauseState?.Author == "Observer"; });
+            Assert.IsNull(guest.PauseState.AuthorColor);
+            guest.DropLinkForTests();
+            Wait(() => { Advance(); return guest.LostAt.HasValue; });
+            Assert.False(host.MissingGuest);
+            Assert.True(guest.Reconnect());
+            Wait(() => { Advance(); return !guest.LostAt.HasValue; });
+            Assert.True(guest.Pause(null, false));
+            Wait(() => { Advance(); return guest.Frame.Paused == false; });
+            guest.LeaveSpectator();
+            Wait(() => { Advance(); return host.DrainChat().Any(line => line.Text == "покинул матч"); });
+            Assert.False(host.MissingGuest);
+            Assert.False(guest.CanReconnect);
+        }
+
+        [Test]
+        public void PasswordProtectsNewJoinsWithoutOccupyingASeatOnRejection()
+        {
+            var setup = new NativeLobbyConfiguration();
+            setup.InitializeParticipants();
+            setup.Participants.RemoveRange(1, setup.Participants.Count - 1);
+            using var host = new LanRoomHost("test", "Password room", "Moss", 4, setup, password: "my-room-secret");
+            using var discovery = new LanRoomDiscovery(false);
+            var clock = Stopwatch.StartNew();
+            LanAnnouncement listing = null;
+            IPEndPoint endpoint = null;
+            discovery.Search();
+            Wait(() => {
+                host.Pump(clock.Elapsed.TotalSeconds);
+                discovery.Collect((data, source) => {
+                    var text = LanPacket.Text(data);
+                    var room = LanJson.Read<LanAnnouncement>(text);
+                    if (room.Name != "Password room") return;
+                    Assert.False(text.Contains("my-room-secret"));
+                    listing = room;
+                    endpoint = new IPEndPoint(source.Address, room.Port);
+                });
+                return listing != null;
+            });
+            Assert.True(listing.RequiresPassword);
+            using var wrong = new LanRoomGuest(endpoint, listing.RoomId, listing.Version, "Guest", password: "other");
+            Wait(() => { host.Pump(clock.Elapsed.TotalSeconds); wrong.Pump(); return wrong.Failure != null; });
+            Assert.AreEqual(LanRoomPassword.Incorrect, wrong.Failure);
+            Assert.AreEqual(1, host.Room.Roster.Length);
+            using var right = new LanRoomGuest(endpoint, listing.RoomId, listing.Version, "Guest", password: "my-room-secret");
+            Wait(() => { host.Pump(clock.Elapsed.TotalSeconds); right.Pump(); return right.Room != null; });
+            Assert.AreEqual(2, host.Room.Roster.Length);
+        }
+
+        [Test]
+        public void LanGuestCanRetrieveReplayAfterLeavingAndRestartingHost() => GuestReplay(useInternet: false);
+
+        [Test, Explicit("Uses the isolated TLS room service")]
+        public void InternetGuestCanRetrieveReplayAfterLeavingAndClosingHost() => GuestReplay(useInternet: true);
+
+        [Test, Explicit("Uses the isolated TLS room service")]
+        public void LanHostArchivesCompletedReplayOnServiceWithoutAnInternetRoom() =>
+            GuestReplay(useInternet: false, archiveLan: true);
+
+        private void GuestReplay(bool useInternet, bool archiveLan = false)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "spacewars-network-replay-" + Guid.NewGuid().ToString("N"));
+            InternetRoomService internet = null;
+            if (useInternet || archiveLan)
+            {
+                string address = Environment.GetEnvironmentVariable("SPACEWARS_REPLAY_TEST_SERVICE");
+                string pin = Environment.GetEnvironmentVariable("SPACEWARS_REPLAY_TEST_PIN");
+                Assert.That(address, Is.Not.Null.And.Not.Empty, "Run this fixture with the isolated TLS room service.");
+                internet = new InternetRoomService(new Uri(address), pin);
+            }
+
+            try
+            {
+                using var archive = useInternet ? null : new LanReplayTransfer(root, 0);
+                var setup = new NativeLobbyConfiguration();
+                setup.InitializeParticipants();
+                setup.Participants.RemoveRange(1, setup.Participants.Count - 1);
+                var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), new MossHighlandMap());
+                string name = "Replay " + Guid.NewGuid().ToString("N");
+                using var host = new LanRoomHost("replay", name, "Moss", 4, setup, service: useInternet ? internet : null);
+                using var discovery = useInternet ? null : new LanRoomDiscovery(false);
+                var time = Stopwatch.StartNew();
+                LanAnnouncement listing = null;
+                if (useInternet)
+                {
+                    Wait(() => { host.Pump(time.Elapsed.TotalSeconds); return host.Published; });
+                    listing = internet.List(CancellationToken.None).GetAwaiter().GetResult().Single(room => room.Name == name);
+                }
+                else
+                {
+                    discovery.Search();
+                    Wait(() =>
+                    {
+                        host.Pump(time.Elapsed.TotalSeconds);
+                        discovery.Collect((data, _) =>
+                        {
+                            var row = LanJson.Read<LanAnnouncement>(LanPacket.Text(data));
+                            if (row.Name == name) listing = row;
+                        });
+                        return listing != null;
+                    });
+                }
+
+                using var guest = new LanRoomGuest(new IPEndPoint(IPAddress.Loopback, listing.Port), listing.RoomId,
+                    listing.Version, "Guest", useInternet ? internet : null);
+                void Pump() { host.Pump(time.Elapsed.TotalSeconds); guest.Pump(); }
+                Wait(() => { Pump(); return guest.Room?.Roster.Length == 2; });
+                using var runtime = PlayableRuntime.CreateLobbyMatch(profile, 31, host.Setup, startPaused: true);
+                using var route = new Spacewars.Presentation.UnityHostRouteService();
+                using var sealedArchive = new ManualResetEventSlim();
+                var session = host.PrepareReplay(Guid.NewGuid(), archive, archiveLan ? internet : null);
+                var metadata = new MatchReplayLibrary.Recording
+                {
+                    Id = session.Id, MapId = profile.AuthoredMap.Id, MapName = "Moss", StartedAt = DateTimeOffset.UtcNow,
+                    LiveStatistics = true,
+                    Players = runtime.MatchConfiguration.Roster.Select(row => new MatchReplayLibrary.Participant
+                        { Name = row.Id, Team = row.Team, Id = row.Id }).ToArray()
+                };
+                var outbox = session.Internet != null ? ReplayUploadOutbox.Create(Path.Combine(root, "outbox"), session, metadata) : null;
+                var spool = outbox?.OpenWrite() ?? ReplayFiles.Spool(root);
+                var uploader = useInternet ? outbox.OpenUpload(internet) : null;
+                var recordingLive = archive?.Begin(spool, metadata, session);
+                Action<long> publish = uploader != null ? uploader.Publish : recordingLive.Publish;
+                using var recorder = new MatchReplayCapture(spool, (recording, finalTick, result) =>
+                {
+                    metadata.LastTick = finalTick;
+                    metadata.Statistics = LanMatchResult.Project(31, result);
+                    outbox?.Complete(metadata, session.Cutoffs());
+                    archive?.Publish(metadata, recording, session.Tokens, session.Cutoffs());
+                    sealedArchive.Set();
+                }, publish, result =>
+                {
+                    metadata.Statistics = LanMatchResult.Project(31, result);
+                    uploader?.Checkpoint(metadata);
+                });
+                runtime.BindReplayCapture(recorder);
+                host.Begin(runtime, profile);
+                host.MarkHostPrepared();
+
+                void Advance() { Pump(); route.Service(runtime, profile.NavigationRequestsPerFrame); }
+                Wait(() => { Advance(); return guest.Frame != null; });
+                guest.Ready();
+                Wait(() => { Advance(); return guest.Frame.Tick >= 16; });
+                var ticket = new ReplayTicket
+                {
+                    Id = guest.Start.ReplayId, Token = guest.Start.ReplayToken, Internet = useInternet,
+                    Address = guest.ReplayAddress, Pin = guest.Start.ReplayPin, Port = guest.Start.ReplayPort,
+                    LastTick = guest.Frame.Tick
+                };
+                var tickets = new ReplayTicketStore(Path.Combine(root, "tickets"));
+                tickets.Save(ticket);
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                System.Threading.Tasks.Task<MatchReplayLibrary.Recording> Download(ReplayTicket selected, Stream output) =>
+                    useInternet ? InternetReplayTransfer.Download(internet, selected, output, deadline.Token) :
+                        LanReplayTransfer.Download(selected, output, deadline.Token);
+                using var live = new MemoryStream();
+                Assert.That(Download(ticket, live).GetAwaiter().GetResult(), Is.Null);
+                Assert.That(live.Length, Is.Zero);
+
+                // Keep the host running past the last frame the guest received.
+                Wait(() => { Advance(); return runtime.Latest.Tick >= ticket.LastTick + 12; });
+                guest.Dispose();
+                Wait(() => { host.Pump(time.Elapsed.TotalSeconds); return host.MissingGuest; });
+                ticket.Left = true;
+                tickets.Save(ticket);
+                using var partial = new MemoryStream();
+                MatchReplayLibrary.Recording immediate = null;
+                Wait(() =>
+                {
+                    host.Pump(time.Elapsed.TotalSeconds);
+                    immediate = Download(ticket, partial).GetAwaiter().GetResult();
+                    return immediate != null;
+                });
+                Assert.That(runtime.Result, Is.Null);
+                Assert.That(immediate.CutoffTick, Is.EqualTo(ticket.LastTick));
+                Assert.That(immediate.Statistics.Tick, Is.EqualTo(ticket.LastTick));
+                Assert.That(immediate.Statistics.Facts.All(fact => fact.Tick <= ticket.LastTick), Is.True);
+                partial.Position = 0;
+                var prefix = new MatchReplayTimeline(partial);
+                Assert.That(prefix.LastTick, Is.InRange(ticket.LastTick - 1, ticket.LastTick));
+                var prefixFrame = prefix.ReadAt(prefix.LastTick, profile, runtime.MatchConfiguration.Roster.ToArray());
+                CollectionAssert.AreEqual(runtime.MatchConfiguration.Roster.Select(row => row.Id),
+                    prefixFrame.Players.Select(row => row.OwnerId));
+
+                if (useInternet)
+                {
+                    host.SuspendInternetForEvidence(true);
+                    host.Pump(time.Elapsed.TotalSeconds + 76);
+                    // The authority handles finish requests asynchronously.
+                    Assert.That(SpinWait.SpinUntil(() => runtime.Result != null, 500), Is.False);
+                    uploader.Cancel();
+                }
+                runtime.RequestFinish();
+                Assert.That(sealedArchive.Wait(10000), Is.True, recorder.Failure?.ToString());
+                if (useInternet)
+                {
+                    Assert.That(System.Threading.SpinWait.SpinUntil(() => uploader.Completion.IsCompleted, 10000), Is.True);
+                    Assert.That(uploader.Completion.IsCanceled, Is.True);
+                }
+                Assert.That(recorder.Completion.Wait(10000), Is.True);
+                int port = archive?.Port ?? 0;
+                archive?.Dispose();
+                host.Dispose();
+
+                // Reopen both sides from disk, with no live room.
+                using var restoredHost = useInternet ? null : new LanReplayTransfer(root, port);
+                if (useInternet || archiveLan)
+                {
+                    var resumed = outbox.OpenUpload(internet);
+                    Assert.That(resumed.Completion.Wait(20000), Is.True);
+                }
+                ticket = new ReplayTicketStore(Path.Combine(root, "tickets")).Read().Single();
+                using var copy = new MemoryStream();
+                var delivered = Download(ticket, copy).GetAwaiter().GetResult();
+                Assert.That(delivered, Is.Not.Null);
+                Assert.That(delivered.CutoffTick ?? delivered.LastTick, Is.EqualTo(ticket.LastTick));
+                Assert.That(delivered.LastTick, Is.InRange(ticket.LastTick - 1, ticket.LastTick));
+                Assert.That(delivered.LeftEarly, Is.True);
+                Assert.That(delivered.Statistics.WinnerTeam, Is.Null);
+                if (archiveLan)
+                {
+                    using var serverCopy = new MemoryStream();
+                    var serverReplay = InternetReplayTransfer.Download(internet, ticket, serverCopy, deadline.Token)
+                        .GetAwaiter().GetResult();
+                    Assert.That(serverReplay, Is.Not.Null);
+                    Assert.That(serverReplay.CutoffTick, Is.EqualTo(ticket.LastTick));
+                    CollectionAssert.AreEqual(copy.ToArray(), serverCopy.ToArray());
+                    Assert.That(internet.List(CancellationToken.None).GetAwaiter().GetResult()
+                        .Any(room => room.RoomId == listing.RoomId), Is.False);
+                }
+                copy.Position = 0;
+                var timeline = new MatchReplayTimeline(copy);
+                Assert.That(timeline.LastTick, Is.EqualTo(delivered.LastTick));
+                var frame = timeline.ReadAt(timeline.LastTick, profile, runtime.MatchConfiguration.Roster.ToArray());
+                Assert.That(frame.Players.Count, Is.EqualTo(2));
+                runtime.RequestStop();
+                Wait(() => runtime.IsStopped);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }
+
         [Test]
         public void WrongGenerationSpoofedSeatAndRetriesNeverReachAuthorityTwice()
         {
@@ -120,7 +467,7 @@ namespace Spacewars.Tests.EditMode
             var setup = new NativeLobbyConfiguration();
             setup.InitializeParticipants();
             setup.Participants.RemoveAt(1);
-            using var host = new LanRoomHost("Host v2", "Room", "Map", 2, setup);
+            using var host = new LanRoomHost("Host v2", "Room", "Map", 2, setup, allowSpectators: false);
             using var discovery = new LanRoomDiscovery(false);
             LanAnnouncement listing = null;
             IPEndPoint endpoint = null;
@@ -1045,6 +1392,11 @@ namespace Spacewars.Tests.EditMode
             Wait(() => { Pump(); return guest.Result != null; });
             Assert.That(guest.Result.VictoryReason, Is.EqualTo(MatchVictoryReason.Surrender));
             Assert.That(guest.Result.Generation, Is.EqualTo(7));
+            var departures = guest.DrainChat().Where(line => line.DepartedSeat.HasValue).ToArray();
+            Assert.That(departures.Select(line => line.DepartedSeat.Value), Is.EqualTo(guest.Start.Seats));
+            Assert.That(departures.All(line => line.Seat == LanChatLine.SystemSeat && line.Generation == 7), Is.True);
+            Assert.That(departures.Select(line => line.Name),
+                Is.EqualTo(guest.Start.Seats.Select(match.LobbyConfiguration.ParticipantName)));
             Assert.That(guest.Return(), Is.True);
             Wait(() => { Pump(); return host.ReturnRequested; });
             match.RequestStop();

@@ -47,7 +47,7 @@ namespace Spacewars.Runtime
         {
             // Admission is independent of the caller's composition choice and shares the
             // same descriptor/unlock/producer/gameplay validation as macro candidates.
-            if(candidate==null||HasPendingObligation||AiEconomyAdmission.Reject(observation,profile,candidate,true,catalog)!=null||catalog.Production(candidate.Kind)==null)
+            if(candidate==null||HasPendingObligation||AiEconomyAdmission.Reject(observation,profile,candidate,true,catalog,allowNextFactoryOrder:true)!=null||catalog.Production(candidate.Kind)==null)
                 throw new InvalidOperationException("Invalid production commit.");
             var descriptor=catalog.Production(candidate.Kind);
             pendingGeneration=observation.Generation;pendingActionId=nextActionId++;
