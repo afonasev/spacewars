@@ -13,15 +13,15 @@ namespace Spacewars.Presentation
         readonly ResearchIcon emblem;
         readonly VisualElement progressOverlay;
         string kind;
-        bool squarePortrait;
+        bool squarePortrait, researchUpgrade;
         Color tint = OrbitalTheme.Ink;
         readonly RadialCardProfile profile=RadialCardProfile.Load();
         public static bool IsUtilityArtwork(string key)=>key=="repair"||key=="sale"||key=="rally";
         public string Kind { get => kind; set => SetArtwork(value,squarePortrait); }
-        internal void SetArtwork(string key,bool fitSquarePortrait)
+        internal void SetArtwork(string key,bool fitSquarePortrait,bool markResearchUpgrade=false)
         {
-            if(kind==key&&squarePortrait==fitSquarePortrait)return;
-            kind=key;squarePortrait=fitSquarePortrait;
+            if(kind==key&&squarePortrait==fitSquarePortrait&&researchUpgrade==markResearchUpgrade)return;
+            kind=key;squarePortrait=fitSquarePortrait;researchUpgrade=markResearchUpgrade;
             UpdateArtwork();
         }
         public Color Tint { get => tint; set { tint=value;float brightness=IsUtilityArtwork(kind)?profile.utilityIconBrightness:1;artwork.tintColor=new Color(value.r/OrbitalTheme.Ink.r*brightness,value.g/OrbitalTheme.Ink.g*brightness,value.b/OrbitalTheme.Ink.b*brightness,value.a);portrait.SetOutlineColor(value==OrbitalTheme.Ink?new Color(.60f,.72f,.77f,.65f):value);emblem.Set(kind,tint!=OrbitalTheme.Muted); } }
@@ -56,7 +56,7 @@ namespace Spacewars.Presentation
         }
         void UpdateArtwork()
         {
-            bool isEmblem=ResearchEmblem.Supports(kind);portrait.Set(isEmblem?null:kind,fitContent:!squarePortrait&&kind=="leviathan");
+            bool isEmblem=ResearchEmblem.Supports(kind);portrait.Set(isEmblem?null:kind,fitContent:!squarePortrait&&kind=="leviathan",researchUpgrade:researchUpgrade&&!isEmblem);
             if(squarePortrait)portrait.FitSquareContent(0);
             bool model=portrait.Texture!=null;
             portrait.style.display=model?DisplayStyle.Flex:DisplayStyle.None;
@@ -75,7 +75,7 @@ namespace Spacewars.Presentation
             else if (artwork.image!=null) SetFallbackFrame(PortraitFraming.SquareUvFor(kind));
         }
         internal void SetFallbackFrame(Rect uv) => artwork.uv=uv;
-        public void Set(string kind,Color tint,double progress=-1){Kind=kind;Tint=tint;Progress=progress;MarkDirtyRepaint();}
+        public void Set(string kind,Color tint,double progress=-1,bool markResearchUpgrade=false){SetArtwork(kind,squarePortrait,markResearchUpgrade);Tint=tint;Progress=progress;MarkDirtyRepaint();}
         void Draw(MeshGenerationContext ctx)
         {
             float w=contentRect.width,h=contentRect.height;
@@ -161,7 +161,7 @@ namespace Spacewars.Presentation
                 p.strokeColor=outline??OrbitalTheme.Cyan;p.BeginPath();p.MoveTo(new Vector2(flush?0:9,0));p.LineTo(new Vector2(Mathf.Min(w-9,58),0));p.Stroke();
             };
         }
-        public static void QueueCard(Button button,string glyph,double progress,bool filled,bool repeat=false,string title=null,string status=null)
+        public static void QueueCard(Button button,string glyph,double progress,bool filled,bool repeat=false,string title=null,string status=null,bool markResearchUpgrade=false)
         {
             bool active=filled&&progress>=0;
             button.AddToClassList("dock-order");button.EnableInClassList("dock-spare",!filled);
@@ -187,7 +187,7 @@ namespace Spacewars.Presentation
             button.style.borderTopWidth=button.style.borderBottomWidth=button.style.borderLeftWidth=button.style.borderRightWidth=borderWidth;
             var icon=button.Q<OrbitalGlyph>();if(icon==null){icon=new OrbitalGlyph(glyph);icon.style.position=Position.Absolute;button.Add(icon);}
             var portrait=button.Q<ModelPortrait>("order-artwork");if(portrait==null){portrait=new ModelPortrait("order-portrait"){name="order-artwork"};portrait.style.position=Position.Absolute;button.Add(portrait);}
-            portrait.Set(filled?glyph:null);var texture=portrait.Texture;
+            portrait.Set(filled?glyph:null,researchUpgrade:filled&&markResearchUpgrade);var texture=portrait.Texture;
             portrait.style.display=texture!=null?DisplayStyle.Flex:DisplayStyle.None;
             icon.style.display=filled&&texture==null?DisplayStyle.Flex:DisplayStyle.None;icon.Set(glyph,OrbitalTheme.Ink,progress);icon.Q("glyph-progress").style.display=DisplayStyle.None;
             foreach(var art in new VisualElement[]{icon,portrait})

@@ -149,7 +149,8 @@ namespace Spacewars.Presentation
         {
             var cell=new VisualElement{focusable=true};cell.AddToClassList("result-focusable");cell.style.width=size;cell.style.height=size;cell.style.minWidth=size;cell.style.flexShrink=0;
             var color=FactColor(f);
-            var glyph=new OrbitalGlyph(GlyphOf(f)){Tint=brighten?Color.Lerp(color,Color.white,.45f):color};
+            var key=GlyphOf(f);
+            var glyph=new OrbitalGlyph(key){Tint=brighten?Color.Lerp(color,Color.white,.45f):color};
             glyph.style.width=size;glyph.style.height=size;
             var portrait=glyph.Q<ModelPortrait>("glyph-model");
             glyph.FitEventContent(3 * IconScale);
@@ -158,7 +159,7 @@ namespace Spacewars.Presentation
             cell.Add(glyph);
             bool showUpgradeMark=UpgradeFact(f)||ResearchFact(f)&&
                 RadialActionPresentation.ResearchUsesUpgradeMark((PlayableResearchKind)f.EntityKind);
-            if(showUpgradeMark&&!portrait.HasUpgradeMark)
+            if(showUpgradeMark&&!portrait.HasUpgradeMark&&!ModelPortrait.HasBakedResearchChevrons(key))
             {
                 var mark=new PortraitUpgradeMark{name="portrait-upgrade-mark",pickingMode=PickingMode.Ignore};
                 var profile=RadialCardProfile.Load();

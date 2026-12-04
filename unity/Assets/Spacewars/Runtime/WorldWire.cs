@@ -425,13 +425,15 @@ namespace Spacewars.Runtime
             if(v==null)return;
             w.Write(v.Generation);
             w.Write(v.Sequence);
-            w.Write(v.Building);
+            w.Write(v.SurfaceId==null?v.Building:~v.Building);
             w.Write((int)v.Owner);
             Number(w,v.TargetX);
-            Number(w,v.TargetZ);
+            Number(w,v.TargetZ);if(v.SurfaceId!=null)String(w,v.SurfaceId);
             }
         internal static PlayableRallyIntentState ReadPlayableRallyIntentState(BinaryReader r) {if(!Boolean(r))return null;
-            return Record(r,()=>new PlayableRallyIntentState{Generation=r.ReadInt64(),Sequence=r.ReadInt64(),Building=r.ReadInt32(),Owner=EnumValue<PlayableOwner>(r),TargetX=Number(r),TargetZ=Number(r)});
+            var intent=Record(r,()=>new PlayableRallyIntentState{Generation=r.ReadInt64(),Sequence=r.ReadInt64(),Building=r.ReadInt32(),Owner=EnumValue<PlayableOwner>(r),TargetX=Number(r),TargetZ=Number(r)});
+            if(intent.Building<0){intent.Building=~intent.Building;intent.SurfaceId=String(r);}
+            return intent;
             }
         internal static void Write(BinaryWriter w,PlayableTacticalOrderSnapshot v) {w.Write(v!=null);
             if(v==null)return;

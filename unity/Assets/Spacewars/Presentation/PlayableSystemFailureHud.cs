@@ -43,13 +43,16 @@ namespace Spacewars.Presentation
                 if(upgradeRefinery!=null)upgradeRefinery.style.display=DisplayStyle.None;
             }
         }
+        private int[] VisibleSystemFailureTargets(NavPoint center) => OrbitalSystemFailure.Select(
+            view.Buildings.Where(b=>b.Health>0&&b.Phase!=ConstructionPhase.Pending&&IsOpponent(b.Owner)&&view.Vision.IsVisible(b.Position))
+                .Select(b=>new OrbitalBuildingTarget(b.Id,b.Kind,b.Position)),
+            center,ScanData.orbitalSystemFailureRadius,ScanData.orbitalSystemFailureMaxTargets);
+
         private void DrawSystemFailureTargets(MeshGenerationContext context,Func<NavPoint,Vector2> project,NavPoint center)
         {
-            if(!view.Vision.IsVisible(center))return;
-            var visible=view.Buildings.Where(b=>b.Health>0&&IsOpponent(b.Owner)&&view.Vision.IsVisible(b.Position)).ToArray();
-            var chosen=OrbitalSystemFailure.Select(visible.Select(b=>new OrbitalBuildingTarget(b.Id,b.Kind,b.Position)),center,ScanData.orbitalSystemFailureRadius,ScanData.orbitalSystemFailureMaxTargets);
+            var chosen=VisibleSystemFailureTargets(center);
             var p=context.painter2D;p.strokeColor=OrbitalTheme.Cyan;p.lineWidth=(float)ScanData.orbitalMinePreviewWidth;
-            foreach(var b in visible.Where(b=>chosen.Contains(b.Id))){double r=TerritoryRules.Radius(profile,b.Kind);p.BeginPath();for(int i=0;i<=32;i++){double a=i*Math.PI/16;var at=project(new NavPoint(b.Position.X+Math.Cos(a)*r,b.Position.Z+Math.Sin(a)*r));if(i==0)p.MoveTo(at);else p.LineTo(at);}p.Stroke();}
+            foreach(var b in view.Buildings.Where(b=>chosen.Contains(b.Id))){double r=TerritoryRules.Radius(profile,b.Kind);p.BeginPath();for(int i=0;i<=32;i++){double a=i*Math.PI/16;var at=project(new NavPoint(b.Position.X+Math.Cos(a)*r,b.Position.Z+Math.Sin(a)*r));if(i==0)p.MoveTo(at);else p.LineTo(at);}p.Stroke();}
         }
     }
 }

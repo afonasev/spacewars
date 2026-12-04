@@ -106,7 +106,7 @@ namespace Spacewars.Presentation
         }
         private bool SpectatorHudHasChatPriority()
         {
-            return IsChatSpectator&&SeatUsesKeyboard&&!MenuOwnsInput&&
+            return replayPlayback==null&&IsChatSpectator&&SeatUsesKeyboard&&!MenuOwnsInput&&
                 root.focusController?.focusedElement is VisualElement focused&&spectatorPanel?.Contains(focused)==true;
         }
         private void BindChatInput()
@@ -125,7 +125,7 @@ namespace Spacewars.Presentation
         private void OpenChat(bool all)
         {
             if (LanGuest?.LostAt.HasValue == true && !LanGuest.CanCommunicateWhileWaiting) return;
-            if(chatOpen||!SeatUsesKeyboard||MenuOwnsInput&&!LanFieldFrozen||view==null||view.Outcome!=Spacewars.Simulation.PlayableMatchOutcome.Playing||SharedChat==null)return;
+            if(replayPlayback!=null||chatOpen||!SeatUsesKeyboard||MenuOwnsInput&&!LanFieldFrozen||view==null||view.Outcome!=Spacewars.Simulation.PlayableMatchOutcome.Playing||SharedChat==null)return;
             if(IsChatSpectator&&!SharedChat.CanWrite(ChatAuthorId))SharedChat.RegisterSpectator(ChatAuthorId,"Зритель");
             if(!SharedChat.CanWrite(ChatAuthorId))return;
             input.ClearMode();battleGestures.Cancel();CloseMap();

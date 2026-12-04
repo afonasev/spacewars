@@ -11,7 +11,7 @@ namespace Spacewars.Presentation
         private VisualElement childMenu;
         private Button pauseSettings,pauseMain;
         private bool returningToMain;
-        private bool MenuOwnsInput=>inLobby||preparing||menuPaused||paused&&!ProvingPreparation||childMenu!=null||ModalVisible()||ResultsVisible;
+        private bool MenuOwnsInput=>inLobby||preparing||menuPaused||paused&&replayPlayback==null&&!ProvingPreparation||childMenu!=null||ModalVisible()||ResultsVisible;
         // The coordinator alone owns the OS cursor across all split-screen seats.
         private bool MouseCursorVisible
         {
@@ -43,9 +43,30 @@ namespace Spacewars.Presentation
             if(!paused)return;modal.style.display=DisplayStyle.None;
             childMenu=NativeSettingsView.Open(root,menuNavigation,()=>{
                 childMenu=null;modal.style.display=DisplayStyle.Flex;
-                menuNavigation.SetScope(modalCard,()=>Pause(false),pauseSettings);
+                if (replayPlayback != null) FocusReplayMenu(replayMenuSettings);
+                else menuNavigation.SetScope(modalCard,()=>Pause(false),pauseSettings);
             },LocalControlSettings);
         }
+        private VisualElement CreateMatchMenuCard(string name)
+        {
+            var card = new VisualElement { name = name };
+            card.AddToClassList("orbital-match-menu");
+            card.style.width = 540;
+            card.style.maxWidth = Length.Percent(100);
+            card.style.paddingLeft = card.style.paddingRight = 30;
+            card.style.paddingTop = card.style.paddingBottom = 28;
+            StyleRegion(card);
+            return card;
+        }
+
+        private static void StyleMatchMenuAction(Button action)
+        {
+            action.style.marginRight = 0;
+            action.style.height = action.style.minHeight = 44;
+            action.style.fontSize = 18;
+            action.style.marginBottom = 7;
+        }
+
         private void ReturnToMainMenu()
         {
             if(provingGround!=null){ExitProvingGround();return;}

@@ -12,7 +12,7 @@ namespace Spacewars.Presentation
         PreparedSceneInstance preparedScene;
         public bool PreparationCacheHit{get;private set;}
         static readonly string[] PreparedMaterials={"material","cityMaterial","dockMaterial","dockSpaceMaterial","groveMaterial","meridianMaterial","mossTerrainMaterial","basaltTerrainMaterial"};
-        static readonly string[] PreparedTextures={"groveSurfaceMask","meridianRoadMask","mossPaintMask","mossAccentMask","mossTransitionMask","basaltPaintMask","basaltAccentMask","foundryRoadMask","foundryLavaHeat","foundryRouteMask"};
+        static readonly string[] PreparedTextures={"groveSurfaceMask","riftRoadMask","meridianRoadMask","mossPaintMask","mossAccentMask","mossTransitionMask","basaltPaintMask","basaltAccentMask","foundryRoadMask","foundryLavaHeat","foundryRouteMask"};
         static FieldInfo PreparedField(string name)=>typeof(PlayableWorld).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic);
         IEnumerator PrepareTerrainAndDetail(MossHighlandArtProfile art,NullDockArtProfile dockArt)
         {
@@ -26,6 +26,8 @@ namespace Spacewars.Presentation
                 preparedScene=new PreparedSceneInstance();yield return preparedScene.Restore(data,root,material,Fog.Texture);
                 foreach(var binding in data.materialFields??Array.Empty<PreparedBinding>())if(binding.name!="material")PreparedField(binding.name).SetValue(this,preparedScene.Materials[binding.index]);
                 foreach(var binding in data.textureFields??Array.Empty<PreparedBinding>())PreparedField(binding.name).SetValue(this,preparedScene.Textures[binding.index]);
+                if(profile.AuthoredMap is DeafMirrorMap)BindMirrorFinish();
+                if(profile.AuthoredMap is ThermalRiftMap)BindRiftSurface();
                 if(data.hasCrossings)surfaceMaterials=ThreeCrossingsMaterials.RestorePrepared(data.crossings,preparedScene.Textures,profile);
                 if(!string.IsNullOrEmpty(data.dockMetrics))DockMetrics=JsonUtility.FromJson<NullDockMeshMetrics>(data.dockMetrics);
                 if(data.gate>=0)campaignGateVisual=preparedScene.Nodes[data.gate].gameObject;

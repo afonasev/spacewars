@@ -65,19 +65,23 @@ namespace Spacewars.Tests.EditMode
         {
             var d=New(StartingProfile());int tower=Tower(d);
             var at=View(d).Buildings.Single(b=>b.Id==tower).Position;
-            int light=Enemy(d,new NavPoint(at.X,at.Z+8),PlayableEntityKind.Explorer);
-            int heavy=Enemy(d,new NavPoint(at.X,at.Z+10));
-            int outside=Enemy(d,new NavPoint(at.X+10.1,at.Z));
+            int light=Enemy(d,new NavPoint(at.X,at.Z+9),PlayableEntityKind.Explorer);
+            int heavy=Enemy(d,new NavPoint(at.X,at.Z+11));
+            const double outsideDistance = 11.1, lateralOffset = 3;
+            double longitudinalOffset = Math.Sqrt(outsideDistance * outsideDistance - lateralOffset * lateralOffset);
+            int outside=Enemy(d,new NavPoint(at.X+lateralOffset,at.Z+longitudinalOffset));
             double lightHp=Hp(d,light);
             Assert.AreEqual(PlayableCommandStatus.InvalidTarget,d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{tower},targetId:outside),out _));
             Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(813,2,"player-1",PlayableCommandKind.Attack,new[]{tower},targetId:heavy),out _));
             Tick(d,1);
+            var shot = View(d).Buildings.Single(b => b.Id == tower).Turret;
+            Assert.That(shot.ShotSequence, Is.EqualTo(1));
             Assert.That(Hp(d,light),Is.EqualTo(lightHp-35).Within(1e-9));
             Assert.That(Hp(d,heavy),Is.EqualTo(110-36.8).Within(1e-9));
             Assert.That(Hp(d,outside),Is.EqualTo(110));
         }
-        [TestCase(PlayableEntityKind.Igla,PlayableBuildingKind.SentryTurret,10d,9.5d,19d)]
-        [TestCase(PlayableEntityKind.Shkval,PlayableBuildingKind.GaussTower,12d,10d,50d)]
+        [TestCase(PlayableEntityKind.Igla,PlayableBuildingKind.SentryTurret,11d,10.5d,19d)]
+        [TestCase(PlayableEntityKind.Shkval,PlayableBuildingKind.GaussTower,13d,11d,50d)]
         public void StartingProfileOrdinaryAttackStopsOutsideDefensiveRange(PlayableEntityKind attacker,
             PlayableBuildingKind defense,double range,double defenseRange,double expectedDamage)
         {
@@ -89,8 +93,8 @@ namespace Spacewars.Tests.EditMode
             var tower=View(d).Buildings.Single(b=>b.Kind==defense);
             var start=new NavPoint(tower.Position.X,tower.Position.Z+range+1);
             int shooter=(int)Call(d,"SpawnUnit",start,PlayableOwner.Player,attacker);
-            Call(d,"SpawnUnit",new NavPoint(tower.Position.X-11,tower.Position.Z),PlayableOwner.Player,PlayableEntityKind.Tank);
-            // This distance is within the attacker's vision on the open range.
+            Call(d,"SpawnUnit",new NavPoint(tower.Position.X-12,tower.Position.Z),PlayableOwner.Player,PlayableEntityKind.Tank);
+            // The tank spots the tower from beyond the tower’s firing range.
             Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.Attack,new[]{shooter},
                 targetId:tower.Id),out var message),Is.EqualTo(PlayableCommandStatus.Applied),message);
             PlayableBuildingSnapshot Target()=>View(d).Buildings.Single(b=>b.Id==tower.Id);
@@ -111,8 +115,8 @@ namespace Spacewars.Tests.EditMode
             Assert.That(unit.Position,Is.Not.EqualTo(start));
         }
 
-        [TestCase(10d,true)]
-        [TestCase(10.1d,false)]
+        [TestCase(11d,true)]
+        [TestCase(11.1d,false)]
         public void StartingProfileIglaOpeningRangeMatchesItsBeam(double distance,bool hitsWithoutMoving)
         {
             var d=New(StartingProfile());
@@ -132,7 +136,7 @@ namespace Spacewars.Tests.EditMode
         [TestCase(false,6d,false,0d)]
         [TestCase(true,6d,false,20d)]
         [TestCase(true,6d,true,13.3d)]
-        [TestCase(true,10.1d,false,0d)]
+        [TestCase(true,11.1d,false,0d)]
         public void StartingProfileIglaPiercingRespectsMixedArmourAndTwoTargetLimit(bool researched,
             double secondDistance,bool heavyFirst,double secondDamage)
         {
@@ -157,10 +161,10 @@ namespace Spacewars.Tests.EditMode
             Assert.That(Hp(d,second),Is.EqualTo(secondHp-secondDamage).Within(1e-9));
             if(third!=0)Assert.That(Hp(d,third),Is.EqualTo(110));
             Assert.That(needle.IglaBeam.HasValue,Is.True);
-            Assert.That(needle.IglaBeam.Value.X-origin.X,Is.LessThanOrEqualTo(10));
+            Assert.That(needle.IglaBeam.Value.X-origin.X,Is.LessThanOrEqualTo(11));
             var estimate=PlayableUnitRules.Weapon(setup.Profile,needle,DamageTarget.Ground,
                 armour:heavyFirst?TargetArmour.Heavy:TargetArmour.Light,
-                piercedArmour:secondDistance<=10?(heavyFirst?TargetArmour.Light:TargetArmour.Heavy):(TargetArmour?)null);
+                piercedArmour:secondDistance<=11?(heavyFirst?TargetArmour.Light:TargetArmour.Heavy):(TargetArmour?)null);
             Assert.That(estimate.SecondaryHit,Is.EqualTo(secondDamage));
         }
 

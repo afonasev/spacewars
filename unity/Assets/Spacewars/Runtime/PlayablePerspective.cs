@@ -159,12 +159,23 @@ namespace Spacewars.Runtime
             PlayableRuntimeMetrics metrics,string failure,int seed,bool deferRows,ProjectionScope projection=null)
         {
             using (projection?.Enter())
-                return ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,PlayableOwner.Player,null,false,deferRows:deferRows);
+                {
+                var snapshot = ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,PlayableOwner.Player,null,false,
+                    deferRows:deferRows, deferGroundTrails:deferRows);
+                return deferRows ? snapshot.WithDeferredTrails(CapturePresentationTrails()) : snapshot;
+            }
         }
         internal PlayableSnapshot PlayerSnapshotWithRoutes(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,IReadOnlyList<PlayableRouteRequest> routeRequests)
             =>ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,owner,routeRequests,false);
+        // Tactical and economic delivery use current fog and gameplay rows.
+        // Ground marks are a presentation journal and never enter an AI observation.
+        internal PlayableSnapshot AiExecutionSnapshot(int seed,PlayableOwner owner)
+            =>ProjectPlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),
+                null,seed,owner,null,false,deferGroundTrails:true);
+
         internal PlayableSnapshot PlayerSnapshotForDelivery(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,IReadOnlyList<PlayableRouteRequest> routes)
-            =>ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,owner,routes,false,readyRoutesOnly:AsyncObservedPathsEnabled);
+            =>ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,owner,routes,false,
+                readyRoutesOnly:AsyncObservedPathsEnabled,deferGroundTrails:true);
         internal PlayableSnapshot PlayerSnapshotForAi(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,bool armyRoutes=true)
             =>PlayerSnapshotForArmyAi(sequence,status,paused,metrics,failure,seed,owner,armyRoutes,null);
         internal PlayableSnapshot PlayerSnapshotForArmyAi(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,bool armyRoutes,AiArmyRegistryState armyState)
@@ -172,7 +183,7 @@ namespace Spacewars.Runtime
         internal PlayableSnapshot PlayerSnapshotForAiReview(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,bool armyRoutes,AiArmyRegistryState armyState,bool territorialRoutes,bool victorySearch=false,Func<int,NavPoint,bool> rejectedRelayApproach=null,IReadOnlyList<NavPoint> knownVictoryOutposts=null)
             =>ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,owner,null,true,armyRoutes,armyState,territorialRoutes:territorialRoutes,victorySearch:victorySearch,
                 rejectedRelayApproach:rejectedRelayApproach,knownVictoryOutposts:knownVictoryOutposts);
-        private PlayableSnapshot ProjectPlayerSnapshot(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,IReadOnlyList<PlayableRouteRequest> routeRequests,bool expansionRoutes,bool armyRoutes=false,AiArmyRegistryState armyState=null,bool fullOverview=false,bool teamSignals=true,bool readyRoutesOnly=false,bool territorialRoutes=false,bool victorySearch=false,Func<int,NavPoint,bool> rejectedRelayApproach=null,IReadOnlyList<NavPoint> knownVictoryOutposts=null,bool deferReviewRoutes=false,bool deferGroundTrails=false,bool deferRows=false)
+        private PlayableSnapshot ProjectPlayerSnapshot(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,IReadOnlyList<PlayableRouteRequest> routeRequests,bool expansionRoutes,bool armyRoutes=false,AiArmyRegistryState armyState=null,bool fullOverview=false,bool teamSignals=true,bool readyRoutesOnly=false,bool territorialRoutes=false,bool victorySearch=false,Func<int,NavPoint,bool> rejectedRelayApproach=null,IReadOnlyList<NavPoint> knownVictoryOutposts=null,bool deferReviewRoutes=false,bool deferGroundTrails=false,bool deferRows=false,bool visionPrepared=false)
         {
 #if UNITY_INCLUDE_TESTS
             using var costReadback=new SnapshotCostScopeForTests(SnapshotCostObserverForTests,"WholeProjection");
@@ -180,7 +191,7 @@ namespace Spacewars.Runtime
             using var measured=PerformanceProfile.Measure(ProfileStage.Snapshot);
             // No authority mutation can interleave this synchronous publication.
             // All team vision and relay observations are refreshed together.
-            RefreshProjectionVision();
+            if (!visionPrepared) RefreshProjectionVision();
             var v=fullOverview?FullOverviewVision():Vision(owner);
 #if UNITY_INCLUDE_TESTS
             var information=SnapshotValueForTests("VisionSnapshot",()=>ProjectionVision(v));
@@ -207,9 +218,13 @@ namespace Spacewars.Runtime
                 // The overview uses the primary player's owner context. Its unrestricted
                 // vision can change a repair beam, so beam rows are always captured per view.
                 var sharedRows = projectionBatch?.PublicUnits;
-                if (sharedRows != null && !Hostile(owner,u.Owner))
-                    sharedRows = owner == PlayableOwner.Player ? projectionBatch.PlayerUnits : null;
                 if (u.Kind == PlayableEntityKind.Igla || u.Kind == PlayableEntityKind.Skat) sharedRows = null;
+                if (sharedRows != null && !Hostile(owner,u.Owner))
+                    // Same-team viewers share visibility. Only the issuing owner
+                    // gets private fields, even when both viewers see this unit.
+                    sharedRows = u.Owner == owner
+                        ? (owner == PlayableOwner.Player ? projectionBatch.PlayerUnits : null)
+                        : (projectionBatch.AlliedUnits ??= new Dictionary<int,(FrameRows<PlayableEntitySnapshot>, int)>());
                 if (sharedRows != null && sharedRows.TryGetValue(u.Id,out var sharedUnit)) {
                     es.AddShared(sharedUnit);
                     continue;
@@ -258,7 +273,7 @@ namespace Spacewars.Runtime
                 if(share&&projectionBatch.Buildings.TryGetValue(buildingKey,out var sharedBuilding)){bs.AddShared(sharedBuilding);continue;}
                 double duration=TerritoryRules.Duration(Terms(b.TermsRevision),b.Kind);
                 AddBuilding(bs,b.Id,b.Owner,b.Kind,b.Position,(int)Math.Ceiling(b.Health),b.Ready?1:b.Build/duration,
-                    own?b.Queue:0,own?b.ProductionProgress:0,own?b.Rally:default(NavPoint),b.SiteId,b.SlotId,b.ParentId,b.Phase,own?b.BlockedReason:null,b.Heading,own,own?ProductionSnapshot(b):null,own&&b.RepeatTank,own?LifecycleSnapshot(b):null,own?UpgradeSnapshot(b):null,b.Upgrade?.Complete==true,own?b.RepeatKind:PlayableEntityKind.Tank,b.Kind==PlayableBuildingKind.ScientificCenter&&own?ResearchSnapshot(b.Owner):null,own&&b.HasRally,own?PendingRally(b.Id):null,exactHealth:own?b.Health:(double?)null,launchPhase:b.LaunchPhase,launchTime:b.LaunchTime,launchKind:StagedUnitKind(b),launchUpgraded:b.Kind==PlayableBuildingKind.Hangar?HawkSalvo(b.Owner):FactoryStagedUpgraded(b),maxHealth:BuildingMaximumHealth(b.Owner,b.Kind),turret:TurretSnapshot(b,fullOverview?(PlayableOwner?)null:owner),healing:RepairTowerSnapshot(b,fullOverview?(PlayableOwner?)null:owner),scientificCenterUpgraded:CenterUpgraded(b.Id),producerUpgraded:b.ProducerUpgrade?.Complete==true,systemFailureRemaining:SystemFailureRemaining(b.Id),boostRemaining:BoostRemaining(b.Id),boostRepairing:allied&&b.Repair!=null,boostWorkRemaining:allied?BoostWorkRemaining(b):null,boostWearDamage:own&&boostWear.Contains(b.Id),boostSelling:allied&&b.Sale!=null,concreteLevel:ConcreteLevel(b.Owner),
+                    own?b.Queue:0,own?b.ProductionProgress:0,own?b.Rally:default(NavPoint),b.SiteId,b.SlotId,b.ParentId,b.Phase,own?b.BlockedReason:null,b.Heading,own,own?ProductionSnapshot(b):null,own&&b.RepeatTank,own?LifecycleSnapshot(b):null,own?UpgradeSnapshot(b):null,b.Upgrade?.Complete==true,own?b.RepeatKind:PlayableEntityKind.Tank,b.Kind==PlayableBuildingKind.ScientificCenter&&own?ResearchSnapshot(b.Owner):null,own&&b.HasRally,own?PendingRally(b.Id):null,rallySurface:own?RallySurface(b):null,pendingRallySurface:own?PendingRallySurface(b.Id):null,exactHealth:own?b.Health:(double?)null,launchPhase:b.LaunchPhase,launchTime:b.LaunchTime,launchKind:StagedUnitKind(b),launchUpgraded:b.Kind==PlayableBuildingKind.Hangar?HawkSalvo(b.Owner):FactoryStagedUpgraded(b),maxHealth:BuildingMaximumHealth(b.Owner,b.Kind),turret:TurretSnapshot(b,fullOverview?(PlayableOwner?)null:owner),healing:RepairTowerSnapshot(b,fullOverview?(PlayableOwner?)null:owner),scientificCenterUpgraded:CenterUpgraded(b.Id),producerUpgraded:b.ProducerUpgrade?.Complete==true,systemFailureRemaining:SystemFailureRemaining(b.Id),boostRemaining:BoostRemaining(b.Id),boostRepairing:allied&&b.Repair!=null,boostWorkRemaining:allied?BoostWorkRemaining(b):null,boostWearDamage:own&&boostWear.Contains(b.Id),boostSelling:allied&&b.Sale!=null,concreteLevel:ConcreteLevel(b.Owner),
                     weaponSystemsLevel:TerritoryRules.ArmedDefense(b.Kind)?ArmySystemsLevel(b.Owner,true):0);
                 if(share)projectionBatch.Buildings.Add(buildingKey,(bs,bs.CapturedCount-1));
             }
@@ -466,12 +481,12 @@ namespace Spacewars.Runtime
             return overviewVision;
         }
         internal PlayableGroundTrail[] CapturePresentationTrails()
-            =>groundTrails.Visible(Tick,null,profile.GroundTrailLifetimeTicks);
+            =>groundTrails.CaptureHistory(Tick,profile.GroundTrailLifetimeTicks);
 
         internal PlayableSnapshot CapturePresentationView(long sequence,RuntimeStatus status,bool paused,
-            PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,bool overview=false)
+            PlayableRuntimeMetrics metrics,string failure,int seed,PlayableOwner owner,bool overview=false,bool visionPrepared=false)
             =>ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,owner,null,false,
-                fullOverview:overview,deferGroundTrails:true,deferRows:true);
+                fullOverview:overview,deferGroundTrails:true,deferRows:true,visionPrepared:visionPrepared);
 
         internal PlayableSpectatorFrame SpectatorSnapshot(long sequence,RuntimeStatus status,bool paused,PlayableRuntimeMetrics metrics,string failure,int seed)
         {
@@ -1320,7 +1335,7 @@ namespace Spacewars.Runtime
         {
             var owner=OwnerFor(action.PlayerId);var lane=armySafetyPathLane;lane?.BeginProjection(owner);
             try{
-            var snapshot=PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,action.Seed,owner);
+            var snapshot=AiExecutionSnapshot(action.Seed,owner);
             var o=PlayableAiObservation.From(snapshot);observed=o;var vision=Vision(owner);
             if(homeRedirect&&!o.Buildings.Any(b=>b.Id==action.ParentId&&AiReinforcementPolicy.Home(o,b)))
                 return "reinforcement destination is no longer an owned ready building";

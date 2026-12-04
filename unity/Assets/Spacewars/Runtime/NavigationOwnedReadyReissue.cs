@@ -66,7 +66,7 @@ namespace Spacewars.Runtime
                 }
                 try{
                     var memberIdentity=new NavigationMemberIdentity(fact.Incarnation,mobility,groupId,memberOrder,membership);
-                    var movement=ResultMovementGeometry(c,fact,basis);var held=ResultHeldIdentity(c,fact,false);
+                    var movement=ResultMovementGeometry(c,fact,basis);var held=NormalizeHeldIdentity(ResultHeldIdentity(c,fact));
                     op.Replacement=NavigationHostRequest.CreateOwned(Generation,checked(c.NextSequence+1),entity,checked(order+1),unitProfile,movement,fact.Position,goal,basis,held,memberIdentity,fact.Location,location,null,scope.OwnedReservation());
                 }finally{basis.StorageRoot.Release();}
             }finally{unitProfile.StorageRoot.Release();}
@@ -98,13 +98,20 @@ namespace Spacewars.Runtime
             int at=basis.Obstacles.Count;foreach(var other in c.Actors)if(other.Id!=mover.Id&&other.Held&&other.Team==mover.Team)solids[at++]=new NavObstacle(other.Position,other.Radius);
             return new NavGeometry(basis.HalfExtent,solids,basis.Revision);
         }
-        private static string ResultHeldIdentity(PreparedResultBatch c,RebindActor mover,bool legacy)
+        private static string ResultHeldIdentity(PreparedResultBatch c,RebindActor mover)
         {
             int held=0;foreach(var other in c.Actors)if(other.Id!=mover.Id&&other.Held&&other.Team==mover.Team)held++;
+            if(held==0)return "";
             var rows=new string[held];int at=0;var culture=CultureInfo.InvariantCulture;
             foreach(var other in c.Actors)if(other.Id!=mover.Id&&other.Held&&other.Team==mover.Team)rows[at++]=other.Id+":"+other.Incarnation+":"+other.Mobility+":"+other.Team+":"+other.Position.X.ToString("R",culture)+":"+other.Position.Z.ToString("R",culture)+":"+other.Radius.ToString("R",culture);
-            string raw=string.Join("|",rows);return legacy||raw.Length<=256?raw:NavContract.Digest(w=>{w.Write("held-binding-v1");w.Write(raw);});
+            return string.Join("|",rows);
         }
+        private static bool ResultHasHeldActor(PreparedResultBatch c)
+        {
+            foreach(var actor in c.Actors)if(actor.Held)return true;
+            return false;
+        }
+
         private void PublishReissueMapsNoThrow(PreparedResultBatch c)
         {
             if(c.NextOrders!=null){c.RetiredOrders=groupCommandBacking.Orders;groupCommandBacking.Orders=c.NextOrders;orders=c.NextOrders;}

@@ -32,6 +32,7 @@ namespace Spacewars.Presentation
         private bool WorldCameraOwnsToolkit=>!orbitalOpen&&!orbitalReleaseGate&&!signalWheelOpen&&SeatUsesKeyboard&&input?.WorldInputEnabled==true&&!KeyboardBlocksCamera;
         private void BindKeyboardCommands()
         {
+            input.TrySharedRally=TryMouseSharedRally;
             input.SignalPointer=(at,left,down,alt)=>ScanPointer(at,left,down,alt)||SignalPointer(at,left,down,alt);input.SignalModal=()=>signalWheelOpen||orbitalOpen||orbitalReleaseGate;input.CancelSignal=()=>{if(orbitalOpen)CloseOrbital();else SignalBack();};
             input.IsKeyboardBlockingCamera=()=>BotSeat||orbitalOpen||orbitalReleaseGate||signalWheelOpen||KeyboardBlocksCamera;
             input.SelectionDragPixels=(float)profile.SelectionDragPixels;
@@ -39,9 +40,16 @@ namespace Spacewars.Presentation
             input.SelectionKey=KeyboardSelection;input.DeleteSelection=DeleteProvingSelection;
             input.CanIssueAttack=()=>view!=null&&(view.Entities.Any(e=>e.Owner==view.Owner&&e.Health>0&&selection.Contains(e.Id))||view.Buildings.Any(b=>TerritoryRules.ArmedDefense(b.Kind)&&b.Owner==view.Owner&&b.Health>0&&selection.Contains(b.Id)));
             input.SelectSameType=SelectSameType;
+            input.CycleBase=CycleOrdinaryBase;
             input.ResetCamera=ResetKeyboardCamera;input.FocusLatestEvent=()=>FocusMatchNotification(false);
             // HUD overlays still block orders, but must not cover the camera edge zones.
             input.IsPointerBlockingCamera=point=>!cameraView.pixelRect.Contains(point)||spectatorMode&&OverUi(point);
+            // A full viewport drag follows the same yaw range at any resolution.
+            input.Rotate = pixels =>
+            {
+                if (!BotSeat && !mapOpen && cameraView.pixelWidth > 0)
+                    RotateCameraManually(pixels * 360f / cameraView.pixelWidth);
+            };
             input.EdgePanAxis=point=>SeatUsesKeyboard?AngularCommandCursor.EdgePan(point,cameraView.pixelRect,(float)profile.CameraEdgePanZonePixels):Vector2.zero;
             input.EdgePan=axis=>PanCameraManually(NativeCameraScrollSettings.Displacement(cameraView.transform,axis,NativeCameraScrollSettings.EdgeSpeed(profile.CameraEdgePanSpeed),Time.unscaledDeltaTime));
             commandCursor=new AngularCommandCursor();commandCursor.Set(false);

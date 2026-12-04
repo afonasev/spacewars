@@ -531,7 +531,11 @@ public sealed class PlayableSpectatorHudTests
         var source=Fixture(8);var ready=new OrbitalEscalationSnapshot(2,125,250,0,0,new[]{new OrbitalAbilitySnapshot(1,0,30,1)},Array.Empty<int>());
         var cooling=new OrbitalEscalationSnapshot(3,40,200,3,2,new[]{new OrbitalAbilitySnapshot(1,0,30,1),new OrbitalAbilitySnapshot(secondAbility,8.2,30,2)},Array.Empty<int>());
         var maximum=new OrbitalEscalationSnapshot(compact?5:6,0,0,0,0,(compact?new[]{1,3,4,6}:new[]{1,2,3,4,6}).Select(id=>new OrbitalAbilitySnapshot(id,0,30,1)).ToArray(),Array.Empty<int>());
-        var players=source.Players.Select((player,i)=>player.WithOrbital(i==0?ready:i==1?cooling:i==7?maximum:OrbitalEscalationSnapshot.Empty)).ToArray();
+        OrbitalEscalationSnapshot ReadFrame(OrbitalEscalationSnapshot orbital) =>
+            LanJson.Read<OrbitalEscalationSnapshot>(LanJson.Write(orbital));
+        var players=source.Players.Select((player,i)=>player.WithOrbital(ReadFrame(i==0?ready:i==1?cooling:i==7?maximum:OrbitalEscalationSnapshot.Empty))).ToArray();
+        Assert.AreEqual(8.2,players[1].Orbital.Abilities[1].Recovery);
+        Assert.AreEqual(4.1,players[1].Orbital.Abilities[1].Remaining);
         var frame=(PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null);Show(frame);
         var rows=Get<Dictionary<string,VisualElement>>("spectatorRowCache");var a=rows["Игрок 1"][6];var b=rows["Игрок 2"][6];var max=rows["Игрок 8"][6];
         Assert.AreEqual("2",a.Q<Label>("spectator-escalation-number").text);Assert.AreEqual(.5f,a.Q<OrbitalProgressRing>().Fraction);
@@ -542,6 +546,12 @@ public sealed class PlayableSpectatorHudTests
         Assert.AreEqual("MAX",max.Q<Label>("spectator-escalation-number").text);Assert.AreEqual(1,max.Q<OrbitalProgressRing>().Fraction);Assert.AreEqual(compact?4:5,max[1].childCount,"All selected abilities remain visible even for an eliminated player");
         Assert.AreEqual(0,rows["Игрок 3"][6][1].childCount);Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateSpectatorHud");
         Assert.AreEqual("2",a.Q<Label>("spectator-escalation-number").text);Assert.AreEqual("5",b.Q("spectator-ability-"+secondAbility).Q<Label>("seconds").text);
+        var legacy=new OrbitalEscalationSnapshot(compact?5:6,0,0,0,0,new[]{
+            new OrbitalAbilitySnapshot(1,0,30,0),new OrbitalAbilitySnapshot(secondAbility,8.2,30,0)
+        },Array.Empty<int>());
+        Call("UpdateSpectatorEscalation",b,ReadFrame(legacy));
+        Assert.IsEmpty(b.Q("spectator-ability-1").Q<Label>("seconds").text);
+        Assert.AreEqual("5",b.Q("spectator-ability-"+secondAbility).Q<Label>("seconds").text);
         Call("UpdateSpectatorEscalation",b,ready);Assert.AreEqual(1,b[1].childCount);Assert.IsEmpty(b.Q<Label>("seconds").text);Assert.AreEqual(DisplayStyle.None,b.Q<OrbitalCooldownSweep>().style.display.value);
     }
     [UnityTest] public IEnumerator EscalationColumnStaysAccessibleInNarrowPerspective()
@@ -595,7 +605,7 @@ public sealed class PlayableSpectatorHudTests
         Assert.That(weapons[0].tooltip,Does.Contain("Передовые оружейные системы").And.Contain("30%"));
         Assert.That(defense[0].tooltip,Does.Contain("Передовые защитные системы").And.Contain("30%"));
         Assert.False(weapons[0].Query<Label>().ToList().Any(l=>l.text=="✓"));
-        Assert.True(defense[0].Query<Label>().ToList().Any(l=>l.text=="✓"));
+        Assert.False(defense[0].Query<Label>().ToList().Any(l=>l.text=="✓"));
         Assert.AreEqual(20,weapons[0].Children().Last().style.width.value.value,.001,"active level 2 has 9 / 45 progress");
         Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateHud");Call("UpdateSpectatorHud");
         Assert.AreEqual(1,rows["Игрок 1"][5].childCount);Assert.That(rows["Игрок 1"][5][0].tooltip,Does.Contain("оружейные"));
@@ -632,6 +642,17 @@ public sealed class PlayableSpectatorHudTests
             Does.Contain(PlayableResearchRules.Name(PlayableResearchKind.ExplorerRocketLauncher))
                 .And.Not.Contain(PlayableResearchRules.Name(PlayableResearchKind.ImprovedWeaponSystems)));
         Assert.AreEqual(Wrap.Wrap,upgrades.style.flexWrap.value);
+        Assert.That(researchIcons.Take(3).All(icon=>icon.Q<PortraitUpgradeMark>()==null));
+        var rockets=researchIcons.Single(icon=>icon.Kind=="explorerRocket");
+        Assert.AreEqual(3,rockets.Q<PortraitUpgradeMark>().ChevronCount);
+        Assert.AreEqual(DisplayStyle.Flex,rockets.Q<PortraitUpgradeMark>().style.display.value);
+
+        Show(Fixture(3,sequence:2));
+        var assault=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 3"][5]
+            .Query<OrbitalGlyph>().ToList().Single(icon=>icon.Kind=="assault");
+        Assert.AreEqual(2,assault.Q<PortraitUpgradeMark>().ChevronCount);
+        Assert.AreEqual(DisplayStyle.Flex,assault.Q<PortraitUpgradeMark>().style.display.value);
+        Assert.False(assault.parent.Query<Label>().ToList().Any(label=>label.text=="✓"));
     }
     [Test] public void RepeatedPublicationsReuseArtworkAndRefreshUnitAndQueueKinds()
     {

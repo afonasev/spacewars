@@ -19,6 +19,8 @@ namespace Spacewars.Runtime
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         private readonly Stream input;
         private int decodedIndex = -1;
+        private int lastMaterializedIndex = -1;
+        private PlayableSpectatorFrame lastMaterialized;
         private byte[] decoded;
         private List<TrailJournal.Entry> trails;
         private BrotliCheckpointStream binaryCompression;
@@ -141,7 +143,10 @@ namespace Spacewars.Runtime
             var frame = LanJson.Read<MatchReplayFrame>(Utf8.GetString(ReadSerialized(index)));
             if (frame?.Overview == null || frame.Overview.Tick != entries[index].Tick)
                 throw new InvalidDataException("Replay frame tick differs from its index.");
-            return frame.Materialize(profile, roster);
+            var previous = index == lastMaterializedIndex + 1 ? lastMaterialized : null;
+            lastMaterialized = frame.Materialize(profile, roster, previous);
+            lastMaterializedIndex = index;
+            return lastMaterialized;
         }
 
         internal long TickAt(int index) => entries[index].Tick;
@@ -247,6 +252,7 @@ namespace Spacewars.Runtime
             private readonly BrotliCheckpointStream compression;
             private readonly FieldDelta fields;
             private readonly FieldDelta predictor;
+            private readonly MatchReplayFrame.TrailPacker trailPacker;
             private long lastTick = -1, lastCheckpoint;
 
             internal Writer(Stream stream, bool legacy = false)
@@ -259,6 +265,7 @@ namespace Spacewars.Runtime
                     compression = new BrotliCheckpointStream();
                     fields = new FieldDelta(fogJournal: true, predictFloats: true);
                     predictor = new FieldDelta();
+                    trailPacker = new MatchReplayFrame.TrailPacker();
                 }
                 output = new BinaryWriter(stream, Utf8, leaveOpen: true);
                 output.Write(Magic);
@@ -268,12 +275,21 @@ namespace Spacewars.Runtime
             internal void Append(PlayableSpectatorFrame frame)
             {
                 if (frame == null) throw new ArgumentNullException(nameof(frame));
-                AppendSerialized(frame.Overview.Tick, Utf8.GetBytes(LanJson.Write(MatchReplayFrame.Project(frame, compact: !legacy))));
+                // High-rate recordings have 67 ms between frames. Level 9 keeps
+                // the same lossless stream without the costly optimal parse.
+                int quality = MatchReplayCapture.Stride(frame.Players.Count) < 30 ? 9 : 11;
+                var projected = MatchReplayFrame.Project(frame, compact: !legacy, trailPacker);
+                if (!legacy && ReplayNodeWriter.TryProject(projected, MaxFrameBytes, out var fields))
+                {
+                    AppendBinary(frame.Overview.Tick, fields, quality);
+                    return;
+                }
+                AppendSerialized(frame.Overview.Tick, Utf8.GetBytes(LanJson.Write(projected)), quality);
             }
 
-            internal void AppendSerialized(long tick, byte[] bytes)
+            internal void AppendSerialized(long tick, byte[] bytes, int quality = 11)
             {
-                if (tick <= lastTick) throw new ArgumentException("Replay frame ticks must increase.", nameof(tick));
+                RequireNextTick(tick);
                 if (bytes.Length > MaxFrameBytes) throw new InvalidDataException("Replay frame exceeds the size limit.");
                 if (legacy)
                 {
@@ -286,29 +302,41 @@ namespace Spacewars.Runtime
                 }
                 else
                 {
-                    bool checkpoint = lastTick < 0 || tick - lastCheckpoint >= CheckpointTicks;
-                    if (checkpoint)
-                    {
-                        lastCheckpoint = tick;
-                        fields.Reset();
-                        predictor.Reset();
-                    }
-                    var frame = Node.Parse(bytes);
-                    byte[] active = frame.Find("GroundTrailRows")?.Bytes ?? throw new InvalidDataException("Missing replay trails.");
-                    var batch = trails.Capture(active, tick);
-                    frame = TrailVisibility.Toggle(frame.WithBlob("GroundTrailRows", Array.Empty<byte>()), active, out _);
-                    byte[] delta = fields.Encode(predictor.Previous, frame, trailDrop: batch.Dropped);
-                    predictor.Decode(predictor.Previous, delta);
-                    byte[] chunk = compression.Encode(delta, checkpoint);
-                    int length = sizeof(byte) + sizeof(int) + batch.Data.Length + chunk.Length;
-                    if (length > MaxFrameBytes) throw new InvalidDataException("Compressed replay frame exceeds the size limit.");
-                    output.Write(tick);
-                    output.Write(length);
-                    output.Write(checkpoint ? BinaryCheckpoint : BinaryDelta);
-                    output.Write(delta.Length);
-                    output.Write(batch.Data);
-                    output.Write(chunk);
+                    AppendBinary(tick, Node.Parse(bytes), quality);
+                    return;
                 }
+                lastTick = tick;
+            }
+
+            private void RequireNextTick(long tick)
+            {
+                if (tick <= lastTick) throw new ArgumentException("Replay frame ticks must increase.", nameof(tick));
+            }
+
+            private void AppendBinary(long tick, Node frame, int quality)
+            {
+                RequireNextTick(tick);
+                bool checkpoint = lastTick < 0 || tick - lastCheckpoint >= CheckpointTicks;
+                if (checkpoint)
+                {
+                    lastCheckpoint = tick;
+                    fields.Reset();
+                    predictor.Reset();
+                }
+                byte[] active = frame.Find("GroundTrailRows")?.Bytes ?? throw new InvalidDataException("Missing replay trails.");
+                var batch = trails.Capture(active, tick, quality);
+                frame = TrailVisibility.Toggle(frame.WithBlob("GroundTrailRows", Array.Empty<byte>()), active, out _);
+                byte[] delta = fields.Encode(predictor.Previous, frame, trailDrop: batch.Dropped);
+                predictor.Decode(predictor.Previous, delta);
+                byte[] chunk = compression.Encode(delta, checkpoint, quality);
+                int length = sizeof(byte) + sizeof(int) + batch.Data.Length + chunk.Length;
+                if (length > MaxFrameBytes) throw new InvalidDataException("Compressed replay frame exceeds the size limit.");
+                output.Write(tick);
+                output.Write(length);
+                output.Write(checkpoint ? BinaryCheckpoint : BinaryDelta);
+                output.Write(delta.Length);
+                output.Write(batch.Data);
+                output.Write(chunk);
                 lastTick = tick;
             }
 
@@ -338,7 +366,7 @@ namespace Spacewars.Runtime
             public int[][] EntityIndices;
             public int[] VisionIndices;
 
-            internal static MatchReplayFrame Project(PlayableSpectatorFrame frame, bool compact)
+            internal static MatchReplayFrame Project(PlayableSpectatorFrame frame, bool compact, TrailPacker packer = null)
             {
                 int count = frame.Players.Count + 1;
                 var projected = new LanOwnerFrame[count - 1];
@@ -365,7 +393,7 @@ namespace Spacewars.Runtime
                 for (int slot = 0; slot < count; slot++)
                 {
                     var view = slot == 0 ? frame.Overview : frame.Players[slot - 1];
-                    var fields = LanOwnerFrame.ProjectReplay(view,includeBattleMarks:slot==0 || markVisibility==null);
+                    var fields = LanOwnerFrame.ProjectReplay(view,includeBattleMarks:slot==0 || markVisibility==null, includeHistory:!compact);
                     if (slot>0 && markVisibility!=null)
                         markVisibility[slot-1]=view.BattleMarks.ReplayVisibility(markCount);
                     if (compact)
@@ -435,7 +463,7 @@ namespace Spacewars.Runtime
                     Seed = frame.Overview.Seed, Overview = overview, Players = projected,
                     Entities = entityPool.ToArray(), Visions = visionPool.ToArray(), Discovery = discovery,
                     EntityIndices = entityIndices, VisionIndices = visionIndices,
-                    GroundTrailRows = compact ? PackTrails(trails) : null, GroundTrailVisibility = trailVisibility, BattleMarkVisibility=markVisibility,
+                    GroundTrailRows = compact ? (packer?.Pack(trails) ?? PackTrails(trails)) : null, GroundTrailVisibility = trailVisibility, BattleMarkVisibility=markVisibility,
                     SoundRows = soundPool?.ToArray(), SoundIndices = soundIndices
                 };
             }
@@ -460,12 +488,43 @@ namespace Spacewars.Runtime
                 return (start / TrailMillimeters, (start + reader.ReadInt16()) / TrailMillimeters);
             }
 
-            private static byte[] PackTrails(IReadOnlyList<PlayableGroundTrail> trails)
+            // The live journal appends immutable samples and expires a prefix.
+            // Reuse a row only after checking the actual sample identity. Restores
+            // and arbitrary histories can fall back to encoding every changed row.
+            internal sealed class TrailPacker
             {
-                using var buffer = new MemoryStream(checked(trails.Count * TrailRowBytes));
-                using var writer = new BinaryWriter(buffer, Utf8, leaveOpen: true);
-                foreach (var trail in trails)
+                private IReadOnlyList<PlayableGroundTrail> previous;
+                private byte[] bytes;
+
+                internal byte[] Pack(IReadOnlyList<PlayableGroundTrail> trails)
                 {
+                    if (ReferenceEquals(trails, previous)) return bytes;
+                    int first = 0, overlap = 0;
+                    if (previous != null && trails.Count != 0)
+                    {
+                        while (first < previous.Count && !ReferenceEquals(previous[first], trails[0])) first++;
+                        int limit = Math.Min(previous.Count - first, trails.Count);
+                        while (overlap < limit && ReferenceEquals(previous[first + overlap], trails[overlap])) overlap++;
+                    }
+                    if (bytes == null || first != 0 || overlap != trails.Count || previous.Count != trails.Count)
+                        bytes = PackTrails(trails, bytes, first, overlap);
+                    previous = trails;
+                    return bytes;
+                }
+            }
+
+            private static byte[] PackTrails(IReadOnlyList<PlayableGroundTrail> trails, byte[] prior = null, int first = 0, int overlap = 0)
+            {
+                var result = new byte[checked(trails.Count * TrailRowBytes)];
+                int prefix = checked(overlap * TrailRowBytes);
+                if (prefix != 0) Buffer.BlockCopy(prior, checked(first * TrailRowBytes), result, 0, prefix);
+                if (overlap == trails.Count) return result;
+                using var buffer = new MemoryStream(result);
+                buffer.Position = prefix;
+                using var writer = new BinaryWriter(buffer, Utf8, leaveOpen: true);
+                for (int i = overlap; i < trails.Count; i++)
+                {
+                    var trail = trails[i];
                     // Ground impressions are cosmetic. Store millimetre positions
                     // and float headings without quantizing units, projectiles or fog.
                     WriteTrailAxis(writer, trail.From.X, trail.To.X);
@@ -475,12 +534,72 @@ namespace Spacewars.Runtime
                     writer.Write(unchecked((uint)trail.Tick));
                     writer.Write(checked((ushort)trail.Kind));
                 }
-                return buffer.ToArray();
+                return result;
             }
 
-            private void HydrateTrails()
+            // The renderer caches each immutable impression's tessellated geometry by identity.
+            // Recorded histories are in tick order. Keep the matching impressions while still
+            // using the new frame's order and visibility, including for legacy recordings.
+            private static void ReuseTrails(PlayableGroundTrail[] current, IReadOnlyList<PlayableGroundTrail> previous)
             {
-                if (GroundTrailRows == null) return;
+                if (current == null || previous == null) return;
+                int prior = 0;
+                for (int i = 0; i < current.Length && prior < previous.Count; i++)
+                {
+                    var trail = current[i];
+                    while (prior < previous.Count && previous[prior].Tick < trail.Tick) prior++;
+                    if (prior == previous.Count) break;
+                    var old = previous[prior];
+                    if (old.Tick == trail.Tick && old.Kind == trail.Kind && old.From.Equals(trail.From) &&
+                        old.To.Equals(trail.To) && old.Heading == trail.Heading && old.Distance == trail.Distance)
+                    {
+                        current[i] = old;
+                        prior++;
+                    }
+                }
+            }
+
+            // Ready sites cache their terrain-dependent defensive pad layout. Keep that
+            // immutable geometry across snapshots while applying all live ownership,
+            // construction and mine state from the newly recorded perspective.
+            private static void ReuseSiteLayouts(LanOwnerFrame current, PlayableSnapshot previous)
+            {
+                if (previous == null || current.Sites == null) return;
+                int count = Math.Min(current.Sites.Length, previous.Sites.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    var state = current.Sites[i];
+                    var site = state.Site;
+                    var old = previous.Sites[i].Site;
+                    if (site.Id != old.Id || site.Kind != old.Kind || !site.Position.Equals(old.Position) ||
+                        site.Slots.Count != old.Slots.Count) continue;
+                    bool same = true;
+                    for (int j = 0; j < site.Slots.Count; j++)
+                    {
+                        var a = site.Slots[j];
+                        var b = old.Slots[j];
+                        if (a.Id == b.Id && a.Position.Equals(b.Position) && a.Heading == b.Heading) continue;
+                        same = false;
+                        break;
+                    }
+                    if (same) current.Sites[i] = new TerritorySiteSnapshot(old, state.Claimant, state.Owner,
+                        state.Progress, state.Contested, state.CenterId, state.Ready, state.ControlledSeconds,
+                        state.MineReserve, state.MineReserveCapacity, state.MineDepleted);
+                }
+            }
+
+            private void HydrateTrails(PlayableSpectatorFrame previous)
+            {
+                if (GroundTrailRows == null)
+                {
+                    if (previous != null)
+                    {
+                        ReuseTrails(Overview.GroundTrails, previous.Overview.GroundTrails);
+                        for (int i = 0; i < Players.Length; i++)
+                            ReuseTrails(Players[i].GroundTrails, previous.Players[i].GroundTrails);
+                    }
+                    return;
+                }
                 int count = GroundTrailRows.Length / TrailRowBytes;
                 if (GroundTrailRows.Length % TrailRowBytes != 0 || count > GroundTrailJournal.Capacity ||
                     GroundTrailVisibility?.Length != Players.Length)
@@ -498,6 +617,7 @@ namespace Spacewars.Runtime
                     trails[i] = new PlayableGroundTrail(new NavPoint(x.From, z.From), new NavPoint(x.To, z.To),
                         heading, distance, expandedTick, (PlayableEntityKind)rows.ReadUInt16());
                 }
+                ReuseTrails(trails, previous?.Overview.GroundTrails);
                 Overview.GroundTrails = trails;
                 for (int slot = 0; slot < Players.Length; slot++)
                 {
@@ -586,7 +706,7 @@ namespace Spacewars.Runtime
                 }
             }
 
-            internal PlayableSpectatorFrame Materialize(PlayableProfile profile, OfflineParticipant[] roster)
+            internal PlayableSpectatorFrame Materialize(PlayableProfile profile, OfflineParticipant[] roster, PlayableSpectatorFrame previous = null)
             {
                 if (Players == null || Players.Length != roster.Length || Players.Length < 2 || Players.Length > 8)
                     throw new InvalidDataException("Invalid replay roster.");
@@ -599,7 +719,7 @@ namespace Spacewars.Runtime
                 }
                 if (Players.Any(player => player == null))
                     throw new InvalidDataException("Missing replay perspective.");
-                HydrateTrails();
+                HydrateTrails(previous);
                 if (BattleMarkVisibility!=null)
                 {
                     if (BattleMarkVisibility.Length!=Players.Length) throw new InvalidDataException("Invalid replay mark perspectives.");
@@ -611,9 +731,11 @@ namespace Spacewars.Runtime
                 {
                     if (Players[i]?.OwnerId != roster[i].Id || Players[i].Owner != (PlayableOwner)i)
                         throw new InvalidDataException("Replay perspective does not match the roster.");
+                    ReuseSiteLayouts(Players[i], previous?.Players[i]);
                     HydrateRows(Players[i], i + 1);
                     players[i] = Players[i].MaterializeReplay(profile, roster, Seed);
                 }
+                ReuseSiteLayouts(Overview, previous?.Overview);
                 HydrateRows(Overview, 0);
                 return new PlayableSpectatorFrame(Overview.MaterializeReplay(profile, roster, Seed), players);
             }

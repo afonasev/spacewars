@@ -6,6 +6,37 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PlayableWorld
     {
+        // Intersect individual model parts in their local space so a projecting gun or
+        // wheel can be picked separately from the overlapping unit's hull.
+        internal int PickUnitModel(Camera camera, PlayableSnapshot view, Vector2 pointer,
+            bool onlyOwn, bool onlyHostile = false)
+        {
+            var ray = camera.ScreenPointToRay(pointer);
+            float nearest = float.PositiveInfinity;
+            int picked = 0;
+            foreach (var unit in view.Entities)
+            {
+                if (unit.Health <= 0 || onlyOwn && unit.Owner != view.Owner || onlyHostile && !view.IsHostile(unit.Owner) ||
+                    !actors.TryGetValue(unit.Id, out var actor) || actor.OutlineMeshes == null) continue;
+                var offset=actor.Hull.position-ray.origin;
+                float along=Vector3.Dot(offset,ray.direction);
+                if (along < -actor.OutlineRadius || (offset-ray.direction*along).sqrMagnitude > actor.OutlineRadius*actor.OutlineRadius)
+                    continue;
+                foreach (var part in actor.OutlineMeshes)
+                {
+                    if (!part || !part.enabled || !part.gameObject.activeInHierarchy ||
+                        !part.bounds.IntersectRay(ray, out float bound) || bound > nearest) continue;
+                    var local = part.worldToLocalMatrix;
+                    var test = new Ray(local.MultiplyPoint3x4(ray.origin), local.MultiplyVector(ray.direction));
+                    if (!part.localBounds.IntersectRay(test, out float enter)) continue;
+                    var hit = part.localToWorldMatrix.MultiplyPoint3x4(test.GetPoint(enter));
+                    float distance = Vector3.Dot(hit - ray.origin, ray.direction);
+                    if (distance < nearest) { nearest = distance; picked = unit.Id; }
+                }
+            }
+            return picked;
+        }
+
         internal bool UnitOnSelectionScreen(Camera camera, PlayableEntitySnapshot entity)
         {
             if (PlayableUnitRules.Aircraft(entity.Kind))
@@ -26,15 +57,15 @@ namespace Spacewars.Presentation
         }
 
         internal int PickNearbyOwnUnit(Camera camera, PlayableSnapshot view, Vector2 pointer,
-            bool mirrored = false)
+            bool mirrored = false, float? mousePaddingPixels = null)
         {
             var viewport = camera.pixelRect;
             if (!viewport.Contains(pointer)) return 0;
             // Match the legacy local camera's horizontal reflection before using native projections.
             if (mirrored) pointer.x = viewport.xMin + viewport.xMax - pointer.x;
 
-            // Give point selection a wider margin than the pointer drift allowed before a drag.
-            float padding = 2 * (float)profile.SelectionDragPixels;
+            // The gamepad retains the original margin tied to the selection gesture.
+            float padding = mousePaddingPixels ?? 2 * (float)profile.SelectionDragPixels;
             int picked = 0;
             float best = float.PositiveInfinity;
             foreach (var entity in view.Entities)

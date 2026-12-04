@@ -154,15 +154,7 @@ namespace Spacewars.Runtime
                     case "true": return new Node { Type = Kind.True };
                     case "false": return new Node { Type = Kind.False };
                     default:
-                        if (long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long integer) &&
-                            raw == integer.ToString(CultureInfo.InvariantCulture))
-                            return new Node { Type = Kind.Integer, Integer = integer };
-                        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
-                            throw new InvalidDataException("Invalid replay JSON number.");
-                        for (byte style = 0; style < FloatFormats.Length; style++)
-                            if (raw == ExactFloat(value, style))
-                                return new Node { Type = Kind.Float, Bits = ReplayNumbers.ToBits(value), FloatStyle = style };
-                        return new Node { Type = Kind.Number, Raw = raw };
+                        return ParseNumber(raw);
                 }
             }
 
@@ -185,6 +177,19 @@ namespace Spacewars.Runtime
                 }
                 throw new InvalidDataException("Unclosed replay JSON string.");
             }
+        }
+
+        internal static Node ParseNumber(string raw)
+        {
+            if (long.TryParse(raw, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long integer) &&
+                raw == integer.ToString(CultureInfo.InvariantCulture))
+                return new Node { Type = Kind.Integer, Integer = integer };
+            if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value))
+                throw new InvalidDataException("Invalid replay JSON number.");
+            for (byte style = 0; style < FloatFormats.Length; style++)
+                if (raw == ExactFloat(value, style))
+                    return new Node { Type = Kind.Float, Bits = ReplayNumbers.ToBits(value), FloatStyle = style };
+            return new Node { Type = Kind.Number, Raw = raw };
         }
 
         private static readonly char[] FloatSeparators = { '.', 'E', 'e' };

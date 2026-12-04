@@ -35,7 +35,7 @@ namespace Spacewars.Tests.PlayMode
                 World=new PlayableWorld(Host.transform,Profile);World.Fog.ShowPublic();World.RenderSites(Basis);
                 TrailComparer=((Dictionary<NavPoint,GroundTrailSurfaceKind>)typeof(PlayableWorld).GetField("trailTerrainKinds",Private).GetValue(World)).Comparer;
             }
-            internal PlayableSnapshot Frame(long sequence,PlayableGroundTrail[] trails,TeamVisionSnapshot vision=null)=>new PlayableSnapshot(Profile.ProfileId,Profile.Revision,1,7,sequence,10,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,Array.Empty<PlayableEntitySnapshot>(),Basis.Buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:Basis.Sites.ToArray(),vision:vision,activeProfile:Profile,groundTrails:trails);
+            internal PlayableSnapshot Frame(long sequence,PlayableGroundTrail[] trails,TeamVisionSnapshot vision=null,long tick=10)=>new PlayableSnapshot(Profile.ProfileId,Profile.Revision,1,7,sequence,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,Array.Empty<PlayableEntitySnapshot>(),Basis.Buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:Basis.Sites.ToArray(),vision:vision,activeProfile:Profile,groundTrails:trails);
             public void Dispose(){World?.Dispose();UnityEngine.Object.DestroyImmediate(Host);}
         }
         static IEnumerable<NavPoint> Queries(Scene scene)
@@ -80,6 +80,34 @@ namespace Spacewars.Tests.PlayMode
                 foreach(var c in mesh.colors){writer.Write(c.r);writer.Write(c.g);writer.Write(c.b);writer.Write(c.a);}return stream.ToArray();
             }
         }
+        [Test]
+        public void PreparingReplayTrailsLeavesDisplayedMeshIntactAndMatchesColdGeometry()
+        {
+            bool enabled = NativeGraphicsSettings.GroundTrailsEnabled;
+            try
+            {
+                NativeGraphicsSettings.GroundTrailsEnabled = true;
+                using var warm = new Scene();
+                using var cold = new Scene();
+                var center = warm.Basis.Buildings[0].Position;
+                var trails = Enumerable.Range(0, 40).Select(i => new PlayableGroundTrail(
+                    new NavPoint(center.X - 10 + i * .5, center.Z + 18),
+                    new NavPoint(center.X - 9.8 + i * .5, center.Z + 18),
+                    0, i * .5, 10 + i, PlayableEntityKind.Tank)).ToArray();
+                var current = warm.Frame(1, trails.Take(1).ToArray());
+                var next = warm.Frame(2, trails, tick: 49);
+                warm.World.RenderGroundTrails(current);
+                var displayed = MeshBytes(warm);
+                warm.World.PrepareReplayTrailGeometry(current, next, PlayableRuntime.MatchSecondsAt(30));
+                CollectionAssert.AreEqual(displayed, MeshBytes(warm));
+                warm.World.RenderGroundTrails(next);
+                cold.World.RenderGroundTrails(cold.Frame(2, trails, tick: 49));
+                Assert.Greater(warm.World.GroundTrailQuadCount, 1);
+                CollectionAssert.AreEqual(MeshBytes(cold), MeshBytes(warm));
+            }
+            finally { NativeGraphicsSettings.GroundTrailsEnabled = enabled; }
+        }
+
         [Test]
         public void FogClippingRemainsExactWithCachedPadQueries()
         {

@@ -8,6 +8,13 @@ namespace Spacewars.Presentation
     // Designer-controlled dimensions/brightness live in the Environment Art profile.
     public static class ConstructionApronMesh
     {
+        // Ground finishes have an ordered depth band beneath the lowest supported deck.
+        internal const float MinimumDeckHeight = .02f;
+        internal const float YardSlab = MinimumDeckHeight * .60f;
+        internal const float YardJoint = MinimumDeckHeight * .72f;
+        internal const float YardPaint = MinimumDeckHeight * .82f;
+        internal const float YardInset = MinimumDeckHeight * .92f;
+
         // The authored technical pad is 1.41 m wide before scale and apron margin.
         public static Vector2 DefenseSupportHalf(PlayableProfile profile,EnvironmentArtProfile art)
             =>Vector2.one*(.705f*(float)profile.TurretModelScale+art.apronMargin);

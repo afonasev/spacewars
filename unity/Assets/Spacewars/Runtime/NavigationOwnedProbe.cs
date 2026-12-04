@@ -105,7 +105,7 @@ namespace Spacewars.Runtime
                 });scope.ResolveCommitted();
             }finally{prepared?.ReleaseStorage();}}
         }
-        private bool? TryOwnedProbe(int producer,long order,NavigationProfile typed,NavPoint start,NavPoint goal,bool cancel,out NavigationRequest result)
+        private bool? TryOwnedProbe(int producer,long order,NavigationProfile typed,NavPoint start,NavPoint goal,bool cancel,out NavigationRequest result,NavLocation? assignedGoal=null)
         {
             result=null;if(producer<=0)return null;if(System.Threading.Monitor.IsEntered(transportGate))return ownedProbes!=null?(bool?)false:null;
             long publication;using(EnterTransport()){
@@ -134,7 +134,7 @@ namespace Spacewars.Runtime
                 else{
                     // Producer probes need the same typed surface endpoints as unit moves.
                     // Coordinates alone are insufficient for Recast (including flat maps).
-                    bool hasStart=Crowd.Locate(start,typed.Radius,out var startLocation),hasGoal=Crowd.Locate(goal,typed.Radius,out var goalLocation);
+                    bool hasStart=Crowd.Locate(start,typed.Radius,out var startLocation),hasGoal=ResolveProbeGoal(goal,typed.Radius,assignedGoal,out var goalLocation);
                     c.Request=NavigationHostRequest.CreateOwned(Generation,checked(++sequence),-producer,order,typed,(NavGeometry)c.Core.NavigationGeometry.Facade,start,goal,(NavGeometry)c.Core.NavigationGeometry.Facade,null,null,hasStart?(NavLocation?)startLocation:null,hasGoal?(NavLocation?)goalLocation:null,null,r);c.Probes.SetPreparing(-producer,c.Request.Request,c.Request);
                 }
                 c.Probes.Seal();var sourceGroups=c.Bootstrap==null?groups:c.Bootstrap.Groups;var sourcePending=c.Bootstrap==null?pending:c.Bootstrap.Pending;

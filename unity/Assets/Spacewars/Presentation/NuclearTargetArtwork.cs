@@ -8,7 +8,7 @@ namespace Spacewars.Presentation
     {
         private static NuclearTargetingProfile style;
         public static NuclearTargetingProfile Style=>style??(style=NuclearTargetingProfile.Load());
-        public static void Draw(MeshGenerationContext context,Func<float,Vector2> perimeter,Vector2 center,bool valid,bool compact,string reason=null)
+        public static void Draw(MeshGenerationContext context,Func<float,Vector2> perimeter,Vector2 center,bool valid,bool compact,string reason=null,bool nuclear=true)
         {
             var s=Style;var p=context.painter2D;var color=valid?s.validColor:s.invalidColor;
             const int steps=128; // Circle tessellation accuracy, independent of gameplay radius.
@@ -72,7 +72,7 @@ namespace Spacewars.Presentation
             // The standard match chat runs below screen center; keep the aim title above its perimeter.
             float y=Mathf.Max(s.reasonFontPixels*2,center.y-projectedRadius-s.labelFontPixels*2.4f),width=s.labelWidthPixels;
             p.fillColor=s.panelColor;p.BeginPath();p.MoveTo(new Vector2(center.x-width/2,y));p.LineTo(new Vector2(center.x+width/2,y));p.LineTo(new Vector2(center.x+width/2,y+s.labelFontPixels*1.8f));p.LineTo(new Vector2(center.x-width/2,y+s.labelFontPixels*1.8f));p.ClosePath();p.Fill();
-            string title=valid?"ЯДЕРНЫЙ УДАР":"УДАР НЕДОСТУПЕН";
+            string title=valid?"ЯДЕРНЫЙ УДАР":nuclear?"УДАР НЕДОСТУПЕН":"ЦЕЛЬ НЕДОСТУПНА";
             context.DrawText(title,new Vector2(center.x-title.Length*s.labelFontPixels*.3f,y+s.labelFontPixels*.25f),s.labelFontPixels,color,null);
             if(!valid&&!string.IsNullOrEmpty(reason))context.DrawText(reason,new Vector2(center.x-reason.Length*s.reasonFontPixels*.26f,y-s.reasonFontPixels*1.5f),s.reasonFontPixels,color,null);
         }

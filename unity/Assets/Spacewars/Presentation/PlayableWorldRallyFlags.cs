@@ -40,30 +40,31 @@ namespace Spacewars.Presentation
                    building.PrivateState.Lifecycle?.Selling==true)continue;
                 if(building.PrivateState.HasRally){
                     visible.Add(building.Id);
-                    DrawRallyFlag(rallyFlags,building,building.Rally,false);
+                    DrawRallyFlag(rallyFlags,building,building.Rally,false,building.PrivateState.RallySurface);
                 }
                 var target=building.PrivateState.PendingRally;
+                string surface=building.PrivateState.PendingRallySurface;
                 if(submittedRallies.TryGetValue(building.Id,out var intent)&&intent.Generation==view.Generation&&intent.PlayerId==view.OwnerId){
-                    if(target.HasValue&&target.Value.Equals(intent.Target))submittedRallies.Remove(building.Id);
-                    else target=intent.Target;
+                    if(target.HasValue&&target.Value.Equals(intent.Target)&&surface==intent.TargetLocation?.SurfaceId)submittedRallies.Remove(building.Id);
+                    else {target=intent.Target;surface=intent.TargetLocation?.SurfaceId;}
                 }
                 if(target.HasValue){
                     pendingVisible.Add(building.Id);
-                    DrawRallyFlag(pendingFlags,building,target.Value,true);
+                    DrawRallyFlag(pendingFlags,building,target.Value,true,surface);
                 }
             }
             foreach(var id in rallyFlags.Keys.ToArray())if(!visible.Contains(id))RemoveFlag(rallyFlags,id);
             foreach(var id in pendingFlags.Keys.ToArray())if(!pendingVisible.Contains(id))RemoveFlag(pendingFlags,id);
         }
 
-        private void DrawRallyFlag(Dictionary<int,Transform> flags,PlayableBuildingSnapshot building,NavPoint point,bool pending)
+        private void DrawRallyFlag(Dictionary<int,Transform> flags,PlayableBuildingSnapshot building,NavPoint point,bool pending,string surface)
         {
             if(!flags.TryGetValue(building.Id,out var flag)){
                 flag=Model("rallyFlag",root,true);flag.name=(pending?"Pending rally ":"Rally flag ")+building.Id;flags.Add(building.Id,flag);
             }
             flag.localScale=Vector3.one*(float)(profile.RallyFlagHeight/2.1077218055725098)*(pending?.75f:1f);
-            flag.position=Point(point)+Vector3.up*.03f;
-            var slope=profile.AuthoredMap?.SurfaceGradient(point)??default(NavPoint);
+            flag.position=SurfacePoint(point,surface)+Vector3.up*.03f;
+            var slope=SurfaceSlope(point,surface);
             flag.rotation=Quaternion.FromToRotation(Vector3.up,new Vector3((float)-slope.X,1,(float)-slope.Z).normalized);
             var team=OwnerPaint?.Invoke(building.Owner)??Ally;
             var color=pending?Color.Lerp(team,Color.white,.65f):team;
@@ -85,13 +86,13 @@ namespace Spacewars.Presentation
         {
             submittedRallies.Remove(id);RemoveFlag(pendingFlags,id);RemoveFlag(rallyFlags,id);
         }
-        public void RenderRallyPreview(NavPoint? point,PlayableOwner owner)
+        public void RenderRallyPreview(NavPoint? point,PlayableOwner owner,string surface=null)
         {
             if(!point.HasValue){if(rallyPreview)rallyPreview.gameObject.SetActive(false);return;}
             if(!rallyPreview){rallyPreview=Model("rallyFlag",root,true);rallyPreview.name="Rally placement preview";}
             rallyPreview.gameObject.SetActive(true);rallyPreview.localScale=Vector3.one*(float)(profile.RallyFlagHeight/2.1077218055725098);
-            rallyPreview.position=Point(point.Value)+Vector3.up*.03f;
-            var slope=profile.AuthoredMap?.SurfaceGradient(point.Value)??default(NavPoint);
+            rallyPreview.position=SurfacePoint(point.Value,surface)+Vector3.up*.03f;
+            var slope=SurfaceSlope(point.Value,surface);
             rallyPreview.rotation=Quaternion.FromToRotation(Vector3.up,new Vector3((float)-slope.X,1,(float)-slope.Z).normalized);
             var color=OwnerPaint?.Invoke(owner)??Ally;
             foreach(var renderer in rallyPreview.GetComponentsInChildren<Renderer>(true))for(int slot=0;slot<renderer.sharedMaterials.Length;slot++)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
@@ -41,7 +42,106 @@ namespace Spacewars.Input.Tests
                 incomePerSecond:12,population:new PlayablePopulationSnapshot(0,0,100),owner:(PlayableOwner)i,ownerId:"player-"+(i+1),activeProfile:PlayableProfile.Default)).ToArray();
             Set("view",players[0]);Set("spectatorFrame",Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null));Call("UpdateHud");
         }
+        [TestCase(Key.Digit0)]
+        [TestCase(Key.F2)]
+        public void WholeArmyIncludesOwnUnitsAcrossTheMap(Key key)
+        {
+            Show(false);
+            PlayableEntitySnapshot Unit(int id,PlayableOwner owner,double x,int hp) =>
+                new PlayableEntitySnapshot(id,owner,PlayableEntityKind.Tank,new NavPoint(x,0),hp,false,0,0,0);
+            var units=new[]{Unit(10,PlayableOwner.Player,0,100),Unit(11,PlayableOwner.Player,120,100),
+                Unit(12,PlayableOwner.Player,30,0),Unit(13,PlayableOwner.Enemy,40,100)};
+            Set("view",new PlayableSnapshot(PlayableProfile.RequiredProfileId,1,1,7,1,30,RuntimeStatus.Running,false,
+                PlayableMatchOutcome.Playing,840,null,units,
+                new[]{new PlayableBuildingSnapshot(14,PlayableOwner.Player,PlayableBuildingKind.Headquarters,new NavPoint(0,0),1000,1,0,0,default)},
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                owner:PlayableOwner.Player,ownerId:"player-1",activeProfile:PlayableProfile.Default));
+            Keys(key);
+            CollectionAssert.AreEquivalent(new[]{10,11},Get<System.Collections.Generic.HashSet<int>>("selection"));
+        }
+
+        [Test] public void RFocusesOwnReadyBasesInOrderWithoutChangingSelection()
+        {
+            PlayableBuildingSnapshot Base(int id,PlayableOwner owner,PlayableBuildingKind kind,int x,
+                ConstructionPhase phase=ConstructionPhase.Ready)
+                => new PlayableBuildingSnapshot(id,owner,kind,new NavPoint(x,0),100,1,0,0,default,phase:phase);
+            var buildings=new[]{
+                Base(20,PlayableOwner.Player,PlayableBuildingKind.Headquarters,0),
+                Base(21,PlayableOwner.Player,PlayableBuildingKind.Outpost,15),
+                Base(22,PlayableOwner.Player,PlayableBuildingKind.Outpost,25),
+                Base(23,PlayableOwner.Player,PlayableBuildingKind.Outpost,30,ConstructionPhase.Constructing),
+                Base(24,PlayableOwner.Enemy,PlayableBuildingKind.Outpost,35)};
+            Set("view",new PlayableSnapshot(PlayableProfile.RequiredProfileId,1,1,7,1,30,RuntimeStatus.Running,false,
+                PlayableMatchOutcome.Playing,840,null,Array.Empty<PlayableEntitySnapshot>(),buildings,
+                Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,
+                owner:PlayableOwner.Player,ownerId:"player-1",activeProfile:PlayableProfile.Default));
+            var selected=Get<System.Collections.Generic.HashSet<int>>("selection");
+            selected.Add(21);
+            foreach (var x in new[]{0,15,25,0})
+            {
+                Keys(Key.R);
+                Assert.That(camera.transform.position.x,Is.EqualTo(x).Within(.001));
+                Keys(Key.R);
+                Assert.That(camera.transform.position.x,Is.EqualTo(x).Within(.001),"Holding R must not cycle again");
+                Keys();
+            }
+            Keys(Key.LeftCtrl,Key.R);Keys();
+            Assert.That(camera.transform.position.x,Is.EqualTo(0).Within(.001));
+            input.CommandInputEnabled=false;
+            Keys(Key.R);Keys();
+            Assert.That(camera.transform.position.x,Is.EqualTo(0).Within(.001));
+            CollectionAssert.AreEquivalent(new[]{21},selected);
+        }
+
         [UnityTest] public IEnumerator SpectatorTableFocusKeepsArrowsOnCamera()=>CheckHudFocus(true);
+        [UnityTest] public IEnumerator PausedReplayKeepsObserverCameraAndMapHotkeys()
+        {
+            Show(true);
+            var map=new CrimsonGroveMap();
+            var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            var roster=new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Ai),
+                new OfflineParticipant("player-2",2,2,OfflineControl.Ai)};
+            var configuration=map.Configuration(profile,7,roster);
+            using var bytes=new MemoryStream();
+            var authority=new PlayableDomain(profile,1,configuration);
+            try
+            {
+                using var writer=new MatchReplayTimeline.Writer(bytes);
+                var metrics=new PlayableRuntimeMetrics(0,0,0,0,0);
+                writer.Append(authority.SpectatorSnapshot(1,RuntimeStatus.Running,false,metrics,null,7));
+                authority.Step(.1);
+                writer.Append(authority.SpectatorSnapshot(2,RuntimeStatus.Running,false,metrics,null,7));
+            }
+            finally { authority.DestroyOwnedNavigation(); }
+            bytes.Position=0;
+            using var timeline=new MatchReplayTimeline(bytes);
+            var replay=new MatchReplayPlayback(timeline,profile,roster);
+            replay.SetPaused(true);
+            Set("replayPlayback",replay);Set("paused",true);
+            input.InspectionInputEnabled=true;
+            Call("RememberKeyboardCamera");
+            var home=camera.transform.position;
+            var button=Root.Q<Button>("spectator-player-player-1");
+            yield return null;
+            button.Focus();
+            Assert.False(input.IsKeyboardBlockingCamera());
+            Keys(Key.RightArrow);yield return null;Keys();
+            Assert.AreNotEqual(home,camera.transform.position);
+            Keys(Key.Home);Keys();
+            Assert.AreEqual(home,camera.transform.position);
+            Keys(Key.Tab);Keys();
+            Assert.True(Get<bool>("mapOpen"));
+            Keys(Key.Tab);Keys();
+            Assert.False(Get<bool>("mapOpen"));
+            Assert.True(replay.Paused);
+            Call("AddReplayControls");
+            yield return null;
+            var pause=Root.Q<Button>("replay-pause");
+            pause.Focus();
+            SendKey(pause,KeyCode.Return);
+            Assert.False(replay.Paused,"Enter activates replay controls once they have focus");
+        }
+
         [UnityTest] public IEnumerator WheelMovesRealCameraInBothDirectionsAndHonorsLimitsAndUi()
         {
             Show(false);yield return null;yield return null;

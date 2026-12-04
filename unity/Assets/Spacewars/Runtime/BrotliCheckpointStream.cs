@@ -14,7 +14,7 @@ namespace Spacewars.Runtime
         private EncoderHandle encoder;
         private DecoderHandle decoder;
 
-        internal byte[] Encode(byte[] bytes, bool checkpoint)
+        internal byte[] Encode(byte[] bytes, bool checkpoint, int quality = 11)
         {
             if (bytes.Length == 0 || bytes.Length > MaximumDecodedBytes)
                 throw new InvalidDataException("Replay Brotli input exceeds the size limit.");
@@ -24,7 +24,7 @@ namespace Spacewars.Runtime
                 encoder = null;
                 ResetReader();
             }
-            encoder ??= new EncoderHandle();
+            encoder ??= new EncoderHandle(quality);
             var buffer = new byte[bytes.Length + bytes.Length / 8 + 1024];
             int written = replay_brotli_flush(encoder, bytes, bytes.Length, buffer, buffer.Length);
             if (written <= 0) throw new InvalidDataException("Could not encode replay Brotli chunk.");
@@ -59,9 +59,9 @@ namespace Spacewars.Runtime
 
         private sealed class EncoderHandle : SafeHandleZeroOrMinusOneIsInvalid
         {
-            internal EncoderHandle() : base(true)
+            internal EncoderHandle(int quality) : base(true)
             {
-                SetHandle(replay_brotli_encoder(11));
+                SetHandle(replay_brotli_encoder(quality));
                 if (IsInvalid) throw new IOException("Replay Brotli encoder could not be initialized.");
             }
 

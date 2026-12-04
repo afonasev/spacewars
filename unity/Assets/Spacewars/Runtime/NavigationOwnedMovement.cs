@@ -26,6 +26,9 @@ namespace Spacewars.Runtime
         internal string LastOwnedMovementRefusalMessage{get;private set;}
         private bool RefuseOwnedMovement(int stage,Exception error=null){OwnedMovementRefusals++;LastOwnedMovementRefusal=stage;LastOwnedMovementRefusalMessage=error?.Message;return false;}
         internal long LastOwnedMovementPublicationAllocatedBytes{get;private set;}=-1;
+#if UNITY_EDITOR
+        internal Action OwnedMovementPreparationBoundary;
+#endif
         private sealed class PreparedMovement:NavOwnedStorage,IDisposable
         {
             private static readonly long HeaderBytes=NavStorageLayout.ObjectBytesBound(typeof(PreparedMovement)),ObservationBytes=NavStorageLayout.ValueBytes(typeof(NavigationLiveGroupObservation)),GroupBytes=NavStorageLayout.ValueBytes(typeof(RebindGroup)),AttemptBytes=NavStorageLayout.ValueBytes(typeof(RebindAttempt)),LeaseBytes=NavStorageLayout.ValueBytes(typeof(RebindLease));
@@ -40,8 +43,8 @@ namespace Spacewars.Runtime
             internal NavigationCommandSlots<long,NavigationArrivalReservation> Ledger;
             internal NavigationCommandSlots<int,NavPoint> Goals,Reservations;internal NavigationCommandSlots<int,string> Identities;
             internal NavigationLiveArrivalTables Arrival;internal NavigationLiveArrivalLeaseTable LeaseTable;internal readonly RebindLease[] Leases;internal int LeaseRevision,LeaseTokenRevision;
-            internal CertifiedRouteKernel Worker;internal long Operation,Publication,Sequence,Attachment,RequestsRevision,AnswersRevision,Retirement;
-            internal int RequestsCount,ProbeCount,ChangeCount,InstalledCount;internal bool SuspendPending,MarchConfigured,Published,Destinations,AdmissionChanged,PrefixNoOpValidated;internal double MarchStretch;internal int MarchRevision;
+            internal CertifiedRouteKernel Worker;internal long Operation,Publication,Sequence,Attachment,RequestsRevision,AnswersRevision,BarrierRevision,Retirement;
+            internal int RequestsCount,AnswersCount,BarrierCount,ProbeCount,ChangeCount,InstalledCount,IngressCount;internal bool SuspendPending,MarchConfigured,Published,Destinations,AdmissionChanged,PrefixNoOpValidated;internal double MarchStretch;internal int MarchRevision;
             private bool disposed;
             private PreparedMovement(int actors,int groups,int attempts,int leases):base(Layout(actors,groups,attempts,leases))
             {Leases=new RebindLease[leases];Installed=new NavigationInstalledExecutionOwner[actors];Detached=new bool[actors];GroupSources=new NavigationLiveGroupObservation[groups];Changes=new RebindGroup[groups];Attempts=new RebindAttempt[attempts];Revisions=new int[9];Retain();}
@@ -65,6 +68,49 @@ namespace Spacewars.Runtime
             var now=committedHostRoot;if(ReferenceEquals(now,c.Host))return true;
             return now!=null&&c.Host!=null&&ReferenceEquals(now.AuthorityGeometry,c.Host.AuthorityGeometry)&&now.TickQuantum==c.Host.TickQuantum&&now.QuantumGeneration==c.Host.QuantumGeneration;
         }
+        private bool MovementAnswersCurrent(PreparedMovement c)
+            =>barrierAnswers.Count==c.BarrierCount&&barrierPayloadRevision==c.BarrierRevision&&
+              Answers.Count==c.AnswersCount&&Answers.Revision==c.AnswersRevision;
+
+        private bool MovementMayLeaveAnswersPending(bool deferProducerAnswer)
+        {
+            if(barrierAnswers.Count==0&&Answers.Count==0)return true;
+            return deferProducerAnswer&&FirstAnswerForMovement() is NavigationAnswer first&&first.Request.Entity<0;
+        }
+
+        // The worker can replace a pending request with its owned registration
+        // without changing what the already computed crowd frame reads. Rebase
+        // those exact aliases before preparing admission, then run all guards.
+        private bool TryRebaseRegisteredMovement(PreparedMovement c)
+        {
+            long ingress=OwnedIngressPublications-c.IngressCount;
+            if(ingress<=0||authorityOperationIdentity-c.Operation!=ingress||admissionPublicationIdentity-c.Publication!=ingress||
+                Requests.Revision-c.RequestsRevision!=ingress||c.RequestsCount-Requests.Count!=ingress||!MovementAnswersCurrent(c)||
+                !(pending is NavigationCommandSlots<int,NavigationRequest> current)||current.Count!=c.Pending.Count)return false;
+
+            for(int i=0;i<c.Pending.SlotLimit;i++)if(c.Pending.TryReadSlot(i,out int id,out var before)&&
+                (!current.TryGetValue(id,out var after)||!SamePendingMovementRequest(before,after)))return false;
+
+            var nextPending=NavPhysicalMacro.Acquire(c,current);
+            var nextAdmission=NavPhysicalMacro.Acquire(c,admissionOwner);
+            c.Pending.Release();c.Pending=nextPending;c.Revisions[2]=nextPending.Revision;
+            c.SourceAdmission?.Release();c.SourceAdmission=nextAdmission;
+            c.Operation=authorityOperationIdentity;c.Publication=admissionPublicationIdentity;
+            c.RequestsRevision=Requests.Revision;c.RequestsCount=Requests.Count;
+            if(!MovementSourceCurrent(c))return false;
+            return true;
+        }
+
+        private static bool SamePendingMovementRequest(NavigationRequest before,NavigationRequest after)
+            =>ReferenceEquals(before,after)||before.Session==after.Session&&before.Request==after.Request&&before.Entity==after.Entity&&before.Order==after.Order&&
+                ReferenceEquals(before.Geometry,after.Geometry)&&ReferenceEquals(before.BaseGeometry,after.BaseGeometry)&&
+                SameBodyMember(before.MemberIdentity,after.MemberIdentity)&&before.HeldIdentity==after.HeldIdentity&&
+                NavigationAdmissionMemberStorage.SamePoint(before.Start,after.Start)&&NavigationAdmissionMemberStorage.SamePoint(before.Goal,after.Goal)&&
+                SamePendingMovementLocation(before.StartLocation,after.StartLocation)&&SamePendingMovementLocation(before.GoalLocation,after.GoalLocation);
+
+        private static bool SamePendingMovementLocation(NavLocation? before,NavLocation? after)
+            =>before.HasValue==after.HasValue&&(!before.HasValue||before.Value.SurfaceId==after.Value.SurfaceId&&NavigationAdmissionMemberStorage.SamePoint(before.Value.Position,after.Value.Position));
+
         private bool MovementSourceCurrent(PreparedMovement c)
         {
             bool compatibleHost=MovementHostCompatible(c);
@@ -72,7 +118,7 @@ namespace Spacewars.Runtime
             if(!compatibleHost&&MovementDiagnosticObserver!=null){
                 var now=committedHostRoot;LastOwnedMovementNullDetail=string.Concat("host-quantum|pinnedSerial=",c.Host?.QuantumSerial,"|currentSerial=",now?.QuantumSerial,"|pinnedTick=",c.Host?.QuantumTick,"|currentTick=",now?.QuantumTick,"|pinnedB=",c.Host?.QuantumBudget,"|currentB=",now?.QuantumBudget,"|pinnedGeneration=",c.Host?.QuantumGeneration,"|currentGeneration=",now?.QuantumGeneration,"|bankPromoted=",creditBank==null?(long?)null:creditBank[NavigationAccruedCredits.Promoted],"|bankQueued=",creditBank==null?(long?)null:creditBank[NavigationAccruedCredits.Count]);
             }
-            if(!ReferenceEquals(c.SourceTraffic,trafficAuthority)||c.SuspendPending!=SuspendPendingMovement||!physicalArrivalEnabled||admissionBatchDepth!=0||commandGroup!=null||!compatibleHost||!ReferenceEquals(groupCommandBacking,c.Backing)||!ReferenceEquals(admissionOwner,c.SourceAdmission)||authorityOperationIdentity!=c.Operation||admissionPublicationIdentity!=c.Publication||requestSequence!=c.Sequence||!ReferenceEquals(certifiedHost,c.Worker)||certifiedHostAttachmentIdentity!=c.Attachment||!ReferenceEquals(Crowd,c.Frame.SourceCrowd)||!c.Frame.SourceCurrent()||marchConfigured!=c.MarchConfigured||marchStretch!=c.MarchStretch||marchProfileRevision!=c.MarchRevision||barrierAnswers.Count!=0||Answers.Count!=0||Answers.Revision!=c.AnswersRevision||Requests.Count!=c.RequestsCount||Requests.Revision!=c.RequestsRevision||!ReferenceEquals(groups,c.Groups)||c.Groups.Revision!=c.Revisions[0]||!ReferenceEquals(memberGroups,c.Members)||c.Members.Revision!=c.Revisions[1]||!ReferenceEquals(pending,c.Pending)||c.Pending.Revision!=c.Revisions[2]||!ReferenceEquals(allocating,c.Allocating)||c.Allocating.Revision!=c.Revisions[3]||!ReferenceEquals(arrivalLedger,c.Ledger)||c.Ledger.Revision!=c.Revisions[4]||!ReferenceEquals(retainedGoals,c.Goals)||c.Goals.Revision!=c.Revisions[5]||!ReferenceEquals(reservations,c.Reservations)||c.Reservations.Revision!=c.Revisions[6]||!ReferenceEquals(movementIdentities,c.Identities)||c.Identities.Revision!=c.Revisions[7]||(c.Probes==null?probes.Count!=0:!ReferenceEquals(probes,c.Probes)||c.Probes.Revision!=c.Revisions[8])||probes.Count!=c.ProbeCount||!ReferenceEquals(liveArrivalTables,c.Arrival)||c.Arrival.Count!=c.Attempts.Length||arrivalRetirementSequence!=c.Retirement||!ReferenceEquals(liveArrivalLeaseTable,c.LeaseTable)||(c.LeaseTable?.Revision??0)!=c.LeaseRevision||(c.LeaseTable?.Tokens.Revision??0)!=c.LeaseTokenRevision||arrivalProjectionLeases.Count!=c.Leases.Length||(liveArrivalLeaseTable?.Count??0)!=c.Leases.Length||installedExecutions.Count!=c.InstalledCount)return false;
+            if(!ReferenceEquals(c.SourceTraffic,trafficAuthority)||c.SuspendPending!=SuspendPendingMovement||!physicalArrivalEnabled||admissionBatchDepth!=0||commandGroup!=null||!compatibleHost||!ReferenceEquals(groupCommandBacking,c.Backing)||!ReferenceEquals(admissionOwner,c.SourceAdmission)||authorityOperationIdentity!=c.Operation||admissionPublicationIdentity!=c.Publication||requestSequence!=c.Sequence||!ReferenceEquals(certifiedHost,c.Worker)||certifiedHostAttachmentIdentity!=c.Attachment||!ReferenceEquals(Crowd,c.Frame.SourceCrowd)||!c.Frame.SourceCurrent()||marchConfigured!=c.MarchConfigured||marchStretch!=c.MarchStretch||marchProfileRevision!=c.MarchRevision||!MovementAnswersCurrent(c)||Requests.Count!=c.RequestsCount||Requests.Revision!=c.RequestsRevision||!ReferenceEquals(groups,c.Groups)||c.Groups.Revision!=c.Revisions[0]||!ReferenceEquals(memberGroups,c.Members)||c.Members.Revision!=c.Revisions[1]||!ReferenceEquals(pending,c.Pending)||c.Pending.Revision!=c.Revisions[2]||!ReferenceEquals(allocating,c.Allocating)||c.Allocating.Revision!=c.Revisions[3]||!ReferenceEquals(arrivalLedger,c.Ledger)||c.Ledger.Revision!=c.Revisions[4]||!ReferenceEquals(retainedGoals,c.Goals)||c.Goals.Revision!=c.Revisions[5]||!ReferenceEquals(reservations,c.Reservations)||c.Reservations.Revision!=c.Revisions[6]||!ReferenceEquals(movementIdentities,c.Identities)||c.Identities.Revision!=c.Revisions[7]||(c.Probes==null?probes.Count!=0:!ReferenceEquals(probes,c.Probes)||c.Probes.Revision!=c.Revisions[8])||probes.Count!=c.ProbeCount||!ReferenceEquals(liveArrivalTables,c.Arrival)||c.Arrival.Count!=c.Attempts.Length||arrivalRetirementSequence!=c.Retirement||!ReferenceEquals(liveArrivalLeaseTable,c.LeaseTable)||(c.LeaseTable?.Revision??0)!=c.LeaseRevision||(c.LeaseTable?.Tokens.Revision??0)!=c.LeaseTokenRevision||arrivalProjectionLeases.Count!=c.Leases.Length||(liveArrivalLeaseTable?.Count??0)!=c.Leases.Length||installedExecutions.Count!=c.InstalledCount)return false;
             for(int i=0;i<c.GroupSources.Length;i++)if(!c.GroupSources[i].Owner.MatchesObservation(c.GroupSources[i]))return false;
             // This carrier does not read/write Work, History, epoch or the worker's
             // transient Working flag. Their revision may advance independently.
@@ -95,15 +141,22 @@ namespace Spacewars.Runtime
                 if(ArrivalNeedsAuthorityPrefix(a)){RecordMovementNoOp(21,0,a.Group,"attempt-state");return false;}
                 bool present=false;foreach(var intent in a.Intents)if(ReadyContainsRequest(c.Ledger,c.Allocating,intent.Request)){present=true;break;}if(!present){RecordMovementNoOp(22,0,a.Group,"ready-intent");return false;}
             }
-            for(int i=0;i<c.Goals.Capacity;i++)if(c.Goals.TryReadSlot(i,out int id,out _)&&!c.Allocating.ContainsKey(id)&&Crowd.TryGet(id,out _)&&c.Identities.TryGetValue(id,out var held)&&!CurrentHeldBinding(held,id)){RecordMovementNoOp(23,id,0,"held-binding");return false;}
+            bool hasHeld=HasHeldActor();
+            for(int i=0;i<c.Goals.SlotLimit;i++)
+                if(c.Goals.TryReadSlot(i,out int id,out _)&&!c.Allocating.ContainsKey(id)&&Crowd.TryGet(id,out _)&&
+                    c.Identities.TryGetValue(id,out var held)&&(hasHeld?!CurrentHeldBinding(held,id):held!=""))
+                {
+                    RecordMovementNoOp(23,id,0,"held-binding");return false;
+                }
             return true;
         }
         private bool MovementCleanupNoOp(PreparedMovement c)
         {
+            int ledgerLimit=c.Ledger.Count==0?0:c.Ledger.SlotLimit;
             foreach(var actor in c.Frame.After)if(MovementGoalCanBeReleased(actor)&&!c.Pending.ContainsKey(actor.Id)&&!c.Allocating.ContainsKey(actor.Id)){
                 if(c.Goals.ContainsKey(actor.Id)){RecordMovementNoOp(31,actor.Id,0,"retained-goal",1,0);return false;}
                 if(c.Reservations.ContainsKey(actor.Id)){RecordMovementNoOp(32,actor.Id,0,"reservation",1,0);return false;}
-                for(int i=0;i<c.Ledger.Capacity;i++)if(c.Ledger.TryReadSlot(i,out _,out var row)&&row.Entity==actor.Id){RecordMovementNoOp(33,actor.Id,0,"arrival-ledger",row.Entity,0);return false;}
+                for(int i=0;i<ledgerLimit;i++)if(c.Ledger.TryReadSlot(i,out _,out var row)&&row.Entity==actor.Id){RecordMovementNoOp(33,actor.Id,0,"arrival-ledger",row.Entity,0);return false;}
             }
             foreach(var group in c.GroupSources)for(int i=0;i<group.Version.Members.Count;i++){
                 var member=((NavigationAuthorityMember)group.Version.Members[i]).Data;int at=c.Frame.Find(member.Entity);if(at<0){RecordMovementNoOp(34,member.Entity,group.Version.Data.GroupId,"member-actor-missing");return false;}var actor=c.Frame.After[at];
@@ -139,12 +192,14 @@ namespace Spacewars.Runtime
         // Host computation reads pinned immutable inputs. Pure Host frontier changes
         // commute with this paid movement frame; authority maps, actor headers,
         // attachment and arrival/order observations must still match exactly.
-        private bool? TryPublishOwnedMovement(double dt)
+        private bool? TryPublishOwnedMovement(double dt,bool deferProducerAnswer,out bool needsCleanup)
         {
+            needsCleanup=false;
             using var phaseTiming=Spacewars.Simulation.PerformanceProfile.Measure(Spacewars.Simulation.ProfileStage.NavOwnedMotion);
             int actors,groupCount,attemptCount,leaseCount;long publication,operation;NavCrowd sourceCrowd;
             using(EnterTransport()){
-                if(!physicalArrivalEnabled||admissionBatchDepth!=0||commandGroup!=null||Crowd.HasPreferredMotion||barrierAnswers.Count!=0||Answers.Count!=0||arrivalProjectionLeases.Count>0&&liveArrivalLeaseTable==null||probes.Count>0&&!(probes is NavigationCommandSlots<int,NavigationRequest>)||groupCommandBacking==null||!(groups is NavigationCommandSlots<long,GroupOrderState>)||!(memberGroups is NavigationCommandSlots<int,long>)||!(pending is NavigationCommandSlots<int,NavigationRequest>)||!(allocating is NavigationCommandSlots<int,NavigationRequest>)||!(arrivalLedger is NavigationCommandSlots<long,NavigationArrivalReservation>)||!(retainedGoals is NavigationCommandSlots<int,NavPoint>)||!(reservations is NavigationCommandSlots<int,NavPoint>)||!(movementIdentities is NavigationCommandSlots<int,string>)||liveArrivalTables==null){RecordMovementNoOp(11,0,0,"eligibility",!physicalArrivalEnabled?1:admissionBatchDepth!=0?2:commandGroup!=null?3:Crowd.HasPreferredMotion?4:barrierAnswers.Count!=0?5:Answers.Count!=0?6:arrivalProjectionLeases.Count>0&&liveArrivalLeaseTable==null?7:probes.Count>0&&!(probes is NavigationCommandSlots<int,NavigationRequest>)?8:groupCommandBacking==null?9:!(groups is NavigationCommandSlots<long,GroupOrderState>)?10:!(memberGroups is NavigationCommandSlots<int,long>)?11:!(pending is NavigationCommandSlots<int,NavigationRequest>)?12:!(allocating is NavigationCommandSlots<int,NavigationRequest>)?13:!(arrivalLedger is NavigationCommandSlots<long,NavigationArrivalReservation>)?14:!(retainedGoals is NavigationCommandSlots<int,NavPoint>)?15:!(reservations is NavigationCommandSlots<int,NavPoint>)?16:!(movementIdentities is NavigationCommandSlots<int,string>)?17:18);return null;}
+                bool answersAllowed=MovementMayLeaveAnswersPending(deferProducerAnswer);
+                if(!physicalArrivalEnabled||admissionBatchDepth!=0||commandGroup!=null||Crowd.HasPreferredMotion||!answersAllowed||arrivalProjectionLeases.Count>0&&liveArrivalLeaseTable==null||probes.Count>0&&!(probes is NavigationCommandSlots<int,NavigationRequest>)||groupCommandBacking==null||!(groups is NavigationCommandSlots<long,GroupOrderState>)||!(memberGroups is NavigationCommandSlots<int,long>)||!(pending is NavigationCommandSlots<int,NavigationRequest>)||!(allocating is NavigationCommandSlots<int,NavigationRequest>)||!(arrivalLedger is NavigationCommandSlots<long,NavigationArrivalReservation>)||!(retainedGoals is NavigationCommandSlots<int,NavPoint>)||!(reservations is NavigationCommandSlots<int,NavPoint>)||!(movementIdentities is NavigationCommandSlots<int,string>)||liveArrivalTables==null){RecordMovementNoOp(11,0,0,"eligibility",!physicalArrivalEnabled?1:admissionBatchDepth!=0?2:commandGroup!=null?3:Crowd.HasPreferredMotion?4:!answersAllowed?(barrierAnswers.Count!=0?5:6):arrivalProjectionLeases.Count>0&&liveArrivalLeaseTable==null?7:probes.Count>0&&!(probes is NavigationCommandSlots<int,NavigationRequest>)?8:groupCommandBacking==null?9:!(groups is NavigationCommandSlots<long,GroupOrderState>)?10:!(memberGroups is NavigationCommandSlots<int,long>)?11:!(pending is NavigationCommandSlots<int,NavigationRequest>)?12:!(allocating is NavigationCommandSlots<int,NavigationRequest>)?13:!(arrivalLedger is NavigationCommandSlots<long,NavigationArrivalReservation>)?14:!(retainedGoals is NavigationCommandSlots<int,NavPoint>)?15:!(reservations is NavigationCommandSlots<int,NavPoint>)?16:!(movementIdentities is NavigationCommandSlots<int,string>)?17:18);return null;}
                 if(!CanOwnAdmissionProjection()){RecordMovementNoOp(11,0,0,"raw-ingress");return null;}
                 actors=Crowd.Units.Count;groupCount=groups.Count;attemptCount=liveArrivalTables.Count;leaseCount=liveArrivalLeaseTable?.Count??0;publication=admissionPublicationIdentity;operation=authorityOperationIdentity;sourceCrowd=Crowd;
             }
@@ -152,15 +207,15 @@ namespace Spacewars.Runtime
             using(scope){PreparedMovement c=null;MotionPublication publicationRecord=null;NavigationMotionAdoption adoption=null;try{
                 c=PreparedMovement.Create(actors,groupCount,attemptCount,leaseCount,scope.OwnedReservation());c.Frame=NavPreparedCrowdStep.Create(sourceCrowd,actors,scope.OwnedReservation());
                 using(EnterTransport()){
-                    if(operation!=authorityOperationIdentity||!ReferenceEquals(sourceCrowd,Crowd)||publication!=admissionPublicationIdentity||actors!=Crowd.Units.Count||groupCount!=groups.Count||attemptCount!=liveArrivalTables.Count||leaseCount!=(liveArrivalLeaseTable?.Count??0)||barrierAnswers.Count!=0||Answers.Count!=0){MotionSourceContended=true;return RefuseOwnedMovement(2);}
-                    c.SourceTraffic=NavPhysicalMacro.Acquire(c,trafficAuthority);c.SuspendPending=SuspendPendingMovement;c.Operation=authorityOperationIdentity;c.Publication=publication;c.Sequence=requestSequence;c.Attachment=certifiedHostAttachmentIdentity;c.Worker=certifiedHost;c.RequestsRevision=Requests.Revision;c.RequestsCount=Requests.Count;c.AnswersRevision=Answers.Revision;c.InstalledCount=installedExecutions.Count;c.ProbeCount=probes.Count;c.MarchConfigured=marchConfigured;c.MarchStretch=marchStretch;c.MarchRevision=marchProfileRevision;c.Retirement=arrivalRetirementSequence;
+                    if(operation!=authorityOperationIdentity||!ReferenceEquals(sourceCrowd,Crowd)||publication!=admissionPublicationIdentity||actors!=Crowd.Units.Count||groupCount!=groups.Count||attemptCount!=liveArrivalTables.Count||leaseCount!=(liveArrivalLeaseTable?.Count??0)||!MovementMayLeaveAnswersPending(deferProducerAnswer)){MotionSourceContended=true;return RefuseOwnedMovement(2);}
+                    c.SourceTraffic=NavPhysicalMacro.Acquire(c,trafficAuthority);c.SuspendPending=SuspendPendingMovement;c.Operation=authorityOperationIdentity;c.Publication=publication;c.Sequence=requestSequence;c.Attachment=certifiedHostAttachmentIdentity;c.Worker=certifiedHost;c.RequestsRevision=Requests.Revision;c.RequestsCount=Requests.Count;c.IngressCount=OwnedIngressPublications;Answers.ObserveState(out c.AnswersRevision,out c.AnswersCount);c.BarrierCount=barrierAnswers.Count;c.BarrierRevision=barrierPayloadRevision;c.InstalledCount=installedExecutions.Count;c.ProbeCount=probes.Count;c.MarchConfigured=marchConfigured;c.MarchStretch=marchStretch;c.MarchRevision=marchProfileRevision;c.Retirement=arrivalRetirementSequence;
                     c.Backing=NavPhysicalMacro.Acquire(c,groupCommandBacking);c.Host=NavPhysicalMacro.Acquire(c,committedHostRoot);c.SourceAdmission=NavPhysicalMacro.Acquire(c,admissionOwner);c.Arrival=NavPhysicalMacro.Acquire(c,liveArrivalTables);c.LeaseTable=NavPhysicalMacro.Acquire(c,liveArrivalLeaseTable);c.LeaseRevision=c.LeaseTable?.Revision??0;c.LeaseTokenRevision=c.LeaseTable?.Tokens.Revision??0;
                     c.Groups=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<long,GroupOrderState>)groups);c.Revisions[0]=c.Groups.Revision;c.Members=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,long>)memberGroups);c.Revisions[1]=c.Members.Revision;
                     c.Pending=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,NavigationRequest>)pending);c.Revisions[2]=c.Pending.Revision;c.Allocating=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,NavigationRequest>)allocating);c.Revisions[3]=c.Allocating.Revision;
                     c.Ledger=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<long,NavigationArrivalReservation>)arrivalLedger);c.Revisions[4]=c.Ledger.Revision;c.Goals=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,NavPoint>)retainedGoals);c.Revisions[5]=c.Goals.Revision;c.Reservations=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,NavPoint>)reservations);c.Revisions[6]=c.Reservations.Revision;c.Identities=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,string>)movementIdentities);c.Revisions[7]=c.Identities.Revision;
                     c.Probes=NavPhysicalMacro.Acquire(c,probes as NavigationCommandSlots<int,NavigationRequest>);c.Revisions[8]=c.Probes?.Revision??0;c.Frame.Observe();
                     for(int i=0;i<actors;i++){c.Installed[i]=NavPhysicalMacro.Acquire(c,installedExecutions.OwnerFor(c.Frame.Source[i].Id));c.Detached[i]=c.Installed[i]!=null&&installedExecutions.IsDetached(c.Frame.Source[i].Id);}
-                    int at=0;for(int i=0;i<c.Groups.Capacity;i++)if(c.Groups.TryReadSlot(i,out long id,out _)){if(!(c.Groups.OwnerFor(id)is NavigationLiveGroup owner))return null;c.GroupSources[at++]=owner.ObserveForCopy(ObserveLiveWriteToken());}
+                    int at=0;for(int i=0;i<c.Groups.SlotLimit;i++)if(c.Groups.TryReadSlot(i,out long id,out _)){if(!(c.Groups.OwnerFor(id)is NavigationLiveGroup owner))return null;c.GroupSources[at++]=owner.ObserveForCopy(ObserveLiveWriteToken());}
                     for(int i=1;i<c.GroupSources.Length;i++){var value=c.GroupSources[i];int j=i;while(j>0&&c.GroupSources[j-1].Version.Data.GroupId>value.Version.Data.GroupId){c.GroupSources[j]=c.GroupSources[j-1];j--;}c.GroupSources[j]=value;}
                     for(int i=0;i<attemptCount;i++){var a=c.Arrival.Attempts[c.Arrival.SortedId(i)];if(a.StorageOwner==null)return null;c.Attempts[i]=new RebindAttempt{Owner=NavPhysicalMacro.Acquire(c,a.StorageOwner),Revision=a.StorageOwner.Revision,Working=a.Working,Reconstructing=a.Reconstructing,Retiring=a.Retiring,Restored=a.RestoredRetiringCompute,Retirement=a.Retirement};}
                     for(int i=0;i<leaseCount;i++){var lease=c.LeaseTable.Tokens[c.LeaseTable.AcquisitionToken(i)];if(lease.StorageOwner==null)return null;ref var row=ref c.Leases[i];row.Owner=NavPhysicalMacro.Acquire(c,lease.StorageOwner);row.Values=NavigationArrivalLeaseValues.Read(lease);row.Revision=row.Owner.Revision;row.Attached=lease.Attached;row.Staging=lease.StagingBytes;row.Provider=lease.Provider;row.Projection=lease.Projection;row.Previous=row.Owner.RetirementPrevious;row.Next=row.Owner.RetirementNext;}
@@ -173,12 +228,15 @@ namespace Spacewars.Runtime
                     if(c.SuspendPending)FacePendingGroupOrders(c.Frame,c.Pending,c.Groups,dt);
                     if(UsesRecastGroundRoutes)foreach(var observation in c.GroupSources){int index=-1;for(int j=0;j<c.ChangeCount;j++)if(ReferenceEquals(c.Changes[j].Source.Owner,observation.Owner)){index=j;break;}var current=index<0?observation.Version:c.Changes[index].Next;var completed=GroupMarch.CompleteRecastOwned(c.Frame,current,scope.OwnedReservation());if(completed!=null){if(index<0){index=c.ChangeCount++;c.Changes[index]=new RebindGroup{Source=observation,Next=completed};}else{c.Changes[index].Next.ReleaseStorage();c.Changes[index].Next=completed;}}}
                     CaptureMovementDelay(1,c.Frame.Motion,c.Frame.Proposals,c.Frame.Preferred);}
+#if UNITY_EDITOR
+                OwnedMovementPreparationBoundary?.Invoke();
+#endif
                 if(MovementDiagnosticObserver!=null){var trace=new StringBuilder();for(int i=0;i<c.Frame.After.Length;i++){var before=c.Frame.Before[i];var after=c.Frame.After[i];if(i>0)trace.Append(';');trace.Append(after.Id).Append(':').Append(before.Position.X.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(before.Position.Z.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append('/').Append(before.Heading.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append('/').Append(before.Moving).Append("->").Append(after.Position.X.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(after.Position.Z.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append('/').Append(after.Heading.ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append('/').Append(after.Moving).Append(" cap=").Append(c.Frame.Preferred[i].ToString("R",System.Globalization.CultureInfo.InvariantCulture)).Append(" yield=").Append(c.Frame.Motion[i].Yielding);}LastOwnedMovementComputation=trace.ToString();}
                 using(EnterTransport()){
-                    if(!MovementSourceCurrent(c)){MotionSourceContended=true;return RefuseOwnedMovement(5);}
-                    if(!MovementCleanupNoOp(c))return null;
+                    if(!MovementSourceCurrent(c)&&!TryRebaseRegisteredMovement(c)){MotionSourceContended=true;return RefuseOwnedMovement(5);}
+                    if(!MovementCleanupNoOp(c)){needsCleanup=true;return null;}
                 }
-                c.Admission=PrepareAdmissionProjection(c.Groups,c.Pending,c.Sequence,checked(publication+1),c.Operation,scope,c.SourceAdmission,rebindGroups:c.Changes,rebindGroupCount:c.ChangeCount);
+                c.Admission=PrepareAdmissionProjection(c.Groups,c.Pending,c.Sequence,checked(c.Publication+1),c.Operation,scope,c.SourceAdmission,rebindGroups:c.Changes,rebindGroupCount:c.ChangeCount);
                 for(int i=0;i<c.ChangeCount;i++)c.Changes[i].Next.Retain();c.Destinations=true;publicationRecord=PrepareMotionPublication(c,c.Frame,c.Operation,false,scope,out adoption);scope.Attach(c);
                 Action<object> publish=_=>{
                     EnterMotionPublication(publicationRecord,adoption);

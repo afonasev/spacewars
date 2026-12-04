@@ -7,22 +7,83 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class ThermalRiftMapTests
     {
-        [TestCase(2,7)]
-        [TestCase(4,2026)]
-        public void LobbyPutsTeamsOnOpposingPlateaus(int count,int seed)
+        [Test]
+        public void LowSlateGroupsLeaveOpenSnowBetweenOutcropsAndAtTheDescents()
+        {
+            var map=new ThermalRiftMap();
+            foreach(var group in map.SlateOutcrops)
+            {
+                Assert.That(group.Count,Is.InRange(2,3));
+                foreach(var plate in group)
+                {
+                    Assert.That(plate.Top-plate.Bottom,Is.InRange(.25,3.2));
+                    Assert.That(map.Solids,Does.Contain(plate));
+                    Assert.That(map.MovementBlockers,Does.Contain(plate));
+                }
+            }
+            foreach(var gap in new[]{new NavPoint(-97,69),new NavPoint(96,-59),new NavPoint(-9,-97),new NavPoint(-59,98)})
+                Assert.That(map.SupportsFootprint(gap,.7),Is.True);
+            foreach(int side in new[]{-1,1})
+            {
+                double toe=ThermalRiftMap.RampFootZ-.1;
+                Assert.That(map.SupportsFootprint(new NavPoint(side*88,toe),.6),Is.True);
+                // The rounded bluff still owns this corner. Just below it the ridge leaves room to drive.
+                Assert.That(map.SupportsFootprint(new NavPoint(side*91.5,toe),.6),Is.False);
+                Assert.That(map.SupportsSweep(new NavPoint(side*91.5,20),new NavPoint(side*91.5,22),.6),Is.True);
+            }
+        }
+
+        [Test]
+        public void SlateCapsOverlapAndLeaveVisibleSteps()
+        {
+            foreach(var group in new ThermalRiftMap().SlateOutcrops)
+            {
+                var exposed=new int[group.Count];
+                int stacked=0;
+                for(int x=(int)System.Math.Floor(group.Min(p=>p.Footprint.MinX));x<=group.Max(p=>p.Footprint.MaxX);x++)
+                for(int z=(int)System.Math.Floor(group.Min(p=>p.Footprint.MinZ));z<=group.Max(p=>p.Footprint.MaxZ);z++)
+                {
+                    var sample=new NavPoint(x+.5,z+.5);
+                    int top=-1,layers=0;
+                    for(int i=0;i<group.Count;i++)
+                    {
+                        if(!group[i].Footprint.Contains(sample))continue;
+                        layers++;
+                        if(top<0||group[i].Top>group[top].Top)top=i;
+                    }
+                    if(layers>1)stacked++;
+                    if(top>=0)exposed[top]++;
+                }
+                Assert.That(stacked,Is.GreaterThanOrEqualTo(4),"Each outcrop has plates lying over one another.");
+                Assert.That(exposed.Min(),Is.GreaterThanOrEqualTo(4),"Each plate has an exposed horizontal shelf.");
+            }
+        }
+
+        [TestCase(1,1,7)]
+        [TestCase(1,1,1)]
+        [TestCase(1,2,1)]
+        [TestCase(2,1,2026)]
+        [TestCase(2,2,2026)]
+        public void LobbyPutsTeamsOnOpposingPlateaus(int firstTeamSize,int secondTeamSize,int seed)
         {
             var map=new ThermalRiftMap();
             var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
             var lobby=new NativeLobbyConfiguration{ThermalRift=true,HasExplicitSeed=true,ExplicitSeed=seed};
             lobby.InitializeParticipants();
-            if(count==2)lobby.Participants.RemoveRange(1,2);
+            if(secondTeamSize==1)lobby.Participants.RemoveAt(3);
+            if(firstTeamSize==1)lobby.Participants.RemoveAt(1);
             var match=NativeLobbyMatch.Create(profile,lobby);
-            var teams=match.Roster.Select((p,i)=>(p.Team,X:match.Starts[match.Assignments[i]].Position.X))
+            var teams=match.Roster.Select((p,i)=>(p.Team,Position:match.Starts[match.Assignments[i]].Position))
                 .GroupBy(s=>s.Team).ToArray();
             Assert.That(teams.Length,Is.EqualTo(2));
-            Assert.That(teams.All(t=>t.Select(s=>System.Math.Sign(s.X)).Distinct().Count()==1));
-            Assert.That(teams[0].First().X*teams[1].First().X,Is.Negative);
-            Assert.That(match.Sites.Count(s=>s.Kind==PlayableBuildingKind.Headquarters),Is.EqualTo(count));
+            Assert.That(teams.All(t=>t.Select(s=>System.Math.Sign(s.Position.X)).Distinct().Count()==1));
+            Assert.That(teams[0].First().Position.X*teams[1].First().Position.X,Is.Negative);
+            Assert.That(match.Sites.Count(s=>s.Kind==PlayableBuildingKind.Headquarters),Is.EqualTo(firstTeamSize+secondTeamSize));
+            foreach(var team in teams)
+            {
+                var expectedRows=team.Count()==1 ? new[]{62d} : new[]{62d,83d};
+                Assert.That(team.Select(s=>s.Position.Z),Is.EquivalentTo(expectedRows));
+            }
         }
 
         [Test]
@@ -41,8 +102,15 @@ namespace Spacewars.Tests.EditMode
                 var flankMine=mines.Single(s=>s.Position.Z>0 && s.Position.Z<ThermalRiftMap.ValleyEdge);
                 var outpost=sites.Single(s=>s.Kind==PlayableBuildingKind.Outpost && s.Position.X*side>0);
                 Assert.That(map.SupportsFootprint(homeMine.Position,2),Is.True);
+                Assert.That(flankMine.Position,Is.EqualTo(new NavPoint(side*75,5)));
+                double mineClearance=profile.MineCaptureRadius+profile.TankCollisionRadius;
+                Assert.That(map.SupportsFootprint(flankMine.Position,mineClearance),Is.True);
+                // Even at the crossing's southern road edge, a passing tank stays outside capture range.
+                Assert.That(13-2.3-flankMine.Position.Z,Is.GreaterThan(mineClearance));
                 Assert.That(map.SupportsSweep(new NavPoint(side*65,45),flankMine.Position,1),Is.True);
-                Assert.That(outpost.Position.Z,Is.LessThan(-30));
+                Assert.That(outpost.Position.X,Is.EqualTo(side*54));
+                Assert.That(outpost.Position.Z,Is.EqualTo(-47));
+                Assert.That(map.SupportsFootprint(outpost.Position,profile.OutpostFootprintRadius),Is.True);
                 Assert.That(map.SupportsSweep(flankMine.Position,outpost.Position,1),Is.True);
                 foreach(var slot in outpost.ConstructionSlots(profile))
                     Assert.That(map.SupportsFootprint(slot.Position,2),Is.True);
@@ -51,8 +119,134 @@ namespace Spacewars.Tests.EditMode
             Assert.That(relays.All(s=>s.Position.X==0 && map.SupportsFootprint(s.Position,2)));
             Assert.That(relays.Any(s=>s.Position.Z>0) && relays.Any(s=>s.Position.Z < -30));
             var deepMine=sites.Single(s=>s.Kind==PlayableBuildingKind.Mine && s.Position.X==0);
-            Assert.That(deepMine.Position.Z,Is.LessThan(relays.Min(s=>s.Position.Z)));
+            var lowerRelay=relays.OrderBy(s=>s.Position.Z).First();
+            Assert.That(deepMine.Position.Z,Is.EqualTo(-49));
+            Assert.That(lowerRelay.Position.Z,Is.EqualTo(-76));
+            Assert.That(relays.Max(s=>s.Position.Z)-lowerRelay.Position.Z,Is.EqualTo(93));
+            Assert.That(map.SupportsSweep(deepMine.Position,lowerRelay.Position,1),Is.False);
+            foreach(int side in new[]{-1,1})
+            {
+                var northDoor=new NavPoint(side*30,-54);
+                var southDoor=new NavPoint(side*30,-71);
+                Assert.That(map.SupportsSweep(deepMine.Position,northDoor,1),Is.True);
+                Assert.That(map.SupportsSweep(northDoor,southDoor,1),Is.True);
+                Assert.That(map.SupportsSweep(southDoor,lowerRelay.Position,1),Is.True);
+            }
             Assert.That(map.SupportsFootprint(deepMine.Position,2),Is.True);
+        }
+
+        [Test]
+        public void RelayHollowHasAWideFloorAndTwoGentleApproaches()
+        {
+            var map=new ThermalRiftMap();
+            var pass=map.Supports.Single(s=>s.Id=="pass");
+            Assert.That(pass.Bounds.MaxZ-pass.Bounds.MinZ,Is.EqualTo(25));
+            Assert.That(pass.Bounds.MaxX-pass.Bounds.MinX,Is.EqualTo(32));
+            Assert.That(map.SupportAt(new NavPoint(0,30)),Is.Null);
+            Assert.That(map.SupportAt(new NavPoint(0,4)),Is.Null);
+            Assert.That(map.SurfaceHeight(new NavPoint(0,17)),Is.EqualTo(-1.5));
+            foreach(int side in new[]{-1,1})
+            {
+                double previous=-1.5;
+                for(int x=16;x<=33;x++)
+                {
+                    double height=map.SurfaceHeight(new NavPoint(side*x,17));
+                    Assert.That(height-previous,Is.InRange(-1e-8,.14));
+                    previous=height;
+                }
+                Assert.That(previous,Is.EqualTo(0).Within(1e-8));
+                Assert.That(map.SurfaceHeight(new NavPoint(side*24.5,17)),Is.EqualTo(-.75).Within(1e-8));
+            }
+            foreach(double z in new[]{6d,11d,17d,22d,28d})
+                Assert.That(map.SupportsSweep(new NavPoint(-33,z),new NavPoint(33,z),1),Is.True);
+            Assert.That(map.SupportsSweep(new NavPoint(-50,22),new NavPoint(50,22),1),Is.True);
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void BaseDescentStartsBeyondTheBuildPadsAndRollsOntoTheTerrace(int side)
+        {
+            var map=new ThermalRiftMap();
+            var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            foreach(var home in map.Sites(profile).Where(s=>s.Kind==PlayableBuildingKind.Headquarters && s.Position.X*side>0))
+            {
+                foreach(var slot in home.ConstructionSlots(profile))
+                {
+                    Assert.That(slot.Position.Z-ThermalRiftMap.PlateauEdge,Is.GreaterThan(6));
+                    Assert.That(map.SurfaceHeight(slot.Position),Is.EqualTo(8));
+                }
+            }
+            Assert.That(62-ThermalRiftMap.PlateauEdge,Is.EqualTo(18+2d/3).Within(1e-8));
+            double crest=ThermalRiftMap.PlateauEdge, foot=ThermalRiftMap.RampFootZ;
+            foreach(double x in new[]{51d,65d,79d})
+            {
+                Assert.That(map.SupportsSweep(new NavPoint(side*x,55),new NavPoint(side*x,20),1),Is.True);
+                foreach(var (offset,y) in new[]{(0d,0d),(1,.2),(10,4),(19,7.8),(20,8)})
+                    Assert.That(map.SurfaceHeight(new NavPoint(side*x,foot+offset)),Is.EqualTo(y).Within(1e-8));
+            }
+            // Survey the straight opening at the crest and the curved shoulder tangencies at the foot.
+            foreach(var (z,inner,outer) in new[]{(crest-.01,49d,81d),(foot+.001,39.4,93d)})
+            {
+                foreach(var x in new[]{inner+.05,outer-.05})
+                    Assert.That(map.SupportAt(new NavPoint(side*x,z))?.Id,Is.EqualTo("descent"));
+                foreach(var x in new[]{inner-.05,outer+.05})
+                    Assert.That(map.SupportAt(new NavPoint(side*x,z))?.Id,Is.EqualTo("shoulder"));
+            }
+            foreach(var shoulder in map.Supports.Where(s=>s.SurfaceId.StartsWith(side<0?"west-":"east-") && s.Id=="shoulder"))
+            {
+                var outline=shoulder.Bounds.Footprint.Vertices;
+                for(int i=0;i<outline.Count;i++)
+                {
+                    var a=outline[(i+outline.Count-1)%outline.Count];var b=outline[i];var c=outline[(i+1)%outline.Count];
+                    double ab=System.Math.Atan2(b.Z-a.Z,b.X-a.X), bc=System.Math.Atan2(c.Z-b.Z,c.X-b.X);
+                    Assert.That(System.Math.Cos(bc-ab),Is.GreaterThan(.7),"abrupt rock shoulder corner");
+                }
+            }
+            Assert.That(Spacewars.Presentation.GroundTrailSurface.At(map,new NavPoint(side*65,crest+2.5)),
+                Is.EqualTo(Spacewars.Presentation.GroundTrailSurfaceKind.Hard));
+            foreach(var x in new[]{55d,65d,75d})
+                Assert.That(Spacewars.Presentation.GroundTrailSurface.At(map,new NavPoint(side*x,foot+10)),
+                    Is.EqualTo(Spacewars.Presentation.GroundTrailSurfaceKind.Snow));
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void SouthernEntranceHasThirteenMetresBetweenBuildingFootprints(int side)
+        {
+            var map=new ThermalRiftMap();
+            var corner=new NavPoint(side*37,-75);
+            var hall=map.Solids.Single(s=>s.Contains(new NavPoint(side*24,-67)));
+            var foundation=map.Solids.Single(s=>s.Contains(new NavPoint(side*41,-82)));
+            double gapSquared=foundation.Footprint.Vertices.Min(p=>hall.Footprint.DistanceSquared(p));
+            Assert.That(gapSquared,Is.EqualTo(13*13).Within(1e-8));
+            Assert.That(hall.Footprint.DistanceSquared(corner),Is.EqualTo(gapSquared).Within(1e-8));
+            var throat=new NavPoint(side*31,-72.5);
+            Assert.That(map.SupportsFootprint(throat,6.45),Is.True);
+            Assert.That(map.SupportsFootprint(throat,6.55),Is.False);
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void ScoutGetsOneContinuousRouteFromBaseToOppositeBank(int side)
+        {
+            var map=new ThermalRiftMap();
+            var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            var geometry=new NavGeometry(map.HalfExtent,map.MovementBlockers.ToArray(),map.Revision);
+            var session=new NavigationSession(1,geometry,profile.Navigation,null,map){UsesRecastGroundRoutes=true};
+            try
+            {
+                session.ConfigureMarch(4,profile.Revision);
+                session.Crowd.Add(1,new NavPoint(side*53,62),profile.ExplorerCollisionRadius,profile.ExplorerSpeed,
+                    profile.Navigation.TankTurnSpeed,canYield:true);
+                Assert.That(session.MoveGroup(new[]{1},new[]{new NavPoint(-side*40,13)}),Is.True);
+                var binding=new PlayableRouteBinding(geometry,profile,session.Admission,session.RoutePort);
+                using(var host=new Spacewars.Presentation.UnityHostRouteService())
+                    for(int i=0;i<512 && session.AppliedResults==0;i++){host.Service(binding,8);session.ApplyResults();}
+                Assert.That(session.AppliedResults,Is.EqualTo(1));
+                Assert.That(session.TechnicalFailureFor(1),Is.Null);
+                Assert.That(session.Crowd.Units.Single().Moving,Is.True);
+            }
+            finally { session.ReleaseCommittedHostRoot(); }
         }
 
         [Test]

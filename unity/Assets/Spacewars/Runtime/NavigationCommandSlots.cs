@@ -22,6 +22,9 @@ namespace Spacewars.Runtime
         private readonly int[] next,buckets,free;private readonly NavOwnedStorage[] edges;
         private int length,count,freeCount,version;private bool released,sealedBuilder;private readonly bool referenceKeys;
         internal int Revision=>version;internal int Capacity=>keys.Length;internal int LayoutLength=>freeCount+1;internal bool UsesReferenceKeys=>referenceKeys;
+        // Live slots and reusable holes are below this bound. Reserved capacity
+        // above it has never held a row.
+        internal int SlotLimit=>length;
         private static long Aligned(long bytes)=>checked((bytes+7L)/8L*8L);
         private static long Layout(int capacity)=>checked(Header+7*32L+Aligned((long)capacity*NavStorageLayout.ValueBytes(typeof(TKey)))+Aligned((long)capacity*NavStorageLayout.ValueBytes(typeof(TValue)))+Aligned(capacity)+3*Aligned(4L*capacity)+Aligned(8L*capacity));
         private NavigationCommandSlots(int capacity,bool referenceKeys):base(Layout(capacity))

@@ -8,6 +8,7 @@ using Spacewars.Simulation;
 using Spacewars.Runtime;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 
@@ -126,6 +127,212 @@ namespace Spacewars.Input.Tests
             var unchanged=Get<PlayableSnapshot>(seat,"view").Buildings.Single(b=>b.Id==own.Id);Assert.AreEqual(point.X,unchanged.Rally.X,.01);Assert.AreEqual(point.Z,unchanged.Rally.Z,.01);
             Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
+        [UnityTest]
+        public IEnumerator SharedRallyUsesEachProducersAdmissionAndKeepsLocalOwnersSeparate()
+        {
+            yield return StartOrdinary(2, configureRoster: roster => roster.Participants[0].DeviceId = 0);
+            var keyboardSeat = Seats[0];
+            var padSeat = Seats[1];
+            yield return BuildRallyFactory(padSeat);
+            var padView = Get<PlayableSnapshot>(padSeat, "view");
+            var factory = padView.Buildings.Single(b => b.Owner == padView.Owner && b.Kind == PlayableBuildingKind.Factory);
+            var headquarters = padView.Buildings.Single(b => b.Owner == padView.Owner && b.Kind == PlayableBuildingKind.Headquarters);
+            var site = padView.Sites.Single(s => s.Site.Id == headquarters.SiteId);
+            var slot = site.Site.Slots.First(s => !padView.Buildings.Any(b => b.SiteId == site.Site.Id && b.SlotId == s.Id));
+            PlayableSnapshot PadView() => Runtime.OfflineFrame.Views[padView.OwnerId];
+            var profile = Get<PlayableProfile>(padSeat, "profile");
+            yield return Wait(() => PadView().Credits >= profile.HangarCreditCost, "save credits for the hangar");
+            long sequence = Get<long>(padSeat, "sequence") + 1;
+            Put(padSeat, "sequence", sequence);
+            Assert.True(Runtime.TrySubmit(new PlayableCommand(padView.Generation, sequence, padView.OwnerId,
+                PlayableCommandKind.BuildAt, Array.Empty<int>(), siteId: site.Site.Id, slotId: slot.Id,
+                buildingKind: PlayableBuildingKind.Hangar, parentId: headquarters.Id)).Accepted);
+            PlayableCommandReceipt HangarReceipt() => Runtime.OfflineFrame.Receipts.Select(row => row.Receipt)
+                .FirstOrDefault(receipt => receipt.OwnerId == padView.OwnerId && receipt.Sequence == sequence);
+            yield return Wait(() => HangarReceipt() != null, "hangar construction receipt");
+            Assert.AreEqual(PlayableCommandStatus.Applied, HangarReceipt().Status, HangarReceipt().Message);
+            var deadline = Time.realtimeSinceStartup + (float)profile.HangarBuildSeconds + 15;
+            while (!PadView().Buildings.Any(b => b.Owner == padView.Owner && b.Kind == PlayableBuildingKind.Hangar &&
+                b.Phase == ConstructionPhase.Ready) && Time.realtimeSinceStartup < deadline)
+            {
+                Call(app, "UpdateFrame");
+                yield return null;
+            }
+            var hangar = PadView().Buildings.SingleOrDefault(b => b.Owner == padView.Owner &&
+                b.Kind == PlayableBuildingKind.Hangar && b.Phase == ConstructionPhase.Ready);
+            Assert.NotNull(hangar, "Hangar must be ready before rally input. " + string.Join("; ",
+                PadView().Buildings.Where(b => b.Owner == padView.Owner).Select(b => b.Kind + " " + b.Phase + " " + b.BlockedReason)));
+            yield return BuildRallyFactory(keyboardSeat);
+            var keyboardView = Get<PlayableSnapshot>(keyboardSeat, "view");
+            var keyboardFactory = keyboardView.Buildings.Single(b => b.Owner == keyboardView.Owner && b.Kind == PlayableBuildingKind.Factory);
+            PlayableBuildingSnapshot Building(int id) => PadView().Buildings.Single(b => b.Id == id);
+            PlayableBuildingSnapshot KeyboardFactory() => Runtime.OfflineFrame.Views[keyboardView.OwnerId].Buildings.Single(b => b.Id == keyboardFactory.Id);
+            bool At(PlayableBuildingSnapshot producer, NavPoint point) => producer.PrivateState.HasRally &&
+                Math.Abs(producer.Rally.X - point.X) < .02 && Math.Abs(producer.Rally.Z - point.Z) < .02;
+            bool Received(long order, PlayableCommandStatus status) => Runtime.OfflineFrame.Receipts.Any(r =>
+                r.Receipt.Sequence == order && r.Receipt.OwnerId == padView.OwnerId && r.Receipt.Status == status);
+            void SelectFactory(PlayableBootstrap seat, int id)
+            {
+                Selection(seat).Clear();
+                Selection(seat).Add(id);
+                Call(app, "UpdateFrame");
+            }
+            void CheckPadHints()
+            {
+                var root = Get<VisualElement>(padSeat, "root");
+                var hint = root.Q("rally-placement-hints");
+                Assert.AreEqual(DisplayStyle.Flex, hint.style.display.value);
+                Assert.IsTrue(hint.Query<Label>().ToList().Any(label => label.text == "Точка для всех"));
+                foreach (var label in hint.Query<Label>().ToList())
+                    Inside(root.worldBound, label.worldBound, label.text);
+                if (Get<bool>(padSeat, "mapOpen"))
+                {
+                    Rect frame = hint[0].worldBound;
+                    Assert.False(frame.Overlaps(Get<Button>(padSeat, "tacticalColorsToggle").worldBound));
+                    Assert.False(frame.Overlaps(Get<Button>(padSeat, "tacticalTeamToggle").worldBound));
+                }
+                Assert.IsNull(Get<VisualElement>(keyboardSeat, "root").Q("rally-placement-hints"));
+            }
+
+            SelectFactory(padSeat, factory.Id);
+            Call(padSeat, "ExecuteBattleAction", "rally", false, true);
+            var accepted = RallyTestTarget(padSeat, factory);
+            Call(padSeat, "FocusPadPoint", accepted);
+            Call(app, "UpdateFrame");
+            yield return null;
+            CheckPadHints();
+            yield return Capture("shared-rally-pad-field", captureChecks: CheckPadHints);
+            Call(padSeat, "FocusPadPoint", accepted);
+            Call(app, "UpdateFrame");
+            long before = Get<long>(padSeat, "sequence");
+            Tap(pads[1], pads[1].buttonWest);
+            Assert.AreEqual(before + 2, Get<long>(padSeat, "sequence"));
+            Assert.False(Get<bool>(padSeat, "battleRally"));
+            yield return Wait(() => At(Building(factory.Id), accepted) && At(Building(hangar.Id), accepted), "shared field rally");
+            Assert.False(KeyboardFactory().PrivateState.HasRally);
+
+            Call(padSeat, "ExecuteBattleAction", "rally", false, true);
+            Call(app, "UpdateFrame");
+            Tap(pads[1], pads[1].selectButton);
+            Assert.True(Get<bool>(padSeat, "mapOpen"));
+            // The authored basalt shoulder blocks ground movement while
+            // remaining well inside the playable airspace.
+            var foundry = (FoundryMap)profile.AuthoredMap;
+            var blocked = new NavPoint(45 * foundry.Scale, 0);
+            Assert.False(PadView().Geometry.IsFree(blocked, profile.TankCollisionRadius));
+            Assert.Less(Math.Abs(blocked.X), profile.ArenaHalfExtent - profile.HawkRadius);
+            PadCursor(padSeat, blocked);
+            Call(app, "UpdateFrame");
+            yield return null;
+            CheckPadHints();
+            yield return Capture("shared-rally-pad-tactical", captureChecks: CheckPadHints);
+            before = Get<long>(padSeat, "sequence");
+            Tap(pads[1], pads[1].buttonWest);
+            Assert.False(Get<bool>(padSeat, "mapOpen"));
+            Assert.False(Get<bool>(padSeat, "battleRally"));
+            Assert.AreEqual(before + 2, Get<long>(padSeat, "sequence"));
+            yield return Wait(() => At(Building(hangar.Id), blocked) &&
+                (Received(before + 1, PlayableCommandStatus.InvalidTarget) || Received(before + 2, PlayableCommandStatus.InvalidTarget)),
+                "shared rally with one rejection");
+            Assert.True(At(Building(factory.Id), accepted));
+            Assert.False(KeyboardFactory().PrivateState.HasRally);
+            Call(app, "UpdateFrame");
+            Assert.AreEqual("", Get<string>(padSeat, "notice"));
+
+            SelectFactory(keyboardSeat, keyboardFactory.Id);
+            yield return null;
+            var keyboardRoot = Get<VisualElement>(keyboardSeat, "root");
+            var mouseHint = keyboardRoot.Q<Label>("mouse-rally-hints");
+            Assert.AreEqual(DisplayStyle.Flex, mouseHint.style.display.value);
+            StringAssert.Contains("Alt + ПКМ", mouseHint.text);
+            Call(keyboardSeat, "ToggleMap");
+            yield return null;
+            Call(app, "UpdateFrame");
+            yield return null;
+            var keyboardPoint = RallyTestTarget(keyboardSeat, keyboardFactory);
+            var input = Get<PlayableInput>(keyboardSeat, "input");
+            Assert.AreEqual(DisplayStyle.Flex, mouseHint.style.display.value);
+            Assert.AreSame(Get<VisualElement>(keyboardSeat, "tacticalOverlay"), mouseHint.parent);
+            var screen = RallyMapScreen(keyboardSeat, 2, keyboardPoint);
+            Assert.AreEqual(2, Call(keyboardSeat, "MapAt", screen), "The mouse must target the live tactical map.");
+            Assert.True(Get<Camera>(keyboardSeat, "cameraView").pixelRect.Contains(screen));
+            Assert.True(input.CommandInputEnabled);
+            void AltClick(ushort buttons)
+            {
+                InputSystem.QueueStateEvent(input.AssignedKeyboard, new KeyboardState(Key.LeftAlt));
+                InputSystem.QueueStateEvent(input.AssignedMouse, new MouseState { position = screen, buttons = buttons });
+                InputSystem.QueueStateEvent(input.AssignedMouse, new MouseState { position = screen });
+                InputSystem.QueueStateEvent(input.AssignedKeyboard, new KeyboardState());
+                InputSystem.Update();
+                input.Poll();
+            }
+            long beforeMouse = Get<long>(keyboardSeat, "sequence");
+            AltClick(1);
+            Assert.True(Get<bool>(keyboardSeat, "signalWheelOpen"), "Alt+LMB must open the real signal wheel with a producer selected.");
+            AltClick(2);
+            Assert.False(Get<bool>(keyboardSeat, "signalWheelOpen"));
+            Assert.AreEqual(beforeMouse, Get<long>(keyboardSeat, "sequence"));
+            AltClick(2);
+            yield return Wait(() => At(KeyboardFactory(), keyboardPoint), "mouse shared tactical rally");
+            Assert.True(At(Building(factory.Id), accepted));
+            Assert.True(At(Building(hangar.Id), blocked));
+
+            yield return Capture("shared-rally-mouse-tactical", captureChecks: () =>
+                Inside(keyboardRoot.worldBound, mouseHint.worldBound, mouseHint.text));
+            Call(keyboardSeat, "CloseMap");
+            Call(keyboardSeat, "FocusPadPoint", keyboardFactory.Position);
+            Call(app, "UpdateFrame");
+            yield return null;
+            yield return Capture("shared-rally-mouse-field", captureChecks: () =>
+                Inside(keyboardRoot.worldBound, mouseHint.worldBound, mouseHint.text));
+            Runtime.RequestStop();
+            yield return Wait(() => Runtime.IsStopped, "stop");
+        }
+
+        [UnityTest]
+        public IEnumerator MatchNotificationClearsTheSelectionDockAndSharedMap()
+        {
+            yield return StartOrdinary(2, configureRoster: roster => roster.Participants[0].DeviceId = 0);
+            var seat = Seats[0];
+            yield return BuildRallyFactory(seat);
+            var view = Get<PlayableSnapshot>(seat, "view");
+            var factory = view.Buildings.Single(b => b.Owner == view.Owner && b.Kind == PlayableBuildingKind.Factory);
+            Selection(seat).Clear();
+            Selection(seat).Add(factory.Id);
+            Call(seat, "FocusPadPoint", factory.Position);
+            Call(app, "UpdateFrame");
+            yield return null;
+            void ShowNotice()
+            {
+                var current = Get<PlayableSnapshot>(seat, "view");
+                Put(seat, "view", current.WithMatchEvents(new[]
+                {
+                    new PlayableMatchEvent(900_001, current.Tick, current.Owner,
+                        MatchEventKind.BuildingCompleted, factory.Position)
+                }));
+                Call(seat, "UpdateMatchNotifications");
+            }
+            void Check()
+            {
+                var notice = Get<Label>(seat, "matchNotification");
+                var dock = Get<VisualElement>(seat, "armyRegion");
+                var map = Get<VisualElement>(app, "sharedMapFrame");
+                Assert.AreEqual("Здание готово", notice.text);
+                Assert.AreEqual(DisplayStyle.Flex, notice.style.display.value);
+                Assert.AreEqual(DisplayStyle.Flex, dock.style.display.value);
+                Assert.False(notice.worldBound.Overlaps(dock.worldBound));
+                Assert.False(notice.worldBound.Overlaps(Get<Button>(seat, "orbitalLevelButton").worldBound));
+                Assert.False(notice.worldBound.Overlaps(map.worldBound));
+                Inside(Get<VisualElement>(seat, "root").worldBound, notice.worldBound, notice.text);
+            }
+            ShowNotice();
+            yield return null;
+            Check();
+            yield return Capture("split-building-notification", ShowNotice, captureChecks: Check);
+            Runtime.RequestStop();
+            yield return Wait(() => Runtime.IsStopped, "stop");
+        }
+
         [UnityTest] public IEnumerator PadRallySendsNewTankToFlag()
         {
             yield return StartOrdinary(1);yield return BuildRallyFactory(app);var seat=Seats[0];var pad=pads[0];

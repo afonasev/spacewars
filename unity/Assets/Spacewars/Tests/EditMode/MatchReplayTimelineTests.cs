@@ -8,6 +8,23 @@ namespace Spacewars.Tests.EditMode
 {
     public sealed class MatchReplayTimelineTests
     {
+        [Test]
+        public void ReusedTrailRowsMatchIndependentPackingAfterExpiryAndReordering()
+        {
+            var samples = Enumerable.Range(0, 8).Select(i =>
+                new PlayableGroundTrail(new NavPoint(i, i + 1), new NavPoint(i + .5, i + 1),
+                    .5, i, 3 * i, PlayableEntityKind.Tank)).ToArray();
+            var packer = new MatchReplayTimeline.MatchReplayFrame.TrailPacker();
+            var histories = new[]
+            {
+                samples.Take(4).ToArray(), samples.Take(6).ToArray(), samples.Skip(2).ToArray(),
+                samples.Reverse().ToArray(), System.Array.Empty<PlayableGroundTrail>(), samples
+            };
+            var packed = histories.Select(rows => packer.Pack(rows)).ToArray();
+            for (int i = 0; i < histories.Length; i++)
+                CollectionAssert.AreEqual(new MatchReplayTimeline.MatchReplayFrame.TrailPacker().Pack(histories[i]), packed[i]);
+        }
+
         [TestCase(2, false)]
         [TestCase(8, false)]
         [TestCase(8, true)]
@@ -23,18 +40,18 @@ namespace Spacewars.Tests.EditMode
             try
             {
                 var metrics = new PlayableRuntimeMetrics(0, 0, 0, 0, 0);
-                PlayableSpectatorFrame WithTrail(PlayableSpectatorFrame frame)
+                PlayableSpectatorFrame WithTrail(PlayableSpectatorFrame frame, PlayableGroundTrail prior = null)
                 {
                     var trail = new PlayableGroundTrail(new NavPoint(-2.1234, 3.4567), new NavPoint(-1.9997, 3.8729),
                         .7123456, 32.13, frame.Overview.Tick, PlayableEntityKind.Tank);
-                    var rows = new[] { trail };
+                    var rows = prior == null ? new[] { trail } : new[] { prior, trail };
                     var players = frame.Players.ToArray();
                     players[1] = players[1].WithFrameTrails(rows);
                     return new PlayableSpectatorFrame(frame.Overview.WithFrameTrails(rows), players);
                 }
                 var first = WithTrail(authority.SpectatorSnapshot(1, RuntimeStatus.Running, false, metrics, null, configuration.Seed));
                 authority.Step(.1);
-                var second = WithTrail(authority.SpectatorSnapshot(2, RuntimeStatus.Running, false, metrics, null, configuration.Seed));
+                var second = WithTrail(authority.SpectatorSnapshot(2, RuntimeStatus.Running, false, metrics, null, configuration.Seed), first.Overview.GroundTrails[0]);
 
                 using var bytes = new MemoryStream();
                 using (var writer = new MatchReplayTimeline.Writer(bytes, legacy))
@@ -51,9 +68,23 @@ namespace Spacewars.Tests.EditMode
                 bytes.Position = 0;
                 using var timeline = new MatchReplayTimeline(bytes);
                 Assert.That(timeline.Count, Is.EqualTo(2));
+                if (!legacy)
+                {
+                    var projected = MatchReplayTimeline.MatchReplayFrame.Project(second, compact: true);
+                    Assert.AreEqual(LanJson.Write(projected), System.Text.Encoding.UTF8.GetString(timeline.ReadSerialized(1)),
+                        "The binary writer must restore the exact serialized projection.");
+                }
                 Assert.That(timeline.LastTick, Is.EqualTo(second.Overview.Tick));
                 AssertFrame(second, timeline.ReadAt(second.Overview.Tick + 10, viewerProfile, roster));
-                AssertFrame(first, timeline.ReadAt(first.Overview.Tick, viewerProfile, roster));
+                var restoredFirst = timeline.ReadAt(first.Overview.Tick, viewerProfile, roster);
+                AssertFrame(first, restoredFirst);
+                var restoredSecond = timeline.ReadAt(second.Overview.Tick, viewerProfile, roster);
+                AssertFrame(second, restoredSecond);
+                Assert.That(restoredSecond.Overview.Sites[0].Site, Is.SameAs(restoredFirst.Overview.Sites[0].Site));
+                Assert.That(restoredSecond.Overview.Sites[0].ControlledSeconds, Is.EqualTo(second.Overview.Sites[0].ControlledSeconds));
+                Assert.That(restoredSecond.Overview.GroundTrails[0], Is.SameAs(restoredFirst.Overview.GroundTrails[0]));
+                Assert.That(restoredSecond.Players[1].GroundTrails[0], Is.SameAs(restoredFirst.Players[1].GroundTrails[0]));
+                Assert.That(restoredSecond.Overview.GroundTrails[1], Is.Not.SameAs(restoredFirst.Overview.GroundTrails[0]));
 
                 using (var prefix = new MemoryStream())
                 {
@@ -97,6 +128,94 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
+        private sealed class DelayedReplayStream : MemoryStream
+        {
+            internal readonly System.Threading.ManualResetEventSlim Reading = new System.Threading.ManualResetEventSlim();
+            internal readonly System.Threading.ManualResetEventSlim Resume = new System.Threading.ManualResetEventSlim(true);
+            private readonly int renderingThread = System.Threading.Thread.CurrentThread.ManagedThreadId;
+
+            public override long Position
+            {
+                get => base.Position;
+                set
+                {
+                    if (!Resume.IsSet)
+                    {
+                        if (System.Threading.Thread.CurrentThread.ManagedThreadId == renderingThread)
+                            throw new System.InvalidOperationException("The render thread tried to read a replay frame.");
+                        Reading.Set();
+                        if (!Resume.Wait(5000)) throw new System.TimeoutException("Decoder stayed blocked.");
+                    }
+                    base.Position = value;
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) { Reading.Dispose(); Resume.Dispose(); }
+                base.Dispose(disposing);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SlowSequentialReadDoesNotBlockRenderingOrOverrideALaterSeek(bool legacy)
+        {
+            var configuration = OfflineParticipantAuthorityTests.Config(2);
+            var authority = new PlayableDomain(configuration.Profile, 1, configuration);
+            using var stream = new DelayedReplayStream();
+            try
+            {
+                using (var writer = new MatchReplayTimeline.Writer(stream, legacy))
+                    for (int i = 0; i < 5; i++)
+                    {
+                        var frame = authority.SpectatorSnapshot(i + 1, RuntimeStatus.Running, false,
+                            new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null, configuration.Seed);
+                        writer.Append(frame);
+                        authority.Step(.1);
+                    }
+
+                stream.Position = 0;
+                using var timeline = new MatchReplayTimeline(stream);
+                var playback = new MatchReplayPlayback(timeline, configuration.Profile, configuration.Roster.ToArray());
+                stream.Resume.Reset();
+                playback.Advance(.001);
+                Assert.That(stream.Reading.Wait(5000), Is.True, "Decode should start before the next recorded timestamp.");
+                double boundary = PlayableRuntime.MatchSecondsAt(timeline.TickAt(1));
+                playback.Advance(boundary);
+                Assert.That(playback.Position, Is.EqualTo(boundary));
+                Assert.That(playback.Frame.Overview.Tick, Is.EqualTo(timeline.TickAt(0)));
+                playback.SelectPerspective(PlayableOwner.Enemy);
+                var seek = playback.PrepareSeekAsync(playback.Duration);
+                Assert.That(seek.IsCompleted, Is.False);
+                stream.Resume.Set();
+                Assert.That(seek.Wait(5000), Is.True);
+                playback.ApplySeek(seek.Result);
+                Assert.That(playback.View.Tick, Is.EqualTo(timeline.LastTick));
+                Assert.That(playback.View.Owner, Is.EqualTo(PlayableOwner.Enemy));
+                Assert.That(playback.Paused, Is.True);
+
+                playback.Seek(0);
+                playback.SetPaused(false);
+                playback.Advance(0);
+                Assert.That(playback.PendingRead.Wait(5000), Is.True);
+                playback.Advance(boundary);
+                Assert.That(playback.View.Tick, Is.EqualTo(timeline.TickAt(1)));
+                Assert.That(playback.Position, Is.EqualTo(boundary));
+
+                Assert.That(playback.PendingRead.Wait(5000), Is.True);
+                playback.SetSpeed(4);
+                playback.Advance((playback.Duration - boundary) / playback.Speed);
+                Assert.That(playback.View.Tick, Is.EqualTo(timeline.LastTick));
+                Assert.That(playback.Paused, Is.True);
+            }
+            finally
+            {
+                stream.Resume.Set();
+                authority.DestroyOwnedNavigation();
+            }
+        }
+
         [Test]
         public void LibraryKeepsRenamedMatchAndReplacesOnlyTheUnsavedLastRecording()
         {
@@ -116,7 +235,7 @@ namespace Spacewars.Tests.EditMode
                     writer.Append(later);
                 }
                 var library = new MatchReplayLibrary(path);
-                MatchReplayLibrary.Recording Import(int day)
+                MatchReplayLibrary.Recording Import(int day, bool keep = false)
                 {
                     var match = new MatchReplayLibrary.Recording
                     {
@@ -140,7 +259,7 @@ namespace Spacewars.Tests.EditMode
                             new MatchReplayLibrary.Participant { Name = player.Id, Team = player.Team }).ToArray()
                     };
                     bytes.Position = 0;
-                    library.Import(match, bytes);
+                    library.Import(match, bytes, keep);
                     return match;
                 }
 
@@ -170,6 +289,11 @@ namespace Spacewars.Tests.EditMode
                     Assert.That(new MatchReplayTimeline(stream).LastTick, Is.EqualTo(frame.Overview.Tick));
                 }
                 Assert.That(reopened.Read().Entries[1].Match.Statistics.WinnerTeam, Is.EqualTo(3));
+                var delayed = Import(1);
+                var savedDelayed = Import(1, keep: true);
+                Assert.That(reopened.Read().Entries.Select(row => row.Match.Id),
+                    Is.EquivalentTo(new[] { third.Id, first.Id, savedDelayed.Id }));
+                Assert.Throws<FileNotFoundException>(() => reopened.Open(delayed.Id));
                 Assert.That(reopened.Delete(third.Id), Is.True);
                 Assert.That(reopened.Read().Last, Is.Null);
             }
@@ -180,8 +304,9 @@ namespace Spacewars.Tests.EditMode
             }
         }
 
-        [Test]
-        public void CaptureUsesThreadedAuthorityWithoutGrantingLiveSpectatorAccess()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void CaptureUsesThreadedAuthorityWithoutGrantingLiveSpectatorAccess(bool finishMatch)
         {
             var configuration = OfflineParticipantAuthorityTests.Config(2);
             using var runtime = new PlayableRuntime(configuration, 12, startPaused: true);
@@ -201,12 +326,14 @@ namespace Spacewars.Tests.EditMode
                 Assert.That(System.Threading.SpinWait.SpinUntil(() => runtime.IsPrepared || runtime.IsStopped, 10000), Is.True);
                 Assert.That(runtime.IsStopped, Is.False, runtime.Latest?.Failure);
                 Assert.Throws<System.ArgumentException>(() => runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId));
-                runtime.RequestFinish();
+                if (finishMatch) runtime.RequestFinish();
+                else runtime.RequestStop();
                 Assert.That(ready.Wait(10000), Is.True,
                     capture.Failure?.ToString() ?? runtime.Latest?.Failure ?? "Replay writer did not finish.");
                 Assert.That(result, Is.Not.Null);
                 Assert.That(saved.Overview.Tick, Is.EqualTo(result.Tick));
-                Assert.That(saved.Overview.Outcome, Is.EqualTo(PlayableMatchOutcome.ManuallyFinished));
+                Assert.That(saved.Overview.Outcome, Is.EqualTo(finishMatch
+                    ? PlayableMatchOutcome.ManuallyFinished : PlayableMatchOutcome.Playing));
                 Assert.That(saved.Players.Select(player => player.OwnerId),
                     Is.EqualTo(configuration.Roster.Select(player => player.Id)));
             }

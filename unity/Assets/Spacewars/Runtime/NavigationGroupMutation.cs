@@ -169,15 +169,31 @@ namespace Spacewars.Runtime
         private struct ContactOwnership
         {
             private NavigationCommandSlots<long,GroupOrderState> groups;
-            private int revision;
+            private NavigationCommandSlots<int,NavigationRequest> pending,probes;
+            private int groupRevision,pendingRevision,probeRevision;
 
             internal bool Check(NavigationSession session,NavigationCommandSlots<long,GroupOrderState> current)
             {
-                if(session.pending.Count!=0||session.probes.Count!=0)return session.CanOwnAdmissionProjection();
-                if(ReferenceEquals(current,groups)&&current.Revision==revision)return true;
+                var currentPending=session.pending as NavigationCommandSlots<int,NavigationRequest>;
+                var currentProbes=session.probes as NavigationCommandSlots<int,NavigationRequest>;
+                // A populated compatibility backing has no owned-slot revision.
+                if(currentPending==null&&session.pending.Count!=0||currentProbes==null&&session.probes.Count!=0)
+                    return session.CanOwnAdmissionProjection();
+
+                int nextPendingRevision=currentPending?.Revision??0;
+                int nextProbeRevision=currentProbes?.Revision??0;
+                if(ReferenceEquals(current,groups)&&current.Revision==groupRevision&&
+                    ReferenceEquals(currentPending,pending)&&nextPendingRevision==pendingRevision&&
+                    ReferenceEquals(currentProbes,probes)&&nextProbeRevision==probeRevision)
+                    return true;
+
                 if(!session.CanOwnAdmissionProjection())return false;
                 groups=current;
-                revision=current.Revision;
+                pending=currentPending;
+                probes=currentProbes;
+                groupRevision=current.Revision;
+                pendingRevision=nextPendingRevision;
+                probeRevision=nextProbeRevision;
                 return true;
             }
         }

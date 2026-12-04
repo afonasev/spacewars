@@ -4,6 +4,42 @@ namespace Spacewars.Runtime
 {
     internal sealed partial class PlayableDomain
     {
+        private readonly System.Collections.Generic.Dictionary<(int Factory,PlayableEntityKind Kind),
+            (bool Clear,NavPoint Exit,double Length)> movementRollouts = new();
+        private bool observingMovementRollouts;
+
+        private void StepGroundNavigation(double dt)
+        {
+            observingMovementRollouts=true;
+            try { navigation.Step(dt); }
+            finally
+            {
+                observingMovementRollouts=false;
+                movementRollouts.Clear();
+            }
+        }
+
+        private bool TryGroundProductionRollout(Building factory,PlayableEntityKind kind,double radius,
+            out NavPoint exit,out double length)
+        {
+            if(!observingMovementRollouts)
+                return TryFactoryRollout(factory,kind,radius,out exit,out length);
+
+            // The navigation step runs before economy changes the building,
+            // order or rollout. Only reuse the immutable geometry result.
+            // Apron occupancy, parking and movement are still queried per unit.
+            var key=(factory.Id,kind);
+            if(!movementRollouts.TryGetValue(key,out var rollout))
+            {
+                bool clear=TryFactoryRollout(factory,kind,radius,out exit,out length);
+                rollout=(clear,exit,length);
+                movementRollouts.Add(key,rollout);
+            }
+            exit=rollout.Exit;
+            length=rollout.Length;
+            return rollout.Clear;
+        }
+
         private NavPoint? GroundProductionEscape(NavUnit actor)
         {
             if(!units.TryGetValue(actor.Id,out var unit)||Materializing(unit)||Frozen(unit))return null;
@@ -22,7 +58,7 @@ namespace Spacewars.Runtime
                 double apron=profile.DefaultRallyDistance;
                 if(!releaseReady&&Distance(actor.Position,b.Position)>2*apron+FactoryReleaseRules.ExitDistance(profile,kind))continue;
                 double unitRadius=PlayableUnitRules.Radius(profile,kind);
-                if(!TryFactoryRollout(b,kind,unitRadius,out var exit,out double length))continue;
+                if(!TryGroundProductionRollout(b,kind,unitRadius,out var exit,out double length))continue;
                 double radius=actor.Radius+unitRadius+profile.FactoryAssemblyGap;
                 bool inCorridor=SegmentDistance(actor.Position,b.Position,exit)<radius;
                 if(!inCorridor)
@@ -215,7 +251,7 @@ namespace Spacewars.Runtime
             navigation.Crowd.TryGet(id,out var actor);actor.Heading=b.Heading;units[id].Turret=b.Heading;
             // Single owner-thread boundary: the same new Unit now participates in
             // commands, target selection, direct/AoE damage and weapons.
-            CompleteProduced(id,b.HasRally?(NavPoint?)b.Rally:null,b.Owner,order.Kind);
+            CompleteProducedAt(id,b.HasRally?(NavPoint?)b.Rally:null,b.Owner,order.Kind,RallySurface(b));
             Sound(PlayableSoundKind.ProductionComplete,b.Position,order.Kind,b.Owner,true,notificationPoint:exit);
             b.Orders.RemoveAt(0);b.LaunchedId=id;b.LaunchPhase=FactoryReleaseRules.Closing;b.LaunchTime=0;
         }

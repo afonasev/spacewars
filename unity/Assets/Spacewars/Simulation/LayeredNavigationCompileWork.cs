@@ -112,6 +112,19 @@ namespace Spacewars.Simulation
             var node=root;while(node!=null){int left=C(node.Left);if(index==left)return new KeyValuePair<TKey,TValue>(node.Key,node.Value);if(index<left)node=node.Left;else{index-=left+1;node=node.Right;}}
             throw new InvalidOperationException("Dictionary rank differs from its immutable count.");
         }
+        // An order-independent observer can walk the live tree directly,
+        // without looking up historical keys in the insertion-order list.
+        internal TResult FoldValues<TResult>(TResult seed,Func<TResult,TValue,TResult> fold)
+            =>FoldValues(root,seed,fold);
+        // A fork can share the same live values even when its insertion-key
+        // history or the surrounding publication changes.
+        internal Node SealedValueRoot=>frozen?root:null;
+        private static TResult FoldValues<TResult>(Node node,TResult result,Func<TResult,TValue,TResult> fold)
+        {
+            if(node==null)return result;
+            result=FoldValues(node.Left,result,fold);
+            return FoldValues(node.Right,fold(result,node.Value),fold);
+        }
         public int Count=>C(root);
         internal long CommittedStorageBytes(int keyBytes)=>checked(StorageBytes+NavStorageLayout.Charge(NodeBytes)*Count+(order?.CommittedStorageBytes(keyBytes)??0));
         // A mutation retains its previous root during preparation. Reserve every
@@ -622,7 +635,19 @@ namespace Spacewars.Simulation
             }catch{work.ReleaseStorage();throw;}
         }
         internal static NavLocation CanonicalLocation(ILayeredNavigationProvider provider,NavLocation location)
-        {if(location.SurfaceId==null)return location;foreach(var surface in provider.Surfaces)if(surface.Id==location.SurfaceId)return surface.OwnedLocation(location.Position);throw new ArgumentException("Unknown checkpoint surface.");}
+        {
+            var id=location.SurfaceId;
+            if(id==null)return location;
+            if(provider is PartitionNavigationProvider partition){
+                if(partition.TryGetSurface(id,out var surface))return surface.OwnedLocation(location.Position);
+            }else if(provider is LayeredNavigationProvider layered){
+                if(layered.TryGetSurface(id,out var surface))return surface.OwnedLocation(location.Position);
+            }else{
+                foreach(var surface in provider.Surfaces)
+                    if(surface.Id==id)return surface.OwnedLocation(location.Position);
+            }
+            throw new ArgumentException("Unknown checkpoint surface.");
+        }
         private static NavGraphArc CanonicalArc(ILayeredNavigationProvider provider,NavGraphArc arc)
         {
             if(arc.NameReference.Owner!=null&&!ReferenceEquals(arc.PortalId,arc.NameReference.Resolve()))throw new ArgumentException("Contradictory checkpoint arc name.");

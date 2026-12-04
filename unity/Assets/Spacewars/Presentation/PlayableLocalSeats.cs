@@ -213,7 +213,7 @@ namespace Spacewars.Presentation
         private void BindLocalKeyboardInput()
         {
             input.Select=Select;input.Order=Order;input.Stop=()=>Submit(PlayableCommandKind.Stop);input.Hold=()=>Submit(PlayableCommandKind.Hold);
-            input.CancelContext=()=>{if(CancelScanTarget())return true;if(CancelTeamSignal())return true;if(mapOpen){CloseMap();return true;}return CloseBattleContext();};input.TogglePause=()=>Pause(LanMatch?!(localCoordinator??this).menuPaused:!paused);input.Restart=Restart;input.FocusLost=()=>{var coordinator=localCoordinator??this;if(!coordinator.LanMatch&&!coordinator.battleHudUnattended&&!coordinator.routePerformanceEvidence)Pause(true);};
+            input.CancelContext=()=>{if(ReturnFromResultOverview())return true;if(CancelScanTarget())return true;if(CancelTeamSignal())return true;if(mapOpen){CloseMap();return true;}return CloseBattleContext();};input.TogglePause=()=>Pause(LanMatch?!(localCoordinator??this).menuPaused:!paused);input.Restart=Restart;input.FocusLost=()=>{var coordinator=localCoordinator??this;if(!coordinator.LanMatch&&!coordinator.battleHudUnattended&&!coordinator.routePerformanceEvidence)Pause(true);};
             input.IsPointerOverUi=OverUi;input.IsKeyboardInUi=()=>MenuOwnsInput||root?.focusController?.focusedElement is VisualElement focused&&root.Contains(focused)&&(focused is Button||focused is TextField);
             input.MapAt=MapAt;input.MapSelect=MapSelect;input.MapPan=PanMap;input.MapOrder=MapOrder;input.ToggleMap=ToggleMap;input.CloseMap=()=>{if(!lanSignalMap)CloseMap();};input.Pan=Pan;input.Zoom=Zoom;input.Drag=DrawDrag;BindKeyboardCommands();BindChatInput();
             input.AttackModeChanged=active=>{commandCursor?.Set(false);notice="";};
@@ -268,9 +268,9 @@ namespace Spacewars.Presentation
             {
                 seat.RefreshLocalKeyboardBinding();seat.ownerFrame=frame;seat.spectatorFrame=spectatorFrame;seat.spectatorRate=spectatorRate;seat.view=spectatorMode?spectatorFrame.Perspective(seat.spectatorPerspective):frame.Views[seat.LocalOwnerId];seat.paused=paused;seat.restarting=restarting;seat.quitting=quitting;
                 seat.DrainHumanOrders();
-                seat.input.WorldInputEnabled=!seat.BotSeat&&seat.SeatReady&&!paused&&!preparing&&!returningToLobby&&!restarting&&!quitting&&seat.view.Outcome==PlayableMatchOutcome.Playing&&!ResultsVisible;
-                seat.input.CommandInputEnabled=seat.input.WorldInputEnabled&&!seat.spectatorMode&&seat.matchSetup?.Spectator!=true;
-                seat.input.InspectionInputEnabled=seat.spectatorMode;
+                seat.input.WorldInputEnabled=!seat.BotSeat&&seat.SeatReady&&!paused&&!preparing&&!returningToLobby&&!restarting&&!quitting&&(seat.view.Outcome==PlayableMatchOutcome.Playing||resultOverview)&&!ResultsVisible;
+                seat.input.CommandInputEnabled=seat.input.WorldInputEnabled&&seat.view.Outcome==PlayableMatchOutcome.Playing&&!seat.view.OwnerEliminated&&!seat.spectatorMode&&seat.matchSetup?.Spectator!=true;
+                seat.input.InspectionInputEnabled=seat.ViewingField;
                 seat.RebindPresentation();seat.Render();seat.UpdateHud();seat.UpdateMaps();seat.UpdateTeamSignalPresentation();seat.UpdateScanPresentation();seat.ObserveScanReceipts(receipts);seat.UpdateMatchNotifications();seat.UpdateLifecycleMarkers();seat.UpdateIncomeMarkers();seat.PollBattleController();seat.UpdateKeyboardPresentation();seat.UpdateBotCamera();seat.UpdateOrderMarkers(receipts.Where(r=>r.OwnerId==seat.LocalOwnerId).ToArray());if(seat.orbitalOpen)seat.orbitalModal.BringToFront();
             }
             UpdateSharedLocalMap(frame);

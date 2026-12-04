@@ -3,31 +3,30 @@
 
 float _FrontierWetness;
 
-// Use the same URP cone, range and light list as the Lit armor above these receivers.
+// Keep in sync with BuildingFloodlights.MaxGroundBeams. Terrain receivers
+// span several bases, so the Forward per-renderer list can omit a nearby beam.
+int _BuildingGroundLightCount;
+float4 _BuildingGroundLightPosition[192];
+float4 _BuildingGroundLightDirection[192];
+half4 _BuildingGroundLightCone[192];
+half4 _BuildingGroundLightColor;
+
 half3 FrontierLocalIrradiance(float3 positionWS, half3 normalWS)
 {
     half3 irradiance = 0;
-#if defined(_ADDITIONAL_LIGHTS)
-    uint count = GetAdditionalLightsCount();
-    for (uint index = 0; index < count; ++index)
+    UNITY_LOOP for (int index = 0; index < _BuildingGroundLightCount; ++index)
     {
-        // Only spotlights wash the ground. Point lamps keep their existing material response.
-        int lightIndex = GetPerObjectLightIndex(index);
-#if USE_STRUCTURED_BUFFER_FOR_LIGHT_DATA
-        float4 position = _AdditionalLightsBuffer[lightIndex].position;
-        half4 attenuation = _AdditionalLightsBuffer[lightIndex].attenuation;
-#else
-        float4 position = _AdditionalLightsPosition[lightIndex];
-        half4 attenuation = _AdditionalLightsAttenuation[lightIndex];
-#endif
-        // Large ground meshes span the map. Most fragments lie outside each lamp's range.
-        float3 delta = position.xyz - positionWS;
-        float distanceSqr = dot(delta, delta);
-        UNITY_BRANCH if (attenuation.z <= 0 || distanceSqr * attenuation.x >= 1.0) continue;
-        Light localLight = GetAdditionalPerObjectLight(lightIndex, positionWS);
-        irradiance += localLight.color * localLight.distanceAttenuation * saturate(dot(normalWS, localLight.direction));
+        float4 source = _BuildingGroundLightPosition[index];
+        float3 delta = source.xyz - positionWS;
+        float distanceSqr = max(dot(delta, delta), HALF_MIN);
+        UNITY_BRANCH if (distanceSqr * source.w >= 1.0) continue;
+        half3 direction = half3(delta * rsqrt(distanceSqr));
+        float distanceAttenuation = DistanceAttenuation(distanceSqr, half2(source.w, 0));
+        float4 aim = _BuildingGroundLightDirection[index];
+        half angleAttenuation = AngleAttenuation(aim.xyz, direction, _BuildingGroundLightCone[index].xy);
+        half3 color = _BuildingGroundLightColor.rgb * aim.w;
+        irradiance += color * (distanceAttenuation * angleAttenuation * saturate(dot(normalWS, direction)));
     }
-#endif
     return irradiance;
 }
 

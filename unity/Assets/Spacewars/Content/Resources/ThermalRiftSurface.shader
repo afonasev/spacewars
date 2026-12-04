@@ -3,6 +3,10 @@ Shader "Spacewars/ThermalRiftSurface"
     Properties
     {
         _Stone("Rock",2D)="gray"{} _StoneB("Rock B",2D)="gray"{} _StoneC("Rock C",2D)="gray"{}
+        _Earth("Thawed soil",2D)="gray"{} _EarthB("Thawed soil B",2D)="gray"{} _EarthC("Thawed soil C",2D)="gray"{}
+        _ThawedSoil("Geothermal soil centre and radii",Vector)=(43.5,-82,11,12)
+        _PolarRoadWidths("Cleared and shoulder half-widths",Vector)=(2.3,3.2,0,0)
+        _RoadMask("Polar road coverage",2D)="black"{}
         _FogMask("Team fog",2D)="black"{} _FogBounds("Map half extent",Vector)=(100,100,0,0)
         _FogColor("Fog",Color)=(0,0,0,1)
     }
@@ -17,15 +21,20 @@ Shader "Spacewars/ThermalRiftSurface"
             #pragma fragment frag
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "FrontierMaterialLighting.hlsl"
+            #include "PolarYard.hlsl"
+            TEXTURE2D(_RoadMask); SAMPLER(sampler_RoadMask);
             TEXTURE2D(_Stone); SAMPLER(sampler_Stone); TEXTURE2D(_StoneB); TEXTURE2D(_StoneC);
+            TEXTURE2D(_Earth); TEXTURE2D(_EarthB); TEXTURE2D(_EarthC);
             TEXTURE2D(_FogMask); SAMPLER(sampler_FogMask);
             CBUFFER_START(UnityPerMaterial)
-            float4 _FogColor, _FogBounds;
+            float4 _FogColor, _FogBounds, _ThawedSoil, _PolarRoadWidths;
             CBUFFER_END
-            struct V {float4 pos:SV_POSITION; float3 world:TEXCOORD0; float3 normal:TEXCOORD1; half4 color:COLOR; float role:TEXCOORD2;};
+            struct V {float4 pos:SV_POSITION; float3 world:TEXCOORD0; float3 normal:TEXCOORD1; half4 color:COLOR; float role:TEXCOORD2; float4 yard:TEXCOORD3;};
             V vert(float4 p:POSITION,float3 n:NORMAL,half4 color:COLOR,float2 role:TEXCOORD1)
             {
                 V o; o.world=TransformObjectToWorld(p.xyz); o.pos=TransformWorldToHClip(o.world);
+                o.yard=float4(p.xz,length(TransformObjectToWorldDir(float3(1,0,0),false)),length(TransformObjectToWorldDir(float3(0,0,1),false)));
                 o.normal=TransformObjectToWorldNormal(n); o.color=color; o.role=role.x; return o;
             }
             half4 frag(V i):SV_Target
@@ -47,7 +56,23 @@ Shader "Spacewars/ThermalRiftSurface"
                     clip(coverage-screenNoise);
                 }
                 float3 color=SRGBToLinear(i.color.rgb);
-                if(i.role<.5 && n.y<.55)
+                if(i.role < -7.5)
+                {
+                    color=PolarYardSurface(i.yard.xy,i.yard.zw,grain*6,-i.role);
+                }
+                else if(i.role < -2.5)
+                {
+                    float weather=SAMPLE_TEXTURE2D(_StoneB,sampler_Stone,i.world.xz*.029).r;
+                    float dust=smoothstep(.13,.33,weather+.12*grain);
+                    color=lerp(float3(.26,.30,.33),float3(.45,.51,.55),dust)*(.95+.20*grain);
+                }
+                else if(i.role < -1.5)
+                {
+                    float bedding=i.world.y*2.9+dot(i.world.xz,float2(.14,-.10))+grain*.75;
+                    float seam=1-smoothstep(.03,.16,abs(frac(bedding)-.5));
+                    color=color*(.86+.62*grain)+float3(.025,.077,.081)*seam*smoothstep(.07,.20,blend+grain*.32);
+                }
+                else if(i.role<.5 && n.y<.55)
                 {
                     float band=sin(i.world.y*2.7+uv.x*.15+grain*5);
                     float ice=smoothstep(.15,.43,blend+grain*.36)*smoothstep(-16,4,i.world.y);
@@ -57,21 +82,55 @@ Shader "Spacewars/ThermalRiftSurface"
                 {
                     float drift=sin(uv.y*1.45+uv.x*.21+blend*18);
                     // Interpolate the height tint continuously through the ramp and dust the windswept stone.
-                    if(ax.y>.94 && i.world.y>=0 && i.world.y<=9.01)
-                        color=lerp(float3(.45,.55,.68),float3(.78,.83,.88),smoothstep(0,9,i.world.y));
+                    float3 terrace=float3(.45,.55,.68);
+                    color=i.world.y<0
+                        ? lerp(float3(.29,.41,.53),terrace,smoothstep(-4,0,i.world.y))
+                        : lerp(terrace,float3(.82,.87,.92),smoothstep(0,8,i.world.y));
                     float wind=SAMPLE_TEXTURE2D(_StoneC,sampler_Stone,uv*float2(.037,.017)+float2(.31,.2)).r;
                     float scour=smoothstep(.15,.32,wind+grain*.16)*(.40+.30*smoothstep(18,35,abs(i.world.x)));
                     color=lerp(color,color*float3(.51,.58,.67),scour);
                     color*=.93+.18*grain+.055*drift;
+                    if(i.role<-.5)color*=float3(.88,.93,.97);
                     // Thawed iron-rich ground around the turbine foundations.
-                    float pool=1-smoothstep(.62,1.06,length((i.world.xz-float2(-34,-80))/float2(18,12))+grain*.28);
-                    color=lerp(color,float3(.36,.19,.075)*(1+grain),pool*.88);
+                    float radius=length((float2(abs(i.world.x),i.world.z)-_ThawedSoil.xy)/_ThawedSoil.zw);
+                    float pool=1-smoothstep(.62,1.06,radius+(grain-.5)*abs(radius-.84)*.28);
+                    if(pool>0){
+                        float3 earth=lerp(lerp(SAMPLE_TEXTURE2D(_Earth,sampler_Stone,detail).rgb,
+                             SAMPLE_TEXTURE2D(_EarthB,sampler_Stone,detail).rgb,smoothstep(.10,.125,blend)),
+                             SAMPLE_TEXTURE2D(_EarthC,sampler_Stone,detail).rgb,smoothstep(.17,.195,blend));
+                        color=lerp(color,float3(.36,.19,.075)*(.74+1.9*earth),pool);
+                    }
+                    if(i.role>-.5 && n.y>.55)
+                    {
+                        float4 road=SAMPLE_TEXTURE2D(_RoadMask,sampler_RoadMask,float2(abs(i.world.x)/_FogBounds.x,.5+i.world.z/(2*_FogBounds.y)));
+                        // R falls from one at the centre to zero at the outer shoulder.
+                        // Leave the rolled snow shoulder receptive to fresh tracks.
+                        float distanceFromAxis=(1-road.r)*_PolarRoadWidths.y;
+                        float slabCover=1-smoothstep(-.06,.06,distanceFromAxis-_PolarRoadWidths.x);
+                        float shoulder=smoothstep(.01,.20,road.r);
+                        color=lerp(color,color*.85+float3(.025,.034,.045),shoulder);
+                        float2 phase=road.gb*2-1;
+                        float across=(2*road.a-1)*_PolarRoadWidths.y;
+                        float seamWave=across>0 ? phase.x : -phase.x;
+                        float endJoint=smoothstep(.976,.999,seamWave);
+                        float centreJoint=1-smoothstep(.025,.08,abs(across));
+                        float grit=saturate(grain*4);
+                        float wheels=1-smoothstep(.16,.42,abs(abs(across)-.91));
+                        float3 slab=lerp(float3(.105,.142,.170),float3(.185,.222,.241),grit);
+                        slab*=1-.16*wheels-.35*max(endJoint,centreJoint);
+                        float edgeFrost=smoothstep(1.34,2.22,distanceFromAxis)*(.20+.48*grit);
+                        slab=lerp(slab,float3(.46,.56,.63),edgeFrost);
+                        float stripe=(1-smoothstep(.035,.105,abs(distanceFromAxis-1.95)))*smoothstep(.15,.55,phase.y);
+                        slab=lerp(slab,float3(.48,.44,.32),stripe*.66);
+                        color=lerp(color,slab,slabCover);
+                    }
                 }
                 else color*=.9+.32*grain;
                 Light sun=GetMainLight(TransformWorldToShadowCoord(i.world));
                 float3 lit=color*(float3(.57,.64,.76)+.65*saturate(dot(n,sun.direction))*sun.color*sun.shadowAttenuation);
                 if(i.role>2.5&&i.role<3.5)lit+=color*.6;
                 if(i.role>3.5)lit=color*(.79+blend*.38+grain*.1);
+                if(i.role<4.5)lit+=color*FrontierLocalIrradiance(i.world,n);
                 float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,i.world.xz/(2*_FogBounds.xy)+.5).r;
                 return half4(lerp(lit,_FogColor.rgb,fog),1);
             }

@@ -124,7 +124,7 @@ namespace Spacewars.Runtime
         private bool? TryPublishOwnedResultBatch(NavigationPreparedAnswerNames names,double dt,bool allowComposedMovement=true,bool resultOnly=false,NavMotionWorkspace motionWorkspace=null,bool requireTrafficFrame=false)
         {
             LastResultBatchFailure=null;LastResultBatchStage=0;LastResultBatchSourceReason=0;LastResultBatchDetail=null;
-            if(names==null||names.Single&&!resultOnly)return null;
+            if(names==null||names.Single&&!resultOnly||names.PreserveAnswerQueue&&(!allowComposedMovement||resultOnly||!requireTrafficFrame||motionAuthority==null))return null;
             int actors,attempts,groupCount,leases,heldGoals=0;bool heldPrefix=false;long publication;
             using(EnterTransport()){
                 if(!AnswerNamesSourceCurrent(names))return ResultBatchFalse(101,"initial-answer-names");
@@ -167,7 +167,8 @@ namespace Spacewars.Runtime
                         !Crowd.TryGet(request.Entity,out var actor)||
                         Math.Abs(actor.Position.X-request.Start.X)<=1e-4&&Math.Abs(actor.Position.Z-request.Start.Z)<=1e-4)return null;
                 }
-                c=PreparedResultBatch.Create(names.Answers.Length,actors,attempts,names.Single?(names.BarrierCount>0?0:1):names.SourceAnswerCount,groupCount,scope.OwnedReservation(),heldGoals,leases);c.ResultOnly=resultOnly;c.HasHeldPrefix=heldPrefix;c.Names=NavPhysicalMacro.Acquire(c,names);
+                int drained=names.PreserveAnswerQueue?0:names.Single?(names.BarrierCount>0?0:1):names.SourceAnswerCount;
+                c=PreparedResultBatch.Create(names.Answers.Length,actors,attempts,drained,groupCount,scope.OwnedReservation(),heldGoals,leases);c.ResultOnly=resultOnly;c.HasHeldPrefix=heldPrefix;c.Names=NavPhysicalMacro.Acquire(c,names);
                 using(EnterTransport()){
                     if(!AnswerNamesSourceCurrent(names)||actors!=Crowd.Units.Count||attempts!=liveArrivalTables.Count||groupCount!=groups.Count||leases!=(liveArrivalLeaseTable?.Count??0))return ResultBatchFalse(103,"capture-counts-or-answer-names");
                     c.Host=NavPhysicalMacro.Acquire(c,committedHostRoot);c.PhysicalCommutation=c.Host!=null&&!UseLegacyHost&&!resultOnly&&!heldPrefix;c.Pending=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,NavigationRequest>)pending);c.PendingRevision=c.Pending.Revision;c.Allocating=NavPhysicalMacro.Acquire(c,(NavigationCommandSlots<int,NavigationRequest>)allocating);c.AllocatingRevision=c.Allocating.Revision;
@@ -214,7 +215,11 @@ namespace Spacewars.Runtime
                 c.NextPending?.Seal();c.NextProbes?.Seal();c.NextLedger?.Seal();c.NextFailures?.Seal();c.NextGoals?.Seal();c.NextReservations?.Seal();c.NextArrival?.SealPrepared();c.NextQueue?.SealForUse(scope.OwnedReservation());c.SealDestinations();scope.Attach(c);
                 Action<object> publish=_=>{EnterMotionPublication(publicationRecord,adoption);long before=GC.GetAllocatedBytesForCurrentThread();using(var requests=Requests.EnterPreparedWrite())using(var mailbox=Answers.EnterPreparedWrite()){
                     if(c.PhysicalCommutation&&!c.ComposedMovement||!ResultBatchSourceCurrent(c)||scope.IsCancelled||authorityOperationIdentity>long.MaxValue-(names.Answers.Length==0?3:4)-c.ExtraOperations||AppliedResults>int.MaxValue-c.ReadyCount||RejectedResults>int.MaxValue-c.RejectedCount||OwnedReadyPublications>int.MaxValue-c.ReadyCount||OwnedProbeAnswerPublications>int.MaxValue-c.ProbeCount||OwnedDiscardPublications>int.MaxValue-c.DiscardCount||names.Answers.Length>0&&OwnedResultBatchPublications==int.MaxValue)throw new InvalidOperationException("Prepared result batch lost its final source.");
-                    if(names.Single){if(names.BarrierCount==0)mailbox.ValidateTakeOne(names.MailboxRevision,names.SourceAnswerCount,c.MailboxRetired);}else mailbox.ValidateTakeBatch(names.MailboxRevision,names.SourceAnswerCount,names.Answers,names.BarrierCount,c.MailboxRetired);ValidateResultFailurePublication(c);
+                    if(!names.PreserveAnswerQueue){
+                        if(names.Single){if(names.BarrierCount==0)mailbox.ValidateTakeOne(names.MailboxRevision,names.SourceAnswerCount,c.MailboxRetired);}
+                        else mailbox.ValidateTakeBatch(names.MailboxRevision,names.SourceAnswerCount,names.Answers,names.BarrierCount,c.MailboxRetired);
+                    }
+                    ValidateResultFailurePublication(c);
                     if(c.ReissueCount>0)requests.ValidateAppendBatch(c.RequestRevision,c.RequestCount,c.ReissueCount,groupCommandBacking.Mailbox,groupCommandBacking.MailboxOwners,c.RequestValidator,c.RequestTransfer);
                     var token=ObserveLiveWriteToken();
                     for(int g=0;g<c.GroupCount;g++){
@@ -246,7 +251,11 @@ namespace Spacewars.Runtime
                         if(op.Kind==ResultOperationKind.Failure)ApplyResultFailureNoThrow(c,i);
                         if(op.Kind!=ResultOperationKind.Probe){c.RetiredTracking[i]=ExtractAnswerChargeNoThrow(answer);c.RetiredTransport[i]=transportOwner.ConsumePreparedNoThrow(request);}
                     }
-                    if(names.Single){if(names.BarrierCount>0)c.RetiredBarrier=TakeBarrierAnswerNoThrow(names.BarrierIndex);else mailbox.TakeOneNoThrow(c.MailboxRetired);}else{c.RetiredBarrier=TakeAllBarrierAnswersNoThrow();mailbox.TakeBatchNoThrow(c.MailboxRetired);}answerCorridorBytes=c.AnswerBytes;installedCorridorBytes=c.CorridorBytes;installedGeometryBytes=c.GeometryBytes;
+                    if(!names.PreserveAnswerQueue){
+                        if(names.Single){if(names.BarrierCount>0)c.RetiredBarrier=TakeBarrierAnswerNoThrow(names.BarrierIndex);else mailbox.TakeOneNoThrow(c.MailboxRetired);}
+                        else{c.RetiredBarrier=TakeAllBarrierAnswersNoThrow();mailbox.TakeBatchNoThrow(c.MailboxRetired);}
+                    }
+                    answerCorridorBytes=c.AnswerBytes;installedCorridorBytes=c.CorridorBytes;installedGeometryBytes=c.GeometryBytes;
                     ApplyResultBatchRetirementsNoThrow(c);UnreachableResults+=c.UnreachableCount;OwnedOrdinaryFailurePublications+=c.FailureCount-c.InvalidReadyCount;
                     if(c.ResultOnly){if(PublishAdmissionOwnerNoThrow(c.HeldAdmission))c.HeldAdmission=null;authorityOperationIdentity=names.Operation+3+c.ExtraOperations;}ApplyResultMovementNoThrow(c);AppliedResults+=c.ReadyCount;RejectedResults+=c.RejectedCount;OwnedReadyPublications+=c.ReadyCount;OwnedProbeAnswerPublications+=c.ProbeCount;OwnedDiscardPublications+=c.DiscardCount;if(c.HasCorridorDiagnostic)LastCorridorFailure=c.CorridorDiagnostic;if(names.Answers.Length>0)OwnedResultBatchPublications++;c.TransferNoThrow();CompleteMotionPublication(publicationRecord,adoption);
                     long allocated=GC.GetAllocatedBytesForCurrentThread()-before;if(names.Answers.Length>0)LastOwnedResultBatchPublicationAllocatedBytes=allocated;if(c.ReadyCount>0)LastOwnedReadyPublicationAllocatedBytes=allocated;if(c.ProbeCount>0)LastOwnedProbeAnswerPublicationAllocatedBytes=allocated;if(c.DiscardCount>0)LastOwnedDiscardPublicationAllocatedBytes=allocated;if(c.FailureCount>0)LastOwnedOrdinaryFailurePublicationAllocatedBytes=allocated;if(c.ComposedMovement)LastOwnedMovementPublicationAllocatedBytes=allocated;

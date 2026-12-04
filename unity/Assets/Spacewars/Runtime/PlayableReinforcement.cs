@@ -118,15 +118,14 @@ namespace Spacewars.Runtime
             RefreshVision();
             var vision = Vision(owner);
             double radius = PlayableUnitRules.Radius(profile, wave.Kind);
-            if (!navigation.Crowd.Locate(command.Target, 0, out var center) || !vision.IsVisible(command.Target))
+            if (!OrbitalRepairNanobots.TryLocate(profile,command.Target,command.TargetLocation,out var center) || !vision.IsVisible(command.Target))
                 return PlayableCommandStatus.InvalidTarget;
 
             double clearance = OrbitalData.orbitalReinforcementClearance;
             int layer = navigation.Crowd.PhysicalLayer(center);
             bool Fits(NavPoint point)
             {
-                if (!vision.IsVisible(point) || !navigation.Crowd.Locate(point, radius, out var location) ||
-                    location.SurfaceId != center.SurfaceId || !Geometry.IsFree(point, radius, layer)) return false;
+                if (!vision.IsVisible(point) || !navigation.Crowd.ValidLocation(new NavLocation(point,center.SurfaceId),radius) || !Geometry.IsFree(point, radius, layer)) return false;
                 foreach (var unit in units.Values)
                 {
                     if (unit.Air != null || !TryActor(unit.Id, out var actor) ||
@@ -156,7 +155,7 @@ namespace Spacewars.Runtime
             {
                 foreach (var point in positions)
                 {
-                    int id = SpawnUnitCore(point, owner, wave.Kind, recordArmy: false);
+                    int id = SpawnUnitCore(point, owner, wave.Kind, recordArmy: false, location:new NavLocation(point,center.SurfaceId));
                     units[id].MaterializationUntil = elapsed + OrbitalData.orbitalReinforcementSeconds;
                     units[id].MaterializationDuration = OrbitalData.orbitalReinforcementSeconds;
                 }

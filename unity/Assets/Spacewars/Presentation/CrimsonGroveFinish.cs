@@ -73,7 +73,7 @@ namespace Spacewars.Presentation
             var origin=new Vector2((float)site.Position.X,(float)site.Position.Z);
             var outline=pad.Footprint.Vertices.Select(p=>new Vector2((float)p.X,(float)p.Z)-origin).ToList();
             var vertices=new List<Vector3>();var indices=new List<int>();var colors=new List<Color>();
-            float floor=(float)map.SurfaceHeight(site.Position)+.012f;
+            float floor=(float)map.SurfaceHeight(site.Position);
             void Face(List<Vector2> poly,float y,Color color){
                 if(poly.Count<3)return;int start=vertices.Count;
                 foreach(var p in poly){vertices.Add(new Vector3(p.x+origin.x,y,p.y+origin.y));colors.Add(color);}
@@ -82,7 +82,7 @@ namespace Spacewars.Presentation
             void Disc(Vector2 centre,float radius,float y,Color color){
                 var ring=new List<Vector2>();for(int i=0;i<12;i++){float a=i*Mathf.PI/6;ring.Add(centre+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*radius);}Face(ring,y,color);
             }
-            Face(outline,floor,new Color(.51f,.57f,.63f,1));
+            Face(outline,floor+ConstructionApronMesh.YardSlab,new Color(.51f,.57f,.63f,1));
             var inside=InsetPanel(outline,art.padBorder);
             var seeds=new List<Vector2>{Vector2.zero};seeds.AddRange(site.Slots.Select(s=>new Vector2((float)s.Position.X,(float)s.Position.Z)-origin));
             // Two extra edge panels break a radial wedge pattern without a repeated tile grid.
@@ -95,7 +95,7 @@ namespace Spacewars.Presentation
                 for(int j=0;j<seeds.Count;j++)if(i!=j){var n=seeds[j]-seeds[i];cell=ClipPanel(cell,n,(seeds[j].sqrMagnitude-seeds[i].sqrMagnitude)*.5f);}
                 cell=InsetPanel(cell,art.padSeam*.5f);if(cell.Count<3)continue;
                 float tone=1+(Mathf.PerlinNoise(seeds[i].x+17,seeds[i].y+29)-.5f)*art.padWear;
-                Face(cell,floor+.006f,new Color(tone,tone,tone,1));
+                Face(cell,floor+ConstructionApronMesh.YardJoint,new Color(tone,tone,tone,1));
                 var centre=cell.Aggregate(Vector2.zero,(sum,p)=>sum+p)/cell.Count;
                 for(int corner=0;corner<cell.Count;corner+=Math.Max(2,cell.Count/2)){
                     var bolt=Vector2.MoveTowards(cell[corner],centre,art.padFastener*4);
@@ -103,9 +103,9 @@ namespace Spacewars.Presentation
                         var a=cell[k];var e=cell[(k+1)%cell.Count]-a;float cross=e.x*(bolt.y-a.y)-e.y*(bolt.x-a.x);
                         if(cross<art.padFastener*1.5f*e.magnitude){fits=false;break;}
                     }if(!fits)continue;
-                    Disc(bolt,art.padFastener,floor+.009f,new Color(.24f,.28f,.32f,1));
-                    Disc(bolt,art.padFastener*.65f,floor+.010f,new Color(.67f,.7f,.73f,1));
-                    Disc(bolt,art.padFastener*.33f,floor+.011f,new Color(.28f,.3f,.32f,1));
+                    Disc(bolt,art.padFastener,floor+ConstructionApronMesh.YardPaint,new Color(.24f,.28f,.32f,1));
+                    Disc(bolt,art.padFastener*.65f,floor+(ConstructionApronMesh.YardPaint+ConstructionApronMesh.YardInset)*.5f,new Color(.67f,.7f,.73f,1));
+                    Disc(bolt,art.padFastener*.33f,floor+ConstructionApronMesh.YardInset,new Color(.28f,.3f,.32f,1));
                 }
             }
             var mesh=new Mesh{name="Complete flush prefab apron"};mesh.SetVertices(vertices);mesh.SetColors(colors);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();mesh.RecalculateBounds();return mesh;

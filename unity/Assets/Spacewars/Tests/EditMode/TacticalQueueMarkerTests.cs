@@ -30,6 +30,18 @@ namespace Spacewars.Tests.EditMode
         }
         PlayableSnapshot View(PlayableOwner owner=PlayableOwner.Player,bool paused=false)=>(PlayableSnapshot)Call("PlayerSnapshot",seq,RuntimeStatus.Running,paused,new PlayableRuntimeMetrics(0,0,0,0,0),null,7,owner);
         PlayableCommandReceipt Apply(PlayableCommand command){var args=new object[]{command,null};var status=(PlayableCommandStatus)D.GetMethod("Apply",F).Invoke(domain,args);return new PlayableCommandReceipt(command.Sequence,(long)D.GetProperty("Tick",F).GetValue(domain),status,(string)args[1],0,command.PlayerId);}
+        [Test] public void MarkerProjectsWaterAndPreservesBothFloorsOfABridge()
+        {
+            var map = new NereidaMap(new NereidaProfileData());
+            var water = new NavPoint(68, 68);
+            Assert.False(map.TryLocate(water, 0, out _));
+            Assert.AreEqual(map.OverheadSurfaceHeight(water),
+                PlayableWorld.PresentationHeight(map, new NavLocation(water, NavLocation.FlatSurface)));
+            var crossing = map.Point(0, 0, 42);
+            Assert.AreEqual(map.MiddleHeight, PlayableWorld.PresentationHeight(map, new NavLocation(crossing, "bridge/0")));
+            Assert.AreEqual(0f, PlayableWorld.PresentationHeight(map, new NavLocation(crossing, "ice")));
+        }
+
         [Test]public void LocalInputPulsePrecedesAuthorityAndCannotTrackHiddenTargets()
         {
             int id=Spawn(-14,-14),hidden=Spawn(26,26,PlayableOwner.Enemy);

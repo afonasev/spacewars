@@ -18,6 +18,44 @@ namespace Spacewars.Tests.EditMode
         void Ready(){Call("AdvanceOrbital",30d);}
         [SetUp] public void Setup(){profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),new AiTestMap());domain=new PlayableDomain(profile,1,false);Call("CreditOrbital",(PlayableOwner?)PlayableOwner.Player,PlayableOwner.Enemy,250d);Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.ChooseOrbital));}
         [TearDown] public void Cleanup(){domain?.DestroyOwnedNavigation();}
+        [TestCase("bridge/0","ice")]
+        [TestCase("ice","bridge/0")]
+        public void NereidaMineKeepsItsFloorThroughSaveContactAndExplosion(string chosen,string other)
+        {
+            domain.DestroyOwnedNavigation();
+            domain=null;
+            var map=new NereidaMap(new NereidaProfileData());
+            profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            const int seed = 7;
+            var lobby = new NativeLobbyConfiguration { Nereida = true, HasExplicitSeed = true, ExplicitSeed = seed };
+            lobby.InitializeParticipants();
+            var configuration = NativeLobbyMatch.Create(profile, lobby);
+            domain = new PlayableDomain(profile, 1, configuration);
+            const PlayableOwner hostile = PlayableOwner.Third;
+            var point=map.Point(0,0,42);
+            int SpawnOn(NavPoint at,PlayableOwner owner,string surface) =>
+                (int)Call("SpawnUnitCore",at,owner,PlayableEntityKind.Tank,true,new NavLocation(at,surface));
+            SpawnOn(map.Point(0,4,42),PlayableOwner.Player,chosen);
+            int below=SpawnOn(point,hostile,other);
+            Call("CreditOrbital",(PlayableOwner?)PlayableOwner.Player,hostile,250d);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.ChooseOrbital));
+            var cast=new PlayableCommand(1,++sequence,"player-1",PlayableCommandKind.UseOrbital,null,point,targetId:2)
+                .WithResolvedLocation(new NavLocation(point,chosen));
+            Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(cast,out var reason),reason);
+            Call("AdvanceMines");
+            Assert.AreEqual(chosen,View().Mines.Single().SurfaceId,"Passing on the other floor cannot trigger the mine");
+            var bytes=domain.CaptureWorldBytes(seed, configuration.SourceIdentity);
+            var restored=PlayableDomain.RestoreConfiguredWorldBytes(bytes, profile, seed, configuration.SourceIdentity, configuration);
+            domain.DestroyOwnedNavigation();domain=restored;
+            CollectionAssert.AreEqual(bytes,domain.CaptureWorldBytes(seed, configuration.SourceIdentity));
+            var hp=View(hostile).Entities.Single(u=>u.Id==below).ExactHealth;
+            SpawnOn(point,hostile,chosen);
+            Call("AdvanceMines");
+            Assert.IsEmpty(View().Mines);
+            Assert.AreEqual(chosen,View().MineBlasts.Single().SurfaceId);
+            Assert.AreEqual(hp,View(hostile).Entities.Single(u=>u.Id==below).ExactHealth);
+        }
+
         [Test] public void InvalidPointSpendsNothingAndFourthRetiresOldestWithoutExplosion()
         {
             Spawn(new NavPoint(-10,0));Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Send(PlayableCommandKind.UseOrbital,new NavPoint(80,80)));Assert.Zero(View().Orbital.Abilities.Single().Remaining);

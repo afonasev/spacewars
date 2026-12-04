@@ -74,7 +74,10 @@ namespace Spacewars.Presentation
         IEnumerator Shot(string name,Vector3 point,float size)
         {
             var p=Get<PlayableProfile>("profile");var camera=Get<Camera>("cameraView");
-            camera.transform.position=point+new Vector3((float)p.CameraOffsetX,(float)p.CameraHeight,(float)p.CameraOffsetZ);camera.transform.LookAt(point);camera.orthographicSize=size;
+            var offset=new Vector3((float)p.CameraOffsetX,(float)p.CameraHeight,(float)p.CameraOffsetZ);
+            // An orthographic overview needs room in front of the camera for the nearest edge.
+            float distance=Mathf.Max(offset.magnitude,Mathf.Min(size*1.35f,camera.farClipPlane*.5f));
+            camera.transform.position=point+offset.normalized*distance;camera.transform.LookAt(point);camera.orthographicSize=size;
             for(int i=0;i<4;i++)yield return null;
             yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(output,name+".png"));yield return null;
             log.WriteLine("FRAME "+name+" tick="+View.Tick+" camera="+size);

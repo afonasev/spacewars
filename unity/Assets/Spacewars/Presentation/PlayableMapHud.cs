@@ -51,7 +51,9 @@ namespace Spacewars.Presentation
         private void OpenMatchMenuFromHud()
         {
             var coordinator = localCoordinator ?? this;
-            if (coordinator.MenuOwnsInput && !coordinator.LanFieldFrozen || coordinator.runtime == null && !coordinator.RemoteMatch || coordinator.restarting || coordinator.quitting)
+            if (coordinator.MenuOwnsInput && !coordinator.LanFieldFrozen ||
+                coordinator.runtime == null && !coordinator.RemoteMatch && coordinator.replayPlayback == null ||
+                coordinator.restarting || coordinator.quitting)
                 return;
 
             if (coordinator.LanMatch) SetLanLocalMenu(true);
@@ -150,9 +152,10 @@ namespace Spacewars.Presentation
         private void MapOrder(int kind,Vector2 screen,bool attack,bool append)
         {
             var point=MapGround(kind,screen);if(scanTargeting){ConfirmScan(point,kind==2);return;}var producer=SelectedRallyProducer();
-            if(battleRally)CompleteRallyPlacement(point,battleController);
-            else if(producer!=null)Submit(PlayableCommandKind.SetRally,new[]{producer.Id},point);
-            else Submit(attack?PlayableCommandKind.AttackMove:PlayableCommandKind.Move,null,point,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace);
+            var location=BattlefieldSurface.Overhead(profile.AuthoredMap,point);
+            if(battleRally)CompleteRallyPlacement(point,battleController,fromMap:true);
+            else if(producer!=null)Submit(PlayableCommandKind.SetRally,new[]{producer.Id},point,location:location);
+            else Submit(attack?PlayableCommandKind.AttackMove:PlayableCommandKind.Move,null,point,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace,location:location);
             Record("map order ground-only attack="+attack);root.Focus();
         }
         private void UpdateMaps()
@@ -171,7 +174,8 @@ namespace Spacewars.Presentation
             compactMap.Set(view,selection,corners,showMines);if(mapOpen)tacticalMap.Set(view,selection,corners,showMines,cameraView.transform.eulerAngles.y);
             if(spectatorMode){compactMap.SetOrderMarkers(Array.Empty<PlayableQueueMarker>());tacticalMap.SetOrderMarkers(Array.Empty<PlayableQueueMarker>());}
             // Native runtime tick frequency is the fixed 30 Hz authority contract.
-            long seconds=view.Tick/30;mapClock.text=(seconds/60).ToString("D2")+":"+(seconds%60).ToString("D2");
+            long seconds = view.Tick / 30;
+            mapClock.text = replayPlayback == null ? (seconds / 60).ToString("D2") + ":" + (seconds % 60).ToString("D2") : "Меню";
             if(paused&&!ProvingPreparation&&!lanSignalMap||restarting||view.Outcome!=PlayableMatchOutcome.Playing)CloseMap();
             SyncTacticalMapHud();
         }

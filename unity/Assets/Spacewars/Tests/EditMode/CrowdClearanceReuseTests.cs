@@ -93,6 +93,39 @@ namespace Spacewars.Tests.EditMode
             Assert.False(new NavCrowd(g,p,new StackedRampQualificationMap()).StableSelectClearance,"uncertified terrain remains an ordinary callback");
             var before=TerrainLocations.IndexedCutCandidateForTests;try{TerrainLocations.IndexedCutCandidateForTests=_=>{};Assert.False(a.StableSelectClearance);Assert.False(crossings.StableSelectClearance);Assert.False(proving.StableSelectClearance);Assert.False(dock.StableSelectClearance);}finally{TerrainLocations.IndexedCutCandidateForTests=before;}
         }
+        [Test] public void PhysicalTerrainSelectPreservesTheUncachedCrowdState()
+        {
+            var map = new StackedRampQualificationMap();
+            var geometry = new NavGeometry(map.HalfExtent, map.MovementBlockers.ToArray(), map.Revision);
+            NavigationSession Column()
+            {
+                var session = new NavigationSession(1, geometry, PlayableProfile.Default.Navigation, terrain: map);
+                for (int i = 0; i < 12; i++) {
+                    var start = new NavPoint(-20 - 2 * (i / 3), 10 + 2 * (i % 3));
+                    var unit = session.Crowd.Add(i + 1, start, .72, 4, 4.5, canYield: true);
+                    var goal = new NavPoint(-12, 12);
+                    Assert.True(session.Crowd.SetRoute(unit.Id, goal, new[] {goal}));
+                }
+                return session;
+            }
+            var reference = Column();
+            var candidate = Column();
+            try {
+                Assert.True(candidate.Crowd.CanShareSelectQueries);
+                for (int step = 0; step < 60; step++) {
+                    Switch(false);
+                    reference.Crowd.Step(Dt);
+                    Switch(true);
+                    candidate.Crowd.Step(Dt);
+                    CollectionAssert.AreEqual(Bytes(reference), Bytes(candidate), "physical terrain step " + step);
+                }
+                Assert.Greater(candidate.Crowd.Units[0].Position.X, -20);
+            } finally {
+                Destroy(candidate);
+                Destroy(reference);
+            }
+        }
+
         [Test] public void NullDockRampMovementMatchesTheUncachedPath()
         {
             var map = new NullDockMap();
@@ -157,7 +190,9 @@ namespace Spacewars.Tests.EditMode
                 var crowd=session.Crowd;
                 for(int i=0;i<40;i++)crowd.Add(i+1,new NavPoint(i%8*6-21,i/8*6-12),.5+i%3*.25,4,4);
                 var self=crowd.Units[0];
-                var method=typeof(NavCrowd).GetMethod("UnitFree",BindingFlags.Instance|BindingFlags.NonPublic);
+                var method = typeof(NavCrowd).GetMethod("UnitFree", BindingFlags.Instance | BindingFlags.NonPublic,
+                    binder: null, types: new[] { typeof(NavUnit), typeof(NavPoint), typeof(NavPoint), typeof(double) },
+                    modifiers: null);
                 var query=(Func<NavUnit,NavPoint,NavPoint,double,bool>)method.CreateDelegate(typeof(Func<NavUnit,NavPoint,NavPoint,double,bool>),crowd);
                 var random=new Random(7103);
                 void Check(NavPoint a,NavPoint b){

@@ -15,22 +15,30 @@ namespace Spacewars.Presentation
             if(meridianApronArt==null){meridianApronArt=JsonUtility.FromJson<EnvironmentArtProfile>(JsonUtility.ToJson(ApronArt));meridianApronArt.apronConcreteValue=MeridianArt.slotValue;}
             return meridianApronArt;
         }
-        private void CreateMeridianFoundation(WhiteMeridianMap map,TerritorySite site,WhiteMeridianArtProfile art)
+        private void MeridianFoundationSize(TerritorySite site,WhiteMeridianArtProfile art,out float halfX,out float halfZ)
         {
-            if(site.Kind==PlayableBuildingKind.RelayTower)return; // Permanent relay owns its circular platform.
             float margin=site.Kind==PlayableBuildingKind.Outpost?art.outpostMargin:art.foundationMargin;
             // Static dressing only: no collider, support, site or navigation mutation.
             // Camera-facing slot rectangles fit within their circumcircle at every angle.
             var slot=ApronHalf(PlayableBuildingKind.Factory);float reach=slot.magnitude+margin;
-            var center=ApronHalf(site.Kind);float halfX=center.magnitude+margin,halfZ=halfX;
+            var center=ApronHalf(site.Kind);halfX=center.magnitude+margin;halfZ=halfX;
             foreach(var s in site.Slots){halfX=Mathf.Max(halfX,Mathf.Abs((float)(s.Position.X-site.Position.X))+reach);halfZ=Mathf.Max(halfZ,Mathf.Abs((float)(s.Position.Z-site.Position.Z))+reach);}
             // Compact neutral-site slab. Building slots keep their original coordinates
             // and receive their own existing construction aprons when rendered.
             bool compact=site.Kind==PlayableBuildingKind.Outpost;
             if(compact){halfX*=art.outpostCoreRatio;halfZ*=art.outpostCoreRatio;}
-            float cut=Mathf.Min(halfX,halfZ)*art.foundationCorner;
-            Vector2[] Contour(float inset){float x=halfX-inset,z=halfZ-inset,c=Mathf.Max(0,cut-inset);return new[]{new Vector2(-x+c,-z),new Vector2(x-c,-z),new Vector2(x,-z+c),new Vector2(x,z-c),new Vector2(x-c,z),new Vector2(-x+c,z),new Vector2(-x,z-c),new Vector2(-x,-z+c)};}
-            trailHardAreas.Add(new NavObstacle(new NavPolygon(Contour(0).Select(p=>new NavPoint(site.Position.X+p.x,site.Position.Z+p.y)))));
+        }
+        static Vector2[] MeridianContour(float halfX,float halfZ,float corner,float inset)
+        {
+            float cut=Mathf.Min(halfX,halfZ)*corner;
+            float x=halfX-inset,z=halfZ-inset,c=Mathf.Max(0,cut-inset);
+            return new[]{new Vector2(-x+c,-z),new Vector2(x-c,-z),new Vector2(x,-z+c),new Vector2(x,z-c),new Vector2(x-c,z),new Vector2(-x+c,z),new Vector2(-x,z-c),new Vector2(-x,-z+c)};
+        }
+        private void CreateMeridianFoundation(WhiteMeridianMap map,TerritorySite site,WhiteMeridianArtProfile art)
+        {
+            if(site.Kind==PlayableBuildingKind.RelayTower)return; // Permanent relay owns its circular platform.
+            MeridianFoundationSize(site,art,out float halfX,out float halfZ);
+            Vector2[] Contour(float inset)=>MeridianContour(halfX,halfZ,art.foundationCorner,inset);
             void Face(string label,Vector2[] outline,float lift,Color color)
             {
                 var vertices=new List<Vector3>();var triangles=new List<int>();
@@ -65,7 +73,7 @@ namespace Spacewars.Presentation
                 for(int i=1;i<vertices.Count-1;i++){triangles.Add(0);if(area>=0){triangles.Add(i+1);triangles.Add(i);}else{triangles.Add(i);triangles.Add(i+1);}}
                 var mesh=new Mesh{name=label};mesh.SetVertices(vertices);mesh.SetTriangles(triangles,0);mesh.RecalculateNormals();mesh.RecalculateBounds();Emit(label,mesh,3,color,new Vector4((float)site.Position.X,(float)site.Position.Z,halfX,halfZ));
             }
-            float wearLift=ApronArt.apronHeight+.012f;
+            const float wearLift=ConstructionApronMesh.YardInset;
             // Fine branching entry cracks and scuffs stay near the perimeter, clear of the center and slot aprons.
             Vector2 A=new Vector2(-halfX*.78f,halfZ*.34f),B=new Vector2(-halfX*.72f,halfZ*.29f),C=new Vector2(-halfX*.70f,halfZ*.25f),D=new Vector2(-halfX*.65f,halfZ*.23f);
             Color fracture=new Color(.49f,.45f,.39f);float crackWidth=.012f;

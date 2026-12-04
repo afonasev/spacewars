@@ -1928,6 +1928,138 @@ namespace Spacewars.Tests.EditMode
             port.EndHostOperation();
         }
 
+        [TestCase(false),TestCase(true)] public void DeferredProducerReceiptKeepsInstalledMovementAndLaterRoutesLive(bool completesAnotherRoute)
+        {
+            int moving=Spawn(-18,-14), next=Spawn(-18,-6);
+            int finishing=completesAnotherRoute?Spawn(-18,-18):0;
+            Arrival(moving,new NavPoint(-10,-14));
+            if(completesAnotherRoute)Arrival(finishing,new NavPoint(-16,-18));
+            for(int i=0;i<20000&&(session.PendingCount>0||session.AllocationCount>0);i++){
+                Pump(4);
+                session.ApplyResults();
+            }
+            Assert.True(session.Crowd.TryGet(moving,out var actor));
+            Assert.True(actor.Moving);
+            Assert.NotNull(session.InstalledExecutionFor(moving));
+            session.BindMotionAuthority(new AiCombatMicroMotionAuthority((PlayableDomain)domain,()=>Array.Empty<PlayableAiOwnerLoop>()));
+
+            var probe=session.Probe(7,1,activeProfile.Navigation,new NavPoint(-18,-10),new NavPoint(-10,-10));
+            Assert.NotNull(probe);
+            for(int i=0;i<20000&&session.Answers.Count==0;i++)Pump(4);
+            var ready=session.Answers.CopyItems();
+            Assert.AreEqual(1,ready.Length);
+            Assert.AreEqual(probe.Request,ready[0].Request.Request);
+            Assert.AreEqual(probe.Entity,ready[0].Request.Entity);
+            Assert.Less(probe.Entity,0);
+
+            var allocation=typeof(NavigationSession).GetField("hostAllocationThread",F);
+            var original=actor.Position;
+            long installed=actor.InstalledRequest;
+            long answerRevision=session.Answers.Revision;
+            try{
+                allocation.SetValue(session,Thread.CurrentThread.ManagedThreadId);
+                session.Step(1d/30);
+                CollectionAssert.AreEqual(ready,session.Answers.CopyItems());
+                Assert.AreEqual(installed,actor.InstalledRequest);
+                Assert.AreNotEqual(original,actor.Position,"A deferred producer receipt must leave the already installed motor live.");
+                if(completesAnotherRoute){
+                    Assert.True(session.Crowd.TryGet(finishing,out var finisher));
+                    Assert.True(finisher.Moving,"The shorter installed route must be live before the completion tick.");
+                    for(int i=0;i<60&&finisher.Moving;i++){
+                        var beforePosition=actor.Position;
+                        session.Step(1d/30);
+                        Assert.AreNotEqual(beforePosition,actor.Position,$"Tick {i}: another actor's cleanup must not discard this motor's certified step. Path {session.LastNavigationStepPath}, cleanup {session.LastOwnedMovementNullReason}, actor {session.LastOwnedMovementNullActor}.");
+                    }
+                    Assert.AreEqual(NavigationOutcome.Arrived,finisher.Outcome);
+                    Assert.False(finisher.Moving);
+                    CollectionAssert.AreEqual(ready,session.Answers.CopyItems());
+                    Assert.AreEqual(answerRevision,session.Answers.Revision);
+                }
+            }finally{allocation.SetValue(session,0);}
+
+            session.Step(1d/30);
+            Assert.Zero(session.Answers.Count);
+            Assert.AreEqual(1,session.OwnedProbeAnswerPublications);
+            Arrival(next,new NavPoint(-10,-6));
+            for(int i=0;i<20000&&(session.PendingCount>0||session.AllocationCount>0);i++){
+                Pump(4);
+                session.ApplyResults();
+            }
+            Assert.NotNull(session.InstalledExecutionFor(next));
+            Assert.True(session.Crowd.TryGet(next,out var later));
+            Assert.True(later.Moving);
+        }
+
+        [Test] public void OrdinaryRegistrationDoesNotDiscardAComputedInstalledStep()
+        {
+            int moving=Spawn(-18,-14), next=Spawn(-18,-6);
+            Arrival(moving,new NavPoint(-10,-14));
+            for(int i=0;i<20000&&(session.PendingCount>0||session.AllocationCount>0);i++){
+                Pump(4);
+                session.ApplyResults();
+            }
+            Assert.True(session.Crowd.TryGet(moving,out var actor));
+            Assert.True(actor.Moving);
+            Assert.NotNull(session.InstalledExecutionFor(moving));
+            Assert.True(session.Move(next,new NavPoint(-10,-6)));
+            Assert.Zero(session.Answers.Count);
+            Assert.True(session.Requests.TryPeek(out var queued));
+            Assert.AreEqual(next,queued.Entity);
+            var before=actor.Position;
+            int registrationCount=session.OwnedIngressPublications;
+            session.SuspendPendingMovement=true;
+            session.OwnedMovementPreparationBoundary=()=>Assert.True(kernel.TryRegisterPhysicalOrdinary(Binding()));
+            try{session.Step(1d/30);}finally{session.OwnedMovementPreparationBoundary=null;}
+
+            Assert.Zero(session.Requests.Count);
+            Assert.AreEqual(registrationCount+1,session.OwnedIngressPublications);
+            Assert.AreEqual(queued.Request,session.PendingRequestFor(next)?.Request);
+            Assert.AreNotEqual(before,actor.Position,"The physically computed step survives admission of the unchanged pending route.");
+            for(int i=0;i<20000&&(session.PendingCount>0||session.AllocationCount>0);i++){
+                Pump(4);
+                session.ApplyResults();
+            }
+            Assert.AreEqual(queued.Request,session.InstalledExecutionFor(next)?.Corridor.Request);
+        }
+
+        [Test] public void BoundMovementReusesCurrentReadyNamesAfterTheTrafficCheck()
+        {
+            kernel.Clear();session.ReleaseCommittedHostRoot();Call("DestroyOwnedNavigation");
+            activeProfile=PlayableProfile.RecastGroupCorridorDefault;
+            domain=Activator.CreateInstance(Domain,F,null,new object[]{activeProfile,1L,false},null);
+            session=(NavigationSession)Domain.GetProperty("Navigation",F).GetValue(domain);
+            kernel=new CertifiedRouteKernel();
+            int moving=Spawn(-27.25,42), replacing=Spawn(-27.25,48);
+            Arrival(moving,new NavPoint(-46,46));
+            for(int i=0;i<20000&&(session.PendingCount>0||session.AllocationCount>0);i++){
+                Pump(4);
+                session.ApplyResults();
+            }
+            session.BindMotionAuthority(new AiCombatMicroMotionAuthority((PlayableDomain)domain,()=>Array.Empty<PlayableAiOwnerLoop>()));
+            Assert.True(session.Move(replacing,new NavPoint(-42.4,42.4)));
+            for(int i=0;i<20000&&session.Answers.Count==0;i++)Pump(4);
+            var ready=session.Answers.CopyItems().Single();
+            Assert.AreEqual(replacing,ready.Request.Entity);
+            Assert.AreEqual(NavSolveStatus.Ready,ready.Status);
+            Assert.True(session.Crowd.TryGet(moving,out var actor));
+            Assert.True(actor.Moving);
+
+            int movement=session.OwnedMovementPublications;
+            var budget=session.PhysicalHostBudget;
+            int preparations=0;
+            budget.AllocationAdmission=_=>{
+                if(new System.Diagnostics.StackTrace().GetFrames().Any(frame=>frame.GetMethod().DeclaringType==typeof(NavigationPreparedAnswerNames)&&frame.GetMethod().Name=="CreateOwned"))preparations++;
+                return true;
+            };
+            try{session.Step(1d/30);}finally{budget.AllocationAdmission=null;}
+
+            Assert.Zero(session.Answers.Count);
+            Assert.AreEqual(ready.Request.Request,session.InstalledExecutionFor(replacing)?.Corridor.Request);
+            Assert.AreEqual(movement+1,session.OwnedMovementPublications);
+            Assert.AreEqual(4,session.LastTrafficDispatchStage,"The real corridor must reach the no-passage branch.");
+            Assert.AreEqual(1,preparations,"The bound frame should consume the current Ready preparation that passed the traffic check.");
+        }
+
         [Test,Timeout(180000)] public void OrdinaryDomainResultTurnDrainsExactReadyPrefixThenResumesRealWorkerAndColdSuffix()
         {
             int[] ids={Spawn(-18,-14),Spawn(-18,-10),Spawn(-18,-6)};
@@ -3116,6 +3248,48 @@ namespace Spacewars.Tests.EditMode
             }finally{worker.Dispose();Assert.True(SpinWait.SpinUntil(()=>worker.IsStopped,5000));}
             Assert.DoesNotThrow(()=>kernel.Pump(binding,1));
         }
+        [Test]
+        public void RefusedGeometryRebindWithoutActorRemovalReleasesGroupScratch()
+        {
+            int first = Spawn(-18, -14);
+            int second = Spawn(-18, -10);
+            Assert.True(session.MoveGroup(new[] { first, second },
+                new[] { new NavPoint(-10, -14), new NavPoint(-10, -10) }));
+            Assert.True(session.IsPending(first));
+            var geometry = session.AuthorityGeometry;
+            var next = new NavGeometry(geometry.HalfExtent, geometry.Obstacles.ToArray(), geometry.Revision + 1);
+            var source = Bytes();
+            var budget = session.PhysicalHostBudget;
+            long held = budget.HeldBytes;
+            long physical = budget.PhysicalBytes;
+            int active = budget.ActiveScopes;
+            int refusals = 0;
+            try
+            {
+                budget.AllocationAdmission = _ =>
+                {
+                    bool refuse = new System.Diagnostics.StackTrace().GetFrames().Any(frame =>
+                        frame.GetMethod().DeclaringType == typeof(NavigationHostRequest) &&
+                        frame.GetMethod().Name == nameof(NavigationHostRequest.CreateOwned));
+                    if (refuse) refusals++;
+                    return !refuse;
+                };
+                Assert.False(session.TryChangeGeometry(next));
+            }
+            finally
+            {
+                budget.AllocationAdmission = null;
+            }
+
+            Assert.Greater(refusals, 0, "The rebind must refuse an allocation after staging its group.");
+            Assert.AreEqual(active, budget.ActiveScopes);
+            Assert.AreEqual(held, budget.HeldBytes);
+            Assert.AreEqual(physical, budget.PhysicalBytes);
+            CollectionAssert.AreEqual(source, Bytes());
+            Assert.True(session.TryChangeGeometry(next));
+            Assert.AreEqual(next.Revision, session.AuthorityGeometry.Revision);
+        }
+
         [Test,Timeout(180000)] public void V2FarFoundationKeepsWholeInstalledGroupAndExactColdNextWithAtomicRefusal()
         {
             int a=Spawn(-18,-14),b=Spawn(-18,-10);Assert.True(session.MoveGroup(new[]{a,b},new[]{new NavPoint(-10,-14),new NavPoint(-10,-10)}));
@@ -3132,6 +3306,99 @@ namespace Spacewars.Tests.EditMode
             foreach(var m in group.Members){var now=session.GroupFor(a).Members.Single(n=>n.Entity==m.Entity);Assert.AreEqual(m.Progress,now.Progress);Assert.AreEqual(m.ProgressOffset,now.ProgressOffset);Assert.AreEqual(m.ProgressRequest,now.ProgressRequest);}
             var prefix=Bytes();session.Step(1d/30);var next=Bytes();Restore(prefix);CollectionAssert.AreEqual(prefix,Bytes());session.Step(1d/30);CollectionAssert.AreEqual(next,Bytes());
             Assert.AreEqual(NavigationStorageOwnershipTests.UniqueWithSession(session),session.PhysicalHostBudget.PhysicalBytes);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void DistantFoundationPreservesMarchWhileOtherMembersAwaitRoutes(bool retargetWhileMoving)
+        {
+            var actors = new[] { Spawn(-18, -19), Spawn(-18, -14), Spawn(-18, -10) };
+            var goals = new[] { new NavPoint(-8, -19), new NavPoint(-8, -14), new NavPoint(-8, -10) };
+            if (retargetWhileMoving)
+            {
+                var previousGoals = goals.Select(goal => new NavPoint(goal.X + 3, goal.Z)).ToArray();
+                Assert.True(session.MoveGroup(actors, previousGoals));
+                for (int i = 0; i < 20000 && session.PendingCount > 0; i++)
+                {
+                    Pump(4);
+                    session.ApplyResults();
+                }
+                Assert.Zero(session.PendingCount);
+                for (int i = 0; i < 10; i++) session.Step(1d / 30);
+                foreach (int id in actors) Assert.True(session.Crowd.Units.Single(u => u.Id == id).Moving);
+            }
+            Assert.True(session.MoveGroup(actors, goals));
+            for (int i = 0; i < 20000 && actors.All(id => session.IsPending(id)); i++)
+            {
+                Pump(1);
+                session.ApplyResults();
+            }
+            int moving = actors.First(id => !session.IsPending(id));
+            int waiting = actors.First(id => session.IsPending(id));
+            long request = session.InstalledExecutionFor(moving).Corridor.Request;
+            var phase = session.GroupFor(moving).Members.Single(m => m.Entity == waiting).Phase;
+            Assert.That(phase, Is.EqualTo(GroupMemberPhase.PendingRoute).Or.EqualTo(GroupMemberPhase.Allocating));
+            if (retargetWhileMoving)
+            {
+                var previous = session.Crowd.Units.Single(u => u.Id == waiting);
+                Assert.True(previous.Moving, "The pending member must still be following its older route.");
+                var installed = previous.StorageOwner.InstalledExecution as NavigationInstalledExecutionOwner;
+                Assert.NotNull(installed);
+                Assert.AreNotEqual(session.GroupFor(waiting).GroupId, installed.Corridor.Corridor.Group);
+            }
+            Call("AddCredits", PlayableOwner.Enemy, 10000d);
+            Assert.AreEqual(PlayableCommandStatus.Applied, Call("BuildAt", 2, 1, PlayableBuildingKind.Refinery, 2, PlayableOwner.Enemy, null));
+            long revision = session.AuthorityGeometry.Revision;
+            Call("AdvanceFoundations");
+            Assert.AreEqual(revision + 1, session.AuthorityGeometry.Revision);
+            Assert.That(session.InstalledExecutionFor(moving)?.Corridor.Request, Is.EqualTo(request));
+            Assert.True(session.IsPending(waiting));
+            if (retargetWhileMoving)
+            {
+                var previous = session.Crowd.Units.Single(u => u.Id == waiting);
+                Assert.False(previous.Moving, "The old motor must retire during the geometry publication.");
+                Assert.AreSame(session.AuthorityGeometry, session.PendingRequestFor(waiting).BaseGeometry);
+            }
+            var position = session.Crowd.Units.Single(u => u.Id == moving).Position;
+            var saved = Bytes();
+            session.Step(1d / 30);
+            Assert.AreNotEqual(position, session.Crowd.Units.Single(u => u.Id == moving).Position);
+            var advanced = Bytes();
+            Restore(saved);
+            CollectionAssert.AreEqual(saved, Bytes());
+            session.Step(1d / 30);
+            CollectionAssert.AreEqual(advanced, Bytes());
+        }
+
+        [Test]
+        public void DistantFoundationPreservesMarchAfterAnotherMemberArrives()
+        {
+            int moving = Spawn(-18, -14), close = Spawn(-12, -10);
+            Assert.True(session.MoveGroup(new[] {moving, close}, new[] {new NavPoint(-10, -14), new NavPoint(-10, -10)}));
+            for (int step = 0; step < 1000; step++) {
+                Pump(4);
+                session.ApplyResults();
+                session.Step(1d / 30);
+                if (session.GroupFor(close).Members.Single(m => m.Entity == close).Phase == GroupMemberPhase.Arrived) break;
+            }
+            Assert.AreEqual(GroupMemberPhase.Arrived, session.GroupFor(close).Members.Single(m => m.Entity == close).Phase);
+            var position = session.Crowd.Units.Single(u => u.Id == moving).Position;
+            Assert.True(session.Crowd.Units.Single(u => u.Id == moving).Moving);
+            var request = session.InstalledExecutionFor(moving).Corridor.Request;
+            Call("AddCredits", PlayableOwner.Enemy, 10000d);
+            Assert.AreEqual(PlayableCommandStatus.Applied, Call("BuildAt", 2, 1, PlayableBuildingKind.Refinery, 2, PlayableOwner.Enemy, null));
+            long revision = session.AuthorityGeometry.Revision;
+            Call("AdvanceFoundations");
+            Assert.AreEqual(revision + 1, session.AuthorityGeometry.Revision);
+            Assert.AreEqual(request, session.InstalledExecutionFor(moving)?.Corridor.Request);
+            Assert.False(session.IsPending(close));
+            var before = Bytes();
+            session.Step(1d / 30);
+            Assert.AreNotEqual(position, session.Crowd.Units.Single(u => u.Id == moving).Position);
+            var expected = Bytes();
+            Restore(before);
+            session.Step(1d / 30);
+            CollectionAssert.AreEqual(expected, Bytes());
         }
 
         [TestCase(false,false)]

@@ -6,6 +6,7 @@ namespace Spacewars.Input
     [Serializable] public sealed class NativeLocalInputProfile
     {
         public float deadzone,cursorSpeed,mapCursorSpeed,cameraSpeed,zoomSpeed,rotationSpeed,holdMs,holdFeedbackDelayMs,selectAllHoldMs,selectionGrowth,cursorRadius,cursorWidth,doubleTapMs,cameraDefaultZoom,cameraMinZoom,cameraMaxZoom,radialDeadzone,radialRadius,basePageSize,controlGroupFocusRadius,cursorRecenterIdleMs;
+        public float mouseUnitPickPaddingPixels;
         private const int RadialHoldMultiplier = 2;
         public double RadialHoldMs => RadialHoldMultiplier * holdMs;
         public double RadialHoldFeedbackDelayMs => RadialHoldMultiplier * holdFeedbackDelayMs;
@@ -21,6 +22,8 @@ namespace Spacewars.Input
             if(mapCursorSpeed<=0||!Array.Exists(metadata,f=>f.path=="system.gamepad.mapCursorSpeed"))throw new ArgumentException("Missing tactical map cursor speed metadata.");
             if(rotationSpeed<=0||!Array.Exists(metadata,f=>f.path=="system.gamepad.rotationSpeed"))throw new ArgumentException("Missing camera rotation speed metadata.");
             if(doubleTapMs<=0)throw new ArgumentException("Missing source double-tap timing.");
+            if (!float.IsFinite(mouseUnitPickPaddingPixels) || mouseUnitPickPaddingPixels <= 0)
+                throw new ArgumentException("Invalid mouse unit pick padding.");
             if(holdFeedbackDelayMs<0||holdFeedbackDelayMs>=holdMs||!Array.Exists(metadata,f=>f.path=="system.gamepad.holdFeedbackDelayMs"))throw new ArgumentException("Invalid hold feedback delay metadata.");
             if(deadzone<=0||deadzone>=1||holdMs<=0||selectAllHoldMs<=holdMs||cursorSpeed<=0||cameraSpeed<=0)throw new ArgumentException("Invalid source input values.");
         }
@@ -75,6 +78,8 @@ namespace Spacewars.Input
             {SetMode(Mode=="rallyTarget"?"rallyMap":Mode=="rallyMap"?"rallyTarget":Mode=="world"?"tacticalMap":"world");return intents;}
             if(pressed(2)&&!WorldOrMap())
             {bool rally=Mode=="rallyTarget"||Mode=="rallyMap";if(rally)add("cancelRally");else if(Mode=="buildingWheel")add("deselect");SetMode(rally?"buildingWheel":"world");return intents;}
+            if(pressed(4)&&(Mode=="rallyTarget"||Mode=="rallyMap"))
+            {add("sharedRally");SetMode("buildingWheel");return intents;}
             if(rbTapAt.HasValue&&now-rbTapAt.Value>profile.doubleTapMs)
             {
                 rbTapAt=null;

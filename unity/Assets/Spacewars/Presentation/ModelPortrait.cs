@@ -34,6 +34,8 @@ namespace Spacewars.Presentation
     public sealed class ModelPortrait : VisualElement
     {
         internal const string RocketLauncherArtwork="explorerRocket";
+        internal static bool HasBakedResearchChevrons(string key)=>
+            key is "vepr-chassis" or "vepr-hull" or "hawk-salvo-research" or "hawk-warheads";
         readonly Image outline,portrait;
         PortraitUpgradeMark upgradeMark;
         float rankScale,eventInset;
@@ -161,27 +163,31 @@ namespace Spacewars.Presentation
             ResearchIcon.LayoutBadge(upgradeMark,size,rankScale);
         }
 
-        public void Set(string key,bool selected=false,bool available=true,bool fitContent=false)
+        public void Set(string key,bool selected=false,bool available=true,bool fitContent=false,bool researchUpgrade=false)
         {
-            var texture=DockArtwork.TextureFor(key);portrait.image=texture;outline.image=texture==null?null:DockArtwork.TextureFor(key+"-outline");
+            var texture=DockArtwork.TextureFor(key);
+            if(texture==null&&researchUpgrade)texture=OrbitalGlyph.TextureFor(key);
+            portrait.image=texture;outline.image=texture==null?null:DockArtwork.TextureFor(key+"-outline");
             portrait.uv=outline.uv=fitContent?PortraitFraming.UvFor(key):new Rect(0,0,1,1);
             outline.tintColor=selected?OrbitalTheme.Cyan:new Color(.60f,.72f,.77f,.65f);
             portrait.tintColor=available?Color.white:new Color(.76f,.79f,.82f);
             portrait.style.display=texture==null?DisplayStyle.None:DisplayStyle.Flex;
             outline.style.display=outline.image==null?DisplayStyle.None:DisplayStyle.Flex;
-            bool showRocketMark=texture!=null&&key==RocketLauncherArtwork;
-            if(showRocketMark&&upgradeMark==null)
+            bool rocket=key==RocketLauncherArtwork;
+            bool showMark=texture!=null&&(rocket||researchUpgrade&&!HasBakedResearchChevrons(key));
+            if(showMark&&upgradeMark==null)
             {
                 rankScale=RadialCardProfile.Load().researchRankSize;
-                upgradeMark=new PortraitUpgradeMark(3){name="portrait-upgrade-mark",pickingMode=PickingMode.Ignore};
+                upgradeMark=new PortraitUpgradeMark(){name="portrait-upgrade-mark",pickingMode=PickingMode.Ignore};
                 Add(upgradeMark);
                 RegisterCallback<GeometryChangedEvent>(_=>SizeUpgradeMark());
                 SizeUpgradeMark();
             }
             if(upgradeMark!=null)
             {
+                upgradeMark.ChevronCount=rocket?3:2;
                 upgradeMark.Available=available;
-                upgradeMark.style.display=showRocketMark?DisplayStyle.Flex:DisplayStyle.None;
+                upgradeMark.style.display=showMark?DisplayStyle.Flex:DisplayStyle.None;
                 upgradeMark.MarkDirtyRepaint();
             }
         }

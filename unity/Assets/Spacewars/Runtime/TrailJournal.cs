@@ -60,7 +60,7 @@ namespace Spacewars.Runtime
             blockTick = -blockTicks;
         }
 
-        internal Batch Capture(byte[] current, long tick)
+        internal Batch Capture(byte[] current, long tick, int quality = 11)
         {
             if (current.Length % RowBytes != 0)
                 throw new InvalidDataException("Invalid ground-trail row length.");
@@ -84,7 +84,7 @@ namespace Spacewars.Runtime
             if (added != 0)
             {
                 byte[] fields = FieldDelta.PackNewTrails(history, appended);
-                byte[] compressed = compression.Encode(fields, beginCompression);
+                byte[] compressed = compression.Encode(fields, beginCompression, quality);
                 beginCompression = false;
                 using var storage = new MemoryStream();
                 using var binary = new BinaryWriter(storage);

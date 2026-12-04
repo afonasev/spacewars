@@ -216,12 +216,32 @@ public sealed class PostMatchResultsUiTests
         void Set(string name,object value)=>type.GetField(name,F).SetValue(hud,value);
         T Get<T>(string name)=>(T)type.GetField(name,F).GetValue(hud);
         void Call(string name)=>type.GetMethod(name,F).Invoke(hud,null);
-        Set("profile",PlayableProfile.Default);Call("CreateHud");var runtime=PlayableRuntime.CreateHumanMatch(PlayableProfile.Default,1,7);runtime.RequestPause(true);Set("runtime",runtime);Set("paused",true);Set("menuPaused",true);Set("view",runtime.Latest);Call("UpdateHud");
-        var root=Get<VisualElement>("root");var nav=Get<NativeMenuNavigation>("menuNavigation");var finish=root.Q<Button>("pause-finish");finish.Focus();nav.Activate();Assert.AreEqual("Подтвердить завершение",finish.text);Assert.IsNull(runtime.Result);finish.Focus();nav.Activate();
+        var setup = new NativeLobbyConfiguration();
+        setup.InitializeParticipants();
+        var profile = PlayableProfile.ThreeCrossingsDefault;
+        Set("profile", profile);
+        Call("CreateHud");
+        var runtime = PlayableRuntime.CreateLobbyMatch(profile, 1, setup, startPaused: true);
+        Set("runtime", runtime);
+        Set("paused", true);
+        Set("menuPaused", true);
+        Set("view", runtime.Latest);
+        Set("matchSetup", setup);
+        Call("UpdateHud");
+        var root=Get<VisualElement>("root");var nav=Get<NativeMenuNavigation>("menuNavigation");var finish=root.Q<Button>("pause-finish");
+        Assert.That(root.Q<Button>("pause-surrender").style.display.value, Is.EqualTo(DisplayStyle.None));finish.Focus();nav.Activate();Assert.AreEqual("Подтвердить завершение",finish.text);Assert.IsNull(runtime.Result);finish.Focus();nav.Activate();
         float deadline=Time.realtimeSinceStartup+5;while(runtime.Result==null&&Time.realtimeSinceStartup<deadline)yield return null;
         Assert.IsNotNull(runtime.Result);Assert.IsNull(runtime.Result.WinnerTeam);Assert.IsTrue(runtime.Result.Manual);var frozen=runtime.Result;
         Set("view",runtime.Latest);Call("UpdateHud");Assert.IsNotNull(root.Q("post-match-results"));Get<PostMatchResultsView>("postMatch").ShowTab(1);Assert.IsNotNull(root.Q("result-graph-2"));root.Q<Button>("result-overview").Focus();nav.Activate();Assert.AreEqual(DisplayStyle.None,root.Q("post-match-results").style.display.value);
-        Call("UpdateHud");root.Q<Button>("result-reopen").Focus();using(var submit=NavigationSubmitEvent.GetPooled()){submit.target=root.Q<Button>("result-reopen");root.Q<Button>("result-reopen").SendEvent(submit);}Assert.AreEqual(DisplayStyle.Flex,root.Q("post-match-results").style.display.value);Assert.AreSame(frozen,runtime.Result);
+        Call("UpdateHud");
+        Assert.IsNull(root.Q<Button>("result-reopen"));
+        using (var escape = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape }))
+        {
+            escape.target = root;
+            root.SendEvent(escape);
+        }
+        Assert.AreEqual(DisplayStyle.Flex, root.Q("post-match-results").style.display.value);
+        Assert.AreSame(frozen, runtime.Result);
         runtime.RequestStop();while(!runtime.IsStopped)yield return null;UnityEngine.Object.DestroyImmediate(bootstrapHost);
     }
     [UnityTest]public IEnumerator TwoLocalPauseConfirmsAndReopensTheSameResult()

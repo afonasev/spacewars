@@ -12,6 +12,12 @@ namespace Spacewars.Runtime
         // A single ledger then owns both the committed root and all candidates.
         private NavigationRetentionBudget physicalHostBudget;
         private NavigationHostRoot committedHostRoot;
+        // Derived only from the published owners read under the transport gate.
+        // The memo must not keep retired navigation graphs alive.
+        private readonly WeakReference<NavigationAdmissionStorage> boundedAdmission = new(null);
+        private long admissionPublicationBytes;
+        private readonly ReadyAnswerBound rowAnswerBound = new();
+        private readonly ReadyAnswerBound deliveredAnswerBound = new();
 
         internal bool HasPhysicalHostRoot {get{using(EnterTransport())return committedHostRoot!=null;}}
         internal bool UseLegacyHost {get{using(EnterTransport())return !physicalArrivalEnabled&&committedHostRoot==null;}}
@@ -46,10 +52,18 @@ namespace Spacewars.Runtime
             if(groupCommandBacking!=null)bytes=checked(bytes+Root(groupCommandBacking.Pending)+Root(groupCommandBacking.Ledger)+Root(groupCommandBacking.Failures));
             if(liveArrivalTables!=null)bytes=checked(bytes+Root(liveArrivalTables)+Root(liveArrivalTables.Attempts)+Root(liveArrivalTables.References)+Root(liveArrivalTables.Ids));
             if(admissionOwner!=null){
-                bytes=checked(bytes+Root(admissionOwner)+Pages(admissionOwner.Groups)+Pages(admissionOwner.Requests)+NavStorageScratch.LeaseBytes+64L+8L*(groupCount+pending.Count+probes.Count)+NavStorageLayout.Charge(96L+8L*groupCount)+NavStorageLayout.Charge(96L+8L*(pending.Count+probes.Count)));
-                for(int g=0;g<admissionOwner.Groups.Count;g++){var group=(NavigationAdmissionGroupStorage)admissionOwner.Groups[g];bytes=checked(bytes+Root(group)+Pages(group.Members));bytes=checked(bytes+group.Members.Count*NavigationAdmissionMemberStorage.MemberCharge);}
+                if(!boundedAdmission.TryGetTarget(out var prior)||!ReferenceEquals(prior,admissionOwner)){
+                    long immutableBytes=checked(Root(admissionOwner)+Pages(admissionOwner.Groups)+Pages(admissionOwner.Requests));
+                    for(int g=0;g<admissionOwner.Groups.Count;g++){
+                        var group=(NavigationAdmissionGroupStorage)admissionOwner.Groups[g];
+                        immutableBytes=checked(immutableBytes+Root(group)+Pages(group.Members)+group.Members.Count*NavigationAdmissionMemberStorage.MemberCharge);
+                    }
+                    admissionPublicationBytes=immutableBytes;
+                    boundedAdmission.SetTarget(admissionOwner);
+                }
+                bytes=checked(bytes+admissionPublicationBytes+NavStorageScratch.LeaseBytes+64L+8L*(groupCount+pending.Count+probes.Count)+NavStorageLayout.Charge(96L+8L*groupCount)+NavStorageLayout.Charge(96L+8L*(pending.Count+probes.Count)));
             }
-            if(groupCommandBacking!=null)for(int slot=0;slot<groupCommandBacking.Groups.Capacity;slot++){
+            if(groupCommandBacking!=null)for(int slot=0;slot<groupCommandBacking.Groups.SlotLimit;slot++){
                 if(!groupCommandBacking.Groups.TryReadSlot(slot,out long key,out _))continue;
                 var version=((NavigationLiveGroup)groupCommandBacking.Groups.OwnerFor(key)).ImmutableVersion;
                 bytes=checked(bytes+version.StorageBytes+NavStorageLayout.Charge(NavStorageLayout.ObjectBytesBound(typeof(NavigationPreparedGroupWrite)))+NavStorageScratch.LeaseBytes+NavStorageLayout.ObjectBytesBound(typeof(GroupOrderState))+NavStorageLayout.ObjectBytesBound(typeof(GroupMemberState)));
@@ -68,18 +82,50 @@ namespace Spacewars.Runtime
             using(EnterTransport()){
                 if(physicalHostBudget==null)physicalHostBudget=new NavigationRetentionBudget();
                 budget=physicalHostBudget;resume=HostChanged;
-                budget.ObservePublicationBound(LivePublicationBound());
-                if(!budget.TryProtectLive(checked(BirthHeadroom(Crowd.Units.Count)+budget.AuthorityPublicationBound),Crowd.Units.Count)){scope=null;resolvingRefusal=false;return false;}
-                budget.ObserveLiveShape(Crowd.Units.Count,checked(barrierAnswers.Count+Answers.InstanceCapacity));
-                long install=checked(BirthHeadroom(Crowd.Units.Count)+budget.AuthorityPublicationBound);
-                if(committedHostRoot!=null)foreach(var entry in committedHostRoot.Rows){var answer=((NavigationHostRow)entry.Value).Answer;if(answer?.Status==NavSolveStatus.Ready)install=Math.Max(install,ReadyInstallationHeadroom(answer,budget.LiveActorBound,budget.LiveBarrierBound,budget.AuthorityPublicationBound));}
-                if(committedHostRoot!=null)foreach(var entry in committedHostRoot.Delivered){var answer=((NavigationHostRow)entry.Value).Answer;if(answer?.Status==NavSolveStatus.Ready)install=Math.Max(install,ReadyInstallationHeadroom(answer,budget.LiveActorBound,budget.LiveBarrierBound,budget.AuthorityPublicationBound));}
-                Answers.ObserveState(out var answerRevision,out var answerCount);for(int i=0;i<answerCount;i++){var answer=Answers.ReadPreparedAt(answerRevision,i);if(answer.Status==NavSolveStatus.Ready)install=Math.Max(install,ReadyInstallationHeadroom(answer,budget.LiveActorBound,budget.LiveBarrierBound,budget.AuthorityPublicationBound));}
-                foreach(var answer in barrierAnswers)if(answer.Status==NavSolveStatus.Ready)install=Math.Max(install,ReadyInstallationHeadroom(answer,budget.LiveActorBound,budget.LiveBarrierBound,budget.AuthorityPublicationBound));
+                long publicationBound=LivePublicationBound();
+                budget.ObservePublicationBound(publicationBound);
+                int actors=Crowd.Units.Count;
+                long install=checked(BirthHeadroom(actors)+publicationBound);
+                if(!budget.TryProtectLive(install,actors)){scope=null;resolvingRefusal=false;return false;}
+                int barriers=checked(barrierAnswers.Count+Answers.InstanceCapacity);
+                budget.ObserveLiveShape(actors,barriers);
+
+                long answerBytes=0;
+                if(committedHostRoot!=null)
+                    answerBytes=Math.Max(rowAnswerBound.Read(committedHostRoot.Rows),deliveredAnswerBound.Read(committedHostRoot.Delivered));
+                Answers.ObserveState(out var answerRevision,out var answerCount);
+                for(int i=0;i<answerCount;i++)
+                    answerBytes=MaxReadyBytes(answerBytes,Answers.ReadPreparedAt(answerRevision,i));
+                foreach(var answer in barrierAnswers)
+                    answerBytes=MaxReadyBytes(answerBytes,answer);
+                if(answerBytes>0)install=checked(install+ReadyInstallationCommonBytes(barriers)+answerBytes);
                 if(!budget.TryProtectLive(install)){scope=null;resolvingRefusal=false;return false;}
             }
             return budget.TryOpenScope(kind,owner,publication,out scope,resume,out resolvingRefusal);
         }
+        private static readonly Func<long,NavOwnedStorage,long> MaxReadyRowBytes =
+            (bytes,row)=>MaxReadyBytes(bytes,((NavigationHostRow)row).Answer);
+
+        private sealed class ReadyAnswerBound
+        {
+            private readonly WeakReference<NavCowDictionary<NavNameKey,NavOwnedStorage>.Node> root = new(null);
+            private long bytes;
+
+            internal long Read(NavCowDictionary<NavNameKey,NavOwnedStorage> rows)
+            {
+                if(rows.Count==0)return 0;
+                var current=rows.SealedValueRoot;
+                if(current==null)return rows.FoldValues(0L,MaxReadyRowBytes);
+                if(root.TryGetTarget(out var previous)&&ReferenceEquals(previous,current))return bytes;
+                bytes=rows.FoldValues(0L,MaxReadyRowBytes);
+                root.SetTarget(current);
+                return bytes;
+            }
+        }
+
+        private static long MaxReadyBytes(long bytes,NavigationAnswer answer)
+            =>answer?.Status==NavSolveStatus.Ready?Math.Max(bytes,ReadyInstallationAnswerBytes(answer)):bytes;
+
         // The caller releases its pin after traversal or after preparing a fork.
         // Capture never follows mutable in-flight dictionaries under the gate.
         internal NavigationHostRoot PinCommittedHostRoot()

@@ -72,7 +72,7 @@ namespace Spacewars.Runtime
         internal NavigationBarrierReceipt BarrierRoot;internal long BarrierRevision;
         internal NavigationAdmissionStorage ObservedAdmission;
         internal NavigationCommandSlots<NavigationAnswer,NavigationHostAnswer> Tracking;internal int TrackingRevision;internal long TrackingBytes;private bool released;
-        internal long Operation,MailboxRevision;internal int BarrierCount,BarrierIndex,SourceAnswerCount;internal bool Single;internal NavigationCommandAuthority Backing;
+        internal long Operation,MailboxRevision;internal int BarrierCount,BarrierIndex,SourceAnswerCount;internal bool Single,PreserveAnswerQueue;internal NavigationCommandAuthority Backing;
         private NavigationPreparedAnswerNames(int count,int barrier):base(Layout(count,barrier)){BarrierSource=new NavigationAnswer[barrier];Installed=new NavigationInstalledExecutionOwner[count];RetiredInstalled=new NavOwnedStorage[count];AnswerOwners=new NavOwnedStorage[count];Routes=new NavPreparedUnitRoute[count];Answers=new NavigationAnswer[count];Writes=new NavigationPreparedCrowdNameWrite[count];HasQualification=new bool[count];Qualified=new bool[count];QualificationFailures=new string[count];GroupObservations=new NavigationLiveGroupObservation[count];Retain();}
         internal static NavigationPreparedAnswerNames CreateOwned(int count,int barrier,INavStorageReservation reservation){using(var allocation=new NavStorageAllocation(reservation.TryReserve)){allocation.Reserve(Layout(count,barrier));return allocation.Register(new NavigationPreparedAnswerNames(count,barrier));}}
         internal NavigationBarrierReceipt TakeLegacyProbeDestination(NavigationAnswer answer){int index=Array.IndexOf(Answers,answer);var receipt=index<0?null:AnswerOwners[index] as NavigationBarrierReceipt;if(receipt!=null)AnswerOwners[index]=null;return receipt;}
@@ -112,22 +112,26 @@ namespace Spacewars.Runtime
         // Answer/name preparation never drains transport or writes actor state.
         // A denied allocation keeps the original FIFO and all live bytes intact.
         private bool TryPrepareAnswerNames(out NavigationPreparedAnswerNames prepared)=>TryPrepareAnswerNamesBatch(out prepared,false);
-        private bool TryPrepareAnswerNamesBatch(out NavigationPreparedAnswerNames prepared,bool single,bool stepEmpty=false)
+        private bool TryPrepareAnswerNamesBatch(out NavigationPreparedAnswerNames prepared,bool single,bool stepEmpty=false,bool preserveDeferredProducer=false)
         {
             LastAnswerNamesFailure=null;
             prepared=null;int count,barrierCount,mailboxCount;long operation,revision;NavigationCommandAuthority backing;NavigationAdmissionStorage observedAdmission;
             using(EnterTransport()){
-                barrierCount=barrierAnswers.Count;mailboxCount=Answers.Count;count=barrierCount+mailboxCount;if(count==0&&!stepEmpty)return true;if(single)count=1;
+                barrierCount=barrierAnswers.Count;mailboxCount=Answers.Count;count=barrierCount+mailboxCount;
+                if(preserveDeferredProducer){
+                    if(!MovementMayLeaveAnswersPending(true))return false;
+                    count=0;
+                }else{if(count==0&&!stepEmpty)return true;if(single)count=1;}
                 operation=authorityOperationIdentity;revision=Answers.Revision;backing=groupCommandBacking;backing?.Retain();observedAdmission=admissionOwner;observedAdmission?.Retain();
             }
             try{
                 if(!physicalHostBudget.TryOpenScope(NavigationPreparationKind.Admission,Generation,admissionPublicationIdentity,out var scope))return false;
                 using(scope){NavigationPreparedAnswerNames candidate=null;
                     try{
-                        candidate=NavigationPreparedAnswerNames.CreateOwned(count,barrierCount,scope.OwnedReservation());candidate.Operation=operation;candidate.MailboxRevision=revision;candidate.BarrierCount=barrierCount;candidate.Single=single;candidate.SourceAnswerCount=mailboxCount;
+                        candidate=NavigationPreparedAnswerNames.CreateOwned(count,barrierCount,scope.OwnedReservation());candidate.Operation=operation;candidate.MailboxRevision=revision;candidate.BarrierCount=barrierCount;candidate.Single=single;candidate.SourceAnswerCount=mailboxCount;candidate.PreserveAnswerQueue=preserveDeferredProducer;
                         if(backing!=null)candidate.Backing=NavPhysicalMacro.Acquire(candidate,backing);
                         if(observedAdmission!=null)candidate.ObservedAdmission=NavPhysicalMacro.Acquire(candidate,observedAdmission);
-                        using(NavStorageScratch.Reserve(scope.OwnedReservation(),checked(32L+8L*(single?0:mailboxCount)))){
+                        using(NavStorageScratch.Reserve(scope.OwnedReservation(),checked(32L+8L*(single||preserveDeferredProducer?0:mailboxCount)))){
                             using(EnterTransport()){
                                 if(operation!=authorityOperationIdentity||!ReferenceEquals(backing,groupCommandBacking)||!ReferenceEquals(observedAdmission,admissionOwner)||barrierAnswers.Count!=barrierCount||Answers.Revision!=revision)return false;
                                 candidate.LegacyProbeDestination=liveProbeAnswers==null;candidate.BarrierRoot=NavPhysicalMacro.Acquire(candidate,barrierPayloads);candidate.BarrierRevision=barrierPayloadRevision;candidate.Tracking=NavPhysicalMacro.Acquire(candidate,ownedAnswerTracking);candidate.TrackingRevision=ownedAnswerTracking?.Revision??0;candidate.TrackingBytes=answerCorridorBytes;
@@ -135,7 +139,7 @@ namespace Spacewars.Runtime
                                 if(single){
                                     if(barrierCount>0){int first=0;for(int i=1;i<barrierCount;i++)if(barrierAnswers[i].Request.Request<barrierAnswers[first].Request.Request)first=i;candidate.BarrierIndex=first;candidate.Answers[0]=barrierAnswers[first];}
                                     else if(!Answers.TryPeek(out candidate.Answers[0]))return false;
-                                }else{
+                                }else if(!preserveDeferredProducer){
                                     for(int i=0;i<barrierCount;i++)candidate.Answers[i]=barrierAnswers[i];
                                     // Sort only the frozen barrier prefix before parallel
                                     // route/name arrays are prepared; mailbox order is FIFO.
@@ -209,6 +213,7 @@ namespace Spacewars.Runtime
             if(value.CapacityObserved&&(hostRetainedBytes!=value.CapacityHostBytes||installedCorridorBytes!=value.CapacityInstalledBytes||installedGeometryBytes!=value.CapacityGeometryBytes))return false;
             if(!ReferenceEquals(value.Tracking,ownedAnswerTracking)||(ownedAnswerTracking?.Revision??0)!=value.TrackingRevision||value.TrackingRevision>int.MaxValue-(trackingMutations<0?value.Answers.Length:trackingMutations)||value.TrackingBytes!=answerCorridorBytes)return false;
             if(value.LegacyProbeDestination&&liveProbeAnswers!=null||!ReferenceEquals(value.BarrierRoot,barrierPayloads)||value.BarrierRevision!=barrierPayloadRevision||barrierPayloadRevision==long.MaxValue||value.Operation!=authorityOperationIdentity||!ReferenceEquals(value.Backing,groupCommandBacking)||!ReferenceEquals(value.ObservedAdmission,admissionOwner)||value.MailboxRevision!=Answers.Revision||value.BarrierCount!=barrierAnswers.Count)return false;
+            if(value.PreserveAnswerQueue&&(Answers.Count!=value.SourceAnswerCount||!MovementMayLeaveAnswersPending(true)))return false;
             for(int i=0;i<value.BarrierCount;i++)if(!ReferenceEquals(value.BarrierSource[i],barrierAnswers[i]))return false;
             if(value.Single&&value.BarrierCount>0&&(value.BarrierIndex>=barrierAnswers.Count||!ReferenceEquals(value.Answers[0],barrierAnswers[value.BarrierIndex])))return false;
             foreach(var observation in value.GroupObservations)if(observation.Owner!=null&&!observation.Owner.MatchesObservation(observation))return false;

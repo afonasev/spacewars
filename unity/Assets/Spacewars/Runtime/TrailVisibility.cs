@@ -10,19 +10,74 @@ namespace Spacewars.Runtime
     {
         private readonly struct Circle
         {
-            private readonly double x, z, rangeSquared;
+            internal readonly double X, Z, Radius;
+            private readonly double rangeSquared;
 
-            internal Circle(double x, double z, double rangeSquared)
+            internal Circle(double x, double z, double radius)
             {
-                this.x = x;
-                this.z = z;
-                this.rangeSquared = rangeSquared;
+                X = x; Z = z; Radius = Math.Abs(radius);
+                rangeSquared = radius * radius;
             }
 
             internal bool Covers(double x, double z)
             {
-                double dx = x - this.x, dz = z - this.z;
+                double dx = x - X, dz = z - Z;
                 return dx * dx + dz * dz <= rangeSquared;
+            }
+        }
+
+        // A full trail history has many nearby points. Index only candidate
+        // circles; the original double-precision predicate decides every bit.
+        private sealed class CircleGrid
+        {
+            private const int Side = 16;
+            private readonly List<int>[] cells = new List<int>[Side * Side];
+            private readonly double left, bottom, scaleX, scaleZ;
+            private readonly Circle[] circles;
+            private int last = -1;
+
+            internal CircleGrid(Circle[] circles)
+            {
+                this.circles = circles;
+                left = circles.Min(c => c.X - c.Radius);
+                bottom = circles.Min(c => c.Z - c.Radius);
+                scaleX = Side / (circles.Max(c => c.X + c.Radius) - left);
+                scaleZ = Side / (circles.Max(c => c.Z + c.Radius) - bottom);
+                for (int i = 0; i < circles.Length; ++i) {
+                    var c = circles[i];
+                    int x0 = Cell(c.X - c.Radius, left, scaleX), x1 = Cell(c.X + c.Radius, left, scaleX);
+                    int z0 = Cell(c.Z - c.Radius, bottom, scaleZ), z1 = Cell(c.Z + c.Radius, bottom, scaleZ);
+                    // Include adjacent cells at a rounded AABB boundary.
+                    for (int z = Math.Max(0,z0-1); z <= Math.Min(Side-1,z1+1); ++z)
+                    for (int x = Math.Max(0,x0-1); x <= Math.Min(Side-1,x1+1); ++x)
+                        (cells[z * Side + x] ??= new List<int>()).Add(i);
+                }
+            }
+
+            private static int Cell(double v, double origin, double scale)
+                => (int)Math.Min(Side - 1, Math.Max(0, (v - origin) * scale));
+
+            internal bool Covers(double x, double z)
+            {
+                if (last >= 0 && circles[last].Covers(x,z)) return true;
+                var candidates = cells[Cell(z,bottom,scaleZ) * Side + Cell(x,left,scaleX)];
+                if (candidates != null) foreach (int i in candidates) {
+                    if (!circles[i].Covers(x,z)) continue;
+                    last = i;
+                    return true;
+                }
+                return false;
+            }
+
+            internal static bool CanIndex(Circle[] circles)
+            {
+                if (circles.Length < 8) return false;
+                foreach (var c in circles)
+                    if (!(Math.Abs(c.X) <= 1e9 && Math.Abs(c.Z) <= 1e9 && c.Radius >= 1e-8 && c.Radius <= 1e9))
+                        return false;
+                // With large coordinates a tiny radius may not span any representable value.
+                return circles.Max(c => c.X+c.Radius)>circles.Min(c => c.X-c.Radius)
+                    && circles.Max(c => c.Z+c.Radius)>circles.Min(c => c.Z-c.Radius);
             }
         }
 
@@ -54,7 +109,7 @@ namespace Spacewars.Runtime
                     {
                         var position = source.Find("Position") ?? throw new InvalidDataException("Missing replay vision position.");
                         double radius = source.Find("Radius").NumberValue() + 0.0001;
-                        return new Circle(position.Find("X").NumberValue(), position.Find("Z").NumberValue(), radius * radius);
+                        return new Circle(position.Find("X").NumberValue(), position.Find("Z").NumberValue(), radius);
                     }).ToArray();
                     visible = Predict(circles, active, rows);
                     predicted.Add(team, visible);
@@ -78,8 +133,10 @@ namespace Spacewars.Runtime
         {
             var mask = new byte[(rows + 7) / 8];
             static int Millimetres(ReadOnlySpan<byte> axis) => axis[0] | (axis[1] << 8) | ((sbyte)axis[2] << 16);
+            var grid = rows >= 256 && CircleGrid.CanIndex(circles) ? new CircleGrid(circles) : null;
             bool Visible(double x, double z)
             {
+                if (grid != null) return grid.Covers(x,z);
                 foreach (var circle in circles)
                     if (circle.Covers(x, z)) return true;
                 return false;

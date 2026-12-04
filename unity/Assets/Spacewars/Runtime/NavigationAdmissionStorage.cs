@@ -90,21 +90,23 @@ namespace Spacewars.Runtime
             }
             return true;
         }
-        internal static NavigationAdmissionGroupStorage PrepareOwned(NavigationAuthorityGroup version,NavRetainedArray<NavOwnedStorage> requests,NavigationAdmissionGroupStorage previous,INavStorageReservation reservation)
+        internal static NavigationAdmissionGroupStorage PrepareOwned(NavigationAuthorityGroup version,NavRetainedArray<NavOwnedStorage> requests,NavigationAdmissionGroupStorage previous,INavStorageReservation reservation,bool sameRequests)
         {
             NavStorageAdmission.RequireOwned(reservation,version);
             if(previous!=null)NavStorageAdmission.RequireOwned(reservation,previous);
             NavStorageAdmission.RequireOwned(reservation,requests);
             bool sameOrder=previous!=null&&previous.Members.Count==version.Members.Count;
             if(sameOrder)for(int i=0;i<version.Members.Count;i++)if(previous.Value.Members[i].Entity!=((NavigationAuthorityMember)version.Members[i]).Data.Entity){sameOrder=false;break;}
-            bool same=sameOrder&&previous.MatchesProjection(version,requests);
+            bool same=sameOrder&&(sameRequests?previous.MatchesPublishedReplacement(version):previous.MatchesProjection(version,requests));
             if(same){previous.Retain();return previous;}
             NavPagedList<NavOwnedStorage> members=null;NavigationAdmissionGroupStorage result=null;
             try{
                 members=sameOrder?previous.Members.ForkOwned(reservation):NavPagedList<NavOwnedStorage>.CreateOwned(reservation,32);
                 for(int i=0;i<version.Members.Count;i++){
-                    var member=(NavigationAuthorityMember)version.Members[i];var pending=Pending(requests,member.Data.Entity);
-                    if(sameOrder&&NavigationAdmissionMemberStorage.Matches(previous.Value.Members[i],member,pending))continue;
+                    var member=(NavigationAuthorityMember)version.Members[i];
+                    var published=sameOrder?previous.Value.Members[i]:null;
+                    var pending=published!=null&&sameRequests?published.PendingRequest:Pending(requests,member.Data.Entity);
+                    if(published!=null&&NavigationAdmissionMemberStorage.Matches(published,member,pending))continue;
                     var record=NavigationAdmissionMemberStorage.CreateOwned(member,pending,reservation);
                     try{if(sameOrder)members.Set(i,record);else members.Add(record);}finally{record.Release();}
                 }
@@ -180,6 +182,14 @@ namespace Spacewars.Runtime
             }
             return false;
         }
+        internal bool MatchesBinding(long generation,long sequence,IPlayableTerrain terrain,string providerId,
+            int surfaceVersion,NavGeometry geometry,NavigationProfile profile,NavRetainedArray<NavNameReference> names)
+            =>Value.Generation==generation&&Value.PublishedThroughRequestSequence==sequence&&
+                ReferenceEquals(this.geometry,geometry.StorageRoot)&&ReferenceEquals(this.profile,profile.StorageRoot)&&
+                ReferenceEquals(terrainNames,names)&&ReferenceEquals(Value.AuthoredTerrain,
+                    NavigationAdmission.SupportsAuthoredTerrain(terrain)?terrain:null)&&
+                Value.SurfaceProviderId==providerId&&Value.SurfaceSemanticsVersion==surfaceVersion;
+
         internal static NavigationAdmissionStorage PrepareOwned(long generation,long sequence,IPlayableTerrain terrain,string providerId,int surfaceVersion,NavGeometry geometry,NavigationProfile profile,NavRetainedArray<NavNameReference> terrainNames,NavRetainedArray<NavOwnedStorage> versions,NavRetainedArray<NavOwnedStorage> requests,long publication,NavigationAdmissionStorage previous,INavStorageReservation reservation)
         {
             NavStorageAdmission.RequireOwned(reservation,geometry.StorageRoot);NavStorageAdmission.RequireOwned(reservation,profile.StorageRoot);NavStorageAdmission.RequireOwned(reservation,terrainNames);
@@ -187,9 +197,19 @@ namespace Spacewars.Runtime
             NavStorageAdmission.RequireOwned(reservation,versions);NavStorageAdmission.RequireOwned(reservation,requests);
             for(int i=0;i<versions.Count;i++){if(!(versions[i] is NavigationAuthorityGroup version)||!version.IsImmutableCaptureRoot)throw new ArgumentException("Invalid admission group input.");NavStorageAdmission.RequireOwned(reservation,version);if(i>0&&((NavigationAuthorityGroup)versions[i-1]).Data.GroupId>=version.Data.GroupId)throw new ArgumentException("Admission group order changed.");}
             for(int i=0;i<requests.Count;i++){if(!(requests[i] is NavigationHostRequest request)||!request.IsImmutableCaptureRoot)throw new ArgumentException("Invalid admission request input.");NavStorageAdmission.RequireOwned(reservation,request);if(i>0&&((NavigationHostRequest)requests[i-1]).Request.Request>request.Request.Request)throw new ArgumentException("Admission request order changed.");}
-            bool same=previous!=null&&previous.Value.Generation==generation&&previous.Value.PublishedThroughRequestSequence==sequence&&ReferenceEquals(previous.geometry,geometry.StorageRoot)&&ReferenceEquals(previous.profile,profile.StorageRoot)&&ReferenceEquals(previous.terrainNames,terrainNames)&&ReferenceEquals(previous.Value.AuthoredTerrain,NavigationAdmission.SupportsAuthoredTerrain(terrain)?terrain:null)&&previous.Value.SurfaceProviderId==providerId&&previous.Value.SurfaceSemanticsVersion==surfaceVersion&&previous.Groups.Count==versions.Count&&previous.Requests.Count==requests.Count;
-            if(same)for(int i=0;i<requests.Count;i++)if(!ReferenceEquals(previous.Requests[i],requests[i])){same=false;break;}
-            if(same)for(int i=0;i<versions.Count;i++)if(!((NavigationAdmissionGroupStorage)previous.Groups[i]).MatchesProjection((NavigationAuthorityGroup)versions[i],requests)){same=false;break;}
+            bool same=previous!=null&&previous.Groups.Count==versions.Count&&
+                previous.MatchesBinding(generation,sequence,terrain,providerId,surfaceVersion,geometry,profile,terrainNames);
+            bool sameRequests=previous!=null&&previous.Requests.Count==requests.Count;
+            if(sameRequests)
+                for(int i=0;i<requests.Count;i++)
+                    if(!ReferenceEquals(previous.Requests[i],requests[i])){sameRequests=false;break;}
+
+            // Every pending binding was already read from these exact request owners.
+            // Compare the group rows against their published bindings directly.
+            same&=sameRequests;
+            if(same)
+                for(int i=0;i<versions.Count;i++)
+                    if(!((NavigationAdmissionGroupStorage)previous.Groups[i]).MatchesPublishedReplacement((NavigationAuthorityGroup)versions[i])){same=false;break;}
             if(same){previous.Retain();return previous;}
             NavigationAdmissionStorage result=null;NavPagedList<NavOwnedStorage> groups=null,active=null;NavOwnedText providerName=null;
             // These concrete immutable input roots remain live even if admission
@@ -203,12 +223,10 @@ namespace Spacewars.Runtime
                 groups=sameOrder?previous.Groups.ForkOwned(reservation):NavPagedList<NavOwnedStorage>.CreateOwned(reservation,32);
                 for(int i=0;i<versions.Count;i++){
                     var old=sameOrder?(NavigationAdmissionGroupStorage)previous.Groups[i]:null;
-                    var group=NavigationAdmissionGroupStorage.PrepareOwned((NavigationAuthorityGroup)versions[i],requests,old,reservation);
+                    var group=NavigationAdmissionGroupStorage.PrepareOwned((NavigationAuthorityGroup)versions[i],requests,old,reservation,sameRequests);
                     try{if(sameOrder){if(!ReferenceEquals(group,old))groups.Set(i,group);}else groups.Add(group);}finally{group.Release();}
                 }
                 groups.Seal();
-                bool sameRequests=previous!=null&&previous.Requests.Count==requests.Count;
-                if(sameRequests)for(int i=0;i<requests.Count;i++)if(!ReferenceEquals(previous.Requests[i],requests[i])){sameRequests=false;break;}
                 if(sameRequests){active=previous.Requests;active.Retain();}else{
                     active=NavPagedList<NavOwnedStorage>.CreateOwned(reservation,32);for(int i=0;i<requests.Count;i++)active.Add(requests[i]);active.Seal();
                 }
@@ -256,6 +274,36 @@ namespace Spacewars.Runtime
             for(int slot=0;slot<AdmissionSlotCount(sourceProbes);slot++)if(ReadAdmissionSlot(sourceProbes,slot,out _,out var request)&&request.StorageOwner==null)return false;
             return true;
         }
+        // Under transport: prove the unchanged projection before allocating input arrays.
+        // Each stored request owner must still occupy its exact live identity.
+        private bool MatchesUnchangedAdmission(NavigationAdmissionStorage previous,
+            NavigationCommandSlots<long,GroupOrderState> sourceGroups,IDictionary<int,NavigationRequest> sourcePending,
+            IDictionary<int,NavigationRequest> sourceProbes,long sequence)
+        {
+            if(previous==null||sourceGroups==null||previous.Groups.Count!=sourceGroups.Count||
+                previous.Requests.Count!=checked(sourcePending.Count+sourceProbes.Count)||
+                !previous.MatchesBinding(Generation,sequence,terrain,terrain?.Id??NavLocation.FlatSurface,
+                    terrain?.SurfaceSemanticsVersion??1,navigationGeometry,profile,terrainNameOwners))return false;
+
+            long lastSequence=long.MinValue;
+            for(int i=0;i<previous.Requests.Count;i++)
+            {
+                var old=(NavigationHostRequest)previous.Requests[i];
+                var map=old.Request.Entity<0?sourceProbes:sourcePending;
+                if(old.Request.Request<=lastSequence||!map.TryGetValue(old.Request.Entity,out var request)||
+                    !ReferenceEquals(request?.StorageOwner,old))return false;
+                lastSequence=old.Request.Request;
+            }
+            for(int i=0;i<previous.Groups.Count;i++)
+            {
+                var projected=(NavigationAdmissionGroupStorage)previous.Groups[i];
+                if(!(sourceGroups.OwnerFor(projected.Value.GroupId) is NavigationLiveGroup live)||
+                    !live.ImmutableVersion.IsImmutableCaptureRoot||!projected.MatchesPublishedReplacement(live.ImmutableVersion))
+                    return false;
+            }
+            return true;
+        }
+
         // Sources are either privately prepared command maps or observed live
         // maps. Only paid scalar/reference copies happen under the read gate;
         // all physical factories and their callbacks run after leaving it.
@@ -270,6 +318,12 @@ namespace Spacewars.Runtime
             try{
             using(EnterTransport()){
                 if(operation!=authorityOperationIdentity)throw new StaleAdmissionProjection("Admission read-set changed.");
+                if(targetCore==null&&replacement==null&&rebindGroupCount==0&&physicalHostBudget.AllocationAdmission==null&&
+                    MatchesUnchangedAdmission(previous,sourceGroups as NavigationCommandSlots<long,GroupOrderState>,sourcePending,sourceProbes,sequence))
+                {
+                    NavStorageAdmission.RequireOwned(scope.OwnedReservation(),previous);
+                    previous.Retain();return previous;
+                }
                 groupCount=sourceGroups.Count;requestCount=checked(sourcePending.Count+sourceProbes.Count);
                 observedGeometry=targetCore==null?navigationGeometry:(NavGeometry)targetCore.NavigationGeometry.Facade;observedProfile=targetCore==null?profile:(NavigationProfile)targetCore.Profile.Facade;observedNames=terrainNameOwners;
                 var geometryRoot=observedGeometry.StorageRoot;NavStorageAdmission.RequireOwned(scope.OwnedReservation(),geometryRoot);geometryRoot.Retain();geometryPin=geometryRoot;

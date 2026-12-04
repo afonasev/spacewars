@@ -35,6 +35,11 @@ namespace Spacewars.Simulation
             if((value&1UL)==0)bit++;
             return bit;
         }
+        internal ReadOnlySpan<int> At(NavPoint point)
+        {
+            int cell = Bucket(point.X, half) * 16 + Bucket(point.Z, half);
+            return values.AsSpan(offsets[cell], offsets[cell + 1] - offsets[cell]);
+        }
         internal Query Candidates(double left,double bottom,double right,double top)=>new Query(this,Bucket(left,half),Bucket(bottom,half),Bucket(right,half),Bucket(top,half));
         internal readonly struct Query
         {

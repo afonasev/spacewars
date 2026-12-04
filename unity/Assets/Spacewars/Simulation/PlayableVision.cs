@@ -48,6 +48,7 @@ namespace Spacewars.Simulation
             }
             return new VisionQueryBounds(minX,maxX,minZ,maxZ);
         }
+        internal bool Certified => valid;
         internal bool MayContain(NavPoint p)=>!valid||!(Math.Abs(p.X)<=CertifiedCoordinate&&Math.Abs(p.Z)<=CertifiedCoordinate)||
             !(p.X<minX||p.X>maxX||p.Z<minZ||p.Z>maxZ);
     }
@@ -79,17 +80,55 @@ namespace Spacewars.Simulation
         public IReadOnlyList<VisionSource> Sources{get;} public IReadOnlyList<long> DiscoveredCells{get;}
         public IReadOnlyList<KnownRelay> KnownRelays{get;}
         public IReadOnlyList<byte> Coverage{get;} public IReadOnlyList<KnownBuilding> KnownBuildings{get;}
+        private volatile NavQueryGrid sourceGrid;
+
+        // A single detached perspective can receive tens of thousands of trail
+        // samples. All readers share this immutable index of the exact circles.
+        internal void PrepareBulkVisibility()
+        {
+            if (sourceGrid != null || sourceValues.Length < 16 || sourceValues.Length > 1024 || !queryBounds.Certified) return;
+            double half = Math.Max(HalfWidth, HalfDepth);
+            if (!(half >= 1 && half <= 1048576)) return;
+            var grid = new NavQueryGrid(half, sourceValues.Length, i =>
+            {
+                var source = sourceValues[i];
+                double reach = source.Radius + 1;
+                return new NavQueryBox(new NavPoint(source.Position.X - reach, source.Position.Z - reach),
+                    new NavPoint(source.Position.X + reach, source.Position.Z + reach));
+            });
+            sourceGrid = grid;
+        }
+
         public bool IsVisible(NavPoint p)=>queryBounds.MayContain(p)&&PlayableVision.VisibleArray(sourceValues,p);
-        internal bool IsVisible(NavPoint point,ref int lastSource)
+        public bool IsVisible(NavPoint point,ref int lastSource)
         {
             if(!queryBounds.MayContain(point)||!VisionSource.Finite(point.X)||!VisionSource.Finite(point.Z))return false;
             if((uint)lastSource<(uint)sourceValues.Length && Covers(sourceValues[lastSource],point))return true;
+            var grid = sourceGrid;
+            if (grid != null)
+            {
+                foreach (int i in grid.At(point))
+                    if (Covers(sourceValues[i], point)) { lastSource = i; return true; }
+                return false;
+            }
             for(int i=0;i<sourceValues.Length;i++){
                 if(!Covers(sourceValues[i],point))continue;
                 lastSource=i;return true;
             }
             return false;
         }
+        // A circle covers an axis-aligned rectangle when it covers its farthest
+        // corner. A failed bound leaves the caller's exact per-vertex checks intact.
+        public bool CoversBounds(NavPoint min, NavPoint max, ref int lastSource)
+        {
+            if (!IsVisible(min, ref lastSource)) return false;
+            var source = sourceValues[lastSource];
+            double dx = Math.Max(Math.Abs(min.X - source.Position.X), Math.Abs(max.X - source.Position.X));
+            double dz = Math.Max(Math.Abs(min.Z - source.Position.Z), Math.Abs(max.Z - source.Position.Z));
+            double radius = source.Radius + 0.0001;
+            return dx * dx + dz * dz <= radius * radius;
+        }
+
         internal static bool Covers(VisionSource source,NavPoint point)
         {
             double x=point.X-source.Position.X,z=point.Z-source.Position.Z,r=source.Radius+0.0001;

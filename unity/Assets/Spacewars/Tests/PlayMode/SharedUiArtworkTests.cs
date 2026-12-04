@@ -55,6 +55,31 @@ public sealed class SharedUiArtworkTests
         Assert.AreSame(texture,wheelEmblem.Q<Image>("research-image").image);
         glyph.Set("tank",OrbitalTheme.Ink);Assert.AreEqual(DisplayStyle.None,glyph.Q("glyph-emblem").style.display.value);Assert.NotNull(glyph.Q<Image>("glyph-portrait").image);
     }
+    [Test] public void ResearchChevronsTrackArtworkWhenGlyphIsReused()
+    {
+        var glyph=new OrbitalGlyph("assault");
+        glyph.Set("assault",OrbitalTheme.Ink,markResearchUpgrade:true);
+        var mark=glyph.Q<PortraitUpgradeMark>();
+        Assert.AreEqual(2,mark.ChevronCount);
+        Assert.AreEqual(DisplayStyle.Flex,mark.style.display.value);
+
+        glyph.Set("vepr-chassis",OrbitalTheme.Ink,markResearchUpgrade:true);
+        Assert.AreSame(Resources.Load<Texture2D>("OrbitalIcons/vepr-chassis"),glyph.Q<Image>("glyph-portrait").image);
+        Assert.AreSame(mark,glyph.Q<PortraitUpgradeMark>());
+        Assert.AreEqual(DisplayStyle.None,mark.style.display.value,"This texture already contains chevrons.");
+        glyph.Set("igla-piercing",OrbitalTheme.Ink,markResearchUpgrade:true);
+        Assert.AreEqual(DisplayStyle.Flex,mark.style.display.value);
+
+        glyph.Set("explorerRocket",OrbitalTheme.Ink,markResearchUpgrade:true);
+        Assert.AreEqual(3,mark.ChevronCount);
+        Assert.AreEqual(1,glyph.Query<PortraitUpgradeMark>().ToList().Count);
+
+        glyph.Set("explorer",OrbitalTheme.Ink);
+        Assert.AreEqual(DisplayStyle.None,mark.style.display.value);
+        glyph.Set("weapon-systems-3",OrbitalTheme.Ink);
+        Assert.AreEqual("III",glyph.Q<Label>("research-level").text);
+        Assert.AreEqual(DisplayStyle.None,mark.style.display.value);
+    }
     static MatchResult Result()
     {
         var facts=new List<MatchFact>();long sequence=0;

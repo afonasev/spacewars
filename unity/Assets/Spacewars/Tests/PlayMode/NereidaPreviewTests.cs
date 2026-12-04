@@ -100,6 +100,31 @@ namespace Spacewars.Tests.PlayMode
                 var labs=root.GetComponentsInChildren<Transform>().Where(t=>t.name=="Station laboratory").ToArray();
                 Assert.AreEqual(4,labs.Length);Assert.AreEqual(4,labs.Select(t=>t.localPosition).Distinct().Count(),"Station compounds must use distinct layouts.");
                 Assert.AreEqual(4,labs.Select(t=>t.localScale).Distinct().Count(),"Station laboratories must have distinct authored footprints.");
+                var piers = surfaces.Where(r => r.name.StartsWith("Bridge water pier/")).ToArray();
+                Assert.AreEqual(16,piers.Length);
+                foreach (var pier in piers)
+                {
+                    Assert.IsNull(pier.GetComponent<Collider>());
+                    var detail = pier.GetComponent<ModelDetailLod>();
+                    var tiers = new[]{detail.OriginalMeshes[0],detail.NormalMeshes[0],detail.FarMeshes[0]};
+                    Assert.Greater(tiers[0].triangles.Length,tiers[1].triangles.Length);
+                    Assert.Greater(tiers[1].triangles.Length,tiers[2].triangles.Length);
+                    Assert.AreEqual(11,pier.sharedMaterial.GetFloat("_Role"));
+                    Assert.That(pier.bounds.max.y,Is.EqualTo(preview.Map.MiddleHeight-preview.Map.DeckThickness+.015).Within(.002));
+                    foreach (var tier in tiers)
+                    {
+                        var finish = new System.Collections.Generic.List<Vector4>();
+                        tier.GetUVs(0,finish);
+                        Assert.True(finish.Any(v => v.z > .8f && v.y > 0),"Ice above the waterline");
+                        foreach (var vertex in tier.vertices)
+                        {
+                            var at = pier.transform.TransformPoint(vertex);
+                            var pos = new Spacewars.Simulation.NavPoint(at.x,at.z);
+                            Assert.True(decks.Any(d => d.IsBridge && d.Contains(pos)),pier.name+" must meet the deck");
+                            Assert.False(preview.Map.VisibleSupports.Any(d => !d.IsBridge && d.Contains(pos)),pier.name+" leaves the water channel");
+                        }
+                    }
+                }
                 foreach (var arm in preview.Map.VisibleSupports.Where(s => s.Id.StartsWith("ice-arm/")))
                 {
                     var ice = surfaces.Single(r => r.name == arm.Id).GetComponent<MeshFilter>().sharedMesh;
@@ -119,6 +144,29 @@ namespace Spacewars.Tests.PlayMode
                         if (tags[i].z == 2 && Math.Abs(tags[i].w) == 1) crackAtBridge = true;
                     }
                     Assert.True(facetAtBridge && crackAtBridge,arm.Id + " needs broken faces and inland fissures near the bridge");
+                    var drift = surfaces.Single(r => r.name == "ice-flotsam/"+arm.Id);
+                    Assert.IsNull(drift.GetComponent<Collider>());
+                    var detail = drift.GetComponent<MeshFilter>().sharedMesh;
+                    var kinds = new System.Collections.Generic.List<Vector4>();
+                    detail.GetUVs(0,kinds);
+                    var pieces = detail.vertices;
+                    int beneathDeck = 0;
+                    for (int i=0; i<pieces.Length; ++i)
+                    {
+                        if (kinds[i].z != 1 || kinds[i].x != 0 || kinds[i].y != 0) continue;
+                        var p = new Spacewars.Simulation.NavPoint(pieces[i].x,pieces[i].z);
+                        Assert.False(preview.Map.VisibleSupports.Any(s => !s.IsBridge && s.Contains(p)),drift.name);
+                        Assert.That(pieces[i].y+preview.Map.WaterDepth,Is.InRange(.05,.3));
+                        Assert.True(kinds.Any(v => v.z < 0 && v.w == kinds[i].w),"Fragment has no matching ripple");
+                        foreach (var pier in piers)
+                        {
+                            var center = pier.transform.position;
+                            float reach = Vector2.Distance(new Vector2(center.x,center.z),new Vector2(pieces[i].x,pieces[i].z));
+                            Assert.Greater(reach,1.94f*(float)preview.Map.Scale,"Ice fragment intersects a pier");
+                        }
+                        if (bridge.Contains(p)) beneathDeck++;
+                    }
+                    Assert.Greater(beneathDeck,0,arm.Id+" has no floating ice under the bridge");
                 }
                 foreach(var fracture in root.GetComponentsInChildren<Transform>().Where(t=>t.name.StartsWith("Ice fracture/"))) {
                     Assert.IsNull(fracture.GetComponent<Collider>());

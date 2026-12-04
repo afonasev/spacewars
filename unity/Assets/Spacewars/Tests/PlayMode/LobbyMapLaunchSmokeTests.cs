@@ -33,6 +33,39 @@ namespace Spacewars.Tests.PlayMode
             host=new GameObject("Map launch audit");app=host.AddComponent<PlayableBootstrap>();app.enabled=false;Set("profile",PlayableProfile.ThreeCrossingsDefault);
             Call("CreateWorld");Call("CreateHud");Call("CreateSpectatorHud");Set("input",host.AddComponent<PlayableInput>());Call("BindLocalKeyboardInput");Call("CreateLobby");Call("ShowLobby");
         }
+#if UNITY_EDITOR
+        [Test]
+        public void EveryLobbyMapIsCoveredByTheMapRenderContract()
+        {
+            const string preference = "last-match-map";
+            string previousMap = PlayerPrefs.HasKey(preference) ? PlayerPrefs.GetString(preference) : null;
+            try
+            {
+                CreateHost();
+                var choices = Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice");
+                var registered = new HashSet<string>(MapCoverContractTests.MapKeys);
+                Assert.That(choices.choices, Is.Not.Empty);
+                foreach (string name in choices.choices)
+                {
+                    choices.value = name;
+                    var terrain = Get<PlayableProfile>("profile").AuthoredMap;
+                    Assert.That(terrain, Is.Not.Null, name);
+                    Assert.That(registered, Does.Contain(PreparedMapCache.MapKey(terrain)), name);
+                }
+            }
+            finally
+            {
+                // In the interactive Editor each selection saves the player's last map.
+                if (!Application.isBatchMode)
+                {
+                    if (previousMap == null) PlayerPrefs.DeleteKey(preference);
+                    else PlayerPrefs.SetString(preference, previousMap);
+                    PlayerPrefs.Save();
+                }
+            }
+        }
+#endif
+
         void Frame(){InputSystem.QueueDeltaStateEvent(Mouse.current.position,new Vector2(Screen.width/2f,Screen.height/2f));InputSystem.Update();Call("OnApplicationFocus",true);Call("UpdateFrame");}
         string UiFailure()=>Get<Label>("lobbyStatus")?.text??"";
         IEnumerator Capture(string path)

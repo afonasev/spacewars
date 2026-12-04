@@ -173,6 +173,17 @@ public sealed class PlayableScienceHudTests
         Assert.That(root.Q<Button>("research-slot-0").text,Does.Contain("50%"));Assert.That(root.Q<Button>("research-slot-1").text,Does.Contain("ждёт"));Assert.AreEqual("—",root.Q<Button>("research-slot-5").text);
         Assert.True(root.Q<Button>("research-slot-0").enabledSelf);Assert.True(root.Q<Button>("research-slot-1").enabledSelf);
         Assert.False(root.Q<Button>("research-slot-5").enabledSelf);
+        foreach(var name in new[]{"research-ExplorerAssaultGuns","research-slot-1","research-slot-2"})
+        {
+            var mark=root.Q<Button>(name).Q<PortraitUpgradeMark>();
+            Assert.NotNull(mark,name);
+            Assert.AreEqual(2,mark.ChevronCount,name);
+            Assert.AreEqual(DisplayStyle.Flex,mark.style.display.value,name);
+        }
+        var chassis=root.Q<Button>("research-slot-0");
+        Assert.AreSame(Resources.Load<Texture2D>("OrbitalIcons/vepr-chassis"),chassis.Q<ModelPortrait>("order-artwork").Texture);
+        Assert.IsNull(chassis.Q<PortraitUpgradeMark>(),"Chassis artwork already contains its chevrons.");
+        Assert.IsNull(root.Q<Button>("research-slot-5").Q<PortraitUpgradeMark>());
     }
     [Test] public void SalvoResearchUsesSixthActionAndExplainsProducerRequirement()
     {

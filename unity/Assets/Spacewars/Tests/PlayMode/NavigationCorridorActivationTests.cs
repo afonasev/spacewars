@@ -21,7 +21,7 @@ namespace Spacewars.Tests.PlayMode
 {
     public sealed class NavigationCorridorActivationTests
     {
-        private const int CurrentDefaultRevision=28;
+        private const int CurrentDefaultRevision=29;
         private const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
         private string directory;
         private static PlayableProfile Baseline()=>PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text)));
@@ -50,6 +50,20 @@ namespace Spacewars.Tests.PlayMode
 
             var store=NativeBalanceStore.ForApplication(baseline,path);
             GuardDefault(store);
+            var active = store.Active;
+            var previousDefault = store.Resolve(28);
+            foreach (var kind in new[] { PlayableBuildingKind.SentryTurret, PlayableBuildingKind.GaussTower, PlayableBuildingKind.RepairTower })
+            {
+                double expectedRange = TerritoryRules.DefenseRange(previousDefault, kind) + 1;
+                Assert.AreEqual(expectedRange, TerritoryRules.DefenseRange(active, kind), kind.ToString());
+                Assert.AreEqual(expectedRange, TerritoryRules.AiDefenseRange(active, kind), kind.ToString());
+            }
+
+            foreach (var kind in new[] { PlayableEntityKind.Igla, PlayableEntityKind.Shkval, PlayableEntityKind.Skat })
+                Assert.AreEqual(PlayableUnitRules.Range(previousDefault, kind) + 1, PlayableUnitRules.Range(active, kind), kind.ToString());
+            Assert.AreEqual(PlayableUnitRules.Range(previousDefault, PlayableEntityKind.Shkval, true) + 1,
+                PlayableUnitRules.Range(active, PlayableEntityKind.Shkval, true), "Shkval after guidance research");
+
             var ai=store.ActiveAiProfile;
             Assert.AreEqual(NativeBalanceStore.DefaultId,ai.Id);
             Assert.AreEqual(CurrentDefaultRevision,ai.Revision);

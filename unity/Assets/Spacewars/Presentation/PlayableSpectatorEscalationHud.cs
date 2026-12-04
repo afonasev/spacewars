@@ -120,8 +120,13 @@ namespace Spacewars.Presentation
             var data=spectatorEscalationData;
             for(int i=0;i<state.Abilities.Count;i++)
             {
-                var ability=state.Abilities[i];var tile=slots[i];double wait=Math.Max(ability.Remaining,state.CommonRemaining);bool cooling=wait>1e-9;
-                var sweep=tile.Q<OrbitalCooldownSweep>();sweep.Fraction=(float)(ability.Remaining>=state.CommonRemaining?1-ability.Recovery/Math.Max(.001,ability.Duration):1-state.CommonRemaining/Math.Max(.001,data.orbitalCommonSeconds));sweep.style.display=cooling?DisplayStyle.Flex:DisplayStyle.None;
+                var ability=state.Abilities[i];var tile=slots[i];
+                double remaining=ability.Remaining;
+                // Older recorded frames may already contain the invalid timer from network deserialization.
+                if(double.IsNaN(remaining)||double.IsInfinity(remaining))
+                    remaining=ability.Recovery/(state.IsMax?data.orbitalFinalSpeed:1);
+                double wait=Math.Max(remaining,state.CommonRemaining);bool cooling=wait>1e-9;
+                var sweep=tile.Q<OrbitalCooldownSweep>();sweep.Fraction=(float)(remaining>=state.CommonRemaining?1-ability.Recovery/Math.Max(.001,ability.Duration):1-state.CommonRemaining/Math.Max(.001,data.orbitalCommonSeconds));sweep.style.display=cooling?DisplayStyle.Flex:DisplayStyle.None;
                 var art=tile.Q<OrbitalPlaceholderImage>("ability-artwork");
                 art.SetId(ability.Id,state.ReinforcementQuote.Kind);
                 art.style.opacity=cooling?(float)data.orbitalUiCoolingArtworkOpacity:1;

@@ -163,19 +163,26 @@ namespace Spacewars.Runtime
             return QualifyCorridor(answer.Request,answer.ReadOnlyRouteBacking,answer.Corridor,cache,true);
         }
         internal static long ReadyInstallationHeadroom(NavigationAnswer answer,int actors,int barrier,long publication)
+            =>checked(BirthHeadroom(actors)+publication+ReadyInstallationCommonBytes(barrier)+ReadyInstallationAnswerBytes(answer));
+
+        private static long ReadyInstallationCommonBytes(int barrier)
         {
-            var provider=answer.StorageOwner?.CorridorOwner?.ProviderOwner?.Provider;
-            long qualifier=provider==null||answer.Corridor==null?0:CorridorQualificationScratch(answer.Request,answer.Corridor,provider,answer.RouteLength);
-            // One complete single-answer installation (the authority already has
-            // a FIFO single fallback), plus a birth and the complete live carrier.
-            // Historical request/corridor/provider owners are shared, never copied.
-            return checked(BirthHeadroom(actors)+publication+NavigationRetentionBudget.ScopeBytes+
+            // One complete single-answer installation. Historical request,
+            // corridor, and provider owners are shared, never copied.
+            return checked(NavigationRetentionBudget.ScopeBytes+
                 NavStorageLayout.Charge(NavigationPreparedAnswerNames.Layout(1,barrier))+
                 NavStorageLayout.Charge(NavigationPreparedCrowdNameWrite.Layout)+
                 NavStorageLayout.Charge(NavPreparedUnitRoute.Layout)+
-                NavStorageLayout.Charge(96L+16L*(answer.RouteLength+1L))+
                 NavStorageLayout.Charge(NavigationInstalledExecutionOwner.Layout)+
-                2*NavStorageScratch.LeaseBytes+32L+8L*barrier+qualifier);
+                2*NavStorageScratch.LeaseBytes+32L+8L*barrier);
+        }
+
+        private static long ReadyInstallationAnswerBytes(NavigationAnswer answer)
+        {
+            var provider=answer.StorageOwner?.CorridorOwner?.ProviderOwner?.Provider;
+            long qualifier=provider==null||answer.Corridor==null?0:
+                CorridorQualificationScratch(answer.Request,answer.Corridor,provider,answer.RouteLength);
+            return checked(NavStorageLayout.Charge(96L+16L*(answer.RouteLength+1L))+qualifier);
         }
         internal static string QualifyOwnedRoute(NavigationHostAnswer owner, INavStorageReservation reservation)
         {

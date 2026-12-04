@@ -48,7 +48,13 @@ public sealed class RelayGroundPavingTests
                     float u = Vector3.Dot(offset,axisU)/axisU.sqrMagnitude;
                     float v = Vector3.Dot(offset,axisV)/axisV.sqrMagnitude;
                     Assert.AreEqual(fraction < 1, texture.GetPixelBilinear(u,v).a >= .5f, $"paint site={site.Id} angle={i} radius={radius}");
-                    Assert.AreEqual(fraction < 1 || onIce ? GroundTrailSurfaceKind.Hard : GroundTrailSurfaceKind.Salt, world.TrailSurface(point));
+                    var outside=GroundTrailSurfaceKind.Salt;
+                    if(profile.AuthoredMap is NereidaMap shelf){
+                        bool snow=Enumerable.Range(0,4).Any(q=>shelf.SnowDrifts(q).Any(drift=>drift.Contains(point)));
+                        outside=snow?GroundTrailSurfaceKind.Snow:GroundTrailSurfaceKind.Hard;
+                    }
+                    Assert.AreEqual(fraction<1?GroundTrailSurfaceKind.Hard:outside,world.TrailSurface(point),
+                        $"trail site={site.Id} angle={i} radius={radius}");
                 }
             }
         }

@@ -1,0 +1,7 @@
+{
+  "sentry": { "mount": { "x": 0, "y": 0.10, "z": 0.24 }, "scale": 0.48, "intensity": 32, "range": 7.1 },
+  "gauss": { "mount": { "x": 0, "y": 0.12, "z": 0.39 }, "scale": 0.55, "intensity": 32, "range": 7.1 },
+  "pitch": 20,
+  "innerAngle": 15,
+  "outerAngle": 30
+}

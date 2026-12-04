@@ -53,11 +53,21 @@ namespace Spacewars.Simulation
         public bool Contains(NavPoint point, double radius) => Boundary.Contains(point) && geometry.IsFree(point, radius) && Boundary.BoundaryDistanceSquared(point) >= radius * radius;
         public bool Sweep(NavPoint from, NavPoint to, double radius)
         {
-            if (!Contains(from, radius) || !Contains(to, radius) || !geometry.SegmentFree(from, to, radius)) return false;
+            if (!Contains(from, radius) || !Contains(to, radius) ||
+                !geometry.SegmentFreeBetweenFreeEndpoints(from, to, radius, out _)) return false;
             if (from.Equals(to)) return true;
+            // Keep the original edge predicate for every edge within reach,
+            // including the zero-radius contact tolerance.
+            double margin = radius + 1e-9;
+            double left = Math.Min(from.X, to.X) - margin, right = Math.Max(from.X, to.X) + margin;
+            double bottom = Math.Min(from.Z, to.Z) - margin, top = Math.Max(from.Z, to.Z) + margin;
             var v = Boundary.Vertices;
             for (int i = 0; i < v.Count; i++) {
-                double distance = SegmentDistance2(from, to, v[i], v[(i + 1) % v.Count]);
+                var a = v[i];
+                var b = v[(i + 1) % v.Count];
+                if (Math.Max(a.X, b.X) < left || Math.Min(a.X, b.X) > right ||
+                    Math.Max(a.Z, b.Z) < bottom || Math.Min(a.Z, b.Z) > top) continue;
+                double distance = SegmentDistance2(from, to, a, b);
                 // Zero-radius segments still cannot leave/reenter a concave area.
                 if (distance <= 1e-18 || distance < radius * radius) return false;
             }
@@ -180,9 +190,12 @@ namespace Spacewars.Simulation
         public string Id { get; } public int Revision { get; } public int SemanticsVersion { get; } public int TopologyRevision { get; } public string ExactMapBinding { get; } public string Binding { get; }
         public long EstimatedRetainedBytes { get; }
         public IReadOnlyList<NavLayerSurface> Surfaces { get; private set; } public IReadOnlyList<NavLayerPortal> Portals { get; private set; }
+        internal bool TryGetSurface(string id,out NavLayerSurface surface)=>surfaces.TryGetValue(id,out surface);
         public double SurfaceCost(string surfaceId) => surfaces[surfaceId].DistanceCost;
         public bool IsValid(NavLocation location, NavClearanceProfile clearance) => clearance != null && location.SurfaceId != null && surfaces.TryGetValue(location.SurfaceId, out var s) && s.Area.Contains(location.Position, clearance.Radius);
-        public bool CanSweep(NavLocation from, NavLocation to, NavClearanceProfile clearance) => from.SurfaceId == to.SurfaceId && IsValid(from, clearance) && IsValid(to, clearance) && surfaces[from.SurfaceId].Area.Sweep(from.Position, to.Position, clearance.Radius);
+        public bool CanSweep(NavLocation from, NavLocation to, NavClearanceProfile clearance)
+            => clearance != null && from.SurfaceId != null && from.SurfaceId == to.SurfaceId &&
+               surfaces.TryGetValue(from.SurfaceId, out var surface) && surface.Area.Sweep(from.Position, to.Position, clearance.Radius);
         public bool TryLocate(NavPoint point, NavClearanceProfile clearance, out NavLocation location)
         {
             location = default; if (clearance == null) return false;

@@ -126,7 +126,8 @@ namespace Spacewars.Simulation
             for(int i=actor.localIndex;i<actor.localRoute.Length;i++)if(!Link(actor.localRoute[i]))return;
             // Keep the actual motor cursor. Qualifying a different bank/target
             // would not describe the candidate that the owner will install.
-            if(actor.routeIndex<actor.route.Length&&!NavRecastIntervals.CanTarget(route,state,at,actor.routeIndex,r,frame.Working,After.Entity))return;
+            var sweptTarget=default(NavPoint);
+            if(actor.routeIndex<actor.route.Length&&!NavRecastIntervals.CanTarget(route,state,at,actor.routeIndex,r,out sweptTarget,frame.Working,After.Entity))return;
             bool traceRemaining=NavRecastIntervals.CanTraceRemaining(route,r,frame.Working);
             if(traceRemaining && actor.routeIndex==actor.route.Length-1 &&
                 actor.route[actor.routeIndex].Equals(After.Endpoint.Value.Position) &&
@@ -135,7 +136,8 @@ namespace Spacewars.Simulation
                 route.TrySection(provider,at,actor.route[actor.routeIndex],out var end) && end.Equals(After.Endpoint.Value)){
                 // CanTarget above still checked this motor cursor. Only the wire-visible
                 // clipped leg changes as the body moves inside the certified section.
-                if(!((INavRecastSweepAuthority)frame.Working).AllowsRecastSweep(After.Entity,at,end.Position,route.RecastPlan.Spine.Radius))return;
+                bool sweptExactEndpoint=NavUnit.SameBits(sweptTarget.X,end.Position.X)&&NavUnit.SameBits(sweptTarget.Z,end.Position.Z);
+                if(!sweptExactEndpoint&&!((INavRecastSweepAuthority)frame.Working).AllowsRecastSweep(After.Entity,at,end.Position,route.RecastPlan.Spine.Radius))return;
                 using var births=r is INavStorageLocalBirthAllocator?new NavStorageLocalBirths(r):null;
                 var leg=NavTypedLeg.CreateOwned(new NavLocation(at.Position,at.SurfaceId),end,
                     LayeredNavigationProvider.Distance(at.Position,end.Position),NavTypedLegKind.Surface,null,births??r,provider);

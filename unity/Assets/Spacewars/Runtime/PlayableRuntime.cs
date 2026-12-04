@@ -168,7 +168,7 @@ namespace Spacewars.Runtime
         {
             lock(gate)
             {
-                if(stopping!=0||stopped!=0||latest?.Outcome!=PlayableMatchOutcome.Playing||
+                if(stopping!=0||stopped!=0||latest?.Outcome!=PlayableMatchOutcome.Playing||SoloLocalLobby||
                     offlineConfiguration?.Roster.Any(p=>p.Id==ownerId&&p.Control==OfflineControl.Human)!=true)return false;
                 if(!requestedSurrenders.Contains(ownerId))requestedSurrenders.Enqueue(ownerId);
             }
@@ -336,7 +336,8 @@ namespace Spacewars.Runtime
             var views=Volatile.Read(ref publishedViews)?.Offline?.Views;if(views==null||!views.TryGetValue(ownerId,out var view))throw new ArgumentException("No gameplay perspective for this participant.");return view;
         }
         internal PlayableSpectatorFrame NetworkObserverFrame => lobbyConfiguration?.NetworkObservers == true ? Volatile.Read(ref publishedViews)?.Spectator : null;
-        private bool HasSpectator => lobbyConfiguration?.NetworkObservers == true || localSpectator || offlineConfiguration?.Spectators.Count > 0;
+        private bool HasSpectator => lobbyConfiguration?.NetworkObservers == true || localSpectator ||
+            ObservingAfterLocalDefeat || offlineConfiguration?.Spectators.Count > 0;
         private bool CanReusePrimaryView => aiScheduler.Owners.Count == 0 && matchJournal == null;
         private void PublishParticipantViews(RuntimeStatus status,string failure,bool? publicationPaused=null,PlayableSnapshot currentPlayer=null,PlayableDomain.ProjectionScope projection=null)
         {
@@ -377,12 +378,23 @@ namespace Spacewars.Runtime
             int ownerCount = offlineConfiguration?.Roster.Count ?? 2;
             var views = new PlayableSnapshot[ownerCount];
             PlayableSnapshot overview = null;
-            using (includesOverview ? (reusePlayer && projection != null ? projection.Enter() : domain.BeginProjectionBatch(includesOverview:true)) : null) {
+            // Participant views read the same world here, including on ticks between replay frames.
+            using (reusePlayer && projection != null ? projection.Enter() : domain.BeginProjectionBatch(includesOverview)) {
+                bool visionPrepared = false;
                 for (int i = 0; i < ownerCount; i++)
-                    views[i] = reusePlayer && (PlayableOwner)i == PlayableOwner.Player
-                        ? currentPlayer.WithFrameMetrics(metrics)
-                        : domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,(PlayableOwner)i);
-                if (includesOverview) overview = domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,PlayableOwner.Player,true);
+                {
+                    if (reusePlayer && (PlayableOwner)i == PlayableOwner.Player)
+                        views[i] = currentPlayer.WithFrameMetrics(metrics);
+                    else
+                    {
+                        views[i] = domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,
+                            (PlayableOwner)i,visionPrepared:visionPrepared);
+                        // No authority writer runs between these synchronous captures.
+                        visionPrepared = true;
+                    }
+                }
+                if (includesOverview) overview = domain.CapturePresentationView(snapshotSequence,status,framePaused,metrics,failure,seed,
+                    PlayableOwner.Player,true,visionPrepared);
             }
             OfflineReceipt[] history = null;
             long ordinal = 0;

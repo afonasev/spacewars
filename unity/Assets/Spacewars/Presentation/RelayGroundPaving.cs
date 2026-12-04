@@ -25,6 +25,7 @@ namespace Spacewars.Presentation
             {
                 case MossHighlandMap _: return "Highland";
                 case WhiteMeridianMap _: return "Meridian";
+                case ThermalRiftMap _:
                 case NereidaMap _: return "Nereida";
                 case FoundryMap _: return "Foundry";
                 case AntennaCityMap _: return "City";

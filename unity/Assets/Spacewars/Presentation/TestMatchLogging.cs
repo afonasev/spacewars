@@ -309,8 +309,7 @@ namespace Spacewars.Presentation
             lastState=authority.Tick;
             // Full owner-visible snapshots are detached here; geometry/fog textures and complete
             // profile objects are intentionally not serialized repeatedly with each sample.
-            var ids=authority.CaptureDiagnosticOwnerIds();
-            var views=ids.Select(id=>authority.ParticipantView(id)).ToArray();
+            var views=authority.CaptureJournalViews();
             Enqueue(new{Type="state",Tick=authority.Tick,Paused=paused,Outcome=views.FirstOrDefault()?.Outcome,authority.WinnerTeam,Owners=views.Select(v=>new{v.OwnerId,v.Team,v.Credits,v.ExactCredits,v.IncomePerSecond,v.SettledIncome,v.Population,v.OwnerEliminated,v.Entities,v.Buildings,v.OwnerResearch,v.DiscoveredSites,v.Metrics,v.Failure}).ToArray()});
         }
         public void Complete(PlayableSnapshot final,MatchResult result)

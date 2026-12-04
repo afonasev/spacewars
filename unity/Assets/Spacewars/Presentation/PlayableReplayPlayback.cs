@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
 using UnityEngine;
-using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
 
 namespace Spacewars.Presentation
@@ -17,15 +16,20 @@ namespace Spacewars.Presentation
         private MatchReplayLibrary.Entry playingReplay;
         private Stream replayStream;
         private MatchReplayTimeline replayTimeline;
+        private Task<MatchReplayPlayback> openingReplay;
         private Task<MatchReplayPlayback.PreparedSeek> replaySeek;
         private double? requestedReplaySeek;
-        private double runningReplaySeek;
+        private double runningReplaySeek, lastReplayUpdateTime;
         private PlayableProfile profileBeforeReplay;
         private VisualElement replayControls;
         private Slider replayPosition;
         private Label replayClock;
+        private int replayClockSecond;
+        private string replayDurationText;
         private Button replayPause;
         private bool replayDragging;
+        private VisualElement replayMenu;
+        private Button replayMenuResume, replayMenuSettings;
 
         private void OpenReplayPlayback(MatchReplayLibrary.Entry entry, PlayableProfile map)
         {
@@ -36,7 +40,8 @@ namespace Spacewars.Presentation
                 replayTimeline = new MatchReplayTimeline(replayStream);
                 var roster = entry.Match.Players.Select((player, index) =>
                     new OfflineParticipant(player.Id, index + 1, player.Team, player.Control, player.Handicap)).ToArray();
-                replayPlayback = new MatchReplayPlayback(replayTimeline, map, roster, entry.Match.CutoffTick);
+                var timeline = replayTimeline;
+                openingReplay = Task.Run(() => new MatchReplayPlayback(timeline, map, roster, entry.Match.CutoffTick));
             }
             catch (Exception error) when (error is IOException or ArgumentException or Newtonsoft.Json.JsonException)
             {
@@ -61,17 +66,23 @@ namespace Spacewars.Presentation
             {
                 Debug.LogWarning("Не удалось открыть повтор: " + error.Message);
                 ExitReplayPlayback(showStatistics: false);
+                replayScreen?.Add(LobbyText("Запись повреждена или несовместима с этой версией игры.", 14, Muted));
             }));
         }
 
         private IEnumerator PrepareReplayPlayback()
         {
             yield return PrepareMapPresentation();
+            while (!openingReplay.IsCompleted) yield return null;
+            replayPlayback = openingReplay.GetAwaiter().GetResult();
+            openingReplay = null;
             preparingPresentation = preparing = false;
             cameraView.enabled = true;
             SetMatchUi(true);
             input.CommandInputEnabled = false;
+            input.InspectionInputEnabled = true;
             spectatorPanel.style.display = DisplayStyle.Flex;
+            lastReplayUpdateTime = Time.realtimeSinceStartupAsDouble;
             AddReplayControls();
             root.Focus();
         }
@@ -80,29 +91,43 @@ namespace Spacewars.Presentation
         {
             replayControls = ReplayRow();
             replayControls.name = "replay-controls";
-            replayControls.style.height = 24;
             spectatorPanel.Insert(1, replayControls);
-            replayPause = new Button(ToggleReplayPause) { name = "replay-pause", text = "Ⅱ", tooltip = "Пауза" };
-            replayPause.style.width = 32;
-            replayPause.style.height = 22;
+            replayPause = OrbitalTheme.Action("Ⅱ", ToggleReplayPause, "replay-pause");
+            replayPause.tooltip = "Пауза";
             replayControls.Add(replayPause);
-            replayClock = new Label { name = "replay-clock" };
-            replayClock.style.minWidth = 100;
-            replayControls.Add(replayClock);
-            replayPosition = new Slider(0, (float)replayPlayback.Duration) { name = "replay-position" };
-            replayPosition.style.flexGrow = 1;
+
+            replayPosition = new Slider(0, (float)replayPlayback.Duration)
+            {
+                name = "replay-position",
+                tooltip = "Перемотка повтора",
+                fill = true
+            };
             replayPosition.RegisterCallback<PointerDownEvent>(_ => replayDragging = true, TrickleDown.TrickleDown);
             replayPosition.RegisterCallback<PointerUpEvent>(_ => CommitReplaySeek(), TrickleDown.TrickleDown);
             replayPosition.RegisterCallback<PointerCaptureOutEvent>(_ => CommitReplaySeek());
             replayPosition.RegisterValueChangedCallback(change =>
             {
-                replayClock.text = ReplayTime(change.newValue) + " / " + ReplayTime(replayPlayback.Duration);
+                UpdateReplayClock(change.newValue);
                 if (!replayDragging) SeekReplay(change.newValue);
             });
             replayControls.Add(replayPosition);
-            var exit = new Button(() => ExitReplayPlayback(showStatistics: true)) { name = "replay-exit", text = "Выйти" };
-            exit.style.height = 22;
-            replayControls.Add(exit);
+            replayClock = new Label
+            {
+                name = "replay-clock",
+                pickingMode = PickingMode.Ignore
+            };
+            replayClockSecond = -1;
+            replayDurationText = ReplayTime(replayPlayback.Duration);
+            UpdateReplayClock(replayPlayback.Position);
+            replayControls.Add(replayClock);
+        }
+
+        private void UpdateReplayClock(double position)
+        {
+            int second = (int)position;
+            if (second == replayClockSecond) return;
+            replayClockSecond = second;
+            replayClock.text = ReplayTime(second) + " / " + replayDurationText;
         }
 
         private void CommitReplaySeek()
@@ -121,9 +146,7 @@ namespace Spacewars.Presentation
         private void StartReplaySeek()
         {
             runningReplaySeek = requestedReplaySeek.Value;
-            var playback = replayPlayback;
-            double target = runningReplaySeek;
-            replaySeek = Task.Run(() => playback.PrepareSeek(target));
+            replaySeek = replayPlayback.PrepareSeekAsync(runningReplaySeek);
         }
 
         private void ApplyCompletedReplaySeek()
@@ -145,6 +168,7 @@ namespace Spacewars.Presentation
 
             requestedReplaySeek = null;
             replayPlayback.ApplySeek(task.Result);
+            matchNotifications.Reset();
             spectatorSequence = -1;
             selection.Clear();
             gameplayAudio?.ResetAudio();
@@ -152,7 +176,9 @@ namespace Spacewars.Presentation
 
         private void CloseReplayReader()
         {
-            var pending = replaySeek;
+            // A seek at the displayed time can complete from cache while prefetch is active.
+            var pending = replayPlayback?.PendingRead ?? (Task)replaySeek ?? openingReplay;
+            openingReplay = null;
             var timeline = replayTimeline;
             var stream = replayStream;
             requestedReplaySeek = null;
@@ -187,47 +213,112 @@ namespace Spacewars.Presentation
         private void UpdateReplayPlayback()
         {
             if (preparingPresentation) return;
-            if (Keyboard.current?.escapeKey.wasPressedThisFrame == true)
-            {
-                ExitReplayPlayback(showStatistics: true);
-                return;
-            }
+            TickMenuInput();
+            if (replayPlayback == null) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            double elapsed = Math.Max(0, now - lastReplayUpdateTime);
+            lastReplayUpdateTime = now;
             ApplyCompletedReplaySeek();
             replayPlayback.SelectPerspective(spectatorPerspective);
-            if (!replayDragging && replaySeek == null) replayPlayback.Advance(Time.unscaledDeltaTime);
+            if (!menuPaused && !replayDragging && replaySeek == null)
+            {
+                try { replayPlayback.Advance(elapsed); }
+                catch (Exception error)
+                {
+                    Debug.LogWarning("Не удалось прочитать кадр повтора: " + error.Message);
+                    ExitReplayPlayback(showStatistics: false);
+                    return;
+                }
+            }
             spectatorFrame = replayPlayback.Frame;
             view = replayPlayback.View;
-            paused = replayPlayback.Paused || replayDragging || replaySeek != null;
-            input.WorldInputEnabled = true;
+            paused = menuPaused || replayPlayback.Paused || replayDragging || replaySeek != null;
+            RefreshLocalKeyboardBinding();
+            input.WorldInputEnabled = !menuPaused;
             input.CommandInputEnabled = false;
             input.InspectionInputEnabled = true;
             Render();
+            if (!paused && replayPlayback.FollowingView is { } next)
+                world.PrepareReplayTrailGeometry(view, next, replayPlayback.Position);
             UpdateMaps();
             UpdateSpectatorHud();
+            UpdateMatchNotifications();
             if (!replayDragging && replaySeek == null)
             {
                 replayPosition.SetValueWithoutNotify((float)replayPlayback.Position);
-                replayClock.text = ReplayTime(replayPlayback.Position) + " / " + ReplayTime(replayPlayback.Duration);
+                UpdateReplayClock(replayPlayback.Position);
             }
             replayPause.text = replayPlayback.Paused ? "▶" : "Ⅱ";
+            replayPause.tooltip = replayPlayback.Paused ? "Продолжить" : "Пауза";
         }
+
+        private void SetReplayMenu(bool open)
+        {
+            if (replayPlayback == null || preparingPresentation || open == menuPaused) return;
+            menuPaused = open;
+            input.WorldInputEnabled = !open;
+            input.ClearMode();
+            CloseMap();
+
+            if (open)
+            {
+                replayDragging = false;
+                if (replayMenu == null)
+                {
+                    replayMenu = CreateMatchMenuCard("replay-menu-card");
+                    var title = LobbyText("Пауза", 32, Ink);
+                    title.style.unityTextAlign = TextAnchor.MiddleCenter;
+                    title.style.marginBottom = 20;
+                    replayMenu.Add(title);
+                    replayMenuResume = OrbitalTheme.Action("Продолжить", () => SetReplayMenu(false), "replay-resume", true);
+                    replayMenuSettings = OrbitalTheme.Action("Настройки", OpenPauseSettings, "replay-settings");
+                    var finish = OrbitalTheme.Action("Завершить", () => ExitReplayPlayback(showStatistics: true), "replay-finish");
+                    foreach (var action in new[] { replayMenuResume, replayMenuSettings, finish })
+                    {
+                        StyleMatchMenuAction(action);
+                        replayMenu.Add(action);
+                    }
+                    modal.Add(replayMenu);
+                }
+
+                paused = true;
+                modalCard.style.display = DisplayStyle.None;
+                replayMenu.style.display = DisplayStyle.Flex;
+                modal.style.display = DisplayStyle.Flex;
+                modal.BringToFront();
+                FocusReplayMenu(replayMenuResume);
+            }
+            else
+            {
+                CloseChildMenu();
+                modal.style.display = DisplayStyle.None;
+                replayMenu.style.display = DisplayStyle.None;
+                modalCard.style.display = StyleKeyword.Null;
+                menuNavigation.SetScope(null);
+                root.Focus();
+            }
+        }
+
+        private void FocusReplayMenu(Button preferred) =>
+            menuNavigation.SetScope(replayMenu, () => SetReplayMenu(false), preferred);
 
         private void ExitReplayPlayback(bool showStatistics)
         {
+            if (menuPaused) SetReplayMenu(false);
             var entry = playingReplay;
             var recordedProfile = profile;
             replayControls?.RemoveFromHierarchy();
             replayControls = null;
             replayDragging = false;
+            CloseReplayReader();
             replayPlayback = null;
             playingReplay = null;
-            CloseReplayReader();
             if (profileBeforeReplay != null) profile = profileBeforeReplay;
             profileBeforeReplay = null;
             matchSetup = null;
             view = null;
             ResetSpectatorPresentation();
-            paused = preparing = preparingPresentation = false;
+            paused = menuPaused = preparing = preparingPresentation = false;
             inLobby = true;
             cameraView.enabled = false;
             SetMatchUi(false);

@@ -184,7 +184,7 @@ namespace Spacewars.Presentation
                 string detail=sale?"Продать здание":"Продажа запрещена: здание находится в бою";if(TerritoryRules.Center(b.Kind))detail+=" · Продажа удалит все зависимые здания";if(lifecycle?.LastCenter==true)detail+=" · Последний центр: поражение игрока";
                 actions.Add(new OfflinePadAction(id+":sale","Продать здание",sale,detail,"sell"){Price=freeEconomy?null:lifecycle?.Refund,HoldCommand=sale?Command(PlayableCommandKind.SellBuilding,id):null});
             }
-            if(includeRally&&lifecycle?.Selling!=true&&PlayableMenuDescriptions.RallyProducer(b.Kind))actions.Add(new OfflinePadAction("rally","Точка сбора",true,"A — флажок · Tab/Select — карта · A — поставить и вернуться · B — отменить"));
+            if(includeRally&&lifecycle?.Selling!=true&&PlayableMenuDescriptions.RallyProducer(b.Kind))actions.Add(new OfflinePadAction("rally","Точка сбора",true,"Tab/Select — карта · B — отменить"));
             return RadialActionPresentation.Decorate(actions.ToArray(),view,profile,b,freeEconomy);
         }
         public static OfflinePadAction[] RelayTransfer(PlayableSnapshot view,int siteId,

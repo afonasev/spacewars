@@ -56,7 +56,7 @@ namespace Spacewars.Presentation
             // Semantic panel regions are constructive seams, while sibling albedo selection is continuous and irregular.
             foreach(var support in map.Supports.Where(s=>s.Id.StartsWith("H-")||s.Id.StartsWith("F-"))){
                 var b=support.Bounds;var inset=new NavObstacle(b.MinX+1.2,b.MinZ+1.2,b.MaxX-1.2,b.MaxZ-1.2);
-                batch.Add(TerrainMesh.Prism(inset,0,0,p=>support.HeightAt(p)+.018),support.Id.StartsWith("F-")?art.Outpost:art.Headquarters,1);
+                batch.Add(TerrainMesh.Prism(inset,0,0,p=>support.HeightAt(p)+ConstructionApronMesh.YardSlab),support.Id.StartsWith("F-")?art.Outpost:art.Headquarters,1);
                 DockRailEdges(batch,map,support,art);
             }
             DockExteriorHull(batch,map,art);
@@ -68,19 +68,19 @@ namespace Spacewars.Presentation
             foreach(var site in sites){
                 // On the lower deck the surface shader paints the actual capture boundary.
                 if(site.Kind==PlayableBuildingKind.RelayTower&&map.Revision>=4)continue;
-                float h=(float)map.SurfaceHeight(site.Position);var at=V(site.Position,h+.03f);
+                float h=(float)map.SurfaceHeight(site.Position);var at=V(site.Position,h+ConstructionApronMesh.YardJoint);
                 float radius=site.Kind==PlayableBuildingKind.RelayTower?1.8f:site.Kind==PlayableBuildingKind.Mine?3.3f:DockBaseSiteRadius;
                 batch.Ring(at,radius,radius-.2f,new Color(.66f,.48f,.21f),4);
                 if(site.Kind==PlayableBuildingKind.Mine){
                     // Ore handling trim is flush, so neither the captured building nor units are obstructed.
-                    batch.Ring(at+Vector3.up*.01f,radius-.55f,radius-.75f,Steel,4);
-                    for(int k=0;k<4;k++){float angle=k*Mathf.PI*.5f;var p=at+new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle))*radius;batch.Box(p,new Vector3(.9f,.035f,.4f),Amber,6,Quaternion.Euler(0,-k*90,0));}
+                    batch.Ring(V(site.Position,h+ConstructionApronMesh.YardPaint),radius-.55f,radius-.75f,Steel,4);
+                    for(int k=0;k<4;k++){float angle=k*Mathf.PI*.5f;var p=at+new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle))*radius;batch.Box(p,new Vector3(.9f,2*(ConstructionApronMesh.YardInset-ConstructionApronMesh.YardJoint),.4f),Amber,6,Quaternion.Euler(0,-k*90,0));}
                 }
             }
             foreach(var spec in new[]{new Vector4(36,22,28,8),new Vector4(156,138,28,8),new Vector4(116,9,32,8),new Vector4(76,151,32,8)}){
                 var at=map.Point(spec.x,spec.y);float h=(float)map.SurfaceHeight(at);var bounds=new NavObstacle(at.X-spec.z/2,at.Z-spec.w/2,at.X+spec.z/2,at.Z+spec.w/2);
-                batch.Add(TerrainMesh.Prism(bounds,h+.015,h+.02),new Color(.14f,.20f,.23f),3);
-                batch.Box(V(at,h+.025f),new Vector3(spec.z,.02f,.15f),new Color(.65f,.36f,.10f),4);
+                batch.Add(TerrainMesh.Prism(bounds,h,h+ConstructionApronMesh.YardSlab),new Color(.14f,.20f,.23f),3);
+                batch.Box(V(at,h+ConstructionApronMesh.YardPaint),new Vector3(spec.z,2*(ConstructionApronMesh.YardInset-ConstructionApronMesh.YardPaint),.15f),new Color(.65f,.36f,.10f),4);
             }
             // Exposed radiator fins and docking spars only project outward into unsupported space.
             foreach(var position in new[]{map.Point(61,14),map.Point(131,146)}){

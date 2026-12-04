@@ -93,6 +93,11 @@ namespace Spacewars.Runtime
             {
                 var index = ReadIndex();
                 if (index.Entries.Any(entry => entry.Match.Id == match.Id)) return;
+                var previous = index.Last.HasValue
+                    ? index.Entries.Find(row => row.Match.Id == index.Last.Value)
+                    : null;
+                bool newer = previous == null || match.StartedAt >= previous.Match.StartedAt;
+                if (!newer && !keep) return;
                 Directory.CreateDirectory(directory);
                 string timeline = TimelinePath(match.Id);
                 string temporary = timeline + ".new";
@@ -109,12 +114,8 @@ namespace Spacewars.Runtime
                     }
                     ReplaceFile(temporary, timeline);
 
-                    Entry previous = index.Last.HasValue
-                        ? index.Entries.Find(row => row.Match.Id == index.Last.Value)
-                        : null;
-                    bool newer = previous == null || match.StartedAt >= previous.Match.StartedAt;
                     if (newer) index.Last = match.Id;
-                    index.Entries.Add(new Entry { Match = match, Title = DefaultTitle(match), Saved = keep || !newer });
+                    index.Entries.Add(new Entry { Match = match, Title = DefaultTitle(match), Saved = keep });
                     bool replace = newer && previous != null && !previous.Saved;
                     if (replace) index.Entries.Remove(previous);
                     WriteIndex(index);
@@ -124,6 +125,20 @@ namespace Spacewars.Runtime
                 {
                     File.Delete(temporary);
                 }
+            }
+        }
+
+        internal void RemoveAutomaticBefore(DateTimeOffset latest)
+        {
+            lock (gate)
+            {
+                var index = ReadIndex();
+                var last = index.Entries.Find(row => row.Match.Id == index.Last);
+                if (last == null || last.Saved || last.Match.StartedAt >= latest) return;
+                index.Last = null;
+                index.Entries.Remove(last);
+                WriteIndex(index);
+                DeleteTimeline(last.Match.Id);
             }
         }
 

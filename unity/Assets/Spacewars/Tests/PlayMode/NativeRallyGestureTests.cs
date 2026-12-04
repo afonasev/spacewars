@@ -31,6 +31,21 @@ public sealed class NativeRallyGestureTests
         CollectionAssert.AreEqual(new[]{"rally"},intents.Select(i=>i.Kind));
         Assert.AreEqual("buildingWheel",gestures.Mode);
     }
+    [TestCase("rallyTarget")]
+    [TestCase("rallyMap")]
+    public void XConfirmsSharedRallyExactlyOnce(string mode)
+    {
+        var gestures = new OfflinePadGestures();
+        var profile = Profile;
+        gestures.SetMode(mode);
+        gestures.Step(0, 0, true, true, profile);
+        CollectionAssert.AreEqual(new[] { "sharedRally" }, gestures.Step(1, 4, true, true, profile));
+        Assert.AreEqual("buildingWheel", gestures.Mode);
+        Assert.IsFalse(gestures.Map);
+        Assert.IsEmpty(gestures.Step(2, 4, true, true, profile));
+        Assert.IsEmpty(gestures.Step(3, 0, true, true, profile));
+    }
+
     [Test] public void OrdinaryMapAStillJumpsCameraAndFocusLossReleasesHeldPlacement()
     {
         var gestures=new OfflinePadGestures();var p=Profile;gestures.SetMode("tacticalMap");gestures.Step(0,0,true,true,p);gestures.Step(1,1,true,true,p);

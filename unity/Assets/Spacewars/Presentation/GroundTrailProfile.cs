@@ -6,11 +6,13 @@ namespace Spacewars.Presentation
 {
     [Serializable] public sealed class GroundTrailProfile
     {
-        public string id="ground-trails-readable-soft-v1";public int revision=2;
+        public string id="ground-trails-readable-soft-v1";public int revision=5;
         [SurfaceSetting("Appearance","Opacity","Strength of soft-ground impressions.","ratio",0,1,.02f)] public float opacity=.65f;
         [SurfaceSetting("Appearance","Soft edges","Feathered width of each contact strip.","ratio",.01f,.45f,.01f)] public float edgeSoftness=.14f;
         [SurfaceSetting("Appearance","Grass strength","Relative contrast on compressed moss and grass.","ratio",0,1,.02f)] public float grassStrength=1f;
         [SurfaceSetting("Appearance","Grain","Broken organic impression grain.","ratio",0,1,.02f)] public float grain=.24f;
+        [SurfaceSetting("Appearance","Transfer time","Maximum time after leaving loose material.","s",.1f,4,.1f)] public float transferSeconds=1.2f;
+        [SurfaceSetting("Appearance","Transfer length","Maximum travel on hard ground before the tread is clean.","m",.25f,8,.25f)] public float transferMeters=3f;
         [SurfaceSetting("Explorer","Half gauge","Half wheel separation in authored model coordinates.","m",.1f,2,.01f)] public float explorerGauge=.73f;
         [SurfaceSetting("Explorer","Tire width","Contact width in authored model coordinates.","m",.05f,1,.01f)] public float explorerWidth=.27f;
         [SurfaceSetting("Explorer","Tread pitch","Tread repeat length in authored model coordinates.","m",.05f,1,.01f)] public float explorerPitch=.22f;

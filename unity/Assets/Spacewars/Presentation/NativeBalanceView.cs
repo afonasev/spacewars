@@ -209,7 +209,7 @@ namespace Spacewars.Presentation
         private static VisualElement ObjectIcon(string glyph,bool unitPortrait=false)
         {
             VisualElement icon;
-            if(RadialArtwork.IsUnitUpgradePortrait(glyph))
+            if(RadialArtwork.IsResearchPortrait(glyph))
             {
                 var artwork=new RadialArtwork();artwork.Set(glyph,upgraded:true);icon=artwork;
             }
@@ -310,7 +310,7 @@ namespace Spacewars.Presentation
                     {
                         string research=target;
                         string glyph=NativeBalanceLabels.Glyph(research);
-                        bool portraitLink=glyph==ModelPortrait.RocketLauncherArtwork||RadialArtwork.IsUnitUpgradePortrait(glyph);
+                        bool portraitLink=glyph==ModelPortrait.RocketLauncherArtwork||RadialArtwork.IsResearchPortrait(glyph);
                         string label="Исследования → "+research;
                         var link=OrbitalTheme.Action(portraitLink?"":label,()=>OpenObject(NativeBalanceLabels.Research,research,true),"lab-research-link-"+research.Replace(' ','-'));
                         if(portraitLink)

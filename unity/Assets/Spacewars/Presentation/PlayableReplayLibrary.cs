@@ -59,8 +59,9 @@ namespace Spacewars.Presentation
             var focus = back;
             try
             {
+                var tickets = RetainLatestAutomaticReplay();
                 var (recordings, last) = LocalReplays.Read();
-                var pending = LocalReplayTickets.Read().Where(ticket => ticket.Metadata != null &&
+                var pending = tickets.Where(ticket => ticket.Metadata != null &&
                     !recordings.Any(entry => entry.Match.Id == ticket.Id)).ToDictionary(ticket => ticket.Id);
                 var entries = recordings.Concat(pending.Values.Select(ticket => new MatchReplayLibrary.Entry
                 {

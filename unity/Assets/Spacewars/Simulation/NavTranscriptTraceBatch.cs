@@ -22,6 +22,21 @@ namespace Spacewars.Simulation
                 Cost=LayeredNavigationProvider.Distance(From.Position,Target);
                 return Ready=true;
             }
+
+            internal bool UseVerifiedChord(NavRecastSweepReceipt receipt)
+            {
+                if(!receipt.Verified||receipt.ProductionUnmapped||receipt.PortalCount!=0||From.SurfaceId==null||
+                    receipt.FromSurface!=From.SurfaceId||receipt.ToSurface!=From.SurfaceId||
+                    !SamePoint(receipt.From,From.Position)||!SamePoint(receipt.To,Target))return false;
+                // A verified partition traversal without a portal has exactly
+                // one surface leg. TryAppend still checks the route cursor
+                // and revalidates live geometry and HOLD before publishing it.
+                SegmentFrom=new NavLocation(From.Position,From.SurfaceId);
+                Reached=new NavLocation(Target,receipt.ToSurface);
+                Cost=LayeredNavigationProvider.Distance(From.Position,Target);
+                return Ready=true;
+            }
+
             internal void Compute(PartitionNavigationProvider provider,double radius)
             {
                 if(Ready)return;
@@ -46,35 +61,41 @@ namespace Spacewars.Simulation
             internal double Radius;
         }
         private readonly Row[] rows;
+        private readonly int[] rowByActor;
         private readonly IDisposable storage;
+        private int rowCount;
         private int cursor=-1;
 #if UNITY_INCLUDE_TESTS
         [ThreadStatic] internal static long PublishedLegsForTests, HelperRowsForTests;
         private int helperRows;
 #endif
-        private NavTranscriptTraceBatch(int count,IDisposable storage)
-        {rows=new Row[count];this.storage=storage;}
+        private NavTranscriptTraceBatch(int actorCount,int eligible,IDisposable storage)
+        {rows=new Row[eligible];rowByActor=new int[actorCount];this.storage=storage;}
 
         internal static NavTranscriptTraceBatch Prepare(NavPreparedCrowdStep frame,INavStorageReservation reservation)
         {
             var executor=NavMotionExecutor.Current;
             if(executor==null || frame.After.Length<2 || !frame.Working.StableSelectClearance)return null;
             int eligible=0;
-            for(int i=0;i<frame.After.Length && eligible<2;i++)
+            for(int i=0;i<frame.After.Length;i++)
                 if(frame.RecastRoutes[i]!=null && frame.RecastReceipts[i].Verified && !frame.RecastReceipts[i].ProductionUnmapped)eligible++;
             if(eligible<2)return null;
-            long bytes=checked(NavStorageLayout.ObjectBytesBound(typeof(NavTranscriptTraceBatch))+32L+
-                (long)frame.After.Length*NavStorageLayout.ValueBytes(typeof(Row)));
+            // Only actors with a verified typed receipt need the two trace
+            // buffers. The actor index preserves the owning frame's order.
+            long actorIndexBytes=(4L*frame.After.Length+7)/8*8;
+            long bytes=checked(NavStorageLayout.ObjectBytesBound(typeof(NavTranscriptTraceBatch))+64L+
+                actorIndexBytes+(long)eligible*NavStorageLayout.ValueBytes(typeof(Row)));
             if(!NavStorageScratch.TryReserve(reservation,bytes,out var storage))return null;
             NavTranscriptTraceBatch batch=null;
             try {
-                batch=new NavTranscriptTraceBatch(frame.After.Length,storage);
+                batch=new NavTranscriptTraceBatch(frame.After.Length,eligible,storage);
                 long scratch=0;int active=0, certified=0;
-                for(int i=0;i<batch.rows.Length;i++){
+                for(int i=0;i<frame.After.Length;i++){
                     var route=frame.RecastRoutes[i];var receipt=frame.RecastReceipts[i];
                     if(route==null || !receipt.Verified || receipt.ProductionUnmapped ||
                         !NavRecastIntervals.CanTraceRemaining(route,reservation,frame.Working))continue;
-                    ref var row=ref batch.rows[i];
+                    ref var row=ref batch.rows[batch.rowCount++];
+                    batch.rowByActor[i]=batch.rowCount;
                     row.Route=route;row.Provider=(PartitionNavigationProvider)route.Legs[0].RecastAuthorityProvider;
                     row.Radius=route.RecastPlan.Spine.Radius;
                     row.Chord.From=frame.Before[i].Location;row.Chord.Target=frame.After[i].Position;
@@ -82,7 +103,8 @@ namespace Spacewars.Simulation
                     if(actor.localIndex==actor.localRoute.Length && actor.routeIndex>=0 && actor.routeIndex<actor.route.Length){
                         row.HasNext=true;row.Next.From=actor.Location;row.Next.Target=actor.route[actor.routeIndex];
                     }
-                    bool chordReady=row.Chord.UseSection(route,row.Provider);
+                    bool chordReady=(frame.Motion[i].YieldLabel>=0&&row.Chord.UseVerifiedChord(receipt))||
+                        row.Chord.UseSection(route,row.Provider);
                     bool nextReady=!row.HasNext || row.Next.UseSection(route,row.Provider);
                     if(chordReady && nextReady){certified++;continue;}
                     scratch=Math.Max(scratch,row.Provider.TraceScratchBound);active++;
@@ -105,7 +127,7 @@ namespace Spacewars.Simulation
             int executed=0;
 #endif
             int i;
-            while((i=Interlocked.Increment(ref cursor))<rows.Length){
+            while((i=Interlocked.Increment(ref cursor))<rowCount){
                 ref var row=ref rows[i];
                 if(row.Provider==null || row.Chord.Ready && (!row.HasNext || row.Next.Ready))continue;
 #if UNITY_INCLUDE_TESTS
@@ -123,9 +145,11 @@ namespace Spacewars.Simulation
             INavRecastSweepAuthority authority,int entity,INavStorageReservation reservation,NavPagedList<NavTypedLeg> destination,
             out NavLocation reached, NavLocation? expected=null)
         {
-            ref var row=ref rows[index];
-            ref var query=ref (next?ref row.Next:ref row.Chord);
             reached=default;
+            int mapped=rowByActor[index];
+            if(mapped==0)return false;
+            ref var row=ref rows[mapped-1];
+            ref var query=ref (next?ref row.Next:ref row.Chord);
             if(!query.Ready || !ReferenceEquals(row.Route,route) || cursor<0 || cursor>=route.Legs.Count ||
                 route.Legs[cursor].From.SurfaceId!=from.SurfaceId || !NavTypedLeg.SamePhysicalLocation(query.From,from) ||
                 !SamePoint(query.From.Position,from.Position) || !SamePoint(query.Target,target) ||

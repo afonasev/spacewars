@@ -8,7 +8,7 @@ import math
 import random
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from lunar_bridge_finish import paint_bridge_finishes
 from lunar_repair_yard import paint_repair_yard
 
@@ -167,6 +167,17 @@ for ix in range(6):
             return pts
         tile(slab(4.96),3)
         tile(slab(4.71),placement.choice([1,5,6]))
+        # Narrow bevel on the north edge and two recessed service fasteners.
+        # Keep the cut faces of damaged panels and their exposed soil intact.
+        corners=slab(4.71)
+        top=[p for p in corners if p[1]>cz+3.8]
+        if len(top)==2:
+            tile([top[0],top[1],(top[1][0],top[1][1]-.14),(top[0][0],top[0][1]-.14)],8)
+            for bx,bz in top:
+                bx+=(cx-bx)*.21
+                bz+=(cz-bz)*.21
+                polygon(bx,bz,.19,6,10)
+                polygon(bx,bz+.035,.105,6,8)
         yard_draw.polygon([((px+224)*PAINT_SCALE,(112-pz)*PAINT_SCALE) for px,pz in slab(4.96)],fill=255)
 
 def central_relay_apron():
@@ -252,7 +263,7 @@ paving = mix(paving,ground,.12+.18*fade(-.15,.41,fold))
 outer = (np.asarray(yard_cover.resize((WIDTH,HEIGHT),Image.Resampling.BOX))>127)*(1-fade(150,181,x)+.55*fade(9,19,abs(z)))
 burial = np.clip(outer*(.32+.69*fold+.78*grit),0,1)
 paving = mix(paving,ground,fade(.06,.67,burial))
-coverage *= burial < .64
+coverage *= 1-fade(.46, .82, burial)
 rgb = mix(ground,paving,coverage)
 # Finish the western observatory in RGB only. Its existing hard-cover footprint
 # also governs dust and vehicle tracks. Work inside the northwest district crop.
@@ -325,3 +336,8 @@ paint_bridge_finishes(rgb, x, z, coverage, fold, grit, fade, mix)
 paint_repair_yard(rgb, x, z, coverage, fold, grit, fade, mix)
 rgba = np.dstack((np.clip(rgb,0,255).astype('uint8'),np.rint(coverage*255).astype('uint8')))
 Image.fromarray(rgba).save(OUTPUT)
+# Steel lanes, covers and repair plates use their authored outlines. The existing
+# alpha channel continues to specify where exposed paving gives way to regolith.
+steel = paint.point([255 if i in (4, 8, 10) else 0 for i in range(256)], mode="L")
+ImageChops.lighter(steel, yard_cover).resize((WIDTH//2, HEIGHT//2), Image.Resampling.BOX).save(
+    OUTPUT.with_name("MirrorSteel.png"))

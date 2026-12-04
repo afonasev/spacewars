@@ -95,7 +95,6 @@ namespace Spacewars.Runtime
                 {
                     PlayableSpectatorFrame pending = null;
                     MatchResult result = null;
-                    bool finished = false;
                     using (var timeline = new MatchReplayTimeline.Writer(stream))
                     {
                         foreach (var sample in samples.GetConsumingEnumerable())
@@ -106,16 +105,13 @@ namespace Spacewars.Runtime
                                 Append(timeline, pending);
                             pending = frame;
                             if (sample.Terminal)
-                            {
                                 result = sample.Result;
-                                finished = true;
-                            }
                             else if (sample.Result != null) checkpoint?.Invoke(sample.Result);
                         }
-                        if (finished && pending != null) Append(timeline, pending);
+                        if (pending != null && Failure == null) Append(timeline, pending);
                     }
 
-                    if (finished && pending != null && Failure == null)
+                    if (pending != null && Failure == null)
                     {
                         stream.Position = 0;
                         complete(stream, pending.Overview.Tick, result);

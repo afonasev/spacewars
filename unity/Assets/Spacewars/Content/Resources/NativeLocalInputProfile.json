@@ -7,6 +7,7 @@
   "holdMs": 300,
   "selectAllHoldMs": 1000,
   "selectionGrowth": 8,
+  "mouseUnitPickPaddingPixels": 16,
   "groupDwellMs": 600,
   "radialDeadzone": 0.35,
   "radialRadius": 180,

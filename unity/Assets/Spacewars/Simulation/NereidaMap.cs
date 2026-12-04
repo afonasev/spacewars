@@ -7,7 +7,7 @@ namespace Spacewars.Simulation
     [Serializable] public sealed class NereidaProfileData
     {
         public string id = "nereida-greybox-v1";
-        public int revision = 1;
+        public int revision = 2;
         public double scale = 1, middleHeight = 6, homeHeight = 12, waterDepth = 4, deckThickness = 1;
     }
     public sealed class NereidaField
@@ -49,6 +49,25 @@ namespace Spacewars.Simulation
         public IReadOnlyList<NavSurfaceTransition> SurfaceTransitions { get; }
         public LayeredNavigationProvider Provider { get; }
         public ILayeredNavigationProvider LayeredNavigation => Provider;
+        public IReadOnlyList<NavObstacle> SnowDrifts(int quadrant) => snowDrifts[quadrant];
+        readonly NavObstacle[][] snowDrifts=new NavObstacle[4][];
+        NavObstacle[] CreateSnowDrifts(int q)
+        {
+            double[][] shapes;
+            switch(q) {
+                case 0: shapes=new[]{new double[]{-15,64,-10,68,-6,77,-5,90,-9,86,-13,73},new double[]{8,106,15,101,15,118,11,132,7,127,10,116}};break;
+                case 1: shapes=new[]{new double[]{-15,102,-8,109,1,115,9,126,3,127,-6,118,-15,111},new double[]{9,65,15,60,15,82,11,91,7,87,10,77}};break;
+                case 2: shapes=new[]{new double[]{-15,62,-6,68,4,79,7,92,3,96,0,85,-8,77,-15,74},new double[]{-13,119,-6,126,1,136,-9,132,-15,124}};break;
+                default:shapes=new[]{new double[]{-15,87,-9,80,-4,73,2,67,7,69,1,78,-4,82,-10,92},new double[]{6,102,15,107,15,128,10,135,8,124,10,113}};break;
+            }
+            var result=new NavObstacle[shapes.Length];
+            for(int j=0;j<shapes.Length;j++) {
+                var points=new List<NavPoint>();var xy=shapes[j];for(int i=0;i<xy.Length;i+=2)points.Add(Point(q,xy[i],xy[i+1]));
+                result[j]=new NavObstacle(new NavPolygon(points));
+            }
+            return result;
+        }
+
         public NereidaMap(NereidaProfileData p)
         {
             if (p == null || p.id != Id || p.revision < 1) throw new ArgumentException("Invalid Nereida profile identity.");
@@ -64,6 +83,7 @@ namespace Spacewars.Simulation
             // supports. Only the protected route/site cores repeat; shore silhouettes do not.
             var lowerBoundary = new List<NavPoint>();
             for (int q=0;q<4;q++) {
+                snowDrifts[q]=CreateSnowDrifts(q);
                 lowerBoundary.AddRange(LowerShore(q));
                 lowerBoundary.Add(Point(q,-30,30));
             }
@@ -265,7 +285,9 @@ namespace Spacewars.Simulation
                 result.Add(new TerritorySite(q+9,PlayableBuildingKind.Mine,Point(q,120,80),p));
                 result.Add(new TerritorySite(q+13,PlayableBuildingKind.Mine,Point(q,110,42),p));
                 result.Add(new TerritorySite(q+21,PlayableBuildingKind.RelayTower,Point(q,0,116),p));
-                result.Add(new TerritorySite(q+17,PlayableBuildingKind.Mine,Point(q,23,23),p));
+                // Keep the entire loading bay between the central opening and the projected bridge rail.
+                var innerMine = Revision == 1 ? Point(q,23,23) : Point(q,13,14);
+                result.Add(new TerritorySite(q+17,PlayableBuildingKind.Mine,innerMine,p));
             }
             return result.OrderBy(s=>s.Id).ToArray();
         }

@@ -12,6 +12,8 @@ namespace Spacewars.Presentation
     {
         private MatchReplayLibrary replayLibrary;
         private LocalReplaySave localReplaySave;
+        private bool waitingForReplayQuit;
+        private bool LocalReplayReady => localReplaySave?.Completion?.IsCompleted != false;
         private readonly System.Collections.Generic.List<System.Threading.Tasks.Task> replayWrites =
             new System.Collections.Generic.List<System.Threading.Tasks.Task>();
 
@@ -22,6 +24,7 @@ namespace Spacewars.Presentation
             internal Guid Id => Recording.Id;
             internal int Requested;
             internal long ExitTick = long.MaxValue;
+            internal System.Threading.Tasks.Task Completion;
 
             internal LocalReplaySave(MatchReplayLibrary.Recording recording, NetworkReplaySession network)
             {
@@ -96,14 +99,6 @@ namespace Spacewars.Presentation
                     replay.LeftEarly = result?.WinnerTeam == null && result?.Manual != true;
                     replay.Interrupted = replay.LeftEarly && network != null;
                     replay.Statistics = result == null ? null : LanMatchResult.Project(match.Generation, result);
-                    var cutoffs = network?.Cutoffs();
-                    outbox?.Complete(replay, cutoffs);
-                    upload?.Finish(replay, cutoffs);
-                    if (network?.Lan != null)
-                    {
-                        network.Lan.Publish(replay, recording, network.Tokens, cutoffs);
-                        recording.Position = 0;
-                    }
                     long exit = System.Threading.Interlocked.Read(ref save.ExitTick);
                     bool keep = System.Threading.Volatile.Read(ref save.Requested) != 0;
                     if (exit < replay.LastTick)
@@ -116,6 +111,12 @@ namespace Spacewars.Presentation
                     }
                     else library.Import(replay, recording, keep);
                     if (System.Threading.Volatile.Read(ref save.Requested) != 0) library.Save(save.Id);
+
+                    recording.Position = 0;
+                    var cutoffs = network?.Cutoffs();
+                    outbox?.Complete(replay, cutoffs);
+                    upload?.Finish(replay, cutoffs);
+                    network?.Lan?.Publish(replay, recording, network.Tokens, cutoffs);
                 }, publish,
                     upload == null && live == null ? null : (Action<MatchResult>)(result =>
                     {
@@ -124,22 +125,21 @@ namespace Spacewars.Presentation
                     }));
                 match.BindReplayCapture(capture);
                 replayWrites.RemoveAll(task => task.IsCompleted);
-                replayWrites.Add(capture.Completion);
+                save.Completion = capture.Completion;
+                replayWrites.Add(save.Completion);
+                Application.wantsToQuit -= WaitForReplayBeforeQuit;
+                Application.wantsToQuit += WaitForReplayBeforeQuit;
+                _ = save.Completion.ContinueWith(_ =>
+                {
+                    if (capture.Failure == null) return;
+                    upload?.Cancel();
+                    Debug.LogWarning("Не удалось сохранить запись матча: " + capture.Failure);
+                }, System.Threading.Tasks.TaskScheduler.Default);
                 if (live != null)
                     _ = capture.Completion.ContinueWith(_ => network.Lan.End(replay.Id),
                         System.Threading.Tasks.TaskScheduler.Default);
                 if (upload != null)
                 {
-                    var observed = capture;
-                    var sender = upload;
-                    _ = observed.Completion.ContinueWith(_ =>
-                    {
-                        if (observed.Failure != null)
-                        {
-                            sender.Cancel();
-                            LogReplayTransferError(observed.Failure);
-                        }
-                    }, System.Threading.Tasks.TaskScheduler.Default);
                     outbox.Observe(upload, capture.Completion, LogReplayTransferError);
                 }
                 if (outbox != null && network.Lan != null)
@@ -181,6 +181,26 @@ namespace Spacewars.Presentation
                     Players = match.Players, LastTick = tick, LeftEarly = true
                 }
             });
+        }
+
+        private bool WaitForReplayBeforeQuit()
+        {
+            if (replayWrites.All(task => task.IsCompleted)) return true;
+            if (waitingForReplayQuit) return false;
+            waitingForReplayQuit = true;
+            StartCoroutine(FinishReplayBeforeQuit());
+            return false;
+        }
+
+        private System.Collections.IEnumerator FinishReplayBeforeQuit()
+        {
+            ObserveGuestReplay(leaving: true);
+            quitting = true;
+            runtime?.RequestStop();
+            foreach (var background in backgroundMatches) background.Runtime.RequestStop();
+            yield return null;
+            while (replayWrites.Any(task => !task.IsCompleted)) yield return null;
+            Application.Quit();
         }
 
         private void FinishReplayWritesOnQuit()

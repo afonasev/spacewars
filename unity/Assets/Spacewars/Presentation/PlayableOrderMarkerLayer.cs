@@ -75,8 +75,9 @@ namespace Spacewars.Presentation
         }
         public static Vector2? WorldPoint(VisualElement root,Camera camera,PlayableProfile profile,NavLocation location,bool mirrored=false)
         {
-            if(root?.panel==null||camera==null)return null;var p=location.Position;double height=OrbitalRepairNanobots.Height(profile.AuthoredMap,location);
-            var world=new Vector3((float)p.X,(float)height+.1f,(float)p.Z);
+            if(root?.panel==null||camera==null)return null;
+            var p=location.Position;
+            var world=new Vector3((float)p.X,(float)PlayableWorld.PresentationHeight(profile.AuthoredMap,location)+.1f,(float)p.Z);
             var viewport=camera.WorldToViewportPoint(world);if(viewport.z<=0||viewport.x<0||viewport.x>1||viewport.y<0||viewport.y>1)return null;
             if(mirrored)viewport.x=1-viewport.x;
             if(camera.targetTexture!=null)return new Vector2((camera.rect.x+viewport.x*camera.rect.width)*root.contentRect.width,(1-camera.rect.y-viewport.y*camera.rect.height)*root.contentRect.height);

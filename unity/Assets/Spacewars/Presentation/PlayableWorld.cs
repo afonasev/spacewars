@@ -11,6 +11,10 @@ namespace Spacewars.Presentation
     {
         public sealed class Actor
         {
+            internal Transform OutlineHull;
+            internal int OutlineOwner;
+            internal float OutlineRadius;
+            internal Renderer[] OutlineMeshes;
             public LeviathanPresentation Leviathan;
             internal BreacherPresentation Breacher;
             public CerberusPresentation Cerberus;
@@ -26,7 +30,7 @@ namespace Spacewars.Presentation
             public FactoryModelPresentation Factory;
             public double FactoryHeading=TerritoryRules.BuildingHeading;
             public ArmoredMinePresentation Mine;
-            public HeadquartersFloodlights Floodlights;
+            public BuildingFloodlights Floodlights;
             internal CentralBuildingAntenna Antenna;
             public HawkModelPresentation Hawk;
             public GaussTowerPresentation Gauss;public RepairTowerPresentation Healing;public SentryTurretPresentation Sentry;public Transform FactoryStaged;public ModelDetailLod FactoryStagedLod;public TankDistantLod FactoryStagedTankLod;public TankMechanismPresentation FactoryStagedMechanism;public PlayableEntityKind FactoryStagedKind;public bool FactoryStagedUpgraded;
@@ -404,16 +408,21 @@ namespace Spacewars.Presentation
             // Authored front is +Z; FaceBuilding aligns factories with the authoritative exit heading.
             model.rotation=Facing(null,key=="mine");UpdateBuildingSelection(a,key);a.Turbine=model.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="turbineYaw");
             bool headquarters = kind == nameof(PlayableBuildingKind.Headquarters);
-            if (headquarters || kind == nameof(PlayableBuildingKind.Outpost))
-                a.Antenna = new CentralBuildingAntenna(model, headquarters);
-            if (headquarters)
+            bool outpost = kind == nameof(PlayableBuildingKind.Outpost);
+            if (headquarters || outpost)
             {
-                a.Floodlights = model.gameObject.AddComponent<HeadquartersFloodlights>();
-                a.Floodlights.Initialize(id);
+                a.Antenna = new CentralBuildingAntenna(model, headquarters);
+                a.Floodlights = model.gameObject.AddComponent<BuildingFloodlights>();
+                a.Floodlights.Initialize(id, outpost);
             }
             if(key=="gauss-tower"){a.Gauss=model.gameObject.AddComponent<GaussTowerPresentation>();a.Gauss.Initialize();}
             if(key=="repair-tower"){a.Healing=model.gameObject.AddComponent<RepairTowerPresentation>();a.Healing.Initialize();}
             if(key=="sentry-turret"){a.Sentry=model.gameObject.AddComponent<SentryTurretPresentation>();a.Sentry.Initialize();}
+            if (a.Sentry || a.Gauss)
+            {
+                a.Floodlights = model.gameObject.AddComponent<BuildingFloodlights>();
+                a.Floodlights.InitializeDefense(a.Root, model.GetComponent<SentryTurretRig>(), a.Gauss);
+            }
             a.Factory=model.GetComponent<FactoryModelPresentation>();
             a.Mine=model.GetComponent<ArmoredMinePresentation>();if(a.Mine)a.Mine.Initialize();
             if(a.Factory){a.Factory.ExternallyDriven=true;a.Factory.Initialize();a.Factory.SetOwnerColor(friendly?Ally:Enemy);}
@@ -424,7 +433,13 @@ namespace Spacewars.Presentation
             UpdateRefineryModel(actor,building,snapshot.Tick);
             if (actor.Antenna != null && building.Phase == ConstructionPhase.Ready)
                 actor.Antenna.Sample(AnimationSeconds(snapshot));
-            if (actor.Floodlights) actor.Floodlights.Drive(building.Id, AnimationSeconds(snapshot), building.Phase == ConstructionPhase.Ready);
+            if (actor.Floodlights)
+            {
+                bool ready = building.Phase == ConstructionPhase.Ready;
+                if (actor.Sentry || actor.Gauss)
+                    ready &= building.Health > 0 && building.PrivateState?.Lifecycle?.Selling != true;
+                actor.Floodlights.Drive(building.Id, AnimationSeconds(snapshot), ready);
+            }
             if(actor.Mine)actor.Mine.Drive(building,snapshot.Tick,building.Id,actor.MaterialFinish,
                 snapshot.Sites.Any(s=>s.CenterId==building.Id&&s.MineDepleted),AnimationSeconds(snapshot));
             if(actor.Factory){actor.FactoryHeading=building.LaunchPhase>FactoryReleaseRules.Closed?building.Heading:TerritoryRules.BuildingHeading;actor.Factory.Drive(building,snapshot.Tick,profile,AnimationSeconds(snapshot));UpdateFactoryVehicle(actor,building,snapshot);}
@@ -718,7 +733,7 @@ namespace Spacewars.Presentation
             windowLights?.Dispose();windowLights=null;
             ClearRelayGround();
             DisposeTerrainCacheMaterial();DisposeExplorerRocketMeshes();
-            foreach(string name in PreparedTextures)PreparedMapCache.ForgetPixels(PreparedField(name).GetValue(this) as Texture2D);Clear();DisposeReinforcementMaterials();if(stasisMaterial)ReleaseWorldObject(stasisMaterial);if(preparedScene!=null){preparedScene.Dispose();ForgetPreparedFields();}if(cityMaterial)ReleaseWorldObject(cityMaterial);if(dockMaterial)ReleaseWorldObject(dockMaterial);if(dockSpaceMaterial)ReleaseWorldObject(dockSpaceMaterial);if(groveMaterial)ReleaseWorldObject(groveMaterial);if(groveSurfaceMask)ReleaseWorldObject(groveSurfaceMask);if(meridianMaterial)ReleaseWorldObject(meridianMaterial);if(meridianRoadMask)ReleaseWorldObject(meridianRoadMask);wreckFlashVisuals.Dispose();collapseVisuals.Dispose();Fog.Dispose();if(mossPaintMask)ReleaseWorldObject(mossPaintMask);if(mossAccentMask)ReleaseWorldObject(mossAccentMask);if(mossTransitionMask)ReleaseWorldObject(mossTransitionMask);if(mossTerrainMaterial)ReleaseWorldObject(mossTerrainMaterial);if(basaltPaintMask)ReleaseWorldObject(basaltPaintMask);if(basaltAccentMask)ReleaseWorldObject(basaltAccentMask);if(basaltTerrainMaterial)ReleaseWorldObject(basaltTerrainMaterial);surfaceMaterials?.Dispose();if(foundryRoadMask)ReleaseWorldObject(foundryRoadMask);if(foundryLavaHeat)ReleaseWorldObject(foundryLavaHeat);if(foundryRouteMask)ReleaseWorldObject(foundryRouteMask);foreach(var mesh in terrainMeshes)ReleaseWorldObject(mesh);terrainMeshes.Clear();if(apronMaterial)ReleaseWorldObject(apronMaterial);if(capturePadMaterial)ReleaseWorldObject(capturePadMaterial);ReleaseWorldObject(selectionMaterial);ReleaseWorldObject(selectionQuad);ReleaseWorldObject(material);if(root)ReleaseWorldObject(root.gameObject);}
+            foreach(string name in PreparedTextures)PreparedMapCache.ForgetPixels(PreparedField(name).GetValue(this) as Texture2D);Clear();DisposeReinforcementMaterials();if(stasisMaterial)ReleaseWorldObject(stasisMaterial);if(preparedScene!=null){preparedScene.Dispose();ForgetPreparedFields();}if(cityMaterial)ReleaseWorldObject(cityMaterial);if(dockMaterial)ReleaseWorldObject(dockMaterial);if(dockSpaceMaterial)ReleaseWorldObject(dockSpaceMaterial);if(groveMaterial)ReleaseWorldObject(groveMaterial);if(groveSurfaceMask)ReleaseWorldObject(groveSurfaceMask);if(meridianMaterial)ReleaseWorldObject(meridianMaterial);if(meridianRoadMask)ReleaseWorldObject(meridianRoadMask);if(riftRoadMask)ReleaseWorldObject(riftRoadMask);wreckFlashVisuals.Dispose();collapseVisuals.Dispose();Fog.Dispose();if(mossPaintMask)ReleaseWorldObject(mossPaintMask);if(mossAccentMask)ReleaseWorldObject(mossAccentMask);if(mossTransitionMask)ReleaseWorldObject(mossTransitionMask);if(mossTerrainMaterial)ReleaseWorldObject(mossTerrainMaterial);if(basaltPaintMask)ReleaseWorldObject(basaltPaintMask);if(basaltAccentMask)ReleaseWorldObject(basaltAccentMask);if(basaltTerrainMaterial)ReleaseWorldObject(basaltTerrainMaterial);surfaceMaterials?.Dispose();if(foundryRoadMask)ReleaseWorldObject(foundryRoadMask);if(foundryLavaHeat)ReleaseWorldObject(foundryLavaHeat);if(foundryRouteMask)ReleaseWorldObject(foundryRouteMask);foreach(var mesh in terrainMeshes)ReleaseWorldObject(mesh);terrainMeshes.Clear();if(apronMaterial)ReleaseWorldObject(apronMaterial);if(capturePadMaterial)ReleaseWorldObject(capturePadMaterial);ReleaseWorldObject(selectionMaterial);ReleaseWorldObject(selectionQuad);ReleaseWorldObject(material);if(root)ReleaseWorldObject(root.gameObject);}
         public GameObject Part(string name,Transform parent,Vector3 position,Vector3 scale,Color color,PrimitiveType shape=PrimitiveType.Cube)
         {
             var g=GameObject.CreatePrimitive(shape);g.name=name;g.layer=presentationLayer;g.transform.SetParent(parent,false);g.transform.localPosition=position;g.transform.localScale=scale;
@@ -734,20 +749,47 @@ namespace Spacewars.Presentation
             return Mathf.Max(authoredWidth,minimumPixels*2*camera.orthographicSize/camera.scaledPixelHeight);
         }
 
+        internal Vector3 SurfacePoint(NavPoint point, string surface) =>
+            surface == null ? Point(point) : PointOnSurface(new NavLocation(point, surface));
+
+        internal NavPoint SurfaceSlope(NavPoint point, string surface)
+        {
+            var map = profile.AuthoredMap;
+            if (map == null) return default;
+            if (surface == null) surface = BattlefieldSurface.Overhead(map,point)?.SurfaceId;
+            if (surface != null)
+                foreach (var support in map.Supports)
+                    if (support.SurfaceId == surface && support.Contains(point)) return support.Gradient;
+            return map is ILayeredPlayableTerrain ? default : map.SurfaceGradient(point);
+        }
+
         public Vector3 PointOnSurface(NavLocation location)
         {
-            var point = location.Position;
-            return new Vector3((float)point.X, (float)OrbitalRepairNanobots.Height(profile.AuthoredMap,location), (float)point.Z);
+            var p = location.Position;
+            return new Vector3((float)p.X, (float)PresentationHeight(profile.AuthoredMap, location), (float)p.Z);
+        }
+
+        internal static double PresentationHeight(IPlayableTerrain terrain, NavLocation location)
+        {
+            var p = location.Position;
+            if (terrain != null) {
+                foreach (var support in terrain.Supports)
+                    if (support.SurfaceId == location.SurfaceId && support.Contains(p))
+                        return support.HeightAt(p);
+            }
+            // Unqualified input can point at water or at overlapping floors.
+            // Project it against the surface drawn at those coordinates.
+            return PresentationHeight(terrain, p);
         }
 
         public Vector3 Point(NavPoint p)
-        {
-            double height = profile.AuthoredMap is ThreeCrossingsMap crossings
+            => new Vector3((float)p.X, (float)PresentationHeight(profile.AuthoredMap, p), (float)p.Z);
+
+        private static double PresentationHeight(IPlayableTerrain terrain, NavPoint p)
+            => terrain is ThreeCrossingsMap crossings
                 ? crossings.SamplePresentationSurface(p).Height
-                : profile.AuthoredMap is NereidaMap nereida
+                : terrain is NereidaMap nereida
                     ? nereida.SupportAt(p)?.HeightAt(p) ?? nereida.OverheadSurfaceHeight(p)
-                    : profile.AuthoredMap?.SurfaceHeight(p) ?? 0;
-            return new Vector3((float)p.X, (float)height, (float)p.Z);
-        }
+                    : terrain?.SurfaceHeight(p) ?? 0;
     }
 }

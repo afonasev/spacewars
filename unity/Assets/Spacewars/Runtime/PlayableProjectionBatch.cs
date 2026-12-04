@@ -13,6 +13,7 @@ namespace Spacewars.Runtime
         {
             internal readonly Dictionary<PlayableVision,TeamVisionSnapshot> Visions=new Dictionary<PlayableVision,TeamVisionSnapshot>();
             internal readonly Dictionary<int,(FrameRows<PlayableEntitySnapshot> Rows, int Index)> PublicUnits=new Dictionary<int,(FrameRows<PlayableEntitySnapshot> Rows, int Index)>();
+            internal Dictionary<int,(FrameRows<PlayableEntitySnapshot> Rows, int Index)> AlliedUnits;
             internal readonly Dictionary<int,(FrameRows<PlayableEntitySnapshot> Rows, int Index)> PlayerUnits;
             internal ProjectionBatch(bool includesOverview)
             {

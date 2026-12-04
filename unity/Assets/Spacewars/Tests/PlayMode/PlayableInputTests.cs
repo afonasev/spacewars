@@ -395,6 +395,42 @@ namespace Spacewars.Input.Tests
             input.IsKeyboardInUi=()=>true;KeyboardState(key);KeyboardState();Assert.AreEqual(1,calls);
             input.IsKeyboardInUi=()=>false;KeyboardState(Key.LeftShift,key);KeyboardState();Assert.AreEqual(1,calls);
         }
+        [Test] public void MiddleMouseDragOnlyRotatesWorldAndSupportsBatchedEvents()
+        {
+            float rotation=0;
+            input.Rotate=delta=>rotation+=delta;
+            input.MapAt=p=>p.x<100?1:0;
+            QueueMouse(120,4);QueueMouse(150,4);QueueMouse(145,4);QueueMouse(145,0);QueueMouse(180,0);
+            InputSystem.Update();input.Poll();input.Poll();
+            Assert.AreEqual(25,rotation);
+            QueueMouse(80,4);QueueMouse(180,4);QueueMouse(180,0);
+            InputSystem.Update();input.Poll();
+            Assert.AreEqual(25,rotation,"A drag started on the map must not orbit the camera");
+            MouseState(new Vector2(180,80),4);
+            input.SetFocus(false);input.SetFocus(true);
+            MouseState(new Vector2(200,80),4);
+            Assert.AreEqual(25,rotation,"Focus loss cancels the gesture until the next press");
+        }
+
+        [Test] public void ObserverHotkeysWorkFromHudFocusWithoutEnablingCommands()
+        {
+            input.CommandInputEnabled=false;
+            input.InspectionInputEnabled=true;
+            input.IsKeyboardInUi=()=>true;
+            input.IsKeyboardBlockingCamera=()=>false;
+            int home=0,map=0,focus=0,pause=0,select=0;
+            input.ResetCamera=()=>home++;
+            input.ToggleMap=()=>map++;
+            input.FocusLatestEvent=()=>focus++;
+            input.TogglePause=()=>pause++;
+            input.SelectionKey=(index,assign,time)=>select++;
+            KeyboardState(Key.Home,Key.Tab,Key.Space,Key.Escape,Key.F2);KeyboardState();
+            Assert.AreEqual((1,1,1,1,0),(home,map,focus,pause,select));
+            input.IsKeyboardBlockingCamera=()=>true;
+            KeyboardState(Key.Home,Key.Tab,Key.Space,Key.Escape);KeyboardState();
+            Assert.AreEqual((1,1,1,1,0),(home,map,focus,pause,select));
+        }
+
         [Test] public void DoubleClickTypeGestureUsesEventTimeAndDoesNotFollowDragOrPause()
         {
             int selected=0,types=0;input.Select=(a,b,s)=>selected++;input.SelectSameType=p=>types++;
@@ -429,6 +465,57 @@ namespace Spacewars.Input.Tests
             MouseState(new Vector2(120,80),1);MouseState(new Vector2(120,80),0);Assert.Zero(types);
             input.MapAt=p=>p.x<100?1:0;MouseState(new Vector2(40,80),1);MouseState(new Vector2(40,80),0);
             MouseState(new Vector2(120,80),1);MouseState(new Vector2(120,80),0);Assert.Zero(types);
+        }
+
+        [TestCase(0, Key.LeftAlt)]
+        [TestCase(1, Key.RightAlt)]
+        [TestCase(2, Key.LeftAlt)]
+        public void AltRightClickUsesThePressModifierAndRespectsTheSignalWheel(int map, Key alt)
+        {
+            var position = new Vector2(120, 80);
+            bool signalOpen = false;
+            int sharedOrders = 0, ordinaryOrders = 0;
+            input.MapAt = _ => map;
+            input.Order = (_, __, ___) => ordinaryOrders++;
+            input.MapOrder = (_, __, ___, ____) => ordinaryOrders++;
+            input.TrySharedRally = (kind, at) =>
+            {
+                Assert.AreEqual(map, kind);
+                Assert.AreEqual(position, at);
+                sharedOrders++;
+                return true;
+            };
+            input.SignalPointer = (_, left, down, heldAlt) =>
+            {
+                if (!down) return signalOpen;
+                if (left && heldAlt) { signalOpen = true; return true; }
+                if (!left && signalOpen) { signalOpen = false; return true; }
+                return false;
+            };
+
+            KeyboardState(alt);
+            MouseState(position, 1);
+            MouseState(position, 0);
+            Assert.True(signalOpen);
+            MouseState(position, 2);
+            MouseState(position, 0);
+            Assert.False(signalOpen);
+            Assert.Zero(sharedOrders);
+            Assert.Zero(ordinaryOrders);
+
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = 2 });
+            InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = 0 });
+            InputSystem.Update();
+            input.Poll();
+            Assert.AreEqual(1, sharedOrders);
+            Assert.Zero(ordinaryOrders);
+
+            MouseState(position, 2);
+            KeyboardState(alt);
+            MouseState(position, 0);
+            Assert.AreEqual(1, sharedOrders, "Alt pressed after RMB must not change its command.");
+            Assert.AreEqual(1, ordinaryOrders);
         }
 
         private void MouseState(Vector2 position,ushort buttons){InputSystem.QueueStateEvent(mouse,new MouseState{position=position,buttons=buttons});InputSystem.Update();input.Poll();}

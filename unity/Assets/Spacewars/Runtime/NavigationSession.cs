@@ -664,14 +664,20 @@ namespace Spacewars.Runtime
         private IDictionary<int,NavigationRequest> probes=new AuthoritySlotMap<int,NavigationRequest>();
         private Queue<NavigationAnswer> probeAnswers=new Queue<NavigationAnswer>();
         private readonly NavigationBarrierAnswers barrierAnswers;
-        public NavigationRequest Probe(int producer,long order,NavigationProfile typed,NavPoint start,NavPoint goal)
+        public NavigationRequest Probe(int producer,long order,NavigationProfile typed,NavPoint start,NavPoint goal,NavLocation? assignedGoal=null)
         {
-            var owned=TryOwnedProbe(producer,order,typed,start,goal,false,out var request);if(owned.HasValue)return owned.Value?request:null;
-            using(EnterTransport())return ProbeLocked(producer,order,typed,start,goal);
+            var owned=TryOwnedProbe(producer,order,typed,start,goal,false,out var request,assignedGoal);if(owned.HasValue)return owned.Value?request:null;
+            using(EnterTransport())return ProbeLocked(producer,order,typed,start,goal,assignedGoal);
         }
-        private NavigationRequest ProbeLocked(int producer,long order,NavigationProfile typed,NavPoint start,NavPoint goal)
+        private bool ResolveProbeGoal(NavPoint goal,double radius,NavLocation? requested,out NavLocation location)
         {
-            bool hasStart=Crowd.Locate(start,typed.Radius,out var startLocation),hasGoal=Crowd.Locate(goal,typed.Radius,out var goalLocation);
+            if (!requested.HasValue) return Crowd.Locate(goal,radius,out location);
+            location=requested.Value;
+            return location.Position.Equals(goal) && Crowd.ValidLocation(location,radius);
+        }
+        private NavigationRequest ProbeLocked(int producer,long order,NavigationProfile typed,NavPoint start,NavPoint goal,NavLocation? assignedGoal)
+        {
+            bool hasStart=Crowd.Locate(start,typed.Radius,out var startLocation),hasGoal=ResolveProbeGoal(goal,typed.Radius,assignedGoal,out var goalLocation);
             var request=new NavigationRequest(Generation,++requestSequence,-producer,order,typed,navigationGeometry,start,goal,startLocation:hasStart?(NavLocation?)startLocation:null,goalLocation:hasGoal?(NavLocation?)goalLocation:null);
             if(Requests.Count+RegisteredRouteCount>=RouteRequestCapacity||!Requests.TryEnqueue(request))return null;
             probes[-producer]=request;PublishAdmission();return request;
@@ -1173,19 +1179,32 @@ namespace Spacewars.Runtime
                 profile.ArrivalTolerance, out var direction)) return direction;
             return null;
         }
-        private string HeldIdentity(int id)
+        private string HeldIdentity(int id)=>NormalizeHeldIdentity(LegacyHeldIdentity(id));
+
+        private static string NormalizeHeldIdentity(string raw)
+            =>raw.Length<=256?raw:NavContract.Digest(w=>{w.Write("held-binding-v1");w.Write(raw);});
+
+        private static bool MatchesHeldIdentity(string binding,string raw)
+            =>binding==raw||raw.Length>256&&binding==NormalizeHeldIdentity(raw);
+
+        internal bool CurrentHeldBinding(string binding,int id)
+            =>MatchesHeldIdentity(binding,LegacyHeldIdentity(id));
+
+        // The batch uses one read of the held roster while transport is locked.
+        // An empty roster binds every retained mover to the same empty string.
+        private bool HasHeldActor()
         {
-            var raw=LegacyHeldIdentity(id);
-            return raw.Length<=256?raw:NavContract.Digest(w=>{w.Write("held-binding-v1");w.Write(raw);});
+            foreach(var actor in Crowd.Units)if(actor.Held)return true;
+            return false;
         }
-        internal bool CurrentHeldBinding(string binding,int id)=>binding==HeldIdentity(id)||binding==LegacyHeldIdentity(id);
+
         private string LegacyHeldIdentity(int id)
         {
             if(!Crowd.TryGet(id,out var mover))return "";
-            var rows=new List<string>();var culture=System.Globalization.CultureInfo.InvariantCulture;
+            List<string> rows=null;var culture=System.Globalization.CultureInfo.InvariantCulture;
             foreach(var other in Crowd.Units)if(other.Id!=id&&other.Held&&other.Team==mover.Team)
-                rows.Add(other.Id+":"+other.Incarnation+":"+other.MobilityRevision+":"+other.Team+":"+other.Position.X.ToString("R",culture)+":"+other.Position.Z.ToString("R",culture)+":"+other.Radius.ToString("R",culture));
-            return string.Join("|",rows);
+                (rows??=new List<string>()).Add(other.Id+":"+other.Incarnation+":"+other.MobilityRevision+":"+other.Team+":"+other.Position.X.ToString("R",culture)+":"+other.Position.Z.ToString("R",culture)+":"+other.Radius.ToString("R",culture));
+            return rows==null?"":string.Join("|",rows);
         }
         internal Func<int, NavGeometry, NavGeometry> OwnerMovementGeometry;
         internal Func<int, NavGeometry, int[], NavGeometry> GroupMovementGeometry;
@@ -1678,12 +1697,25 @@ namespace Spacewars.Runtime
             }
         }
 
+        // Caller holds the transport gate. The barrier keeps its existing
+        // precedence, and the mailbox head remains FIFO.
+        private NavigationAnswer FirstAnswerForMovement()
+        {
+            NavigationAnswer first=null;
+            for(int i=0;i<barrierAnswers.Count;i++)
+                if(first==null||barrierAnswers[i].Request.Request<first.Request.Request)
+                    first=barrierAnswers[i];
+            if(first==null)Answers.TryPeek(out first);
+            return first;
+        }
+
         private void StepPrepared(double dt)
         {
             MotionSourceContended=false;
             LastOwnedMovementNullReason=0;LastOwnedMovementNullDetail=null;LastOwnedMovementNullActor=0;LastOwnedMovementNullGroup=0;LastOwnedMovementComputation=null;LastTrafficDispatchStage=0;LastNavigationStepPath=0;
             try{
                 if(dt<=0||double.IsNaN(dt)||double.IsInfinity(dt)){LastNavigationStepPath=1;throw new ArgumentException("Invalid step duration.");}
+                bool deferProducerAnswer=false;
                 if(motionAuthority!=null){
                     // A lone producer receipt is deliberately not a composed movement
                     // batch. Drain its owned FIFO prefix before preparing this tick's
@@ -1692,19 +1724,26 @@ namespace Spacewars.Runtime
                     int remaining;using(EnterTransport())remaining=checked(barrierAnswers.Count+Answers.Count);
                     while(remaining-->0){
                         using(EnterTransport()){
-                            NavigationAnswer first=null;
-                            for(int i=0;i<barrierAnswers.Count;i++)if(first==null||barrierAnswers[i].Request.Request<first.Request.Request)first=barrierAnswers[i];
-                            if(first==null)Answers.TryPeek(out first);
+                            var first=FirstAnswerForMovement();
                             if(first==null||first.Request.Entity>=0)break;
                         }
-                        if(!TryPrepareAnswerNamesBatch(out var probeNames,true)){LastNavigationStepPath=20;return;}
+                        if(!TryPrepareAnswerNamesBatch(out var probeNames,true)){deferProducerAnswer=true;break;}
                         using(probeNames){
                             if(probeNames==null||probeNames.Answers[0].Request.Entity>=0)break;
-                            if(TryPublishOwnedProbeAnswer(probeNames)!=true){LastNavigationStepPath=20;return;}
+                            if(TryPublishOwnedProbeAnswer(probeNames)!=true){deferProducerAnswer=true;break;}
                         }
                     }
                 }
-                var movement=TryPublishOwnedMovement(dt);if(movement.HasValue){LastNavigationStepPath=movement.Value?2:3;return;}
+                // A deferred producer receipt stays at the head. Installed
+                // motors can publish against that unchanged read set.
+                var movement=TryPublishOwnedMovement(dt,deferProducerAnswer,out bool needsCleanup);if(movement.HasValue){LastNavigationStepPath=movement.Value?2:3;return;}
+                if(deferProducerAnswer){
+                    // A finishing actor requires the complete cleanup carrier.
+                    // Publish those changes with motion against the same FIFO,
+                    // without installing or consuming any deferred receipt.
+                    if(!needsCleanup||!TryPrepareAnswerNamesBatch(out var deferredNames,false,preserveDeferredProducer:true)){LastNavigationStepPath=20;return;}
+                    using(deferredNames){var deferred=TryPublishOwnedResultBatch(deferredNames,dt,true,requireTrafficFrame:true);LastNavigationStepPath=deferred==true?21:20;return;}
+                }
                 var traffic=TryDispatchPreparedTraffic(dt);if(traffic.HasValue){LastNavigationStepPath=traffic.Value?4:5;return;}
                 if(motionAuthority!=null){
                     // A bound Runtime owner may only use complete prepared

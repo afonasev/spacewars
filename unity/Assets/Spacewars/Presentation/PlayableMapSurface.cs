@@ -298,12 +298,12 @@ namespace Spacewars.Presentation
                 reinforcementKind==kind&&reinforcementFootprint==radius&&reinforcementValid==valid)return;
             reinforcementPreview=points;reinforcementKind=kind;reinforcementFootprint=radius;reinforcementValid=valid;MarkDirtyRepaint();
         }
-        private bool nuclearPreview;private string nuclearPreviewReason;
+        private bool nuclearPreview;private string orbitalPreviewReason;
         public bool NuclearPreview=>nuclearPreview&&scanPreview.HasValue;
         public void SetNuclearPreview(bool active,string reason=null)
         {
-            if(nuclearPreview==active&&nuclearPreviewReason==reason)return;
-            nuclearPreview=active;nuclearPreviewReason=reason;MarkDirtyRepaint();
+            if(nuclearPreview==active&&orbitalPreviewReason==reason)return;
+            nuclearPreview=active;orbitalPreviewReason=reason;MarkDirtyRepaint();
         }
         public void SetScanPreview(NavPoint? point,double radius,bool blocked=false,int? count=null)
         {
@@ -556,11 +556,11 @@ namespace Spacewars.Presentation
                 painter.strokeColor=PlayableBootstrap.MatrixRingColor(pulse);painter.lineWidth=1.5f;
                 painter.BeginPath();painter.Arc(Point(center),radius,0,360);painter.Stroke();
             }
-            if(scanPreview.HasValue&&nuclearPreview)
-                NuclearTargetArtwork.Draw(ctx,angle=>Point(new NavPoint(scanPreview.Value.X+Math.Cos(angle)*scanRadius,scanPreview.Value.Z+Math.Sin(angle)*scanRadius)),Point(scanPreview.Value),!scanPreviewBlocked,w<NuclearTargetArtwork.Style.mapLabelMinPixels,nuclearPreviewReason);
-            if(scanPreview.HasValue&&!nuclearPreview)for(int i=0;i<128;i++){
+            if(scanPreview.HasValue&&(nuclearPreview||scanPreviewBlocked))
+                NuclearTargetArtwork.Draw(ctx,angle=>Point(new NavPoint(scanPreview.Value.X+Math.Cos(angle)*scanRadius,scanPreview.Value.Z+Math.Sin(angle)*scanRadius)),Point(scanPreview.Value),!scanPreviewBlocked,w<NuclearTargetArtwork.Style.mapLabelMinPixels,orbitalPreviewReason,nuclearPreview);
+            if(scanPreview.HasValue&&!nuclearPreview&&!scanPreviewBlocked)for(int i=0;i<128;i++){
                 NavPoint At(int step)=>new NavPoint(scanPreview.Value.X+Math.Cos(step*Math.PI/64)*scanRadius,scanPreview.Value.Z+Math.Sin(step*Math.PI/64)*scanRadius);
-                PlayableBootstrap.DrawScanLine(painter,Point(At(i)),Point(At(i+1)),1,scanWidth,scanPreviewBlocked?PlayableBootstrap.InvalidOrbitalPreview:OrbitalTheme.Cyan);
+                PlayableBootstrap.DrawScanLine(painter,Point(At(i)),Point(At(i+1)),1,scanWidth);
             }
             foreach(var signal in nuclearSignals)
                 if(signal.Center.HasValue)PlayableBootstrap.DrawNuclearGlyph(painter,Point(signal.Center.Value.Position),

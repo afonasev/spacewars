@@ -19,6 +19,8 @@ namespace Spacewars.Input.Tests
         T Get<T>(string name)=>(T)typeof(PlayableBootstrap).GetField(name,F).GetValue(hud);
         object Call(string name,params object[] args)=>typeof(PlayableBootstrap).GetMethods(F).Single(m=>m.Name==name&&m.GetParameters().Length==args.Length).Invoke(hud,args);
         HashSet<int> Selection=>Get<HashSet<int>>("selection");
+        float MousePadding=>JsonUtility.FromJson<NativeLocalInputProfile>(
+            Resources.Load<TextAsset>("NativeLocalInputProfile").text).mouseUnitPickPaddingPixels;
         PlayableSnapshot Snapshot(PlayableEntitySnapshot[] units,PlayableBuildingSnapshot[] buildings)=>new PlayableSnapshot("test",1,1,7,1,1,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,0,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),null,null);
         static PlayableEntitySnapshot Unit(int id,PlayableEntityKind kind,double x,double z,PlayableOwner owner=PlayableOwner.Player)=>new PlayableEntitySnapshot(id,owner,kind,new NavPoint(x,z),100,false,0,0,0);
         static PlayableBuildingSnapshot Building(int id,double x,double z)=>new PlayableBuildingSnapshot(id,PlayableOwner.Player,PlayableBuildingKind.Factory,new NavPoint(x,z),100,1,0,0,default);
@@ -71,7 +73,9 @@ namespace Spacewars.Input.Tests
             var center=Screen(clicked.Position);
             var radius=(float)(PlayableUnitRules.Radius(profile,clicked.Kind)*profile.TargetPickRadiusMultiplier);
             var rim=camera.WorldToScreenPoint(new Vector3(0,.5f,0)+camera.transform.right*radius);
-            var point=center+Vector2.up*(Vector2.Distance(center,rim)+(float)profile.SelectionDragPixels);
+            float previousMargin=2*(float)profile.SelectionDragPixels;
+            Assert.Greater(MousePadding,previousMargin);
+            var point=center+Vector2.up*(Vector2.Distance(center,rim)+(MousePadding+previousMargin)/2);
 
             Assert.Zero((int)Call("Pick",point,false),"Command targeting still uses the exact zone.");
             Call("Select",point,point,false);
@@ -79,7 +83,7 @@ namespace Spacewars.Input.Tests
             Call("SelectSameType",point);
             CollectionAssert.AreEquivalent(new[]{1,2},Selection);
 
-            var outside=point+Vector2.up*(float)(2*profile.SelectionDragPixels);
+            var outside=center+Vector2.up*(Vector2.Distance(center,rim)+MousePadding+1);
             Call("Select",outside,outside,false);
             Assert.IsEmpty(Selection);
         }
@@ -92,9 +96,9 @@ namespace Spacewars.Input.Tests
             float pixelsPerMeter=Vector2.Distance(camera.WorldToScreenPoint(body),
                 camera.WorldToScreenPoint(body+Vector3.right));
             double radius=PlayableUnitRules.Radius(profile,PlayableEntityKind.Tank)*profile.TargetPickRadiusMultiplier;
-            double margin=profile.SelectionDragPixels/pixelsPerMeter;
+            double margin=MousePadding/pixelsPerMeter;
             Set("view",Snapshot(new[]{
-                Unit(9,PlayableEntityKind.Tank,-radius-1.5*margin,0),
+                Unit(9,PlayableEntityKind.Tank,-radius-.9*margin,0),
                 Unit(10,PlayableEntityKind.Tank,radius+.5*margin,0)
             },Array.Empty<PlayableBuildingSnapshot>()));
             var point=Screen(default);
@@ -120,15 +124,21 @@ namespace Spacewars.Input.Tests
             var boundsArgs=new object[]{camera,units[0],null};
             Assert.True((bool)typeof(PlayableWorld).GetMethod("HawkScreenBounds",F).Invoke(world,boundsArgs));
             var bounds=(Rect)boundsArgs[2];
-            var point=new Vector2(bounds.xMin-(float)PlayableProfile.Default.SelectionDragPixels,bounds.center.y);
+            float previousMargin=2*(float)PlayableProfile.Default.SelectionDragPixels;
+            var point=new Vector2(bounds.xMin-(MousePadding+previousMargin)/2,bounds.center.y);
             Call("Select",point,point,false);
             CollectionAssert.AreEquivalent(new[]{20},Selection);
             Call("SelectSameType",point);
             CollectionAssert.AreEquivalent(new[]{20,21},Selection);
         }
 
-        [Test] public void InspectingForeignUnitClearsRecipientsAndUsesOnlyItsLiveUpgrades()
+        [TestCase(false, "applied-upgrade-vepr-chassis")]
+        [TestCase(true, "applied-upgrade-vepr-hull")]
+        public void InspectingForeignUnitClearsRecipientsAndUsesOnlyItsLiveUpgrades(bool typedCombat, string upgradeBadge)
         {
+            var terms=PlayableProfile.Default.CopyData();
+            terms.typedCombat=typedCombat;
+            Set("profile",PlayableProfile.Create(terms));
             var enemy=new PlayableEntitySnapshot(5,PlayableOwner.Enemy,PlayableEntityKind.Tank,
                 new NavPoint(8,0),100,false,0,0,0,upgraded:true,weaponSystemsLevel:3,defensiveSystemsLevel:2);
             Set("view",Snapshot(new[]{Unit(1,PlayableEntityKind.Tank,0,0),enemy},Array.Empty<PlayableBuildingSnapshot>()));
@@ -142,7 +152,14 @@ namespace Spacewars.Input.Tests
             Assert.AreEqual(3,row.childCount);
             Assert.NotNull(row.Q("applied-upgrade-weapon-systems-3"));
             Assert.NotNull(row.Q("applied-upgrade-defensive-systems-2"));
-            Assert.AreEqual(DisplayStyle.Flex,row.Q("applied-upgrade-tankHybridUpgraded").Q("portrait-upgrade-mark").style.display.value);
+            var badge=row.Q(upgradeBadge);
+            Assert.NotNull(badge,"The tank's applied research must have its own badge.");
+            string artwork=typedCombat?"vepr-hull":"vepr-chassis";
+            var glyph=badge.Q<OrbitalGlyph>();
+            Assert.AreEqual(artwork,glyph.Kind);
+            Assert.AreSame(Resources.Load<Texture2D>("OrbitalIcons/"+artwork),glyph.Q<Image>("glyph-artwork").image);
+            Assert.That(badge.Query<PortraitUpgradeMark>().ToList().All(mark=>mark.style.display.value==DisplayStyle.None),
+                "The research texture already includes its chevrons.");
             Call("ToggleSelectionRoster",false);
             Assert.AreEqual(DisplayStyle.Flex,row.style.display.value);
             Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>("root").Q("context-health").style.display.value);
@@ -214,6 +231,18 @@ namespace Spacewars.Input.Tests
                 Assert.AreEqual(PlayableCommandKind.AttackMove,Resolve(new NavPoint(10,10),true).Kind);
                 var selection=(HashSet<int>)viewType.GetField("Selection").GetValue(viewport);selection.Add(10);
                 var at=OfflinePadCamera.ProjectScreen(camera,new Vector3(0,0,0));type.GetMethod("SelectMouse",F).Invoke(offline,new object[]{new Vector2(at.x,at.y),new Vector2(at.x,at.y),true});CollectionAssert.AreEquivalent(new[]{1},selection);
+
+                type.GetField("padProfile",F).SetValue(offline,config);
+                viewType.GetField("View").SetValue(viewport,Snapshot(new[]{data.Entities[0]},Array.Empty<PlayableBuildingSnapshot>()));
+                var terms=PlayableProfile.Default;
+                float radius=(float)(PlayableUnitRules.Radius(terms,PlayableEntityKind.Tank)*terms.TargetPickRadiusMultiplier);
+                var center=(Vector2)OfflinePadCamera.ProjectScreen(camera,Vector3.up*.5f);
+                var rim=(Vector2)OfflinePadCamera.ProjectScreen(camera,Vector3.up*.5f-Vector3.right*radius);
+                var near=center+Vector2.right*(Vector2.Distance(center,rim)+(2*(float)terms.SelectionDragPixels+MousePadding)/2);
+                selection.Clear();
+                type.GetMethod("SelectMouse",F).Invoke(offline,new object[]{near,near,false});
+                CollectionAssert.AreEquivalent(new[]{1},selection);
+
                 foreach(float direction in new[]{-1f,1f})
                 {
                     cameraState.Reset();cameraState.Apply(camera);var before=OfflinePadCamera.ProjectScreen(camera,Vector3.zero);

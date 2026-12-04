@@ -62,7 +62,7 @@ namespace Spacewars.Runtime
     {
         private static readonly long Layout=NavStorageLayout.ObjectBytesBound(typeof(InstalledGeometryCertificateV2));
         private NavPhysicalValueKind proofKind;
-        internal bool PreservesFoundationMarch=>proofKind==NavPhysicalValueKind.FoundationMarchCertificateV1;
+        internal bool PreservesFoundationMarch=>proofKind==NavPhysicalValueKind.FoundationMarchCertificateV1||proofKind==NavPhysicalValueKind.MixedFoundationMarchCertificateV1;
         internal NavigationAuthorityGroup Group;internal NavGeometry Before,Current;private NavGeometry.OwnedBuffers beforeOwner,currentOwner;internal NavRetainedArray<NavOwnedStorage> Members;
         private InstalledGeometryCertificateV2(bool owned):base(Layout){if(owned)Retain();}
         internal override bool IsImmutableCaptureRoot=>Group!=null&&Members!=null&&Before!=null&&Current!=null;
@@ -183,11 +183,11 @@ namespace Spacewars.Runtime
             =>group!=null&&(group.Data.MarchVersion==2||group.Data.MarchVersion==0&&group.Members.Count==1);
 
         private static bool SafeRemaining(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
-            NavRetainedArray<NavOwnedStorage> members,RemainingGeometryDelta delta,bool foundation,bool buildingRemoval=false)
+            NavRetainedArray<NavOwnedStorage> members,RemainingGeometryDelta delta,bool foundation,bool buildingRemoval=false,bool allowInactivePeers=false)
         {
             if(!SupportsRemainingRoute(group)||foundation&&group.Data.MarchVersion!=2||members==null||members.Count<1||
                 !(delta?.Matches(before,current,foundation,buildingRemoval)??(foundation?AddOnly(before,current):buildingRemoval?BuildingRemovalDelta(before,current):WreckDelta(before,current))))return false;
-            if(foundation&&!CoversFoundationMarch(group,members))return false;
+            if(foundation&&!CoversFoundationMarch(group,members,allowInactivePeers))return false;
             for(int i=0;i<members.Count;i++){
                 if(!(members[i] is InstalledGeometryMemberV2 row)||row.RemainingIndex<0||row.RemainingIndex>row.Global.Count||row.RemainingLocalIndex<0||row.RemainingLocalIndex>row.Local.Count)return false;
                 var d=row.Corridor.Corridor;var q=row.Request.Request;NavigationAuthorityMember member=null;
@@ -213,14 +213,21 @@ namespace Spacewars.Runtime
         internal static bool IsStoppedFoundationPeer(NavigationAuthorityMember.Values member)
             =>member.Phase==GroupMemberPhase.Stopped&&!member.FormationReleased&&member.Reservation==0&&member.ProgressRequest==0;
 
-        private static bool CoversFoundationMarch(NavigationAuthorityGroup group,NavRetainedArray<NavOwnedStorage> members)
+        internal static bool IsPendingFoundationPeer(NavigationAuthorityMember.Values member)
+            => !member.FormationReleased && (member.Phase == GroupMemberPhase.PendingRoute || member.Phase == GroupMemberPhase.Allocating);
+
+        internal static bool IsArrivedFoundationPeer(NavigationAuthorityMember.Values member)
+            => !member.FormationReleased && member.Phase == GroupMemberPhase.Arrived;
+
+        private static bool CoversFoundationMarch(NavigationAuthorityGroup group,NavRetainedArray<NavOwnedStorage> members,bool allowInactivePeers)
         {
-            // The proof rows are in source member order, with only stopped peers omitted.
+            // Proof rows bind every marching peer in member order. Pending peers have
+            // no installed motion to carry and retry against the new geometry.
             if(members.Count>=group.Members.Count)return false;
             int at=0;
             foreach(var value in group.Members){
                 var member=((NavigationAuthorityMember)value).Data;
-                if(IsStoppedFoundationPeer(member))continue;
+                if(IsStoppedFoundationPeer(member) || allowInactivePeers && (IsPendingFoundationPeer(member) || IsArrivedFoundationPeer(member)))continue;
                 if(member.Phase!=GroupMemberPhase.March||member.FormationReleased||at==members.Count||
                     !(members[at++] is InstalledGeometryMemberV2 row)||row.Request.Request.Entity!=member.Entity)return false;
             }
@@ -257,8 +264,8 @@ namespace Spacewars.Runtime
             =>TryCreateProof(group,before,current,members,r,true,NavPhysicalValueKind.RemovedObstacleCertificateV1,delta);
 
         internal static InstalledGeometryCertificateV2 TryCreateFoundationMarch(NavigationAuthorityGroup group,NavGeometry before,
-            NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,RemainingGeometryDelta delta)
-            =>TryCreateProof(group,before,current,members,r,true,NavPhysicalValueKind.FoundationMarchCertificateV1,delta);
+            NavGeometry current,NavRetainedArray<NavOwnedStorage> members,INavStorageReservation r,RemainingGeometryDelta delta,bool inactivePeers=false)
+            =>TryCreateProof(group,before,current,members,r,true,inactivePeers ? NavPhysicalValueKind.MixedFoundationMarchCertificateV1 : NavPhysicalValueKind.FoundationMarchCertificateV1,delta);
 
         private static bool SafeProof(NavigationAuthorityGroup group,NavGeometry before,NavGeometry current,
             NavRetainedArray<NavOwnedStorage> members,NavPhysicalValueKind kind,RemainingGeometryDelta delta=null)
@@ -266,6 +273,7 @@ namespace Spacewars.Runtime
             switch(kind){
                 case NavPhysicalValueKind.InstalledGeometryCertificateV2:return Safe(group,before,current,members);
                 case NavPhysicalValueKind.WreckGeometryCertificateV1:return SafeRemaining(group,before,current,members,delta,false);
+                case NavPhysicalValueKind.MixedFoundationMarchCertificateV1:return SafeRemaining(group,before,current,members,delta,true,allowInactivePeers:true);
                 case NavPhysicalValueKind.FoundationMarchCertificateV1:return SafeRemaining(group,before,current,members,delta,true);
                 case NavPhysicalValueKind.RemovedObstacleCertificateV1:return SafeRemaining(group,before,current,members,delta,false,buildingRemoval:true);
                 default:return false;

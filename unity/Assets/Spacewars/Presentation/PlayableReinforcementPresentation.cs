@@ -22,7 +22,7 @@ namespace Spacewars.Presentation
         private const float ReinforcementPreviewOpacity = .5f;
 
         internal void SetReinforcementPreviewModels(NavPoint[] points, PlayableEntityKind kind,
-            bool upgraded, bool valid, Camera camera)
+            bool upgraded, bool valid, Camera camera, string surface=null)
         {
             if (points == null || points.Length == 0)
             {
@@ -62,9 +62,9 @@ namespace Spacewars.Presentation
             for (int i = 0; i < points.Length; i++)
             {
                 var model = reinforcementPreviewModels[i];
-                var slope = profile.AuthoredMap?.SurfaceGradient(points[i]) ?? default(NavPoint);
+                var slope = SurfaceSlope(points[i],surface);
                 var normal = new Vector3((float)-slope.X, 1, (float)-slope.Z).normalized;
-                model.SetPositionAndRotation(Point(points[i]), Quaternion.FromToRotation(Vector3.up, normal)
+                model.SetPositionAndRotation(SurfacePoint(points[i],surface), Quaternion.FromToRotation(Vector3.up, normal)
                     * Quaternion.Euler(0, 90, 0));
                 if (!model.gameObject.activeSelf) model.gameObject.SetActive(true);
                 if (model.TryGetComponent<ModelDetailLod>(out var detail)) detail.Select(camera);

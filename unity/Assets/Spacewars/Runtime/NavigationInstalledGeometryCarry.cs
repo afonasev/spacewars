@@ -93,6 +93,7 @@ namespace Spacewars.Runtime
             if(count<2||!(r is NavigationRetentionBudget.Scope scope))return;
             var actors=new int[count];
             int marching=0;
+            bool inactivePeers=false;
             for(int m=0;m<count;m++){
                 var member=((NavigationAuthorityMember)fact.Version.Members[m]).Data;
                 int index=-1;
@@ -105,6 +106,30 @@ namespace Spacewars.Runtime
                     if(row.Active||row.Detached||row.Held||row.Moving||row.Installed!=null||row.SourceOutcome!=NavigationOutcome.Stopped||
                         c.SourcePending.ContainsKey(row.Id)||c.SourceAllocating.ContainsKey(row.Id)||
                         c.SourceGoals.ContainsKey(row.Id)||c.SourceReservations.ContainsKey(row.Id))return;
+                    continue;
+                }
+                // Arrivals contribute no remaining motion. Leave that actor on the normal
+                // rebind path, including evacuation if its position is newly obstructed.
+                if (InstalledGeometryCertificateV2.IsArrivedFoundationPeer(member) && !row.Active &&
+                    !row.Detached && !row.Moving && !row.Held && row.SourceOutcome == NavigationOutcome.Arrived &&
+                    !c.SourcePending.ContainsKey(row.Id) && !c.SourceAllocating.ContainsKey(row.Id) &&
+                    basis.IsFree(row.Position, row.Radius))
+                {
+                    inactivePeers = true;
+                    continue;
+                }
+                if (InstalledGeometryCertificateV2.IsPendingFoundationPeer(member) && !row.Held &&
+                    (c.SourcePending.TryGetValue(row.Id, out var pendingRoute) ||
+                     c.SourceAllocating.TryGetValue(row.Id, out pendingRoute)))
+                {
+                    // A forward retarget can leave the old motor running while
+                    // this group waits for a new route. The rebind still retires
+                    // that motor and reissues the pending request for the peer.
+                    if (row.Moving && (row.Installed == null || row.InstalledGroup == fact.Version.Data.GroupId ||
+                        row.Installed.Corridor.Corridor.Group != row.InstalledGroup ||
+                        row.Installed.Request.Request.Request != row.InstalledRequest ||
+                        row.InstalledOrder >= pendingRoute.Order)) return;
+                    inactivePeers = true;
                     continue;
                 }
                 if(member.Phase!=GroupMemberPhase.March||member.FormationReleased||
@@ -138,7 +163,7 @@ namespace Spacewars.Runtime
                 }
                 var members=NavRetainedArray<NavOwnedStorage>.Copy(staged,localBirths.TryReserve);
                 try{
-                    var certificate=InstalledGeometryCertificateV2.TryCreateFoundationMarch(fact.Version,before,basis,members,localBirths,delta);
+                    var certificate=InstalledGeometryCertificateV2.TryCreateFoundationMarch(fact.Version,before,basis,members,localBirths,delta,inactivePeers);
                     if(certificate==null)return;
                     try{
                         for(int i=0;i<marching;i++){

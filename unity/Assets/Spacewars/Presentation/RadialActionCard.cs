@@ -267,6 +267,7 @@ namespace Spacewars.Presentation
                 else if(action.Command?.Kind==Spacewars.Simulation.PlayableCommandKind.TransferRelay)
                     Hint(actions,gamepad?"A":"ЛКМ","Передать контроль и доход");
                 else if(action.Command!=null||action.Sector.Id=="rally")Hint(actions,gamepad?"A":"ЛКМ",action.Sector.Id=="rally"?"Указать точку":action.Sector.Hold=="repeat"?"Заказать":action.Sector.Id.EndsWith(":repair")?action.Label:"Подтвердить");
+                if(gamepad&&action.Sector.Id=="rally")Hint(actions,"X","Точка для всех при наведении флага");
                 if(action.HoldCommand!=null&&action.Sector.Hold=="repeat"&&(!gamepad||buildingX==null))Hint(actions,gamepad?"A":"ПКМ",(gamepad?"Удерживать · ":"")+(action.Repeat?"выключить повтор":"автоповтор"),gamepad);
             }
             actions.style.display=actions.childCount>0?DisplayStyle.Flex:DisplayStyle.None;

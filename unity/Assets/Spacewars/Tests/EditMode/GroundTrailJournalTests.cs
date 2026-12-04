@@ -5,6 +5,29 @@ namespace Spacewars.Tests.EditMode
 {
  public sealed class GroundTrailJournalTests
  {
+  [Test] public void BulkVisibilityAgreesWithExactCirclesAtCellAndWorldEdges()
+  {
+   var sight = new PlayableVision(1, 120, 80, 2, 1);
+   var sources = new VisionSource[32];
+   for (int i = 0; i < sources.Length; i++)
+    sources[i] = new VisionSource(new NavPoint(-140 + i * 9, (i % 5) * 21 - 42), i % 4 + 4);
+   sight.Refresh(sources, Array.Empty<KnownBuilding>());
+   var view = sight.Snapshot();
+   view.PrepareBulkVisibility();
+   int prior = -1;
+   foreach (var source in sources)
+   foreach (double offset in new[] { -.0000001, 0, .0000001 })
+   {
+    var point = new NavPoint(source.Position.X + source.Radius + .0001 + offset, source.Position.Z);
+    Assert.AreEqual(PlayableVision.Visible(sources, point), view.IsVisible(point, ref prior));
+   }
+   for (int x = -160; x <= 160; x += 3)
+    for (int z = -96; z <= 96; z += 5) {
+     var point = new NavPoint(x, z);
+     Assert.AreEqual(PlayableVision.Visible(sources, point), view.IsVisible(point, ref prior));
+    }
+  }
+
   [Test] public void SharedEndpointQueriesMatchExactVisibilityThroughGapsReuseFogChangesAndExpiry()
   {
    var journal=new GroundTrailJournal();var vision=new PlayableVision(0,100,100,1,1);

@@ -89,17 +89,20 @@ namespace Spacewars.Runtime
             return state.Snapshot(OrbitalData,ReinforcementQuote(owner),VisibleRepairRims(vision),VisibleRepairedUnits(vision),ProjectNuclearStrikes(owner,vision),VisibleMatrixPulses(vision),VisibleMatrixUnits(vision));
         }
         private PlayableCommandStatus ChooseOrbital(PlayableOwner owner,int id)=>!eliminated.Contains(owner)&&Orbital(owner).Choose(id)?PlayableCommandStatus.Applied:PlayableCommandStatus.Rejected;
-        private PlayableCommandStatus UseOrbital(PlayableOwner owner,int id,NavPoint target)
+        private PlayableCommandStatus UseOrbital(PlayableOwner owner,int id,NavPoint target) => UseOrbitalAt(owner,id,target,null);
+        private PlayableCommandStatus UseOrbitalAt(PlayableOwner owner,int id,NavPoint target,NavLocation? location)
         {
             if(id==OrbitalAbilities.ControlHack||id==OrbitalAbilities.AcceleratedProduction)return PlayableCommandStatus.InvalidTarget;
             if((id==1||id==2||id==OrbitalAbilities.SystemFailure)&&(double.IsNaN(target.X)||double.IsNaN(target.Z)||double.IsInfinity(target.X)||double.IsInfinity(target.Z)||Math.Abs(target.X)>profile.ArenaHalfExtent||Math.Abs(target.Z)>profile.ArenaHalfExtent))return PlayableCommandStatus.InvalidTarget;
-            if(id==2&&!ValidMinePlacement(owner,target))return PlayableCommandStatus.InvalidTarget;
+            if(id==2 && !location.HasValue && profile.AuthoredMap is ILayeredPlayableTerrain && profile.AuthoredMap.TryLocate(target,0,out var resolved))
+                location=resolved;
+            if(id==2&&!ValidMinePlacement(owner,target,location))return PlayableCommandStatus.InvalidTarget;
             if(id==OrbitalAbilities.SystemFailure){RefreshVision();if(!Vision(owner).IsVisible(target))return PlayableCommandStatus.InvalidTarget;}
             var disabledTargets=id==OrbitalAbilities.SystemFailure?SystemFailureTargets(owner,target):null;
             if(disabledTargets!=null&&disabledTargets.Length==0)return PlayableCommandStatus.InvalidTarget;
             if(eliminated.Contains(owner)||!Orbital(owner).Use(id,OrbitalData))return PlayableCommandStatus.Rejected;
             if(id==1){scanViews.Clear();scans.Add(new Scan{Owner=owner,Point=target,Radius=OrbitalData.orbitalScanRadius,Remaining=OrbitalData.orbitalScanSeconds,Duration=OrbitalData.orbitalScanSeconds});visionInputProfile=null;RefreshVision();}
-            if(id==2)PlaceMine(owner,target);
+            if(id==2){if(location.HasValue)PlaceMineAt(owner,target,location);else PlaceMine(owner,target);}
             if(disabledTargets!=null){foreach(int targetId in disabledTargets){boosts.Remove(targetId);systemFailures[targetId]=Math.Max(systemFailures.TryGetValue(targetId,out var until)?until:0,elapsed+OrbitalData.orbitalSystemFailureSeconds);}Sound(PlayableSoundKind.OrbitalSystemsDisabled,target,PlayableEntityKind.Tank,owner);}
             if(id==1||id==2)Sound(id==1?PlayableSoundKind.OrbitalScanApplied:PlayableSoundKind.OrbitalMineInstalled,target,PlayableEntityKind.Tank,owner);
             return PlayableCommandStatus.Applied;

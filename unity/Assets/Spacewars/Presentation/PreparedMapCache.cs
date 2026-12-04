@@ -43,8 +43,18 @@ namespace Spacewars.Presentation
                 =>type==typeof(NavObstacle)?type.GetFields(BindingFlags.Public|BindingFlags.Instance).Select(f=>base.CreateProperty(f,serialization)).ToList():base.CreateProperties(type,serialization);
         }
         static readonly JsonSerializerSettings geometrySettings=new JsonSerializerSettings{ContractResolver=new GeometryResolver()};
+        // A Player may have local scene packets from a previous build.
+        static string SurfaceRevision(IPlayableTerrain map) => map switch
+        {
+            FoundryMap => "|standard-mine-aprons-v1",
+            NereidaMap => "|site-yards-v1",
+            DeafMirrorMap => "|lunar-hq-entrance-v2",
+            ThermalRiftMap => "|polar-yards-and-road-v1",
+            AntennaCityMap or WhiteMeridianMap or CrimsonGroveMap or NullDockMap => "|construction-underlay-v1",
+            _ => ""
+        };
         public static string Key(IPlayableTerrain map,PlayableProfile profile,object extra=null)
-            =>Hash(Encoding.UTF8.GetBytes(FormatVersion+"|"+Application.unityVersion+"|"+QualitySettings.activeColorSpace+"|"+Stamp+"|"+JsonConvert.SerializeObject(map,geometrySettings)+(map is FoundryMap?"|standard-mine-aprons-v1":map is NereidaMap?"|site-yards-v1":"")+"|"+(profile==null?"":JsonUtility.ToJson(profile.CopyData()))+"|"+JsonConvert.SerializeObject(extra)));
+            =>Hash(Encoding.UTF8.GetBytes(FormatVersion+"|"+Application.unityVersion+"|"+QualitySettings.activeColorSpace+"|"+Stamp+"|"+JsonConvert.SerializeObject(map,geometrySettings)+SurfaceRevision(map)+"|"+(profile==null?"":JsonUtility.ToJson(profile.CopyData()))+"|"+JsonConvert.SerializeObject(extra)));
         static string DirectoryPath=>DirectoryOverride??Path.Combine(Application.persistentDataPath,"PreparedMaps",Application.isEditor?Hash(Encoding.UTF8.GetBytes(Application.dataPath)).Substring(0,12):"player");
         public static string VariantPath(string group,string key)=>Path.Combine(DirectoryPath,group+"-"+key+".swmap");
         public static void RememberPixels(Texture2D texture)=>retainedPixels[texture.GetInstanceID()]=texture.GetRawTextureData();

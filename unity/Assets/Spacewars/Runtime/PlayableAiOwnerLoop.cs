@@ -320,7 +320,7 @@ namespace Spacewars.Runtime
                 return;
             }
             if(item.Intent.Conditions?.StartsWith(AiCombatMicroPolicy.PendingRepairHandoff,StringComparison.Ordinal)==true){
-                var current=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                var current=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 if(!combatMicro.CanYieldPendingRepair(current,profile,nativeProfile,nativeConfig.Difficulty,armies,item.PolicyName,action))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Pending local repair changed before army handoff.");return;}
             }
@@ -328,7 +328,7 @@ namespace Spacewars.Runtime
             {
                 Finish(item,0,0,PlayableAiDeliveryStatus.Stale,PlayableCommandStatus.StaleGeneration,"Observation binding changed.");return;
             }
-            if(item.PolicyName==AiCombatMicroPolicy.Policy)BindCombatMicro(PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId))));
+            if(item.PolicyName==AiCombatMicroPolicy.Policy)BindCombatMicro(PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId))));
             bool ownsRecipients=item.PolicyName!=AiCombatMicroPolicy.Policy&&
                 (MicroReserved(action)||ProtectsCombatReturn(action,domain.CombatExecutionActor,domain.Tick));
             bool preemptMicro=ownsRecipients&&item.Intent.Priority>=2;
@@ -360,7 +360,7 @@ namespace Spacewars.Runtime
                 (action.Kind==PlayableCommandKind.Follow||action.Kind==PlayableCommandKind.Attack||action.Kind==PlayableCommandKind.AttackMove)&&
                 armies.CaptureArmy(deliveryMission.ArmyId).Any(a=>action.EntityIds.Any(a.Reinforcements.Contains))))
             {
-                var reinforcementView=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                var reinforcementView=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 if (action.Kind is (PlayableCommandKind.Attack or PlayableCommandKind.AttackMove) &&
                     action.SlotId != AiArmyPlanner.DirectReinforcement)
                 {
@@ -375,7 +375,7 @@ namespace Spacewars.Runtime
             }
             if(AiArmyPlanner.IsArmyPolicy(item.PolicyName)&&deliveryPlanner.IsPassageFire(action))
             {
-                var firingView=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                var firingView=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 if(!deliveryPlanner.PassageFireSafe(firingView,profile,action))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Uncovered firing position changed before delivery.");return;}
             }
@@ -392,7 +392,7 @@ namespace Spacewars.Runtime
                     (deliveryMission.Reason==AiReinforcementPolicy.RegroupReason||item.PolicyName==AiDefensePlanner.Policy&&AiDefensePlanner.RecoveryOrder(action));
                 if(AiArmyPlanner.IsArmyPolicy(item.PolicyName)&&deliveryPlanner.OwnsPendingRepairReturn(action,item.LocalActionId))
                 {
-                    repairDelivery=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                    repairDelivery=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                     if(!deliveryPlanner.CanDeliverRepairReturn(repairDelivery,profile,nativeProfile,armies,action,item.LocalActionId))
                     {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Repair return certificate changed before delivery.");return;}
                     withdrawal=true;
@@ -402,8 +402,7 @@ namespace Spacewars.Runtime
             }
             if (item.PolicyName == ProducerRallyPolicy && action.SlotId != PlayableDomain.ClearAiRallySlot)
             {
-                var live = PlayableAiObservation.From(domain.PlayerSnapshot(0, RuntimeStatus.Running, false,
-                    new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null, opening.MatchSeed, domain.OwnerFor(OwnerId)));
+                var live = PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 var currentMission = armyPlanner.Capture();
                 bool valid;
                 if(action.TargetId==0)
@@ -449,7 +448,7 @@ namespace Spacewars.Runtime
             // Check the actual owner projection before allocating a command sequence.
             if(Tactical(action))
             {
-                var delivery=repairDelivery??PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                var delivery=repairDelivery??PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 var recipients=delivery.Entities.Where(u=>u.Owner==delivery.Owner&&u.Health>0&&action.EntityIds.Contains(u.Id)).ToArray();
                 if(item.Scout&&action.Kind==PlayableCommandKind.Attack&&
                     !scoutPlanner.CanDeliverAttack(delivery,profile,nativeProfile,armies,action))
@@ -466,13 +465,13 @@ namespace Spacewars.Runtime
             if(!CombatAttentionAllows(domain,item,itemIndex))return;
             if(item.PolicyName==AiOrbitalPolicy.Policy&&(action.Kind==PlayableCommandKind.UseOrbital||action.Kind==PlayableCommandKind.ChooseOrbital))
             {
-                var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                var live=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 if(!AiOrbitalPolicy.CanDeliver(live,profile,nativeProfile,knowledge.Capture(),action,point=>arbiter.LastOrbitalScan(point,AiOrbitalPolicy.ScanRadius(profile))))
                 {Finish(item,0,domain.Tick,PlayableAiDeliveryStatus.Cancelled,PlayableCommandStatus.Cancelled,"Orbital opportunity changed before delivery.");return;}
             }
             if(action.Kind==PlayableCommandKind.BuildAt&&AiEconomicInvestmentPlanner.MixAction(action.BuildingKind))
             {
-                var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
+                var live=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
                 var rejection=action.UnitKind==PlayableEntityKind.Skat&&action.BuildingKind==PlayableBuildingKind.Hangar
                     ? (SkatHangarOpportunity(live)?null:"Repair support prerequisites changed.")
                     : FundedOpeningRecovery(live,action,item.Intent.Credits)?null:AiEconomicInvestmentPlanner.MixRejection(live,profile,nativeProfile,action.BuildingKind,action.SiteId,groundKind:action.UnitKind,
@@ -482,7 +481,7 @@ namespace Spacewars.Runtime
             if(item.PolicyName=="infrastructure"&&action.Kind==PlayableCommandKind.SellBuilding&&
                 infrastructure.Capture().SourceKind==PlayableBuildingKind.Refinery)
             {
-                var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
+                var live=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)),Difficulty);
                 bool secondFactory=action.BuildingKind==PlayableBuildingKind.Factory;
                 var capacity=secondFactory?demand.Assess(live,profile,nativeProfile,budget.Available,roster,action.UnitKind):null;
                 bool outpost=secondFactory&&expansionFinancial.HasOutpostProspect(live,profile,nativeProfile,arbiter,expansion);
@@ -493,7 +492,7 @@ namespace Spacewars.Runtime
             if(action.Kind==PlayableCommandKind.BuildAt&&action.BuildingKind==PlayableBuildingKind.GaussTower||
                 item.PolicyName=="infrastructure"&&action.Kind==PlayableCommandKind.SellBuilding&&TerritoryRules.ArmedDefense(infrastructure.Capture().SourceKind))
             {
-                var live=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+                var live=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
                 bool rejected=action.Kind==PlayableCommandKind.BuildAt?
                     AiPositionDevelopmentPlanner.PreferSentry(live,profile,nativeProfile,knowledge.Capture(),action.SiteId):
                     AiPositionDevelopmentPlanner.Retrofit(live,profile,nativeProfile,knowledge.Capture(),nativeConfig.Difficulty,budget.Available)?.EntityIds.SingleOrDefault()!=action.EntityIds.Single();
@@ -888,7 +887,7 @@ namespace Spacewars.Runtime
         {
             if(!technologyFunding.HasHold(budget)&&!pendingItems.Any(p=>Offensive(p)||Technology(p)||p.PolicyName==AiDefensePlanner.Policy)||!domain.Authorizes(OwnerId)||domain.Outcome!=PlayableMatchOutcome.Playing)return true;
             authorityTick=domain.Tick;
-            var current=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+            var current=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
             // Actual orders/receipts, live force and every threatened center are
             // checked before waiting. A new front or lost defense preempts now.
             if(defense.StructurallyCoversThreats(current,profile,nativeProfile,armies,records))
@@ -904,7 +903,7 @@ namespace Spacewars.Runtime
         internal void InitializeOpeningProtection(PlayableDomain domain)
         {
             if(openingExecutor.Capture().StartedTick>=0)return;
-            var view=PlayableAiObservation.From(domain.PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId)));
+            var view=PlayableAiObservation.From(domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId)));
             openingExecutor.Observe(view,null,null,nativeProfile);
         }
         private AiRaidPreparation raidPreparation;

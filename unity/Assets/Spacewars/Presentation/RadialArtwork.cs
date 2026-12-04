@@ -22,7 +22,7 @@ namespace Spacewars.Presentation
             "tankHybridUpgraded" or "explorerUpgraded" or "shkval-guidance-3" or "hawkUpgraded" or
             "vepr-chassis" or "vepr-hull" or "hawk-salvo-research" or "hawk-warheads" or "igla-piercing";
 
-        private static bool IsResearchPortrait(string key)=>key=="scientificCenterUpgraded"||IsUnitUpgradePortrait(key);
+        internal static bool IsResearchPortrait(string key)=>key=="scientificCenterUpgraded"||IsUnitUpgradePortrait(key);
 
         private void SizeUpgradeMark()
         {
@@ -60,14 +60,14 @@ namespace Spacewars.Presentation
             bool portraitUpgrade=IsResearchPortrait(key)||key is "factoryUpgraded" or "hangarUpgraded" or "refineryUpgraded"
                 ||key==ModelPortrait.RocketLauncherArtwork;
             SizeUpgradeMark();
-            upgradeMark.style.display=upgraded&&portraitUpgrade&&!portrait.HasUpgradeMark?DisplayStyle.Flex:DisplayStyle.None;upgradeMark.Available=available;upgradeMark.MarkDirtyRepaint();MarkDirtyRepaint();
+            upgradeMark.style.display=upgraded&&portraitUpgrade&&!portrait.HasUpgradeMark&&!ModelPortrait.HasBakedResearchChevrons(key)?DisplayStyle.Flex:DisplayStyle.None;upgradeMark.Available=available;upgradeMark.MarkDirtyRepaint();MarkDirtyRepaint();
         }
     }
     // Normalized vector paths keep chevrons crisp at petal and card sizes.
     public sealed class PortraitUpgradeMark : VisualElement
     {
         public bool Available=true;
-        public int ChevronCount { get; }
+        public int ChevronCount { get; internal set; }
         public PortraitUpgradeMark(int chevronCount=2)
         {
             ChevronCount=chevronCount;

@@ -9,7 +9,7 @@ namespace Spacewars.Runtime
     [Serializable] public sealed class PlayableRallyIntentState
     {
         public long Generation,Sequence; public int Building; public PlayableOwner Owner;
-        public double TargetX,TargetZ;
+        public double TargetX,TargetZ; public string SurfaceId;
     }
     internal sealed partial class PlayableDomain
     {
@@ -27,6 +27,7 @@ namespace Spacewars.Runtime
             public PlayableRallyIntentState Intent;
             public NavGeometry Geometry;
             public readonly RallyLane[] Lanes=new RallyLane[RallyKinds.Length];
+            public NavLocation? Location=>Intent.SurfaceId==null?null:new NavLocation(Target,Intent.SurfaceId);
             public NavPoint Target=>new NavPoint(Intent.TargetX,Intent.TargetZ);
             public void Reset(){Array.Clear(Lanes,0,Lanes.Length);Geometry=null;}
         }
@@ -53,29 +54,43 @@ namespace Spacewars.Runtime
             b.HasRally = false;
             b.Rally = default;
             sites[b.SiteId].Rallies.Remove(b.SlotId);
+            sites[b.SiteId].RallySurfaces.Remove(b.SlotId);
             message = "AI rally cleared.";
             return PlayableCommandStatus.Applied;
         }
-        private void StorePadRally(Building b,NavPoint target)
-        {b.Rally=target;b.HasRally=true;sites[b.SiteId].Rallies[b.SlotId]=target;}
-        private PlayableCommandStatus Rally(int id,NavPoint target,PlayableOwner issuer,long sequence,out string message)
+        private string RallySurface(Building building) =>
+            sites.TryGetValue(building.SiteId,out var site) && site.RallySurfaces.TryGetValue(building.SlotId,out var surface) ? surface : null;
+
+        private string PendingRallySurface(int id) => rallyWork.TryGetValue(id,out var work) ? work.Intent.SurfaceId : null;
+
+        private void StorePadRally(Building b,NavPoint target,NavLocation? location)
+        {
+            b.Rally=target;
+            b.HasRally=true;
+            var site=sites[b.SiteId];
+            site.Rallies[b.SlotId]=target;
+            if(location.HasValue)site.RallySurfaces[b.SlotId]=location.Value.SurfaceId;
+            else site.RallySurfaces.Remove(b.SlotId);
+        }
+        private PlayableCommandStatus Rally(int id,NavPoint target,PlayableOwner issuer,long sequence,out string message,NavLocation? location)
         {
             message="Select a ready live owned producer.";
             if(RallyProducer(id,issuer)==null||RallyProducer(id,issuer).Health<=0)return PlayableCommandStatus.InvalidEntity;
-            if(buildings[id].Kind==PlayableBuildingKind.Hangar){if(!AirInside(target))return PlayableCommandStatus.InvalidTarget;StorePadRally(buildings[id],target);message="Air rally set.";return PlayableCommandStatus.Applied;}
+            if(location.HasValue && (!location.Value.Position.Equals(target)||!navigation.Crowd.ValidLocation(location.Value,0)))return PlayableCommandStatus.InvalidTarget;
+            if(buildings[id].Kind==PlayableBuildingKind.Hangar){if(!AirInside(target))return PlayableCommandStatus.InvalidTarget;StorePadRally(buildings[id],target,location);message="Air rally set.";return PlayableCommandStatus.Applied;}
             if(rallyWork.TryGetValue(id,out var old))FinishRally(id,old,PlayableCommandStatus.Cancelled,"Superseded rally request.");
-            rallyWork[id]=new RallyWork{Intent=new PlayableRallyIntentState{Generation=navigation.Generation,Sequence=sequence,Building=id,Owner=issuer,TargetX=target.X,TargetZ=target.Z}};
+            rallyWork[id]=new RallyWork{Intent=new PlayableRallyIntentState{Generation=navigation.Generation,Sequence=sequence,Building=id,Owner=issuer,TargetX=target.X,TargetZ=target.Z,SurfaceId=location?.SurfaceId}};
             // Complete route admission is external to the combat authority tick. The
             // previous point remains installed until every compatible type has proof.
             message="Rally validation pending.";return PlayableCommandStatus.Accepted;
         }
         internal PlayableRallyIntentState[] CaptureRallyIntents()=>rallyWork.Values.OrderBy(w=>w.Intent.Building).Select(w=>new PlayableRallyIntentState{
-            Generation=w.Intent.Generation,Sequence=w.Intent.Sequence,Building=w.Intent.Building,Owner=w.Intent.Owner,TargetX=w.Intent.TargetX,TargetZ=w.Intent.TargetZ}).ToArray();
+            Generation=w.Intent.Generation,Sequence=w.Intent.Sequence,Building=w.Intent.Building,Owner=w.Intent.Owner,TargetX=w.Intent.TargetX,TargetZ=w.Intent.TargetZ,SurfaceId=w.Intent.SurfaceId}).ToArray();
         internal void RestoreRallyIntents(PlayableRallyIntentState[] intents)
         {
             if(intents==null||rallyWork.Count!=0||intents.Any(i=>i==null||i.Generation!=navigation.Generation||i.Sequence<1||RallyProducer(i.Building,i.Owner)==null)||intents.Select(i=>i.Building).Distinct().Count()!=intents.Length)
                 throw new ArgumentException("Invalid rally intents.");
-            foreach(var i in intents)rallyWork[i.Building]=new RallyWork{Intent=new PlayableRallyIntentState{Generation=i.Generation,Sequence=i.Sequence,Building=i.Building,Owner=i.Owner,TargetX=i.TargetX,TargetZ=i.TargetZ}};
+            foreach(var i in intents)rallyWork[i.Building]=new RallyWork{Intent=new PlayableRallyIntentState{Generation=i.Generation,Sequence=i.Sequence,Building=i.Building,Owner=i.Owner,TargetX=i.TargetX,TargetZ=i.TargetZ,SurfaceId=i.SurfaceId}};
         }
         internal PlayableCommandReceipt[] DrainRallyReceipts(){var result=rallyReceipts.ToArray();rallyReceipts.Clear();return result;}
         private void FinishRally(int id,RallyWork work,PlayableCommandStatus status,string message)
@@ -106,7 +121,7 @@ namespace Spacewars.Runtime
             internal readonly long Session,Request,Order;internal readonly int Entity;
             internal readonly NavSolveStatus Status;internal readonly bool Complete;
             internal RallyRouteResult(NavigationAnswer answer)
-            {var request=answer.Request;Session=request.Session;Request=request.Request;Order=request.Order;Entity=request.Entity;Status=answer.Status;Complete=answer.Status==NavSolveStatus.Ready&&CompleteRallyRoute(request,answer.ReadOnlyRouteBacking);}
+            {var request=answer.Request;Session=request.Session;Request=request.Request;Order=request.Order;Entity=request.Entity;Status=answer.Status;Complete=answer.Status==NavSolveStatus.Ready&&(answer.Corridor!=null ? request.GoalLocation.Equals(answer.Corridor.Endpoint) : CompleteRallyRoute(request,answer.ReadOnlyRouteBacking));}
         }
         private bool TryTakeRallyResult(out RallyRouteResult result)
         {
@@ -161,7 +176,7 @@ namespace Spacewars.Runtime
                     }
                     var kind=RallyKinds[index];
                     double radius=PlayableUnitRules.Radius(profile,kind);
-                    if(!Geometry.IsFree(work.Target,radius)){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Invalid rally footprint.");valid=false;break;}
+                    if(!BattlefieldSurface.Free(profile,Geometry,work.Target,radius,work.Location)){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Invalid rally footprint.");valid=false;break;}
                     int key=RallyProbeKey(id,index);
                     if(occupied.Contains(key))continue;
                     // Preserve the deterministic connector preference for each footprint.
@@ -169,10 +184,10 @@ namespace Spacewars.Runtime
                         .OrderBy(x=>Geometry.SegmentFree(x.point,work.Target,radius)?0:1).ThenBy(x=>x.order).Select(x=>x.point).ToArray();
                     while(lane.Candidate<exits.Length&&!Geometry.IsFree(exits[lane.Candidate],radius))lane.Candidate++;
                     if(lane.Candidate==exits.Length){FinishRally(id,work,PlayableCommandStatus.InvalidTarget,"Unreachable rally point.");valid=false;break;}
-                    var request=navigation.Probe(key,work.Intent.Sequence,profile.Navigation.ForUnit(radius,PlayableUnitRules.Speed(profile,kind,false),PlayableUnitRules.Turn(profile,kind)),exits[lane.Candidate],work.Target);
+                    var request=navigation.Probe(key,work.Intent.Sequence,profile.Navigation.ForUnit(radius,PlayableUnitRules.Speed(profile,kind,false),PlayableUnitRules.Turn(profile,kind)),exits[lane.Candidate],work.Target,work.Location);
                     if(request!=null){lane.Request=request.Request;lane.ProbeKey=key;occupied.Add(key);}
                 }
-                if(valid&&work.Lanes.All(l=>l.Complete)){StorePadRally(b,work.Target);FinishRally(id,work,PlayableCommandStatus.Applied,"Rally updated.");}
+                if(valid&&work.Lanes.All(l=>l.Complete)){StorePadRally(b,work.Target,work.Location);FinishRally(id,work,PlayableCommandStatus.Applied,"Rally updated.");}
             }
         }
     }

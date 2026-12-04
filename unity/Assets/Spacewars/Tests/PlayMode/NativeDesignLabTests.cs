@@ -122,6 +122,35 @@ public sealed class NativeDesignLabTests
             var cancel=root.Q<Button>("lab-confirm-cancel");Assert.LessOrEqual(cancel.worldBound.yMax,size.y);nav.ActivateElement(cancel);Assert.AreEqual(1,store.SelectedVersion);Assert.True(view.Page.Q<Button>("lab-save").enabledSelf);nav.ActivateElement(view.Page.Q<Button>("lab-reset"));nav.ActivateElement(root.Q<Button>("lab-confirm-accept"));Assert.AreNotEqual(NativeBalanceStore.DefaultId,store.SelectedId);Assert.AreEqual(baseline.TankHealth,store.Active.TankHealth);CollectionAssert.AreEquivalent(originalIds.Append(experimentId),store.Profiles.Select(profile=>(string)profile["id"]),"Discard preserves the original profiles and the experiment");nav.Back();Assert.IsNull(root.Q("laboratory-screen"));
         }}finally{nav.Dispose();panel.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(panel);}
     }
+    [UnityTest] public IEnumerator LabResearchShowsScienceCenterUpgradeChevrons()
+    {
+        var host=new GameObject("lab research artwork");
+        var panel=ScriptableObject.CreateInstance<PanelSettings>();
+        try
+        {
+            panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");
+            var document=host.AddComponent<UIDocument>();
+            document.panelSettings=panel;
+            var root=document.rootVisualElement;
+            using var nav=new NativeMenuNavigation(root);
+            var view=new NativeBalanceView(root,nav,Dev(),()=>{});
+            yield return null;
+            nav.ActivateElement(view.Page.Q<Button>("lab-section-Исследования"));
+
+            var button=view.Page.Q<Button>("lab-object-Улучшение-научного-центра");
+            Assert.NotNull(button);
+            Assert.AreSame(Resources.Load<Texture2D>("DockPortraits/scientificCenterUpgraded"),button.Q<ModelPortrait>().Texture);
+            var mark=button.Q<PortraitUpgradeMark>();
+            Assert.AreEqual(2,mark.ChevronCount);
+            Assert.AreEqual(DisplayStyle.Flex,mark.style.display.value);
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(host);
+            UnityEngine.Object.DestroyImmediate(panel);
+        }
+    }
+
     [UnityTest] public IEnumerator LabTreeShowsSkatAndRocketLauncherArtwork()
     {
         var host=new GameObject("lab artwork");
@@ -160,7 +189,7 @@ public sealed class NativeDesignLabTests
             nav.ActivateElement(link);
             var rocket=view.Page.Q<Button>("lab-object-Ракетная-установка");
             var assault=view.Page.Q<Button>("lab-object-Штурмовые-орудия");
-            foreach(var name in new[]{"Улучшенное-шасси","Штурмовые-орудия","Улучшенное-наведение","Залповый-огонь"})
+            foreach(var name in new[]{"Штурмовые-орудия","Улучшенное-наведение"})
             {
                 var upgrade=view.Page.Q<Button>("lab-object-"+name);
                 var mark=upgrade.Q<PortraitUpgradeMark>();
@@ -168,6 +197,12 @@ public sealed class NativeDesignLabTests
                 Assert.NotNull(mark,name);
                 Assert.AreEqual(2,mark.ChevronCount,name);
                 Assert.AreEqual(DisplayStyle.Flex,mark.style.display.value,name);
+            }
+            foreach(var (name,asset) in new[]{("Улучшенное-шасси","vepr-chassis"),("Залповый-огонь","hawk-salvo-research")})
+            {
+                var upgrade=view.Page.Q<Button>("lab-object-"+name);
+                Assert.AreEqual(DisplayStyle.None,upgrade.Q<RadialArtwork>().Query<PortraitUpgradeMark>().ToList().Last().style.display.value);
+                Assert.AreSame(Resources.Load<Texture2D>("OrbitalIcons/"+asset),upgrade.Q<OrbitalGlyph>().Q<Image>("glyph-artwork").image);
             }
             Assert.NotNull(rocket);
             Assert.AreEqual(assault.parent.IndexOf(assault)+1,rocket.parent.IndexOf(rocket),"Rocket launcher follows assault guns directly");

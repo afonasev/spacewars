@@ -55,6 +55,7 @@ namespace Spacewars.Tests.EditMode
                 var crossing=map.Point(q,0,42);
                 var upper=new NavLocation(crossing,"bridge/"+q);var lower=new NavLocation(crossing,"ice");
                 Assert.True(map.Provider.IsValid(upper,Tank));Assert.True(map.Provider.IsValid(lower,Tank));
+                Assert.That(BattlefieldSurface.Overhead(map, crossing), Is.EqualTo(upper));
                 Assert.False(map.TryLocate(crossing,Tank.Radius,out _));Assert.IsNull(map.SupportAt(crossing));
                 Assert.Throws<ArgumentException>(()=>map.SurfaceHeight(crossing));
                 Assert.True(map.Provider.CanSweep(new NavLocation(map.Point(q,-24,42),upper.SurfaceId),new NavLocation(map.Point(q,24,42),upper.SurfaceId),Tank));

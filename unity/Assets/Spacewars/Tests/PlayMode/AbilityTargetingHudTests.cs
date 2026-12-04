@@ -106,6 +106,43 @@ namespace Spacewars.Input.Tests
             Assert.False(Get<PlayableMapSurface>(seat,"compactMap").NuclearPreview);Assert.False(Get<PlayableMapSurface>(seat,"tacticalMap").NuclearPreview);
             Assert.AreEqual(sequence,Get<long>(seat,"sequence"),"Cancelling a preview must not submit a strike");
         }
+        [UnityTest] public IEnumerator AllAbilitiesUseTheSameInvalidTargetFeedback()
+        {
+            yield return StartOrdinary(1);
+            var seat=Seats[0];
+            var view=Get<PlayableSnapshot>(seat,"view");
+            var unseen=view.PublicSites.First(site=>!view.Vision.IsVisible(site.Position)).Position;
+            var outside=new NavPoint(Get<PlayableProfile>(seat,"profile").ArenaHalfExtent+1,0);
+            var root=Get<VisualElement>(seat,"root");
+            var map=Get<PlayableMapSurface>(seat,"tacticalMap");
+            var blocked=typeof(PlayableMapSurface).GetField("scanPreviewBlocked",F);
+            Call(seat,"ToggleMap");
+            foreach(int ability in new[]{1,2,OrbitalAbilities.SystemFailure,OrbitalAbilities.ControlHack,
+                OrbitalAbilities.Reinforcement,OrbitalAbilities.Stasis,OrbitalAbilities.RepairNanobots,
+                OrbitalAbilities.AcceleratedProduction,OrbitalAbilities.NuclearStrike,OrbitalAbilities.ProtectiveMatrix})
+            {
+                var point=ability==1?outside:unseen;
+                Call(seat,"BeginOrbitalTarget",true,ability);
+                PadCursor(seat,point);
+                Call(seat,"UpdateScanPresentation");
+                var status=root.Q<Label>("ability-target-status");
+                Assert.False(Get<bool>(seat,"abilityTargetValid"),OrbitalAbilities.Name(ability));
+                Assert.True((bool)blocked.GetValue(map),OrbitalAbilities.Name(ability));
+                Assert.That(status.text,Is.Not.Empty);
+                Assert.AreEqual(NuclearTargetArtwork.Style.invalidColor,status.style.color.value);
+                long sequence=Get<long>(seat,"sequence");
+                Call(seat,"ConfirmScan",point,true);
+                Assert.AreEqual(sequence,Get<long>(seat,"sequence"),"Invalid targets must not submit an order");
+                if(ability==OrbitalAbilities.SystemFailure)
+                    yield return Capture("orbital-invalid-system-failure-tab",()=>
+                    {
+                        PadCursor(seat,point);
+                        Call(seat,"UpdateScanPresentation");
+                    },1280,800,captureChecks:()=>Assert.True((bool)blocked.GetValue(map)));
+                Call(seat,"CancelScanTarget");
+            }
+        }
+
         [UnityTest] public IEnumerator MouseAbilityHintsStayStableWithoutGamepad()
         {
             yield return StartOrdinary(1,configureRoster:d=>d.Participants[0].DeviceId=0);

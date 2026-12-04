@@ -15,7 +15,7 @@ namespace Spacewars.Presentation
             public bool split;
         }
 
-        public static Mesh Build(NereidaMap map, MapSupport shelf, float bottom)
+        public static Mesh Build(NereidaMap map, MapSupport shelf, float bottom, NereidaDriftIce driftIce)
         {
             var polygon = shelf.Bounds.Footprint;
             var outline = polygon.Vertices;
@@ -93,6 +93,7 @@ namespace Spacewars.Presentation
                     var rightBend = Vector2.Lerp(right,tip,.48f);
                     var bend = Vector2.Lerp(leftBend,rightBend,Range(.30f,.70f));
                     float width = Range(.12f,.25f);
+                    driftIce.Scatter(toe,along,inland,halfWidth,nearBridge);
                     Plain(left,true);
                     cap.Add(Nav(tip));
                     rim.Add(new Rim { top = At(root,top), lip = At(Vector2.Lerp(toe,root,.15f),top-Range(.5f,1.3f)),

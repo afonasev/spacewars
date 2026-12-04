@@ -266,8 +266,7 @@ namespace Spacewars.Runtime
             if(arbiter.Select(new[]{intent},view.Tick,view.Credits,free,1,budget,armies,profile).Count==0)return;
             CommitSelectedIntent(intent,new AiReceiptIdentity(Generation,OwnerId,++ordinal,1),view,humanSequence);
         }
-        PlayableSnapshot RepeatSnapshot(PlayableDomain domain)=>domain.PlayerSnapshot(0,RuntimeStatus.Running,false,
-            new PlayableRuntimeMetrics(0,0,0,0,0),null,opening.MatchSeed,domain.OwnerFor(OwnerId));
+        PlayableSnapshot RepeatSnapshot(PlayableDomain domain)=>domain.AiExecutionSnapshot(opening.MatchSeed,domain.OwnerFor(OwnerId));
         private long FreeProductionCredits(PlayableDomain domain)=>
             (long)domain.AiLiquidCredits(OwnerId)-budget.SafetyReserve-budget.Reserved-budget.Unpaid;
         private bool CanFundSuccessor(PlayableDomain domain,PlayableEntityKind kind)
@@ -397,7 +396,7 @@ namespace Spacewars.Runtime
         }
         internal string CombatMicroRejection(PlayableAiAction action,AiCombatMicroPhase phase,AiKnowledgeState knowledge,AiProfile ai,AiDifficulty difficulty,AiCombatMicroPolicy micro)
         {
-            var view=PlayableAiObservation.From(PlayerSnapshot(0,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,action.Seed,OwnerFor(action.PlayerId)));
+            var view=PlayableAiObservation.From(AiExecutionSnapshot(action.Seed,OwnerFor(action.PlayerId)));
             var own=view.Entities.Where(u=>action.EntityIds.Contains(u.Id)&&u.Owner==view.Owner&&u.Health>0&&!u.Held&&!u.Departing&&u.OrderStamp?.Origin!=PlayableOrderOrigin.Human).ToArray();
             if(own.Length!=action.EntityIds.Count)return "micro actor changed";
             bool resume=phase==AiCombatMicroPhase.Resume&&action.Kind==PlayableCommandKind.AttackMove;

@@ -116,6 +116,20 @@ namespace Spacewars.Presentation
             });
         }
 
+        private ReplayTicket[] RetainLatestAutomaticReplay()
+        {
+            var pending = LocalReplayTickets.Read();
+            if (pending.Length == 0) return pending;
+            var (entries, last) = LocalReplays.Read();
+            DateTimeOffset installed = entries.FirstOrDefault(entry => entry.Match.Id == last)?.Match.StartedAt
+                ?? DateTimeOffset.MinValue;
+            DateTimeOffset awaiting = pending.Where(ticket => entries.All(entry => entry.Match.Id != ticket.Id))
+                .Select(ticket => ticket.Metadata?.StartedAt ?? DateTimeOffset.MinValue)
+                .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+            if (awaiting > installed) LocalReplays.RemoveAutomaticBefore(awaiting);
+            return LocalReplayTickets.RemoveAutomaticBefore(awaiting > installed ? awaiting : installed);
+        }
+
         private void PumpReplayDownloads()
         {
             if (localCoordinator != null || replayPlayback != null || !inLobby) return;
@@ -131,9 +145,16 @@ namespace Spacewars.Presentation
 
             double now = Time.realtimeSinceStartupAsDouble;
             if (now < nextReplayDownload) return;
+            nextReplayDownload = now + 8;
             var tickets = LocalReplayTickets;
-            var pending = tickets.Read();
-            nextReplayDownload = now + (pending.Any(ticket => ticket.Left) ? 1 : 8);
+            ReplayTicket[] pending;
+            try { pending = RetainLatestAutomaticReplay(); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or Newtonsoft.Json.JsonException)
+            {
+                Debug.LogWarning("Библиотека повторов: " + error.Message);
+                return;
+            }
+            if (pending.Any(ticket => ticket.Left)) nextReplayDownload = now + 1;
             if (pending.Length == 0) return;
             var library = LocalReplays;
             string temporary = Application.temporaryCachePath;

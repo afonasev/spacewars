@@ -27,6 +27,7 @@ namespace Spacewars.Simulation
         sealed class Cursor{public NavPoint Position;public double Distance;public long Tick,Source;public bool WasMoving;}
         readonly Dictionary<int,Cursor> cursors=new Dictionary<int,Cursor>();
         long nextSource;
+        private PlayableGroundTrail[] detachedHistory;
         sealed class SourceComparer:IEqualityComparer<PlayableGroundTrail>
         {
             public bool Equals(PlayableGroundTrail a,PlayableGroundTrail b)=>ReferenceEquals(a,b)||a!=null&&b!=null&&a.Source!=0&&a.Source==b.Source;
@@ -36,7 +37,7 @@ namespace Spacewars.Simulation
         public static IEqualityComparer<PlayableGroundTrail> BySource{get;}=new SourceComparer();
         public static bool HasSource(PlayableGroundTrail sample)=>sample!=null&&sample.Source!=0;
         public int Count=>samples.Count;
-        public void Expire(long tick,int lifetimeTicks=PlayableGroundTrail.DefaultLifetimeTicks){if(lifetimeTicks<1)throw new ArgumentOutOfRangeException(nameof(lifetimeTicks));while(samples.Count>0&&tick-samples.Peek().Tick>=lifetimeTicks)samples.Dequeue();}
+        public void Expire(long tick,int lifetimeTicks=PlayableGroundTrail.DefaultLifetimeTicks){if(lifetimeTicks<1)throw new ArgumentOutOfRangeException(nameof(lifetimeTicks));while(samples.Count>0&&tick-samples.Peek().Tick>=lifetimeTicks){samples.Dequeue();detachedHistory=null;}}
         public void Observe(int id,PlayableEntityKind kind,NavPoint from,NavPoint to,double heading,long tick)
         {
             if(!cursors.TryGetValue(id,out var c))cursors[id]=c=new Cursor{Position=from,Tick=tick-1,Source=++nextSource};
@@ -46,7 +47,7 @@ namespace Spacewars.Simulation
             bool stopped=from.Equals(to),starting=!stopped&&!c.WasMoving;
             c.WasMoving=!stopped;
             if(!starting&&tick-c.Tick<3&&!stopped)return;
-            if(length>1e-7&&length<10){samples.Enqueue(new PlayableGroundTrail(c.Position,to,heading,c.Distance,tick,kind,c.Source));c.Distance+=length;}
+            if(length>1e-7&&length<10){detachedHistory=null;samples.Enqueue(new PlayableGroundTrail(c.Position,to,heading,c.Distance,tick,kind,c.Source));c.Distance+=length;}
             c.Position=to;c.Tick=tick;
             while(samples.Count>Capacity)samples.Dequeue();
         }
@@ -62,6 +63,13 @@ namespace Spacewars.Simulation
 #endif
             return vision.IsVisible(point);
         }
+        // Detached by the authority. Only immutable frame consumers may share this array.
+        internal PlayableGroundTrail[] CaptureHistory(long tick, int lifetimeTicks)
+        {
+            Expire(tick, lifetimeTicks);
+            return detachedHistory ??= samples.ToArray();
+        }
+
         public PlayableGroundTrail[] Visible(long tick,TeamVisionSnapshot vision=null,int lifetimeTicks=PlayableGroundTrail.DefaultLifetimeTicks)
         {
             Expire(tick,lifetimeTicks);
@@ -79,6 +87,7 @@ namespace Spacewars.Simulation
             // A source's adjacent segments commonly share an exact endpoint.
             // Cache only within this call and immutable vision; anonymous source
             // identity alone never authorizes reuse at a different position.
+            if (samples is IReadOnlyCollection<PlayableGroundTrail> rows && rows.Count >= 256) vision.PrepareBulkVisibility();
             int lastSource=-1;
             bool Visible(NavPoint point){
 #if UNITY_INCLUDE_TESTS

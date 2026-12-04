@@ -50,21 +50,12 @@ namespace Spacewars.Presentation
             if (map != null && !mapOpen && MapAt(cursor) == 0 && cameraView != null)
             {
                 var ray = cameraView.ScreenPointToRay(cursor);
-                var hit = GroundFromRay(ray, out double distance);
-                if (hit.Equals(point) && !double.IsInfinity(distance))
-                {
-                    double y = ray.GetPoint((float)distance).y;
-                    foreach (var support in map.Supports)
-                    {
-                        if (support.SurfaceId == null || !support.Contains(point) ||
-                            System.Math.Abs(support.HeightAt(point) - y) > .01)
-                            continue;
-                        var location = new NavLocation(point, support.SurfaceId);
-                        if (OrbitalRepairNanobots.TryLocate(profile,point,location,out center)) return true;
-                    }
-                }
+                var hit = GroundFromRay(ray, out double distance, out var surface);
+                if (hit.Equals(point) && !double.IsInfinity(distance) && surface.HasValue)
+                    return OrbitalRepairNanobots.TryLocate(profile, point, surface, out center);
             }
-            return OrbitalRepairNanobots.TryLocate(profile,point,null,out center);
+            var overhead = mapOpen || MapAt(cursor) != 0 ? BattlefieldSurface.Overhead(map,point) : null;
+            return OrbitalRepairNanobots.TryLocate(profile,point,overhead,out center);
         }
 
         private IEnumerable<PlayableEntitySnapshot> RepairPreviewUnits(NavLocation center) =>

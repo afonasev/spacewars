@@ -157,6 +157,18 @@ namespace Spacewars.Runtime
             }
         }
 
+        internal ReplayTicket[] RemoveAutomaticBefore(DateTimeOffset latest)
+        {
+            lock (gate)
+            {
+                var pending = Read();
+                var replaced = pending.Where(ticket => !ticket.Pinned &&
+                    ticket.Metadata?.StartedAt < latest).ToArray();
+                foreach (var ticket in replaced) File.Delete(TicketPath(ticket.Id));
+                return pending.Except(replaced).ToArray();
+            }
+        }
+
         private static ReplayTicket ReadTicket(string path)
         {
             try

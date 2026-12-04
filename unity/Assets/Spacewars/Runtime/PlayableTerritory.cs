@@ -16,6 +16,7 @@ namespace Spacewars.Runtime
             public double Progress,ControlledSeconds,MineReserve,MineReserveCapacity;
             public bool Contested;
             public int CenterId;
+            public readonly Dictionary<int,string> RallySurfaces=new Dictionary<int,string>();
             public readonly Dictionary<int,NavPoint> Rallies=new Dictionary<int,NavPoint>();
         }
         private readonly Dictionary<int,SiteState> sites=new Dictionary<int,SiteState>();

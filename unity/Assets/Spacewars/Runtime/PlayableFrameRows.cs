@@ -186,7 +186,8 @@ namespace Spacewars.Runtime
             PlayableTurretSnapshot turret=null, PlayableRepairTowerSnapshot healing=null,
             bool scientificCenterUpgraded=false, bool producerUpgraded=false, double systemFailureRemaining=0,
             double boostRemaining=0, bool boostRepairing=false, double? boostWorkRemaining=null,
-            bool boostWearDamage=false, bool boostSelling=false, int concreteLevel=0, int weaponSystemsLevel=0)
+            bool boostWearDamage=false, bool boostSelling=false, int concreteLevel=0, int weaponSystemsLevel=0,
+            string rallySurface=null, string pendingRallySurface=null)
         {
             PlayableBuildingSnapshot Build() => new PlayableBuildingSnapshot(
                 id, owner, kind, position, health, progress, queueCount, productionProgress, rally, siteId,
@@ -195,7 +196,7 @@ namespace Spacewars.Runtime
                 exactHealth, launchPhase, launchTime, launchKind, launchUpgraded, maxHealth, turret, healing,
                 scientificCenterUpgraded, producerUpgraded, systemFailureRemaining, boostRemaining,
                 boostRepairing, boostWorkRemaining, boostWearDamage, boostSelling, concreteLevel,
-                weaponSystemsLevel);
+                weaponSystemsLevel, rallySurface, pendingRallySurface);
             if (rows.Deferred) rows.Capture(Build);
             else rows.Add(Build());
         }

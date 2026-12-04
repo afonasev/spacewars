@@ -38,6 +38,7 @@ public sealed class MatchMenuLayoutTests
         Set("profile", PlayableProfile.ThreeCrossingsDefault);
         Set("nativeMainMenuEnabled", true);
         Set("replayLibrary", new MatchReplayLibrary(directory));
+        Set("replayTickets", new ReplayTicketStore(Path.Combine(directory, "tickets")));
         Call("CreateWorld");
         Call("CreateHud");
         Call("CreateSpectatorHud");
@@ -144,6 +145,181 @@ public sealed class MatchMenuLayoutTests
             InputSystem.RemoveLayout(layout);
             pad.MakeCurrent();
             nav.UseGamepad();
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator ExitedMatchOpensFromLibraryAndEscapeShowsReplayActions()
+    {
+        var setup = new NativeLobbyConfiguration();
+        setup.InitializeParticipants();
+        var profile = PlayableProfile.ThreeCrossingsDefault;
+        var runtime = PlayableRuntime.CreateLobbyMatch(profile, 42, setup, startPaused: true);
+        Set("matchSetup", setup);
+        Set("runtime", runtime);
+        try
+        {
+            Call("StartLocalReplayCapture", runtime);
+            Assert.That(Get<object>("localReplaySave"), Is.Not.Null);
+            runtime.RequestPause(false);
+            float deadline = Time.realtimeSinceStartup + 15;
+            while (runtime.Latest.Tick < 3 && !runtime.IsStopped && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(runtime.Latest.Tick, Is.GreaterThanOrEqualTo(3), runtime.Latest.Failure);
+            runtime.RequestStop();
+            var library = Get<MatchReplayLibrary>("replayLibrary");
+            deadline = Time.realtimeSinceStartup + 15;
+            while (library.Read().Last == null && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            var (entries, last) = new MatchReplayLibrary(directory).Read();
+            var entry = entries.Single();
+            Assert.That(last, Is.EqualTo(entry.Match.Id));
+            Assert.That(entry.Saved, Is.False);
+            Assert.That(entry.Match.LeftEarly, Is.True);
+            Assert.That(entry.Match.LastTick, Is.EqualTo(runtime.Latest.Tick));
+            Assert.That(entry.Match.Statistics.Tick, Is.EqualTo(entry.Match.LastTick));
+            Set("runtime", null);
+            Set("matchSetup", null);
+            Call("ShowMainMenu");
+            yield return null;
+            Call("ShowReplayLibrary");
+            var navigation = Get<NativeMenuNavigation>("menuNavigation");
+            navigation.ActivateElement(root.Q<Button>("replay-watch"));
+            deadline = Time.realtimeSinceStartup + 20;
+            while (root.Q<Slider>("replay-position") == null && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            var slider = root.Q<Slider>("replay-position");
+            Assert.That(slider, Is.Not.Null);
+            var playback = Get<MatchReplayPlayback>("replayPlayback");
+            playback.SetPaused(true);
+            Set("paused", true);
+            var panel = host.GetComponent<UIDocument>().panelSettings;
+            panel.clearColor = true;
+            panel.colorClearValue = new Color(.02f, .04f, .05f, 1);
+            var timeline = root.Q("replay-controls");
+            var clock = timeline.Q<Label>("replay-clock");
+            var pause = timeline.Q<Button>("replay-pause");
+            Assert.That(pause.ClassListContains("orbital-button"), Is.True);
+            Assert.That(timeline.Query<Button>().ToList(), Is.EqualTo(new[] { pause }));
+            float target = slider.highValue * .55f;
+            slider.value = target;
+            deadline = Time.realtimeSinceStartup + 5;
+            while (Get<object>("replaySeek") != null && Time.realtimeSinceStartup < deadline)
+            {
+                Call("ApplyCompletedReplaySeek");
+                yield return null;
+            }
+            Assert.That(playback.Position, Is.EqualTo(target).Within(.0001));
+            Call("UpdateReplayPlayback");
+            foreach (int width in new[] { 480, 1280 })
+            {
+                root.style.width = width;
+                yield return null;
+                yield return null;
+                var controls = root.Q("spectator-controls").worldBound;
+                var table = root.Q("spectator-table-scroll").worldBound;
+                Assert.That(timeline.worldBound.yMin, Is.GreaterThanOrEqualTo(controls.yMax - .5f));
+                Assert.That(timeline.worldBound.yMax, Is.LessThanOrEqualTo(table.yMin + .5f));
+                Assert.That(slider.worldBound.yMin, Is.GreaterThanOrEqualTo(timeline.worldBound.yMin));
+                Assert.That(slider.worldBound.yMax, Is.LessThanOrEqualTo(timeline.worldBound.yMax));
+                Assert.That(slider.worldBound.xMin, Is.GreaterThanOrEqualTo(pause.worldBound.xMax));
+                Assert.That(slider.worldBound.xMax, Is.LessThanOrEqualTo(clock.worldBound.xMin));
+                Assert.That(slider.worldBound.width, Is.GreaterThan(0));
+                var track = slider.Q(className: "unity-base-slider__tracker");
+                var handle = slider.Q(className: "unity-base-slider__dragger");
+                Assert.That(handle.worldBound.center.y, Is.EqualTo(track.worldBound.center.y).Within(1));
+            }
+            yield return Capture("replay-timeline");
+            slider.Focus();
+            using (var escape = KeyDownEvent.GetPooled(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape }))
+            {
+                escape.target = slider;
+                slider.SendEvent(escape);
+            }
+
+            var menu = root.Q("replay-menu-card");
+            Assert.That(menu, Is.SameAs(navigation.Scope));
+            Assert.That(menu.Query<Button>().ToList().Select(button => button.text),
+                Is.EqualTo(new[] { "Продолжить", "Настройки", "Завершить" }));
+            yield return Capture("replay-pause-menu");
+            navigation.ActivateElement(menu.Q<Button>("replay-settings"));
+            Assert.That(Get<VisualElement>("childMenu"), Is.Not.Null);
+            navigation.Back();
+            Assert.That(navigation.Scope, Is.SameAs(menu));
+            navigation.ActivateElement(menu.Q<Button>("replay-resume"));
+            Assert.That(playback.Paused, Is.True);
+            var minimapMenu = root.Q<Button>("minimap-menu");
+            Assert.That(minimapMenu.text, Is.EqualTo("Меню"));
+            navigation.ActivateElement(minimapMenu);
+            Assert.That(navigation.Scope, Is.SameAs(menu));
+            navigation.ActivateElement(menu.Q<Button>("replay-finish"));
+            Assert.That(root.Q<Label>("result-title").text, Is.EqualTo("Статистика · До выхода"));
+            navigation.Back();
+            Assert.That(Get<VisualElement>("replayScreen"), Is.Not.Null);
+        }
+        finally { runtime.RequestStop(); }
+    }
+
+    [UnityTest]
+    public IEnumerator NaturalDefeatKeepsTheMatchOpenAndRestrictsTheNetworkView()
+    {
+        var profile = PlayableProfile.ThreeCrossingsDefault;
+        var domainField = typeof(PlayableRuntime).GetField("domain", Private);
+        foreach (bool network in new[] { true, false })
+        {
+            var setup = new NativeLobbyConfiguration { NetworkRoom = network, Domination = false,
+                HasExplicitSeed = true, ExplicitSeed = 42 };
+            setup.InitializeParticipants();
+            setup.Participants.Add(new NativeLobbyParticipant { Team = setup.HumanTeam, Color = 2 });
+            var runtime = PlayableRuntime.CreateLobbyMatch(profile, network ? 51 : 52, setup, startPaused: true);
+            Set("matchSetup", setup);
+            Set("runtime", runtime);
+            try
+            {
+                float deadline = Time.realtimeSinceStartup + 15;
+                while (!runtime.IsPrepared && !runtime.IsStopped && Time.realtimeSinceStartup < deadline)
+                    yield return null;
+                Assert.That(runtime.IsPrepared, Is.True, runtime.Latest.Failure);
+                string owner = runtime.MatchConfiguration.Roster.Single(player => player.Control == OfflineControl.Human).Id;
+                Assert.That(runtime.EnableLocalDefeatObservation(owner), Is.False);
+                if (!network) Assert.That(runtime.RequestSurrender(owner), Is.False);
+
+                var initial = runtime.ParticipantView(owner);
+                int headquartersId = initial.Buildings.Single(building =>
+                    building.Owner == initial.Owner && building.Kind == PlayableBuildingKind.Headquarters).Id;
+                var domain = domainField.GetValue(runtime);
+                domain.GetType().GetMethod("Damage", Private).Invoke(domain, new object[] { headquartersId, 100000 });
+                runtime.RequestPause(false);
+                deadline = Time.realtimeSinceStartup + 15;
+                while (!runtime.ParticipantView(owner).OwnerEliminated && Time.realtimeSinceStartup < deadline)
+                    yield return null;
+                Assert.That(runtime.ParticipantView(owner).OwnerEliminated, Is.True);
+                Assert.That(runtime.Result, Is.Null);
+
+                Call("ReadPresentationFrame");
+                if (network)
+                {
+                    Assert.That(Get<bool>("spectatorMode"), Is.False);
+                    Assert.That(Get<PlayableSnapshot>("view").Vision.Team, Is.EqualTo(initial.Team));
+                    Assert.Throws<ArgumentException>(() => runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId));
+                }
+                else
+                {
+                    deadline = Time.realtimeSinceStartup + 15;
+                    while (!Get<bool>("spectatorMode") && Time.realtimeSinceStartup < deadline)
+                    {
+                        Call("ReadPresentationFrame");
+                        yield return null;
+                    }
+                    Assert.That(Get<bool>("spectatorMode"), Is.True);
+                    Assert.That(Get<PlayableSnapshot>("view"), Is.SameAs(Get<PlayableSpectatorFrame>("spectatorFrame").Overview));
+                }
+            }
+            finally
+            {
+                runtime.RequestStop();
+                Set("runtime", null);
+            }
         }
     }
 

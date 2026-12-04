@@ -215,10 +215,38 @@ namespace Spacewars.Simulation
         internal static bool CanTarget(NavTypedRoute route,NavRecastStepState state,NavLocation from,int surfaceIndex,INavStorageReservation r,INavRecastSweepAuthority authority=null,int actor=0)
             =>CanTarget(route,state,from,surfaceIndex,r,out _,authority,actor);
         internal static bool CanTarget(NavTypedRoute route,NavRecastStepState state,NavLocation from,int surfaceIndex,INavStorageReservation r,out NavPoint sweptTarget,INavRecastSweepAuthority authority=null,int actor=0,bool singleMoveDirect=false)
+            => CanTargetLeg(route,state,from,TargetLeg(route,surfaceIndex),r,out sweptTarget,authority,actor,singleMoveDirect);
+
+        private static int TargetLeg(NavTypedRoute route,int surfaceIndex)
+        {
+            int seen=0;
+            for(int i=0;i<route.Legs.Count;i++)
+                if(route.Legs[i].Kind==NavTypedLegKind.Surface&&seen++==surfaceIndex)return i;
+            return surfaceIndex==seen?route.Legs.Count-1:-1;
+        }
+
+        internal static bool CanTargetGuidedMotor(NavTypedRoute route,NavRecastStepState state,NavLocation from,
+            INavStorageReservation r,NavCrowd crowd,NavUnit unit,int row)
+        {
+            var motor=unit.route[unit.routeIndex];
+            if(!crowd.CanReuseRepairCertificate(row,unit,route)||!NavUnit.SameBits(unit.Radius,route.RecastPlan.Spine.Radius))
+                return crowd.AllowsMotorSweep(unit,from,motor)&&CanTarget(route,state,from,unit.routeIndex,r,crowd,unit.Id);
+
+            int typed=TargetLeg(route,unit.routeIndex);
+            if(typed<0)return false;
+            var target=route.Legs[typed].To.Position;
+            // Trace still checks live geometry and HOLD at the typed target.
+            // The stored motor needs a separate sweep when its coordinates differ.
+            if((!NavUnit.SameBits(motor.X,target.X)||!NavUnit.SameBits(motor.Z,target.Z))&&
+                !crowd.AllowsMotorSweep(unit,from,motor))return false;
+            return CanTargetLeg(route,state,from,typed,r,out _,crowd,unit.Id,false);
+        }
+
+        private static bool CanTargetLeg(NavTypedRoute route,NavRecastStepState state,NavLocation from,int typed,
+            INavStorageReservation r,out NavPoint sweptTarget,INavRecastSweepAuthority authority,int actor,bool singleMoveDirect)
         {
             sweptTarget=default;
-            int typed=-1,seen=0;for(int i=0;i<route.Legs.Count;i++)if(route.Legs[i].Kind==NavTypedLegKind.Surface&&seen++==surfaceIndex){typed=i;break;}
-            if(typed<0){if(surfaceIndex!=seen)return false;typed=route.Legs.Count-1;}
+            if(typed<0)return false;
             // Targets may advance only through the accepted interval. A consumed
             // seam cannot make an earlier bank target the next own destination.
             int start=PreviousPortal(route,state.Cursor)+1;if(typed<start)return false;

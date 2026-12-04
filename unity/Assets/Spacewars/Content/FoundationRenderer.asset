@@ -28,7 +28,8 @@ MonoBehaviour:
   - {fileID: 11400002}
   - {fileID: 11400001}
   - {fileID: 11400003}
-  m_RendererFeatureMap: 42f3ad000000000041f3ad000000000043f3ad0000000000
+  - {fileID: 11400004}
+  m_RendererFeatureMap: 42f3ad000000000041f3ad000000000043f3ad000000000044f3ad0000000000
   m_UseNativeRenderPass: 0
   postProcessData: {fileID: 11400000, guid: 41439944d30ece34e96484bdb6645b55, type: 2}
   m_AssetVersion: 3
@@ -95,4 +96,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 79b9c185f1e544679b21b284c269f793, type: 3}
   m_Name: CameraAntialiasingDiagnostics
   m_EditorClassIdentifier: Spacewars.Presentation::Spacewars.Presentation.CameraAntialiasingDiagnostics
+  m_Active: 1
+--- !u!114 &11400004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 34a4f50bc813415cbdfea751ebe2e4d1, type: 3}
+  m_Name: UnitOcclusionFeature
+  m_EditorClassIdentifier: Spacewars.Presentation::Spacewars.Presentation.UnitOcclusionFeature
   m_Active: 1

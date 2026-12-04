@@ -44,7 +44,7 @@ namespace Spacewars.Simulation
         internal bool TrySelectParallel(double dt)
         {
             var executor=NavMotionExecutor.Current;
-            if(executor==null||!Working.StableSelectClearance)return false;
+            if(executor==null||!Working.CanShareSelectQueries)return false;
             int eligible=0;for(int i=0;i<Motion.Length;i++)if(Motion[i].Active&&Motion[i].Speed>0&&NeighborCounts[i]>=0&&++eligible==2)break;
             if(eligible<2)return false;
             if(!NavStorageScratch.TryReserve(Reservation,checked((executor.HelperCount+1L)*Working.ParallelSelectScratchBound),out var scratch))return false;

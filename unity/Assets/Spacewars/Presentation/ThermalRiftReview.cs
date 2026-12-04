@@ -79,6 +79,10 @@ namespace Spacewars.Presentation
                 Send(PlayableCommandKind.Move,new[]{scout.Id},flankMine.Position);
                 yield return Wait(()=>View.Sites.Any(s=>s.Site.Id==flankMine.Id && s.Claimant==View.Owner &&
                     s.Progress>=.99),100,"scout captured its flank mine");
+                var crossing=new NavPoint(0,14);
+                Send(PlayableCommandKind.Move,new[]{scout.Id},crossing);
+                yield return Wait(()=>View.Entities.Any(e=>e.Id==scout.Id && Distance(e.Position,crossing)<1.5 &&
+                    map.SupportAt(e.Position)?.Id=="pass"),100,"scout reached the broad relay hollow");
             }
             Send(PlayableCommandKind.Move,new[]{scout.Id},groundTarget);
             yield return Wait(()=>View.Entities.Any(e=>e.Id==scout.Id&&Distance(e.Position,scout.Position)>.3),35,"first ground motion");
@@ -97,6 +101,26 @@ namespace Spacewars.Presentation
                 yield return Wait(()=>View.Entities.Any(e=>e.Id==aircraft.Id&&Math.Sign(e.Position.X)==-side&&map.SupportAt(e.Position)!=null),60,"hawk on opposing plateau");
             }
             yield return Wait(()=>View.Entities.Any(e=>e.Id==scout.Id&&Distance(e.Position,groundTarget)<1.5),110,"scout reached opposite side of southern terrace");
+            if(duel)
+            {
+                var northOfHall=new NavPoint(0,-53);
+                var southOfHall=new NavPoint(0,-71);
+                Send(PlayableCommandKind.Move,new[]{scout.Id},northOfHall);
+                yield return Wait(()=>View.Entities.Any(e=>e.Id==scout.Id && Distance(e.Position,northOfHall)<1.5),
+                    100,"scout reached the mine side of the heat exchanger");
+                Send(PlayableCommandKind.Move,new[]{scout.Id},southOfHall);
+                yield return Wait(()=>View.Entities.Any(e=>e.Id==scout.Id && Distance(e.Position,southOfHall)<1.5),
+                    100,"scout rounded the heat exchanger to reach the lower relay side");
+                reveal=true;
+                yield return Shot("south-hall",new Vector3(0,1,-62),29);
+                yield return Shot("both-entrances",new Vector3(0,1,-72),39);
+                yield return Shot("base-ramp",new Vector3(side*64,5,46),24);
+                yield return Shot("whole-descent",new Vector3(side*64,4,42),39);
+                yield return Shot("relay-hollow",new Vector3(0,0,17),30);
+                yield return Shot("ridge-overview",new Vector3(0,1,0),113);
+                yield return Shot("south-ridge",new Vector3(0,2,-89),39);
+                yield return Shot("east-ridge",new Vector3(86,3,7),38);
+            }
             Require(string.IsNullOrEmpty(runtime.Latest.Failure),"runtime steady");
         }
     }

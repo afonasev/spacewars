@@ -227,8 +227,8 @@ namespace Spacewars.Simulation
         public NavUnit Add(int id,NavPoint point,double radius,double speed,double turn,NavLocation? assignedLocation=null,bool canYield=false)
         {
             if(StorageSource!=null)return StorageSource.Add(this,id,point,radius,speed,turn,assignedLocation,canYield);
-            if(units.ContainsKey(id)||radius<=0||speed<=0||turn<=0||double.IsNaN(radius+speed+turn)||double.IsInfinity(radius+speed+turn)||!geometry.IsFree(point,radius)||!UnitFree(null,point,point,radius))throw new ArgumentException("Invalid unit placement.");
             NavLocation location;if(assignedLocation.HasValue){location=assignedLocation.Value;if(!location.Position.Equals(point)||!ValidLocation(location,radius))throw new ArgumentException("Invalid assigned unit surface.");}else if(!Locate(point,radius,out location))throw new ArgumentException("Unsupported unit surface.");
+            if(units.ContainsKey(id)||radius<=0||speed<=0||turn<=0||double.IsNaN(radius+speed+turn)||double.IsInfinity(radius+speed+turn)||!BirthFootprintFree(point,radius,location,assignedLocation.HasValue))throw new ArgumentException("Invalid unit placement.");
             location=OwnedLocation(location);int expected=units.Count+1;long incarnation=nextIncarnation;var sourceGeometry=geometry;var sourceProfile=profile;var next=CreateSpatial(expected);NavUnit unit=null;bool inserted=false;
             try{
                 if(units.Count+1!=expected||units.ContainsKey(id))throw new InvalidOperationException("Actor placement lost source.");
@@ -236,18 +236,32 @@ namespace Spacewars.Simulation
                 if(units.Count+1!=expected||units.ContainsKey(id)||nextIncarnation!=incarnation||!ReferenceEquals(geometry,sourceGeometry)||!ReferenceEquals(profile,sourceProfile))throw new InvalidOperationException("Actor birth lost source.");
                 // Admission callbacks can move neighbors without changing count.
                 // Rebuild from current actors and repeat all placement predicates.
-                BuildIndex();if(!geometry.IsFree(point,radius)||!UnitFree(null,point,point,radius)||!ValidLocation(location,radius))throw new InvalidOperationException("Actor placement changed during admission.");
+                BuildIndex();if(!BirthFootprintFree(point,radius,location,assignedLocation.HasValue)||!ValidLocation(location,radius))throw new InvalidOperationException("Actor placement changed during admission.");
                 unit.Incarnation=++nextIncarnation;unit.Location=location;units.Add(id,unit);inserted=true;maximumRadius=Math.Max(maximumRadius,radius);orderedUnits.Add(unit);orderedUnits.Sort((a,b)=>a.Id.CompareTo(b.Id));
                 var old=spatial;spatial=next;next=null;BuildIndex();old?.Release();return unit;
             }finally{next?.Release();if(!inserted)unit?.StorageOwner?.Release();}
         }
+        private bool SameBirthFloor(NavLocation location,NavUnit other) =>
+            !(terrain is ILayeredPlayableTerrain) || terrain.CompatibleCombatSurface(location,other.Location);
+
+        private bool BirthFootprintFree(NavPoint point,double radius,NavLocation location,bool assigned)
+        {
+            if (!assigned || !(terrain is ILayeredPlayableTerrain))
+                return geometry.IsFree(point,radius) && UnitFree(null,point,point,radius);
+            if (!geometry.IsFree(point,radius,PhysicalLayer(location))) return false;
+            foreach (var other in orderedUnits)
+                if (SameBirthFloor(location,other) && SegmentPointDistanceSquared(other.Position,point,point) <
+                    (radius+other.Radius)*(radius+other.Radius)-1e-9) return false;
+            return true;
+        }
+
         // Birth preflight deliberately does not touch the live spatial index or
         // NeighborCandidates. It uses the same swept overlap predicate as UnitFree.
         internal NavLocation PrepareBirthLocation(int id,NavPoint point,double radius,double speed,double turn,NavLocation? assigned)
         {
-            if(units.ContainsKey(id)||radius<=0||speed<=0||turn<=0||double.IsNaN(radius+speed+turn)||double.IsInfinity(radius+speed+turn)||!geometry.IsFree(point,radius))throw new ArgumentException("Invalid unit placement.");
-            foreach(var other in orderedUnits)if(SegmentPointDistanceSquared(other.Position,point,point)<(radius+other.Radius)*(radius+other.Radius)-1e-9)throw new ArgumentException("Invalid unit placement.");
             NavLocation location;if(assigned.HasValue){location=assigned.Value;if(!location.Position.Equals(point)||!ValidLocation(location,radius))throw new ArgumentException("Invalid assigned unit surface.");}else if(!Locate(point,radius,out location))throw new ArgumentException("Unsupported unit surface.");
+            if(units.ContainsKey(id)||radius<=0||speed<=0||turn<=0||double.IsNaN(radius+speed+turn)||double.IsInfinity(radius+speed+turn)||!geometry.IsFree(point,radius,assigned.HasValue?PhysicalLayer(location):-1))throw new ArgumentException("Invalid unit placement.");
+            foreach(var other in orderedUnits)if((!assigned.HasValue || SameBirthFloor(location,other)) && SegmentPointDistanceSquared(other.Position,point,point)<(radius+other.Radius)*(radius+other.Radius)-1e-9)throw new ArgumentException("Invalid unit placement.");
             return OwnedLocation(location);
         }
         internal void PrepareBirthIndex(NavUnit actor,NavCrowdSpatialStorage next)
@@ -366,6 +380,18 @@ namespace Spacewars.Simulation
                 // These sealed maps use immutable geometry, supports and seams.
                 // TerrainLocations synchronizes its bounded, derived footprint memo.
                 return terrain==null||PartitionNavigationProvider.SupportsTerrain(terrain);
+            }
+        }
+        // A Select reads one frozen motion frame. Physical connector terrain
+        // also provides immutable traversal queries, including its route cursor.
+        // Paid transcript construction and repair keep their own admission rules.
+        internal bool CanShareSelectQueries
+        {
+            get {
+#if UNITY_INCLUDE_TESTS
+                if (TerrainLocations.IndexedCutCandidateForTests != null) return false;
+#endif
+                return StableSelectClearance || terrain is IRecastPhysicalTerrain;
             }
         }
         internal int SelectClearanceMemoCapacity=>terrain is ThreeCrossingsMap?128:16;
@@ -639,7 +665,13 @@ namespace Spacewars.Simulation
                 if(motion[i].Id==NavCrowdMotion.CausalActor){NavCrowdMotion.Causal.FocusContext.PreFilter=proposals[i];NavCrowdMotion.Causal.FocusContext.PreFilterBody=motion[i];NavCrowdMotion.Causal.FocusContext.PreFilterSeen=true;}
                 if(motion[i].Id==NavCrowdMotion.CausalPeerActor){NavCrowdMotion.Causal.Peer.PreFilter=proposals[i];NavCrowdMotion.Causal.Peer.PreFilterBody=motion[i];NavCrowdMotion.Causal.Peer.PreFilterSeen=true;}
             }
-            if(preparedStep!=null)using(PerformanceProfile.Measure(ProfileStage.CrowdCertificates)){FilterRecastSweeps(dt,motion,proposals);RetryPolicyStoppedYield(dt,motion,proposals,yieldLabels,yieldQueue,neighborCounts);RetryPolicyStoppedPeers(dt,motion,proposals,neighbors,neighborCounts,yieldQueue);}
+            if(preparedStep!=null)using(PerformanceProfile.Measure(ProfileStage.CrowdCertificates)){
+                bool share=preparedStep.AllowRepairCertificateReuse&&StableSelectClearance&&NavCrowdMotion.CausalActor==0&&count<=1024;
+                Span<byte> certificates=stackalloc byte[share?count:0];
+                FilterRecastSweeps(dt,motion,proposals,certificates);
+                RetryPolicyStoppedYield(dt,motion,proposals,yieldLabels,yieldQueue,neighborCounts,certificates);
+                RetryPolicyStoppedPeers(dt,motion,proposals,neighbors,neighborCounts,yieldQueue,certificates);
+            }
             if(NavCrowdMotion.CausalActor!=0)for(int i=0;i<count;i++)if(motion[i].Id==NavCrowdMotion.CausalActor){NavCrowdMotion.Causal.Final=proposals[i];NavCrowdMotion.Causal.FinalSeen=true;}
             if(NavCrowdMotion.CausalActor!=0&&NavCrowdMotion.CausalPeerActor!=0)for(int i=0;i<count;i++){
                 if(motion[i].Id==NavCrowdMotion.CausalActor){NavCrowdMotion.Causal.FocusContext.PolicyRefused=NavCrowdMotion.Causal.PolicyRefused;NavCrowdMotion.Causal.FocusContext.TypedRefused=NavCrowdMotion.Causal.TypedRefused;NavCrowdMotion.Causal.FocusContext.Final=proposals[i];NavCrowdMotion.Causal.FocusContext.FinalBody=motion[i];NavCrowdMotion.Causal.FocusContext.FinalSeen=true;if(preparedStep!=null)NavCrowdMotion.Causal.FocusContext.FinalHintFlags=preparedStep.Formation[i].Flags;}
@@ -807,7 +839,7 @@ namespace Spacewars.Simulation
             // Fresh actors and useful independent turns keep their first choice.
             return unitView[row].noProgressTicks>0&&(flags&NavFormationFrameHint.Wait)==0&&(next.JointRefused||next.StaticNoWinner||next.Blocked);
         }
-        private void RetryPolicyStoppedYield(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] yieldLabels,int[] queue,int[] neighborCounts)
+        private void RetryPolicyStoppedYield(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] yieldLabels,int[] queue,int[] neighborCounts,Span<byte> certificates)
         {
             bool stopped=false;for(int i=0;i<bodies.Length;i++)if(StoppedYieldReceiver(bodies,proposals,i)){stopped=true;break;}if(!stopped)return;
             if(!ActivateYieldChainsCore(dt,bodies,proposals,yieldLabels,queue,neighborCounts,true))return;
@@ -817,7 +849,7 @@ namespace Spacewars.Simulation
             for(int i=0;i<bodies.Length;i++)if(bodies[i].Yielding&&proposals[i].Position.Equals(bodies[i].Position)){
                 int label=bodies[i].YieldLabel;for(int j=0;j<bodies.Length;j++)if(bodies[j].YieldLabel==label){proposals[j].Position=bodies[j].Position;proposals[j].Velocity=default;}
             }
-            NavCrowdMotion.ResolveJoint(bodies,proposals,dt);FilterRecastSweeps(dt,bodies,proposals);
+            NavCrowdMotion.ResolveJoint(bodies,proposals,dt);FilterRecastSweeps(dt,bodies,proposals,certificates);
         }
         private bool ActivateYieldChainsCore(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] yieldLabels,int[] queue,int[] neighborCounts,bool policyStoppedOnly)
         {
@@ -878,7 +910,7 @@ namespace Spacewars.Simulation
                 for(int n=0;n<qt;n++)bodies[queue[n]].YieldLabel=group;
                 for(int n=0;n<qt;n++){
                     int row=queue[n];var actor=unitView[row];var end=new NavPoint(bodies[row].Position.X+direction.X*step,bodies[row].Position.Z+direction.Z*step);
-                    if(!geometry.SegmentFree(bodies[row].Position,end,bodies[row].Radius,PhysicalLayer(actor.Location))||!Traverse(actor.Location,end,bodies[row].Radius,out _,actor.Id)||!UnitFreeYield(actor,bodies,bodies[row].Position,end)){clear=false;break;}
+                    if(!geometry.SegmentFree(bodies[row].Position,end,bodies[row].Radius,PhysicalLayer(actor.Location))||!Traverse(actor.Location,end,bodies[row].Radius,out _,actor.Id)||!UnitFreeYield(row,bodies,bodies[row].Position,end)){clear=false;break;}
                     // Test the ACTUAL cohort displacement before consuming an
                     // independent stationary turn. Its own forward prediction
                     // can be legal while this root's different direction crosses
@@ -888,7 +920,15 @@ namespace Spacewars.Simulation
                         !NavRecastIntervals.Advance(preparedStep.RecastRoutes[row],preparedStep.RecastStates[row],actor.Location,end,preparedStep.Reservation,out _,this,actor.Id)){clear=false;break;}
                 }
                 if(!clear){for(int n=0;n<qt;n++)bodies[queue[n]].YieldLabel=0;continue;}
-                for(int n=0;n<qt;n++){int row=queue[n];bodies[row].Target=new NavPoint(bodies[row].Position.X+direction.X*step,bodies[row].Position.Z+direction.Z*step);bodies[row].Active=true;bodies[row].Potential=false;bodies[row].Yielding=true;}
+                int independent=FindOwnStepWhileYieldChainTurns(dt,bodies,proposals,queue,qt,direction,step);
+                if(independent>=0){
+                    // This cohort can only turn this frame. Keep the receiver's
+                    // qualified own translation available to the final joint check.
+                    yieldLabels[independent]=0;
+                    for(int n=0;n<qt;n++)bodies[queue[n]].YieldLabel=0;
+                    continue;
+                }
+                for(int n=0;n<qt;n++){int row=queue[n];bodies[row].Target=YieldTarget(bodies[row],direction,step);bodies[row].Active=true;bodies[row].Potential=false;bodies[row].Yielding=true;}
                 ProposeAcceptedYieldChain(dt,bodies,proposals,neighborCounts,queue,qt,step);activated=true;
             }
             return activated;
@@ -905,6 +945,8 @@ namespace Spacewars.Simulation
         }
         bool INavRecastSweepAuthority.AllowsRecastSweep(int actor,NavLocation from,NavPoint to,double radius)
         {int row=preparedStep==null?ActorIndex(actor):preparedStep.Find(actor);return row>=0&&PhysicalSweep(from,to,radius)&&HeldSegmentFree(unitView[row],from.Position,to);}
+        internal bool AllowsMotorSweep(NavUnit unit,NavLocation from,NavPoint to)
+            => PhysicalSweep(from,to,unit.Radius)&&HeldSegmentFree(unit,from.Position,to);
         // Failure-only facts: no observer, retained state or success-path cost.
         internal string DescribeRecastBinding(int id,NavLocation from,NavPoint to,double radius)
         {
@@ -963,7 +1005,7 @@ namespace Spacewars.Simulation
                 hint.Target=target;preparedStep.Formation[i]=hint;bodies[i].Target=target;
             }
         }
-        private void RetryPolicyStoppedPeers(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] neighbors,int[] counts,int[] stopped)
+        private void RetryPolicyStoppedPeers(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] neighbors,int[] counts,int[] stopped,Span<byte> certificates)
         {
             int stoppedCount=0;bool retried=false;
             // Yield-chain construction has finished; borrow its paid queue only
@@ -1017,7 +1059,12 @@ namespace Spacewars.Simulation
                     // replace it; original Joint/static-no-winner paths remain.
                     if(stalledTurn&&next.Position.Equals(body.Position)&&!next.IndependentTurn)continue;
                     if(!RecastFormationMotion.Allows(hint,route,body.Position,next.Position,false))continue;
+                    if(!certificates.IsEmpty)certificates[i]=0;
                     if(!NavRecastIntervals.Advance(route,preparedStep.RecastStates[i],unitView[i].Location,next.Position,preparedStep.Reservation,out var receipt,this,unitView[i].Id,(hint.Flags&NavFormationFrameHint.PreEntry)!=0?hint.TargetLeg:-1)||!GuidedContinuation(i,receipt))continue;
+                    if(!certificates.IsEmpty){
+                        preparedStep.RecastReceipts[i]=receipt;
+                        certificates[i]=1;
+                    }
                     // A stationary turn retains the original failure provenance so the
                     // unchanged apply path still advances genuine no-progress counters.
                     next.JointRefused=old.JointRefused;next.HasJointRefuser=old.HasJointRefuser;next.JointFirstRefuser=old.JointFirstRefuser;
@@ -1030,7 +1077,9 @@ namespace Spacewars.Simulation
             if(!retried)return;
             NavCrowdMotion.ResolveJoint(bodies,proposals,dt);
             for(int i=0;i<bodies.Length;i++)proposals[i].IndependentTurn=false;
-            FilterRecastSweeps(dt,bodies,proposals);
+            // Independent peer retries leave the actors and formation inputs
+            // frozen. A final joint refusal can still change any proposal.
+            FilterRecastSweeps(dt,bodies,proposals,certificates,reuseUnchanged:true);
         }
         private bool GuidedContinuation(int row,NavRecastSweepReceipt receipt)
         {
@@ -1040,8 +1089,9 @@ namespace Spacewars.Simulation
             // actual displacement and future bank handoff separately retain
             // the temporary directional domain; it must not forbid saving a
             // physically reachable motor before that handoff is executed.
-            var moved=new NavLocation(receipt.To,receipt.ToSurface);var route=preparedStep.RecastRoutes[row];var hint=preparedStep.Formation[row];
-            if(PhysicalSweep(moved,unit.route[unit.routeIndex],unit.Radius)&&HeldSegmentFree(unit,moved.Position,unit.route[unit.routeIndex])&&NavRecastIntervals.CanTarget(route,receipt.After,moved,unit.routeIndex,preparedStep.Reservation,this,unit.Id)&&ContinuationTraverse(route,receipt.After,moved,unit.route[unit.routeIndex],unit.Radius,preparedStep.Reservation,out _))return true;
+            var moved=new NavLocation(receipt.To,receipt.ToSurface);var route=preparedStep.RecastRoutes[row];
+            if(NavRecastIntervals.CanTargetGuidedMotor(route,receipt.After,moved,preparedStep.Reservation,this,unit,row)&&
+                ContinuationTraverse(route,receipt.After,moved,unit.route[unit.routeIndex],unit.Radius,preparedStep.Reservation,out _))return true;
             if(!unit.GoalLocation.HasValue)return false;
             for(int candidate=unit.route.Length-1;candidate>=NavRecastIntervals.FirstTargetSurface(route,receipt.After);candidate--){
                 if(!NavRecastIntervals.TryContinuationRejoin(route,receipt.After,moved,Array.Empty<NavPoint>(),0,unit.route,candidate,unit.GoalLocation.Value,preparedStep.Reservation,out int same,this,unit.Id,true)||same!=candidate)continue;
@@ -1061,14 +1111,27 @@ namespace Spacewars.Simulation
                 (hint.Flags&(NavFormationFrameHint.Wait|NavFormationFrameHint.PolicyWait|NavFormationFrameHint.PreEntry))==0)
                 proposal.TypedTranslationRefused=true;
         }
-        private void FilterRecastSweeps(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals)
+        private void FilterRecastSweeps(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,Span<byte> certificates,bool reuseUnchanged=false)
         {
             int PrefixLimit(int row)=>((preparedStep.Formation[row].Flags&NavFormationFrameHint.PreEntry)!=0&&!(bodies[row].Yielding&&bodies[row].YieldLabel>0))?preparedStep.Formation[row].TargetLeg:-1;
             bool refused=false;
             for(int i=0;i<bodies.Length;i++){
-                var route=preparedStep.RecastRoutes[i];preparedStep.ComponentLabels[i]=-1;
-                if(preparedStep.IsStationaryReceiver(bodies[i].Id)||IsUnitImmobile?.Invoke(bodies[i].Id)==true)continue;
-                if(bodies[i].YieldLabel>=0&&!RecastFormationMotion.Allows(preparedStep.Formation[i],route,bodies[i].Position,proposals[i].Position,bodies[i].Yielding&&bodies[i].YieldLabel>0)){if(bodies[i].Id==NavCrowdMotion.CausalActor)NavCrowdMotion.Causal.PolicyRefused=true;if(NavCrowdMotion.CausalPeerActor!=0&&bodies[i].Id==NavCrowdMotion.CausalPeerActor)NavCrowdMotion.Causal.Peer.PolicyRefused=true;proposals[i].Position=bodies[i].Position;proposals[i].Velocity=default;preparedStep.Formation[i].Flags|=NavFormationFrameHint.PolicyWait;refused=true;}
+                var route=preparedStep.RecastRoutes[i];
+                if(preparedStep.IsStationaryReceiver(bodies[i].Id)||IsUnitImmobile?.Invoke(bodies[i].Id)==true){
+                    preparedStep.ComponentLabels[i]=-1;
+                    if(!certificates.IsEmpty)certificates[i]=0;
+                    continue;
+                }
+                if(reuseUnchanged&&!certificates.IsEmpty&&certificates[i]!=0){
+                    var end=preparedStep.RecastReceipts[i].To;
+                    if(NavUnit.SameBits(end.X,proposals[i].Position.X)&&NavUnit.SameBits(end.Z,proposals[i].Position.Z)){
+                        continue;
+                    }
+                }
+                preparedStep.ComponentLabels[i]=-1;
+                if(!certificates.IsEmpty)certificates[i]=0;
+                bool qualified=bodies[i].YieldLabel<0||RecastFormationMotion.Allows(preparedStep.Formation[i],route,bodies[i].Position,proposals[i].Position,bodies[i].Yielding&&bodies[i].YieldLabel>0);
+                if(!qualified){if(bodies[i].Id==NavCrowdMotion.CausalActor)NavCrowdMotion.Causal.PolicyRefused=true;if(NavCrowdMotion.CausalPeerActor!=0&&bodies[i].Id==NavCrowdMotion.CausalPeerActor)NavCrowdMotion.Causal.Peer.PolicyRefused=true;proposals[i].Position=bodies[i].Position;proposals[i].Velocity=default;preparedStep.Formation[i].Flags|=NavFormationFrameHint.PolicyWait;refused=true;}
                 if(route==null)continue;
                 if(bodies[i].YieldLabel<0){
                     // Producer clearance remains unconditional here. Reconcile a
@@ -1078,6 +1141,7 @@ namespace Spacewars.Simulation
                     preparedStep.RecastReceipts[i]=RecastProductionReceipt(i,proposals[i].Position);continue;
                 }
                 if(!NavRecastIntervals.Advance(route,preparedStep.RecastStates[i],unitView[i].Location,proposals[i].Position,preparedStep.Reservation,out var receipt,this,unitView[i].Id,PrefixLimit(i))){
+                    qualified=false;
                     if(bodies[i].Id==NavCrowdMotion.CausalActor)NavCrowdMotion.Causal.TypedRefused=true;
                     if(NavCrowdMotion.CausalPeerActor!=0&&bodies[i].Id==NavCrowdMotion.CausalPeerActor)NavCrowdMotion.Causal.Peer.TypedRefused=true;
                     RecordTypedTranslationRefusal(bodies[i],preparedStep.Formation[i],ref proposals[i]);
@@ -1085,6 +1149,7 @@ namespace Spacewars.Simulation
                     if(!NavRecastIntervals.Advance(route,preparedStep.RecastStates[i],unitView[i].Location,bodies[i].Position,preparedStep.Reservation,out receipt,this,unitView[i].Id,PrefixLimit(i)))throw new InvalidOperationException("Recast physical interval binding was lost.");
                 }
                 if(!bodies[i].Yielding&&!GuidedContinuation(i,receipt)){
+                    qualified=false;
                     if(bodies[i].Id==NavCrowdMotion.CausalActor)NavCrowdMotion.Causal.TypedRefused=true;
                     if(NavCrowdMotion.CausalPeerActor!=0&&bodies[i].Id==NavCrowdMotion.CausalPeerActor)NavCrowdMotion.Causal.Peer.TypedRefused=true;
                     var body=bodies[i];var unit=unitView[i];var hint=preparedStep.Formation[i];
@@ -1100,12 +1165,14 @@ namespace Spacewars.Simulation
                     if(!NavRecastIntervals.Advance(route,preparedStep.RecastStates[i],unitView[i].Location,bodies[i].Position,preparedStep.Reservation,out receipt,this,unitView[i].Id,PrefixLimit(i)))throw new InvalidOperationException("Recast guided continuation refusal invalidated its prior interval.");
                 }
                 preparedStep.RecastReceipts[i]=receipt;
+                if(qualified&&!certificates.IsEmpty)certificates[i]=1;
             }
             // Refusal can create a stationary peer; preserve the existing joint
             // safety fixed point before any physical location is applied.
             if(refused)NavCrowdMotion.ResolveJoint(bodies,proposals,dt);
             for(int i=0;i<bodies.Length;i++)if(preparedStep.RecastRoutes[i]!=null&&bodies[i].YieldLabel<0&&!preparedStep.RecastReceipts[i].To.Equals(proposals[i].Position))preparedStep.RecastReceipts[i]=RecastProductionReceipt(i,proposals[i].Position);
             for(int i=0;i<bodies.Length;i++)if(preparedStep.RecastRoutes[i]!=null&&bodies[i].YieldLabel>=0&&preparedStep.RecastReceipts[i].Verified&&!preparedStep.RecastReceipts[i].To.Equals(proposals[i].Position)){
+                if(!certificates.IsEmpty)certificates[i]=0;
                 if(!NavRecastIntervals.Advance(preparedStep.RecastRoutes[i],preparedStep.RecastStates[i],unitView[i].Location,proposals[i].Position,preparedStep.Reservation,out var receipt,this,unitView[i].Id,PrefixLimit(i)))throw new InvalidOperationException("Joint refusal invalidated Recast interval.");preparedStep.RecastReceipts[i]=receipt;preparedStep.ComponentLabels[i]=-1;
             }
         }
@@ -1160,6 +1227,44 @@ namespace Spacewars.Simulation
             }
             return false;
         }
+        private static NavPoint YieldTarget(in NavMotionBody body,NavPoint direction,double step)
+            =>new NavPoint(body.Position.X+direction.X*step,body.Position.Z+direction.Z*step);
+
+        private bool TryAlignYieldTurn(in NavMotionBody body,NavPoint target,double dt,out double heading,out double distance)
+        {
+            heading=body.Heading;
+            distance=Distance(target,body.Position);
+            if(!(distance>0))return false;
+            double aim=Math.Atan2(target.Z-body.Position.Z,target.X-body.Position.X);
+            heading=NavCrowdMotion.Turn(heading,aim,body.TurnSpeed*dt);
+            return Math.Abs(NavCrowdMotion.Angle(aim-heading))<=profile.ForwardAlignmentAngle;
+        }
+
+        private int FindOwnStepWhileYieldChainTurns(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] queue,int count,NavPoint direction,double step)
+        {
+            bool needsTurn=false;
+            for(int n=0;n<count;n++){
+                var body=bodies[queue[n]];
+                if(!TryAlignYieldTurn(body,YieldTarget(body,direction,step),dt,out _,out _)){needsTurn=true;break;}
+            }
+            if(!needsTurn)return -1;
+
+            for(int n=0;n<count;n++){
+                int row=queue[n];var body=bodies[row];var own=proposals[row];
+                if(!body.Active||!body.OwnMoving||own.Overflow||own.Refuse||own.Position.Equals(body.Position)||own.Velocity.Equals(default(NavPoint)))continue;
+                var route=preparedStep?.RecastRoutes[row];
+                if(route==null)return row;
+                var hint=preparedStep.Formation[row];var unit=unitView[row];
+                if(!RecastFormationMotion.Allows(hint,route,body.Position,own.Position,false)||
+                    !NavRecastIntervals.Advance(route,preparedStep.RecastStates[row],unit.Location,own.Position,preparedStep.Reservation,out var receipt,this,unit.Id,(hint.Flags&NavFormationFrameHint.PreEntry)!=0?hint.TargetLeg:-1))continue;
+                // This probe cannot replace a motor index owned by the final filter.
+                int previousMotor=preparedStep.ComponentLabels[row];
+                try{if(GuidedContinuation(row,receipt))return row;}
+                finally{preparedStep.ComponentLabels[row]=previousMotor;}
+            }
+            return -1;
+        }
+
         // Called only after this queue has passed the existing full certificate.
         // Keep its one agreed speed; independent steering would break the step.
         private void ProposeAcceptedYieldChain(double dt,NavMotionBody[] bodies,NavMotionProposal[] proposals,int[] neighborCounts,int[] queue,int count,double step)
@@ -1179,9 +1284,8 @@ namespace Spacewars.Simulation
             for(int n=0;n<count;n++){
                 int row=queue[n];var body=bodies[row];var next=new NavMotionProposal{Position=body.Position,Heading=body.Heading};
                 if(neighborCounts[row]<0){next.Overflow=true;proposals[row]=next;continue;}
-                double distance=Distance(body.Target,body.Position),aim=Math.Atan2(body.Target.Z-body.Position.Z,body.Target.X-body.Position.X);
-                if(distance>0)next.Heading=NavCrowdMotion.Turn(body.Heading,aim,body.TurnSpeed*dt);
-                if(speed>0&&distance>0&&Math.Abs(NavCrowdMotion.Angle(aim-next.Heading))<=profile.ForwardAlignmentAngle){
+                bool aligned=TryAlignYieldTurn(body,body.Target,dt,out next.Heading,out double distance);
+                if(speed>0&&aligned){
                     next.Velocity=new NavPoint(Math.Cos(next.Heading)*speed,Math.Sin(next.Heading)*speed);
                     next.Position=new NavPoint(body.Position.X+next.Velocity.X*dt,body.Position.Z+next.Velocity.Z*dt);
                     double actualSpeed=NavCrowdMotion.Length(next.Velocity),actualStep=Distance(next.Position,body.Position),bound=Math.Min(step,Math.Min(body.Speed*dt,distance));
@@ -1192,18 +1296,21 @@ namespace Spacewars.Simulation
             if(!valid)for(int n=0;n<count;n++){int row=queue[n];proposals[row].Position=bodies[row].Position;proposals[row].Velocity=default;}
             for(int n=0;n<count;n++){
                 int row=queue[n];var body=bodies[row];var next=proposals[row];
-                if(!next.Position.Equals(body.Target)&&!next.Position.Equals(body.Position)&&(!geometry.SegmentFree(body.Position,next.Position,body.Radius,PhysicalLayer(unitView[row].Location))||!Traverse(unitView[row].Location,next.Position,body.Radius,out _,unitView[row].Id)||!UnitFreeYield(unitView[row],bodies,body.Position,next.Position))){next.Position=body.Position;next.Velocity=default;next.Blocked=true;proposals[row]=next;}
+                if(!next.Position.Equals(body.Target)&&!next.Position.Equals(body.Position)&&(!geometry.SegmentFree(body.Position,next.Position,body.Radius,PhysicalLayer(unitView[row].Location))||!Traverse(unitView[row].Location,next.Position,body.Radius,out _,unitView[row].Id)||!UnitFreeYield(row,bodies,body.Position,next.Position))){next.Position=body.Position;next.Velocity=default;next.Blocked=true;proposals[row]=next;}
             }
         }
         private static double YieldSpeedDown(double value)=>value>0?BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(value)-1):0;
         private static double YieldCoordinateRoundoff(double position,double reach)
         {double magnitude=Math.Abs(position)+reach;return double.IsInfinity(magnitude)?double.PositiveInfinity:BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(magnitude)+1)-magnitude;}
-        private bool UnitFreeYield(NavUnit self,NavMotionBody[] bodies,NavPoint from,NavPoint to)
+        private bool UnitFreeYield(int row,NavMotionBody[] bodies,NavPoint from,NavPoint to)
         {
-            double radius=self.Radius,maxRadius=maximumRadius;int selfRow=-1;for(int i=0;i<bodies.Length;i++)if(bodies[i].Id==self.Id){selfRow=i;break;}
-            int label=selfRow>=0?bodies[selfRow].YieldLabel:0;int reach=(int)Math.Ceiling((radius+maxRadius+Math.Sqrt((to.X-from.X)*(to.X-from.X)+(to.Z-from.Z)*(to.Z-from.Z))+profile.GridCell)/profile.GridCell),cx=Cell(to.X),cz=Cell(to.Z);
+            // StepJoint and the spatial index both use unitView row order.
+            double radius=unitView[row].Radius;
+            int label=bodies[row].YieldLabel;
+            int reach=(int)Math.Ceiling((radius+maximumRadius+Math.Sqrt((to.X-from.X)*(to.X-from.X)+(to.Z-from.Z)*(to.Z-from.Z))+profile.GridCell)/profile.GridCell),cx=Cell(to.X),cz=Cell(to.Z);
             for(int x=cx-reach;x<=cx+reach;x++)for(int z=cz-reach;z<=cz+reach;z++)if(spatial!=null)for(int i=spatial.First(Key(x,z));i>=0;i=spatial.Next(i)){
-                var other=unitView[i];if(other==self)continue;int otherRow=-1;for(int j=0;j<bodies.Length;j++)if(bodies[j].Id==other.Id){otherRow=j;break;}if(label>0&&otherRow>=0&&bodies[otherRow].YieldLabel==label)continue;
+                if(i==row||label>0&&bodies[i].YieldLabel==label)continue;
+                var other=unitView[i];
                 double distance=SegmentPointDistanceSquared(other.Position,from,to);if(distance<(radius+other.Radius)*(radius+other.Radius)-1e-9)return false;
             }return true;
         }
@@ -1340,7 +1447,11 @@ namespace Spacewars.Simulation
             // A free-running member can step sideways or back on its detour.
             // Its rejoin must still lead forward from the committed shared leg.
             firstTargetSurface=Math.Max(firstTargetSurface,committedSurface);
-            if(cellStride>1)firstTargetSurface=Math.Max(firstTargetSurface,unit.routeIndex+1);
+            // Beyond a blocked intermediate motor, seek a downstream rejoin.
+            // At the last motor there is no downstream index. The wider repair
+            // can still go around a blocker and certify a rejoin at the same slot.
+            if(cellStride>1&&unit.routeIndex+1<unit.route.Length)
+                firstTargetSurface=Math.Max(firstTargetSurface,unit.routeIndex+1);
 
             // This attempt's chords often cross the same building or cliff.
             // A new chord retests the obstacle exactly before using it to reject.

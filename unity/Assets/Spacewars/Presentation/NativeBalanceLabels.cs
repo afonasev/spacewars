@@ -126,7 +126,7 @@ namespace Spacewars.Presentation
             "Проломщик"=>"breacher","Левиафан"=>"leviathan","Игла"=>"igla","Цербер"=>"cerberus","Скат"=>"skat",
             "Ракетная установка"=>ModelPortrait.RocketLauncherArtwork,
             "Ретранслятор"=>"relay-tower","Пулемётная турель"=>"sentry-turret","Панцирь"=>"gauss-tower","Ремонтная вышка"=>"repair-tower",
-            "Усиленный бетон"=>"reinforced-concrete","Ястреб"=>"hawk",OfflinePadWorldActions.VeprName=>"tankHybrid","Исследователь"=>"explorer","Шквал"=>"shkval","Штаб"=>"headquarters","Форпост"=>"outpost","Шахта"=>"mine","Фабрика"=>"factory","Ангар"=>"hangar","Переработчик"=>"refinery","Научный центр"=>"science","Улучшение научного центра"=>"science","Оружейные системы"=>"weapon-systems-1","Защитные системы"=>"defensive-systems-1",
+            "Усиленный бетон"=>"reinforced-concrete","Ястреб"=>"hawk",OfflinePadWorldActions.VeprName=>"tankHybrid","Исследователь"=>"explorer","Шквал"=>"shkval","Штаб"=>"headquarters","Форпост"=>"outpost","Шахта"=>"mine","Фабрика"=>"factory","Ангар"=>"hangar","Переработчик"=>"refinery","Научный центр"=>"science","Улучшение научного центра"=>"scientificCenterUpgraded","Оружейные системы"=>"weapon-systems-1","Защитные системы"=>"defensive-systems-1",
             "Улучшенное шасси"=>"vepr-chassis","Усиленный корпус"=>"vepr-hull","Сквозной импульс"=>"igla-piercing","Бронебойные боеголовки"=>"hawk-warheads","Штурмовые орудия"=>"explorerUpgraded","Улучшенное наведение"=>"shkval-guidance-3","Залповый огонь"=>"hawk-salvo-research",_=>null};
         private static (int order, string label, string help) CommonStat(PlayableProfileField field)
         {

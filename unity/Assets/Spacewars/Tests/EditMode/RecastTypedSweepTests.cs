@@ -633,6 +633,86 @@ namespace Spacewars.Tests.EditMode
                 }
             }finally{source.ReleaseCommittedHostRoot();source.DestroyNavigationAuthority();Assert.Zero(Budget(source).PhysicalBytes);Assert.Zero(Budget(source).HeldBytes);Assert.Zero(Budget(source).ActiveScopes);}
         }
+        [Test]
+        public void WideRepairCanRejoinTheLastMotorAroundAStationaryPeer()
+        {
+            var session=Ready();
+            try
+            {
+                var route=Route(session);
+                Assert.True(Budget(session).TryOpenScope(NavigationPreparationKind.Admission,801,1,out var scope));
+                using(scope)
+                {
+                    var r=scope.OwnedReservation();
+                    var frame=NavPreparedCrowdStep.Create(session.Crowd,session.Crowd.Units.Count,r);
+                    NavLocalRepairWorkspace scratch=null;
+                    try
+                    {
+                        frame.Observe();
+                        int row=frame.Find(2);
+                        var actor=frame.After[row];
+                        var peer=frame.After[frame.Find(1)];
+                        var goal=actor.GoalLocation.Value;
+                        var at=actor.Location;
+                        var state=NavRecastIntervals.Initial(route);
+                        NavRecastSweepReceipt terminal=default;
+                        foreach(var motor in actor.route)
+                        {
+                            double dx=goal.Position.X-at.Position.X,dz=goal.Position.Z-at.Position.Z;
+                            double length=Math.Sqrt(dx*dx+dz*dz);
+                            if(length>=4)
+                            {
+                                var beforeGoal=new NavPoint(goal.Position.X-4*dx/length,goal.Position.Z-4*dz/length);
+                                if(NavRecastIntervals.Advance(route,state,at,beforeGoal,r,out var approach,frame.Working,actor.Id)&&
+                                    NavRecastIntervals.Advance(route,approach.After,new NavLocation(approach.To,approach.ToSurface),
+                                        goal.Position,r,out _,frame.Working,actor.Id))
+                                {
+                                    terminal=approach;
+                                    break;
+                                }
+                            }
+                            Assert.True(NavRecastIntervals.Advance(route,state,at,motor,r,out var next,frame.Working,actor.Id));
+                            at=new NavLocation(next.To,next.ToSurface);
+                            state=next.After;
+                        }
+
+                        Assert.True(terminal.Verified,"Fixture must reach the approach to the assigned terminal motor");
+                        actor.Position=terminal.To;
+                        actor.Location=new NavLocation(terminal.To,terminal.ToSurface);
+                        actor.routeIndex=actor.route.Length-1;
+                        frame.BindRecast(row,route,terminal.After);
+                        var middle=new NavPoint((actor.Position.X+goal.Position.X)/2,(actor.Position.Z+goal.Position.Z)/2);
+                        Assert.True(frame.Working.Locate(middle,peer.Radius,out var blocker));
+                        Assert.AreEqual(actor.Location.SurfaceId,blocker.SurfaceId);
+                        peer.Position=middle;
+                        peer.Location=blocker;
+                        peer.Held=false;
+                        peer.Moving=false;
+                        const System.Reflection.BindingFlags hidden=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                        typeof(NavCrowd).GetMethod("BuildIndex",hidden).Invoke(frame.Working,null);
+                        var search=typeof(NavCrowd).GetMethod("SearchDetour",hidden);
+                        object[] args={actor,goal.Position,scratch,3};
+                        try { Assert.True((bool)search.Invoke(frame.Working,args)); }
+                        finally { scratch=(NavLocalRepairWorkspace)args[2]; }
+                        Assert.AreEqual(actor.route.Length-1,actor.routeIndex);
+                        Assert.AreEqual(goal,actor.GoalLocation);
+                        Assert.IsNotEmpty(actor.localRoute);
+                        Assert.True(NavRecastIntervals.TryContinuationRejoin(route,terminal.After,actor.Location,
+                            actor.localRoute,0,actor.route,actor.routeIndex,goal,r,out int rejoin,frame.Working,actor.Id));
+                        Assert.AreEqual(actor.routeIndex,rejoin);
+                    }
+                    finally { scratch?.ReleaseOwner();frame.Release(); }
+                }
+            }
+            finally
+            {
+                session.ReleaseCommittedHostRoot();
+                session.DestroyNavigationAuthority();
+                Assert.Zero(Budget(session).PhysicalBytes);
+                Assert.Zero(Budget(session).HeldBytes);
+            }
+        }
+
         [Test] public void RouteReplacementDropsOnlyRequestLocalRecastProgress()
         {
             var member=new GroupMemberState{Entity=2,ProgressVersion=2,ProgressRequest=71,Progress=12,ProgressOffset=4,Recast=new RecastMemberProgress(71,RecastMovementPhase.Shared,2,3,4)};

@@ -11,6 +11,7 @@ Shader "Spacewars/NereidaSurface"
   _NormalSlope("Finite normal slope",Float)=.15
   _CoastDistance("Distance to shore",2D)="white" {}
   _LandingCount("Deck ends touching this surface",Float)=0
+  _PierLayout("Pier axis, inner and outer bays, layout scale",Vector)=(26.6,32.2,52.4,1)
   _RampSpan("Deck center XZ and half extents",Vector)=(0,0,1,1)
   _CoastProjection("Shore scale, distance range, depth",Vector)=(0,12,4,0)
   _Role("Ice, snow, rock, steel, water, drift, ramp",Float)=0
@@ -31,7 +32,7 @@ Shader "Spacewars/NereidaSurface"
   TEXTURE2D(_DetailTex);TEXTURE2D(_DetailTexB);TEXTURE2D(_DetailTexC);SAMPLER(sampler_DetailTex);
   TEXTURE2D(_CoastDistance); SAMPLER(sampler_CoastDistance);
   CBUFFER_START(UnityPerMaterial)
-  float4 _CoastProjection,_RampSpan;
+  float4 _CoastProjection,_RampSpan,_PierLayout;
   float4 _DeckLandings[8]; float _LandingCount;
   float4 _BaseColor,_DetailVariantGain,_DetailSettings,_SnowSettings,_SnowFinish;
   float4 _DriftPoints[16];float _DriftCount;
@@ -56,74 +57,94 @@ Shader "Spacewars/NereidaSurface"
      return distance;
   }
 
+  // All four bridges share the dimensions of the authored pier layout.
+  float distanceToPier(float2 p) {
+   float2 xz=abs(p);
+   float2 bank=float2(min(xz.x,xz.y),max(xz.x,xz.y));
+   float bay=min(abs(bank.y-_PierLayout.y),abs(bank.y-_PierLayout.z));
+   return length(float2(bank.x-_PierLayout.x,bay*.77))/_PierLayout.w;
+  }
+
   half4 openWater(float3 p, float shore) {
    float2 xz=p.xz;
    float t=_Time.y;
-   float gust=noise(xz*.11+float2(-t*.025,0));
-   float fetch=noise(xz*float2(.35,.17)+17);
-   float phase=noise(xz*.32)*3.1+gust*5;
-   float swell=dot(xz,float2(.80,.39))+phase-t*.61;
-   float ripples=dot(xz,float2(2.31,1.67))+phase+sin(swell)*1.4-t*1.10;
-   float chop=dot(xz,float2(-1.96,4.87))+noise(xz*.47+19)*5+t*1.58;
-   float capillary=dot(xz,float2(6.7,3.8))+sin(chop)*.9+phase-t*2.15;
-   float2 slope=float2(.032,.016)*cos(swell)+float2(.063,.046)*cos(ripples);
-   slope+=float2(-.030,.068)*cos(chop)+float2(.033,.019)*cos(capillary);
-   float3 n = normalize(float3(-slope.x,1,-slope.y));
-   float3 view = GetWorldSpaceNormalizeViewDir(p);
-   float fresnel = .07+.38*pow(1-saturate(dot(view,n)),3);
-   float shallows = exp2(-shore*(.66+.85*gust));
-   float3 body = lerp(float3(.003,.012,.026),float3(.021,.078,.099),shallows);
-   float glints = smoothstep(.12,.88,.25*sin(ripples)+.50*sin(chop)+.25*sin(capillary))*(.14+.86*fetch);
-   Light sun = GetMainLight();
-   float3 sky = max(SampleSH(reflect(-view,n)),float3(.085,.14,.19));
-   float3 lit = body*(.45+.55*sun.color+FrontierLocalIrradiance(p,n)) + sky*fresnel*.33;
-   lit += (.015+.025*shallows)*glints*sun.color;
-   return half4(lit,1);
+   float2 current=float2(dot(xz,float2(.89,.46)),dot(xz,float2(-.46,.89)));
+   // The colour field stays anchored to the basin. Wide, slowly displaced
+   // reflection bands carry the motion. There is no crossing grid of pin lights.
+   float basin=noise(xz*.036+21);
+   float shoal=exp2(-shore*(.28+.19*basin));
+   float depth=smoothstep(.22,.80,.69*basin+.31*noise(current*float2(.055,.105)+37));
+   float plume=noise(xz*.14+float2(2.4*basin,depth))*.68+noise(current*float2(.21,.32)+27)*.32;
+   float3 body=lerp(float3(.005,.017,.038),float3(.016,.052,.072),.70*depth+.30*plume);
+   float3 inlet=lerp(float3(.014,.049,.069),float3(.031,.105,.113),smoothstep(.20,.80,plume));
+   body=lerp(body,inlet,shoal*(.57+.28*basin));
+   float bend=noise(current*.087+float2(12,t*.019));
+   float2 uv=current*float2(.057,.42)+float2(.67*bend,1.48*bend)-float2(t*.012,t*.071);
+   float wave=noise(uv);
+   float lee=smoothstep(.18,.86,noise(current*.072+48));
+   float shoulder=smoothstep(.49,.81,wave)*(.26+.52*lee);
+   float2 fineUV=current*float2(.14,.92)+float2(bend,2.1*wave)-float2(0,t*.12);
+   float fine=noise(fineUV);
+   float filtered=1-smoothstep(.16,.50,max(fwidth(fineUV.x),fwidth(fineUV.y)));
+   float distort=noise(current*.22+31);
+   float2 filmUV=current*float2(.24,1.16)+float2(.53*wave,1.76*distort+.48*bend)-float2(.026,.084)*t;
+   float film=noise(filmUV);
+   float crest=exp2(-17*abs(film-(.43+.16*basin)));
+   float streak=(smoothstep(.60,.86,fine)*.32+crest*(.27+.34*lee))*(.32+.68*wave)*filtered;
+   float3 n=normalize(float3((wave-.5)*.11,1,(fine-.5)*.044));
+   Light sun=GetMainLight();
+   float3 sky=max(SampleSH(reflect(-GetWorldSpaceNormalizeViewDir(p),n)),float3(.095,.15,.20));
+   float3 light=.58+.37*sun.color+FrontierLocalIrradiance(p,n);
+   float3 water=body*light+sky*(.031+.082*shoulder)+float3(.024,.038,.045)*streak;
+   float2 toEye=GetWorldSpaceNormalizeViewDir(p).xz;
+   float foot=distanceToPier(xz);
+   float warp=.22*(wave-.5)+.09*(film-.5);
+   float reflected=1-smoothstep(.68,1.45,distanceToPier(xz-toEye*(1.85+warp))+.13*(fine-.5));
+   float contact=1-smoothstep(.70,1.46,foot+warp);
+   water*=1-.22*reflected-.30*contact;
+   float iceLight=1-smoothstep(.10,.48,abs(foot-1.10+warp));
+   return half4(water+float3(.011,.022,.025)*iceLight*(.3+.7*fine),1);
   }
 
-  // Precast slabs, inset perimeter drains and short painted loading marks.
-  float3 yardSurface(float2 uv, float2 halfSize, float grain) {
-   bool mine = _Role > 9.5;
-   bool hq = _Role < 8.5;
-   float cut = hq ? .32 : mine ? .24 : .15;
-   float2 p = uv * halfSize;
-   float2 side = halfSize - abs(p);
-   float diagonal = (2-cut-abs(uv.x)-abs(uv.y)) / length(1/halfSize);
-   float edge = min(diagonal,min(side.x,side.y));
-   float aa = max(fwidth(edge),.015);
-   float rim = smoothstep(.16-aa,.16+aa,edge);
-   float gutter = 1-smoothstep(.04,.04+aa,abs(edge-.38));
-   // Fabricated modules have long service seams. Fine wind streaks collect on
-   // the sheltered seam shoulders and the upwind edge of the pad.
-   float2 tileSize = mine ? float2(2.5,1.8) : float2(3.8,2.8);
-   float2 tile = p/tileSize;
-   float2 panel = floor(tile);
-   float2 cell = frac(tile);
-   float2 seamDistance = min(cell,1-cell)*tileSize;
-   float seam = min(seamDistance.x,seamDistance.y);
-   float seamAA = max(fwidth(p.x),fwidth(p.y));
-   float joint = 1-smoothstep(.018,.035+seamAA,seam);
-   float plateTone = .92+.12*hash(panel)+clamp(grain-1,-.65,.8)*.26;
-   float3 steel = mine ? float3(.057,.092,.113) : hq ? float3(.083,.121,.149) : float3(.070,.103,.124);
-   float3 slab = steel*plateTone*(1-.46*joint);
-   float2 wind = float2(dot(p,float2(.81,.59)),dot(p,float2(-.59,.81)));
-   float streak = noise(wind*float2(.26,3.8)+14);
-   float shoulder = 1-smoothstep(.03,.24,seam);
-   float drift = (1-smoothstep(.25,1.45,edge))*smoothstep(-.4,.8,uv.y-.35*uv.x);
-   float frost = smoothstep(.44,.82,streak)*(.08+.27*drift+.18*shoulder)*(1-joint);
-   slab = lerp(slab,float3(.25,.32,.36),frost);
-   // One small fastener at each corner anchors the panel at close zoom.
-   float bolt = length(seamDistance-.16);
-   slab *= 1-.34*(1-smoothstep(.035,.055+seamAA,bolt));
-   float stripe = 1-smoothstep(.08,.08+aa,abs(edge-.67));
-   float turn = min(abs(uv.x),abs(uv.y));
-   float2 markingAxis = side.x < side.y ? float2(0,1) : float2(1,0);
-   float along = dot(p,markingAxis);
-   float dash = smoothstep(.08,.18,frac(along/(mine ? 1.15 : 3.4)));
-   float mark = stripe * dash * (mine ? 1 : smoothstep(.40,.66,turn));
-   float3 paint = mine ? float3(.34,.245,.125) : float3(.33,.405,.43);
-   return lerp(lerp(float3(.033,.055,.070),slab,rim)*(1-.48*gutter),paint,mark*.78);
+  half4 waterPier(V v,float3 n) {
+   float above=v.shore.y, angle=v.shore.x, height=v.shore.w;
+   float3 p=v.p;
+   float2 steelUV=MapDetailPlane(p,n)*.32;
+   float grain=SAMPLE_TEXTURE2D(_DetailTex,sampler_DetailTex,steelUV).g;
+   float grainTone=clamp(grain/max(_DetailVariantGain.w,.02),.38,1.64);
+   float2 vertical=float2(angle*8,above);
+   float runoff=noise(float2(dot(p.xz,float2(2.34,1.62)),above*.27));
+   float bodyTone=.84+.16*grainTone+.09*(runoff-.5);
+   float3 color=float3(.065,.092,.106)*bodyTone;
+   // Recessed casting joints on the shaft; a bolted shoe bears on the deck.
+   float seam=abs(frac((above-1.7)/2.6+.5)-.5)*2.6;
+   color*=1-.32*(1-smoothstep(.029,.059+fwidth(above),seam));
+   float cap=smoothstep(height-1.35,height-.66,above);
+   color=lerp(color,float3(.079,.102,.113)*grainTone,cap);
+   float2 bolt=float2((frac(vertical.x+.5)-.5)*.65,above-(height-.34));
+   color*=1-.45*(1-smoothstep(.043,.068+fwidth(above),length(bolt)))*cap;
+   // A narrow wet line, dark blue ice core and opaque hoarfrost above it.
+   float grit=noise(p.xz*4.1+above*2.7);
+   float band=noise(float2(above*5.2+runoff*1.5,dot(p.xz,float2(.79,.43))));
+   float crust=saturate(v.shore.z+.33*(runoff-.5)+.18*(grit-.5));
+   float splash=(1-smoothstep(.62,1.78,above-.41*runoff))*.24;
+   color*=1-splash;
+   float refrozen=smoothstep(.16,.88,above+.26*(runoff-.5));
+   float3 glaze=lerp(float3(.035,.117,.15),float3(.24,.36,.39),refrozen);
+   float fracture=abs(frac(above*4.2+.63*runoff+.16*grit)-.5);
+   float stratum=(1-smoothstep(.045,.12+fwidth(above)*4.2,fracture))*smoothstep(.12,.64,crust);
+   glaze*=.80+.26*band+.16*grit-.18*stratum;
+   float wetLine=1-smoothstep(.05,.20,abs(above-.11-.085*runoff));
+   glaze=lerp(glaze,float3(.027,.076,.098),wetLine*.56);
+   float rim=smoothstep(.50,.73,crust)*(1-smoothstep(.99,1.42,above-.34*runoff));
+   color=lerp(color,glaze,smoothstep(.10,.72,crust));
+   color+=float3(.067,.080,.079)*rim*smoothstep(.45,.76,.55*band+.45*grit);
+   Light sun=GetMainLight();
+   float3 light=SampleSH(n)+sun.color*(.24+.74*saturate(dot(n,sun.direction)))+FrontierLocalIrradiance(p,n);
+   return half4(FrontierSurface(color*light,n,p,sun,lerp(.23,.53,crust),0),1);
   }
+
+  #include "PolarYard.hlsl"
 
   // Plate sizes and tread pitch are measured on the steel, including the slope.
   float3 deckSurface(float3 world, float3 normal, float grain, bool ramp, out float frost) {
@@ -234,6 +255,7 @@ Shader "Spacewars/NereidaSurface"
 
   half4 frag(V v):SV_Target {
    float3 n=normalize(v.n);
+   if(_Role>10.5) return waterPier(v,n);
    // Flush artwork samples the exact underlying plane, including macro/variant phase.
    float shore=coastDistance(v.p.xz);
    if(_Role>3.5 && _Role<4.5) return openWater(v.p,shore);
@@ -329,7 +351,7 @@ Shader "Spacewars/NereidaSurface"
    }
    if(_Role>7.5) {
     float2 halfSize=float2(length(TransformObjectToWorldDir(float3(1,0,0),false)),length(TransformObjectToWorldDir(float3(0,0,1),false)));
-    color=yardSurface(TransformWorldToObject(v.p).xz,halfSize,grain);
+    color=PolarYardSurface(TransformWorldToObject(v.p).xz,halfSize,grain,_Role);
    }
    if (_LandingCount>0 && n.y>.7) landingFinish(v.p.xz,grain,color,snow);
    float3 gradient=ddx(grain)*ddx(v.p)+ddy(grain)*ddy(v.p);

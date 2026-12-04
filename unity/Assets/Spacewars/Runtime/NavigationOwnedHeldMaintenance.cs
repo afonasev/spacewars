@@ -41,10 +41,11 @@ namespace Spacewars.Runtime
         private bool PrepareResultHeldPrefix(PreparedResultBatch c,NavigationRetentionBudget.Scope scope)
         {
             if(!ObserveResultReissue(c))return false;
+            bool hasHeld=ResultHasHeldActor(c);
             using(NavStorageScratch.Reserve(scope.OwnedReservation(),RebindStagingScratchBound(c.Actors.Length,c.HeldRows.Length,navigationGeometry.Obstacles.Count))){
                 for(int i=0;i<c.HeldRows.Length;i++){
                     ref var row=ref c.HeldRows[i];var f=row.Replacement.FailureSource;if(f.Actor==null)continue;var old=c.Identities[f.Id];
-                    if(old==ResultHeldIdentity(c,f,false)||old==ResultHeldIdentity(c,f,true))continue;
+                    if(MatchesHeldIdentity(old,hasHeld?ResultHeldIdentity(c,f):""))continue;
                     row.Changed=true;c.HeldCount++;c.ExtraOperations=checked(c.ExtraOperations+1);if(!f.Held&&f.Mobility==long.MaxValue)return false;
                     NavLocation location=default;using(EnterTransport()){
                         if(!ResultBatchSourceCurrent(c))return false;
@@ -112,10 +113,11 @@ namespace Spacewars.Runtime
                     }
                 }
                 if(!ObserveResultReissue(c))return false;
+                bool hasHeld=ResultHasHeldActor(c);
                 using(NavStorageScratch.Reserve(scope.OwnedReservation(),RebindStagingScratchBound(actors,goals,navigationGeometry.Obstacles.Count))){
                     for(int i=0;i<c.HeldRows.Length;i++){
                         ref var row=ref c.HeldRows[i];var f=row.Replacement.FailureSource;if(f.Actor==null)continue;var old=c.Identities[f.Id];
-                        if(old==ResultHeldIdentity(c,f,false)||old==ResultHeldIdentity(c,f,true))continue;
+                        if(MatchesHeldIdentity(old,hasHeld?ResultHeldIdentity(c,f):""))continue;
                         row.Changed=true;c.HeldCount++;if(!f.Held&&f.Mobility==long.MaxValue)return false;
                         NavLocation location=default;using(EnterTransport()){
                             if(!ResultBatchSourceCurrent(c))return false;

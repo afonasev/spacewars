@@ -47,6 +47,11 @@ namespace Spacewars.Presentation
             scroll.style.minHeight = 0;
             card.Add(scroll);
 
+            var classicRotation = OrbitalTheme.Text("СКМ + движение мыши влево или вправо — поворот камеры", "orbital-muted");
+            scroll.Add(classicRotation);
+            var classicBaseCycle = OrbitalTheme.Text("R — следующая база", "orbital-muted");
+            scroll.Add(classicBaseCycle);
+
             var image = new Image { name = "controls-help-image", scaleMode = ScaleMode.ScaleToFit };
             image.style.width = Length.Percent(100);
             image.style.flexShrink = 0;
@@ -60,6 +65,7 @@ namespace Spacewars.Presentation
 
             var alternativeSheet = BuildAlternativeKeyboardSheet();
             scroll.Add(alternativeSheet);
+
 
             var equivalents = OrbitalTheme.Text("", "orbital-muted");
             equivalents.name = "help-controller-equivalents";
@@ -88,6 +94,7 @@ namespace Spacewars.Presentation
                 bool keyboard = selected == Titles.Length - 1;
                 bool showAlternative = keyboard && previewAlternative;
                 layouts.style.display = keyboard ? DisplayStyle.Flex : DisplayStyle.None;
+                classicRotation.style.display = classicBaseCycle.style.display = keyboard && !showAlternative ? DisplayStyle.Flex : DisplayStyle.None;
                 alternativeSheet.style.display = showAlternative ? DisplayStyle.Flex : DisplayStyle.None;
                 MarkSelected(layoutButtons[0], !previewAlternative);
                 MarkSelected(layoutButtons[1], previewAlternative);
@@ -177,6 +184,7 @@ namespace Spacewars.Presentation
             AddBinding(keyboard, layout.Stop.ToString(), "Стоп");
             AddBinding(keyboard, layout.Hold.ToString(), "Удерживать позицию");
             AddBinding(keyboard, "Home / Tab", "Сброс камеры / большая карта");
+            AddBinding(keyboard, "R", "Следующая база");
             AddBinding(keyboard, "Esc", "Отмена / пауза");
             AddBinding(keyboard, "1–9", "Выбор группы · повтор ведёт камеру к группе");
             AddBinding(keyboard, "Ctrl / Shift + 1–9", "Назначить группу");
@@ -187,6 +195,7 @@ namespace Spacewars.Presentation
             AddBinding(mouse, "ПКМ", "Контекстный приказ / отмена режима атаки");
             AddBinding(mouse, "Shift + приказ", "Добавить в цепочку");
             AddBinding(mouse, "Колесо", "Масштаб");
+            AddBinding(mouse, "СКМ + движение влево или вправо", "Поворот камеры");
             AddBinding(mouse, "Край экрана", "Движение камеры");
 
             return sheet;

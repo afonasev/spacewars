@@ -96,6 +96,7 @@ namespace Spacewars.Simulation
         public IReadOnlyList<NavLayerSurface> Surfaces { get; private set; }
         public IReadOnlyList<NavLayerPortal> Portals { get; private set; }
         public IReadOnlyList<NavPartitionSeam> Seams { get; private set; }
+        internal bool TryGetSurface(string id,out NavLayerSurface surface)=>bySurface.TryGetValue(id,out surface);
         public double SurfaceCost(string surfaceId) => bySurface.TryGetValue(surfaceId, out var surface)
             ? surface.DistanceCost : throw new ArgumentException("Unknown partition surface.", nameof(surfaceId));
         public bool TryLocate(NavPoint point, NavClearanceProfile clearance, out NavLocation location)

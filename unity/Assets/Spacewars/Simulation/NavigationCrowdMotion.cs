@@ -195,6 +195,9 @@ namespace Spacewars.Simulation
             private readonly ReadOnlySpan<int> offsets, peers;
             private readonly bool useX;
             private readonly double origin, width;
+            private readonly int columns, rows, words;
+            private readonly double left, bottom, cellWidth, cellDepth;
+            private readonly Span<int> masks, expanded, lastBucket;
             internal ReachStripes(NavMotionBody[] bodies, double horizon, Span<int> offsets, Span<int> peers)
             {
                 this = default;
@@ -218,6 +221,31 @@ namespace Spacewars.Simulation
                 double extent = useX ? x1 - x0 : z1 - z0;
                 // Include the rounding margin used by IndexedPairBoundary.
                 width = Math.Max(2 * (maxRadius + maxSpeed * horizon) + 1e-6, extent / (offsets.Length - 2));
+                // Widely separated armies can overlap on one axis. Store their
+                // two-dimensional candidate sets in the same bounded scratch.
+                words = (bodies.Length + 31) / 32;
+                int availableCells = (peers.Length - bodies.Length) / words;
+                columns = Math.Min(8, 1 + (int)((x1 - x0) / width));
+                rows = Math.Min(availableCells / columns, Math.Min(8, 1 + (int)((z1 - z0) / width)));
+                if (columns >= 3 && rows >= 3)
+                {
+                    left = x0; bottom = z0;
+                    cellWidth = Math.Max(width, (x1 - x0) / (columns - 1));
+                    cellDepth = Math.Max(width, (z1 - z0) / (rows - 1));
+                    masks = peers.Slice(0, columns * rows * words);
+                    masks.Clear();
+                    expanded = peers.Slice(masks.Length, bodies.Length);
+                    lastBucket = offsets.Slice(0, 2);
+                    lastBucket[0] = -1;
+                    for (int i = 0; i < bodies.Length; i++)
+                    {
+                        int cx = Column(bodies[i].Position.X), cz = Row(bodies[i].Position.Z);
+                        for (int z = Math.Max(0, cz - 1); z <= Math.Min(rows - 1, cz + 1); z++)
+                            for (int x = Math.Max(0, cx - 1); x <= Math.Min(columns - 1, cx + 1); x++)
+                                masks[(z * columns + x) * words + i / 32] |= 1 << (i % 32);
+                    }
+                    return;
+                }
                 int bins = (int)(extent / width) + 1;
                 if (bins <= 2 || bins >= offsets.Length) return;
                 offsets = offsets.Slice(0, bins + 1);
@@ -239,9 +267,31 @@ namespace Spacewars.Simulation
                 this.offsets = offsets;
                 this.peers = peers;
             }
+            private int Column(double x) => Math.Min(columns - 1, (int)((x - left) / cellWidth));
+            private int Row(double z) => Math.Min(rows - 1, (int)((z - bottom) / cellDepth));
             private int Bin(NavPoint p) => (int)(((useX ? p.X : p.Z) - origin) / width);
             internal ReadOnlySpan<int> Around(NavPoint p)
             {
+                if (!masks.IsEmpty)
+                {
+                    int cell = Row(p.Z) * columns + Column(p.X);
+                    if (lastBucket[0] != cell)
+                    {
+                        int count = 0;
+                        for (int w = 0; w < words; w++)
+                        {
+                            uint bits = unchecked((uint)masks[cell * words + w]);
+                            while (bits != 0)
+                            {
+                                expanded[count++] = w * 32 + NavQueryGrid.LowestSetBit(bits);
+                                bits &= bits - 1;
+                            }
+                        }
+                        lastBucket[0] = cell;
+                        lastBucket[1] = count;
+                    }
+                    return expanded.Slice(0, lastBucket[1]);
+                }
                 if (offsets.IsEmpty) return default;
                 int k = Bin(p);
                 return peers.Slice(offsets[k], offsets[k + 1] - offsets[k]);
@@ -304,11 +354,11 @@ namespace Spacewars.Simulation
             Span<int> offsets = stackalloc int[128];
             Span<int> peers = stackalloc int[3 * indexedRows];
             var stripes = new ReachStripes(bodies, horizon, offsets, peers);
+            Span<byte> componentFlags = stackalloc byte[bodies.Length <= 1024 ? bodies.Length : 0];
+            ClassifyCrowdComponents(bodies, labels, counts, componentFlags);
             bool handled=false;
             for(int root=0;root<bodies.Length;root++)if(labels[root]==root){
-                if(activeIslands&&!ComponentHasActive(bodies,labels,root))continue;
-                bool overflow=false;for(int i=0;i<bodies.Length;i++)if(labels[i]==root&&(bodies[i].Active||bodies[i].Potential)&&counts[i]<0){overflow=true;break;}
-                if(!overflow)continue;
+                if(!HasOverflowingComponent(bodies,labels,counts,root,activeIslands,componentFlags))continue;
                 handled=true;
                 if(!safe||!TryComponentRatio(bodies,stripes,neighbors,labels,originalSpeeds,profile,dt,root,out double ratio))continue;
                 bool scaleSafe=true;
@@ -320,11 +370,10 @@ namespace Spacewars.Simulation
             // The row scratch was used transiently by the bounded order statistic.
             // Rebuild every exact row once after all initial components were handled.
             RebuildNeighbors(bodies,stripes,neighbors,counts,profile,dt);
+            ClassifyCrowdComponents(bodies, labels, counts, componentFlags);
             bool restored=false;
             for(int root=0;root<bodies.Length;root++)if(labels[root]==root){
-                if(activeIslands&&!ComponentHasActive(bodies,labels,root))continue;
-                bool overflow=false;for(int i=0;i<bodies.Length;i++)if(labels[i]==root&&(bodies[i].Active||bodies[i].Potential)&&counts[i]<0){overflow=true;break;}
-                if(!overflow)continue;
+                if(!HasOverflowingComponent(bodies,labels,counts,root,activeIslands,componentFlags))continue;
                 for(int i=0;i<bodies.Length;i++)if(labels[i]==root&&(bodies[i].Active||bodies[i].Potential))bodies[i].Speed=originalSpeeds[i];
                 restored=true;
             }
@@ -369,6 +418,35 @@ namespace Spacewars.Simulation
             reclaimed|=ReclaimIncidentCapacity(bodies,stripes,counts,originalSpeeds,profile,dt);
             if(reclaimed)RebuildNeighbors(bodies,stripes,neighbors,counts,profile,dt);
         }
+
+        private const byte ActiveComponent = 1, OverflowingComponent = 2;
+
+        private static void ClassifyCrowdComponents(NavMotionBody[] bodies,int[] labels,int[] counts,Span<byte> flags)
+        {
+            if(flags.IsEmpty)return;
+            flags.Clear();
+            for(int i=0;i<bodies.Length;i++){
+                int root=labels[i];
+                if((uint)root>=(uint)flags.Length)continue;
+                ref readonly var body=ref bodies[i];
+                if(body.Active)flags[root]|=ActiveComponent;
+                if((body.Active||body.Potential)&&counts[i]<0)flags[root]|=OverflowingComponent;
+            }
+        }
+
+        private static bool HasOverflowingComponent(NavMotionBody[] bodies,int[] labels,int[] counts,
+            int root,bool activeIslands,ReadOnlySpan<byte> flags)
+        {
+            if(!flags.IsEmpty){
+                byte required=activeIslands?(byte)(OverflowingComponent|ActiveComponent):OverflowingComponent;
+                return (flags[root]&required)==required;
+            }
+            if(activeIslands&&!ComponentHasActive(bodies,labels,root))return false;
+            for(int i=0;i<bodies.Length;i++)
+                if(labels[i]==root&&(bodies[i].Active||bodies[i].Potential)&&counts[i]<0)return true;
+            return false;
+        }
+
         // Neighbor overflow bounds the general avoidance search. A unit with a clear
         // forward sweep can use its original pace for that one straight proposal.
         // ResolveJoint still tests every pair of actual swept hulls before commit.
@@ -806,7 +884,7 @@ namespace Spacewars.Simulation
             if(!a.Active||a.Speed<=0)return result;
             if(count<0){result.Overflow=true;return result;}
             bool pure=clearance is NavCrowd production&&production.StableSelectClearance;
-            bool stable=pure;
+            bool stable=clearance is NavCrowd queryOwner && queryOwner.CanShareSelectQueries;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             stable&=!DisableSelectClearanceReuseForQa;
 #endif

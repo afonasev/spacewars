@@ -167,6 +167,39 @@ namespace Spacewars.Tests.EditMode
                 s.Crowd.Step(Dt);Assert.Greater(receiver.Position.X,-3.48,"initiator physically displaces the own-order receiver");Assert.AreSame(route,receiver.route);Assert.AreEqual(cursor,receiver.routeIndex,"no own cursor advancement on yield-only frame");Assert.AreEqual(goal,receiver.Goal);Assert.True(receiver.Moving);Assert.AreEqual(outcome,receiver.Outcome);Assert.IsEmpty(Actor(s,3).Route);Assert.False(Actor(s,3).Moving);
             }finally{Destroy(s);}
         }
+        [Test] public void IncompleteCooperativeTurnKeepsReceiversAvailableOwnStep()
+        {
+            var s=Chain();try{
+                var receiver=Actor(s,2);var from=receiver.Position;
+                var intermediate=new NavPoint(from.X,4);var goal=new NavPoint(from.X,8);
+                receiver.Heading=Math.PI/2;
+                Assert.True(s.Crowd.SetRoute(2,goal,new[]{intermediate,goal}));
+                var bodies=s.Crowd.Units.Select(actor=>new NavMotionBody{
+                    Id=actor.Id,Position=actor.Position,Target=actor.Id==2?intermediate:actor.Goal,
+                    Heading=actor.Heading,Speed=actor.Speed,Radius=actor.Radius,TurnSpeed=actor.TurnSpeed,
+                    OwnMoving=actor.Moving,OwnRouteIndex=actor.routeIndex,Active=actor.Moving,Potential=!actor.Moving
+                }).ToArray();
+                var proposals=bodies.Select(b=>new NavMotionProposal{Position=b.Position,Heading=b.Heading}).ToArray();
+                var own=new NavPoint(from.X,from.Z+receiver.Speed*Dt);
+                proposals[1].Position=own;
+                proposals[1].Velocity=new NavPoint(0,receiver.Speed);
+                var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                typeof(NavCrowd).GetMethod("BuildIndex",flags).Invoke(s.Crowd,null);
+                Assert.True(((INavMotionClearance)s.Crowd).ClearMotion(1,own));
+                NavCrowdMotion.ResolveJoint(bodies,proposals,Dt);
+                Assert.AreEqual(own,proposals[1].Position,"The own step must survive the initial joint check.");
+
+                var activate=typeof(NavCrowd).GetMethod("ActivateYieldChainsCore",flags);
+                var activated=(bool)activate.Invoke(s.Crowd,new object[]{Dt,bodies,proposals,new int[3],new int[3],new[]{2,2,2},false});
+
+                Assert.False(activated,"The proposed chain needs to turn and the receiver already has a safe own step.");
+                Assert.AreEqual(own,proposals[1].Position);
+                Assert.AreEqual(goal,receiver.Goal);
+                Assert.True(receiver.Moving);
+                Assert.AreEqual(bodies[2].Position,proposals[2].Position);
+                Assert.False(bodies[2].Yielding);
+            }finally{Destroy(s);}
+        }
         [Test] public void PaidFrameContainsAllChainScratchAndStaleHoldCannotPublish()
         {
             var s=Chain();try{var budget=s.PhysicalHostBudget;long baseline=budget.PhysicalBytes;Assert.True(budget.TryOpenScope(NavigationPreparationKind.Admission,73,0,out var scope));using(scope){var f=NavPreparedCrowdStep.Create(s.Crowd,3,scope.OwnedReservation());try{

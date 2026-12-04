@@ -27,7 +27,7 @@ namespace Spacewars.Presentation
         [SurfaceSetting("Construction aprons","Building margin","Optional margin beyond the built-in lower foundation platform; visual only.","m",0,1.5f,.05f)] public float apronMargin=0;
         [SurfaceSetting("Construction aprons","Marking width","Width of perimeter dashes and corner brackets.","m",.03f,.2f,.01f)] public float apronMarkWidth=.07f;
         [SurfaceSetting("Construction aprons","Concrete value","Neutral apron concrete brightness before scene lighting.","ratio",.2f,.8f,.01f)] public float apronConcreteValue=.43f;
-        [SurfaceSetting("Construction aprons","Surface height","Flush technical apron elevation above terrain; no collision.","m",.02f,.15f,.01f)] public float apronHeight=.04f;
+        [SurfaceSetting("Construction aprons","Surface height","Flush technical apron elevation above terrain; no collision.","m",ConstructionApronMesh.MinimumDeckHeight,.15f,.01f)] public float apronHeight=.04f;
         [SurfaceSetting("Construction aprons","Прозрачность захвата","Непрозрачность заливки всей площадки цветом захватывающего игрока; бетон и разметка остаются видны.","ratio",0,1,.01f)] public float captureFillOpacity=.72f;
         [SurfaceSetting("Textures","Relief slope limit","Maximum micro-normal slope; prevents dark derivative spikes while retaining fine relief.","ratio",.05f,.8f,.05f)] public float reliefSlopeLimit=.35f;
         [SurfaceSetting("Textures","Earth tile","World-space size of one earth texture tile.","m",1,20,.25f)] public float earthTile=7;

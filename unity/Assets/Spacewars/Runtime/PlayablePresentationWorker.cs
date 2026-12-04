@@ -53,7 +53,9 @@ namespace Spacewars.Runtime
                 for (int i = 0; i < players.Length; i++) {
                     var view = input.Players[i];
                     CompleteRows(view);
-                    if (view.Owner != input.CompletedOwner && input.Trails.Length > 0) {
+                    if (input.Primary?.HasTrailSource(input.Trails, view.Vision) == true)
+                        view = view.WithVisibleTrails(input.Primary.GroundTrails);
+                    else if (view.Owner != input.CompletedOwner && input.Trails.Length > 0) {
                         if (!filtered.TryGetValue(view.Vision, out var visible)) {
                             visible = GroundTrailJournal.FilterVisible(input.Trails, view.Vision);
                             filtered.Add(view.Vision, visible);

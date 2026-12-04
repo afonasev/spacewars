@@ -88,7 +88,12 @@ namespace Spacewars.Runtime
             {
                 // Validate/admit all ground effects first; no air mutation occurs on a refused ground transaction.
                 var groundCommand=RecipientCommand(command,ground);
-                if(spatial){if(!navigation.Crowd.Locate(command.Target,0,out var location)||command.TargetLocation.HasValue&&!command.TargetLocation.Value.Equals(location))return PlayableCommandStatus.InvalidTarget;groundCommand=groundCommand.WithResolvedLocation(location);}
+                if(spatial)
+                {
+                    if(!OrbitalRepairNanobots.TryLocate(profile,command.Target,command.TargetLocation,out var location))
+                        return PlayableCommandStatus.InvalidTarget;
+                    groundCommand=groundCommand.WithResolvedLocation(location);
+                }
                 PlayableCommandStatus status;
                 if(command.Mode==PlayableOrderMode.Append)status=AppendTactical(groundCommand,out message);
                 else status=ApplyTacticalPrepared(groundCommand,out message,out _);

@@ -288,7 +288,7 @@ namespace Spacewars.Runtime
                 if(b.Kind==PlayableBuildingKind.Factory){AdvanceFactoryRelease(b,dt);continue;}
                 if(!TryFactoryExit(b,order.Kind,out var spawn))continue;
                 // Owner-thread transaction: there is no published gap between reserve and living population.
-                if(!TrySpawnProduced(spawn,b.HasRally?(NavPoint?)b.Rally:null,b.Owner,order.Kind))continue;
+                if(!TrySpawnProduced(spawn,b.HasRally?(NavPoint?)b.Rally:null,b.Owner,order.Kind,RallySurface(b)))continue;
                 Sound(PlayableSoundKind.ProductionComplete,b.Position,order.Kind,b.Owner,true,notificationPoint:spawn);b.Orders.RemoveAt(0);
             }
         }

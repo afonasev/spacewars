@@ -36,6 +36,7 @@ namespace Spacewars.Presentation
             bridgeMaterial.SetFloat("_Role",7);
             waterMaterial=new Material(Resources.Load<Shader>("NereidaSurface"));
             waterMaterial.SetFloat("_Role",4);
+            waterMaterial.SetVector("_PierLayout",NereidaBridgePiers.WaterLayout(Map));
             var coast=NereidaCoast.Build(Map,out var projection);
             owned.Add(coast);
             foreach(var m in new[]{iceMaterial,snowMaterial,rockMaterial,steelMaterial,rampMaterial,bridgeMaterial,waterMaterial}) {
@@ -46,14 +47,36 @@ namespace Spacewars.Presentation
             material=new Material(Shader.Find("Universal Render Pipeline/Lit"));owned.Add(material);
             material.SetFloat("_Smoothness",.18f);
             Prism("Open water (not traversable)",Map.Box(0,-288,-288,288,288),-Map.WaterDepth-.1,-Map.WaterDepth,Water);
+            var driftMaterial = new Material(Resources.Load<Shader>("NereidaDriftIce"));
+            owned.Add(driftMaterial);
+            var pierCenters = NereidaBridgePiers.Positions(Map);
+            var pierMaterial = new Material(steelMaterial);
+            pierMaterial.SetFloat("_Role",11);
+            owned.Add(pierMaterial);
+            NereidaBridgePiers.Build(transform,Map,pierCenters,pierMaterial,owned);
             foreach(var s in Map.VisibleSupports) {
                 bool ramp=System.Linq.Enumerable.Contains(Map.Ramps,s);
                 Color color=s.IsBridge?Road:s.Id.StartsWith("home")?Snow:s.Id.StartsWith("terrace")?new Color(.26f,.31f,.34f):Ice;
                 if(ramp)color=Road;
                 // Bridge bottom is the deck underside; never extrude a wall through the underpass.
                 double bottom=s.IsBridge?Map.MiddleHeight-Map.DeckThickness:-Map.WaterDepth;
-                bool shelf = s.SurfaceId == "ice";
-                var shoreMesh = shelf ? NereidaShelfMesh.Build(Map,s,(float)bottom) : null;
+                Mesh shoreMesh = null;
+                if (s.SurfaceId == "ice")
+                {
+                    var driftIce = new NereidaDriftIce(Map,s,pierCenters);
+                    shoreMesh = NereidaShelfMesh.Build(Map,s,(float)bottom,driftIce);
+                    var fragments = driftIce.Finish();
+                    if (fragments != null)
+                    {
+                        owned.Add(fragments);
+                        var waterDetail = new GameObject("ice-flotsam/"+s.Id);
+                        waterDetail.transform.SetParent(transform,false);
+                        waterDetail.AddComponent<MeshFilter>().sharedMesh = fragments;
+                        var renderer = waterDetail.AddComponent<MeshRenderer>();
+                        renderer.sharedMaterial = driftMaterial;
+                        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    }
+                }
                 Prism(s.Id,s.Bounds,bottom,s.Height,color,s.HeightAt,ramp,shoreMesh);
             }
             for(int q=0;q<4;q++) {
@@ -91,7 +114,7 @@ namespace Spacewars.Presentation
             }
             var detailCatalog=Resources.Load<ModelDetailCatalog>("ModelDetail/Nereida");
             if(detailCatalog)foreach(var filter in GetComponentsInChildren<MeshFilter>(true)){
-                if(!ModelDetailCatalog.IsModeled("Nereida",filter.name))continue;var row=detailCatalog.Find(filter.sharedMesh);if(row==null)continue;
+                if(filter.GetComponent<ModelDetailLod>() || !ModelDetailCatalog.IsModeled("Nereida",filter.name))continue;var row=detailCatalog.Find(filter.sharedMesh);if(row==null)continue;
                 var renderer=filter.GetComponent<MeshRenderer>();var detail=filter.gameObject.AddComponent<ModelDetailLod>();
                 detail.Configure(new Renderer[]{renderer},new[]{filter.sharedMesh},new[]{row.normal},new[]{row.far},filter.sharedMesh.bounds);
                 detail.ConfigureSelectionBounds(row.compactBounds);detail.MarkCatalogBound();filter.gameObject.AddComponent<ModelDetailCameraBinding>().Bind(detail);
@@ -159,9 +182,9 @@ namespace Spacewars.Presentation
             double labX,labZ,labW,labD,serviceX,serviceZ,serviceW,serviceD,padX,padZ;
             switch(q) {
                 case 0: labX=125;labZ=114;labW=8;labD=26;serviceX=80;serviceZ=125;serviceW=12;serviceD=7;padX=82;padZ=82;break;
-                case 1: labX=117;labZ=124;labW=15;labD=14;serviceX=126;serviceZ=82;serviceW=7;serviceD=14;padX=83;padZ=85;break;
+                case 1: labX=117;labZ=124;labW=15;labD=14;serviceX=126;serviceZ=100;serviceW=7;serviceD=14;padX=83;padZ=85;break;
                 case 2: labX=124;labZ=117;labW=10;labD=22;serviceX=83;serviceZ=126;serviceW=16;serviceD=6;padX=85;padZ=82;break;
-                default:labX=116;labZ=123;labW=18;labD=12;serviceX=126;serviceZ=85;serviceW=6;serviceD=15;padX=83;padZ=85;break;
+                default:labX=116;labZ=123;labW=18;labD=12;serviceX=126;serviceZ=100;serviceW=6;serviceD=15;padX=83;padZ=85;break;
             }
             Bar("Station laboratory",q,labX,labZ,labW,labD,7,Map.HomeHeight+3.5,Road);
             // Authored architecture stays wholly above the existing laboratory footprint.
@@ -219,17 +242,9 @@ namespace Spacewars.Presentation
         {
             // Flush artwork: it neither raises terrain nor introduces colliders/blockers.
             // q-specific wind tongues interrupt the repeated lower-arm silhouette visually.
-            double[][] shapes;
-            switch(q) {
-                case 0: shapes=new[]{new double[]{-15,64,-10,68,-6,77,-5,90,-9,86,-13,73},new double[]{8,106,15,101,15,118,11,132,7,127,10,116}};break;
-                case 1: shapes=new[]{new double[]{-15,102,-8,109,1,115,9,126,3,127,-6,118,-15,111},new double[]{9,65,15,60,15,82,11,91,7,87,10,77}};break;
-                case 2: shapes=new[]{new double[]{-15,62,-6,68,4,79,7,92,3,96,0,85,-8,77,-15,74},new double[]{-13,119,-6,126,1,136,-9,132,-15,124}};break;
-                default:shapes=new[]{new double[]{-15,87,-9,80,-4,73,2,67,7,69,1,78,-4,82,-10,92},new double[]{6,102,15,107,15,128,10,135,8,124,10,113}};break;
-            }
-            for(int j=0;j<shapes.Length;j++) {
-                var points=new List<NavPoint>();var xy=shapes[j];for(int i=0;i<xy.Length;i+=2)points.Add(Map.Point(q,xy[i],xy[i+1]));
-                Prism("Snow drift/"+q+"/"+j,new NavObstacle(new NavPolygon(points)),.015,.025,Snow);
-            }
+            var shapes=Map.SnowDrifts(q);
+            for(int j=0;j<shapes.Count;j++)
+                Prism("Snow drift/"+q+"/"+j,shapes[j],.015,.025,Snow);
         }
         private void BuildIceFractures(int q)
         {

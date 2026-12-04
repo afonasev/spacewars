@@ -66,6 +66,8 @@ namespace Spacewars.Presentation
                 (float)(point.Z/map.HalfExtent+.5));
         }
 
+        void BindMirrorFinish() => cityMaterial.SetTexture("_MirrorSteel",Resources.Load<Texture2D>("Environment/MirrorSteel"));
+
         void CreateDeafMirror(DeafMirrorMap map)
         {
             // The existing three-variant surface shader also binds the shared fog mask.
@@ -81,6 +83,7 @@ namespace Spacewars.Presentation
                 cityMaterial.SetTexture("_Steel"+suffix,Resources.Load<Texture2D>("Environment/NullDock/Steel"+variant));
             }
             cityMaterial.SetTexture("_MirrorDistricts",MirrorDistricts);
+            BindMirrorFinish();
             cityMaterial.SetTexture("_CityFinishMap",Resources.Load<Texture2D>("Environment/WesternLunarRidge"));
             cityMaterial.SetTexture("_LunarPad",Resources.Load<Texture2D>("Environment/NaturalFrontier/Concrete"));
             cityMaterial.SetTexture("_LunarPadB",Resources.Load<Texture2D>("Environment/NaturalFrontier/Concrete-b"));
@@ -303,6 +306,29 @@ namespace Spacewars.Presentation
             return mesh;
         }
 
+        const float MirrorDeckTop=.05f;
+        static float MirrorSillLength(float across) =>
+            Mathf.Lerp(2,3.4f,Mathf.Clamp01(Mathf.Min(across,1-across)/.05f));
+
+        static float MirrorBridgeTop(DeafMirrorMap map,NavPoint p)
+        {
+            foreach(var deck in map.Bridges){
+                if(p.X<deck.MinX || p.X>deck.MaxX || p.Z<deck.MinZ-3.4 || p.Z>deck.MaxZ+3.4)continue;
+                if(deck.Contains(p))return MirrorDeckTop;
+                float across=(float)((p.X-deck.MinX)/(deck.MaxX-deck.MinX));
+                float reach=MirrorSillLength(across);
+                var vertices=deck.Footprint.Vertices;
+                for(int i=0;i<vertices.Count;i++){
+                    var a=vertices[i];var b=vertices[(i+1)%vertices.Count];
+                    if(a.X==b.X)continue;
+                    double z=a.Z+(b.Z-a.Z)*(p.X-a.X)/(b.X-a.X);
+                    float offset=(float)Math.Abs(p.Z-z);
+                    if(offset<=reach)return Mathf.Lerp(MirrorDeckTop,.018f,offset/reach);
+                }
+            }
+            return 0;
+        }
+
         // Surface roles shared with AntennaCitySurface.shader.
         const int MirrorDeckRole=-3, MirrorAbutmentRole=-4;
 
@@ -311,7 +337,7 @@ namespace Spacewars.Presentation
             var deck=new Color(.42f,.46f,.49f);
             var edge=new Color(.28f,.31f,.33f);
             var collar=new Color(.59f,.50f,.38f);
-            field.Add(TerrainMesh.Prism(bridge,-1.2,.05),deck,MirrorDeckRole);
+            field.Add(TerrainMesh.Prism(bridge,-1.2,MirrorDeckTop),deck,MirrorDeckRole);
             // Interpolate along the actual skewed banks, including on the rotated bridge.
             var corners=bridge.Footprint.Vertices.OrderBy(p=>p.X).ThenBy(p=>p.Z).ToArray();
             Vector3 DeckCorner(NavPoint point,float height)=>new Vector3((float)point.X,height,(float)point.Z);
@@ -324,8 +350,7 @@ namespace Spacewars.Presentation
             foreach(int bank in new[]{0,1}){
                 var outward=Vector3.forward*(bank==0?-1:1);
                 Vector3 Toe(float across){
-                    float corner=Mathf.Clamp01(Mathf.Min(across,1-across)/.05f);
-                    return DeckPoint(across,bank,.018f)+outward*Mathf.Lerp(2,3.4f,corner);
+                    return DeckPoint(across,bank,.018f)+outward*MirrorSillLength(across);
                 }
                 float previous=0;
                 foreach(float across in new[]{.05f,.95f,1f}){
@@ -404,30 +429,21 @@ namespace Spacewars.Presentation
                 var vertices=pad.Inner.Footprint.Vertices;
                 // Flush anchors sit just inside the concrete, clear of the build sockets.
                 foreach(var vertex in vertices){
-                    var bolt=new Vector3((float)(vertex.X*.92+pad.Center.X*.08),.055f,(float)(vertex.Z*.92+pad.Center.Z*.08));
+                    var bolt=new Vector3((float)(vertex.X*.92+pad.Center.X*.08),(float)pad.Height+ConstructionApronMesh.YardJoint,(float)(vertex.Z*.92+pad.Center.Z*.08));
                     field.FlatRect(bolt,mine?.24f:.38f,mine?.24f:.38f,new Color(.34f,.35f,.35f),4);
                 }
                 if(mine){
-                    var sill=new Vector3((float)pad.Center.X,.062f,(float)vertices.Min(v=>v.Z)+.42f);
+                    var sill=new Vector3((float)pad.Center.X,(float)pad.Height+ConstructionApronMesh.YardPaint,(float)vertices.Min(v=>v.Z)+.42f);
                     field.FlatRect(sill,2.1f,.48f,new Color(.38f,.36f,.33f),4);
                     foreach(float dx in new[]{-.92f,.92f}){
-                        var at=sill+Vector3.right*dx+Vector3.up*.018f;
+                        var at=sill+Vector3.right*dx+Vector3.up*(ConstructionApronMesh.YardInset-ConstructionApronMesh.YardPaint);
                         field.Strip(at,at+Vector3.forward*2.5f,.20f,new Color(.67f,.64f,.56f),2);
-                    }
-                }else if(pad.Kind==PlayableBuildingKind.Headquarters){
-                    // The corner yards enter from the map centre, along the north–south service road.
-                    float side=pad.Center.Z>=0?-1:1;
-                    float approach=(float)(pad.Inner.MaxZ-pad.Center.Z);
-                    foreach(float dx in new[]{-2.35f,2.35f}){
-                        var start=new Vector3((float)pad.Center.X+dx,.066f,(float)pad.Center.Z+side*(approach+2.0f));
-                        var end=start-Vector3.forward*side*5.1f;
-                        field.Strip(start,end,.40f,new Color(.83f,.83f,.73f),4);
                     }
                 }
                 for(int i=0;i<vertices.Count;i+=2){
                     var a=vertices[i];var b=vertices[(i+1)%vertices.Count];
-                    var start=new Vector3((float)a.X,.045f,(float)a.Z);
-                    var end=new Vector3((float)b.X,.045f,(float)b.Z);
+                    var start=new Vector3((float)a.X,(float)pad.Height+ConstructionApronMesh.YardPaint,(float)a.Z);
+                    var end=new Vector3((float)b.X,(float)pad.Height+ConstructionApronMesh.YardPaint,(float)b.Z);
                     field.Strip(Vector3.Lerp(start,end,.18f),Vector3.Lerp(start,end,.60f),mine?.18f:.22f,
                         mine?new Color(.88f,.67f,.34f):new Color(.73f,.78f,.81f),4);
                 }

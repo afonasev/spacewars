@@ -130,7 +130,7 @@ namespace Spacewars.Tests.PlayMode
                 runtime = Get<PlayableRuntime>("runtime");
                 Assert.That(runtime, Is.Not.Null);
                 Assert.That(View.ProfileId, Is.EqualTo("unity-owner-research-queue-u6-v1"));
-                Assert.That(View.ProfileRevision, Is.EqualTo(28));
+                Assert.That(View.ProfileRevision, Is.EqualTo(29));
                 var profile = Get<PlayableProfile>("profile");
                 var map = (NereidaMap)profile.AuthoredMap;
                 Assert.True(profile.UsesRecastGroundRoutes);
@@ -164,11 +164,24 @@ namespace Spacewars.Tests.PlayMode
                     b.Phase == ConstructionPhase.Ready),120,"ordinary factory construction");
                 var factory = View.Buildings.Single(b => b.Owner == View.Owner && b.Kind == PlayableBuildingKind.Factory);
                 int[] Army() => View.Entities.Where(e => e.Owner == View.Owner && e.Health > 0).OrderBy(e => e.Id).Select(e => e.Id).ToArray();
+                var bridge = new NavLocation(crossing,"bridge/"+q);
+                foreach (var destination in new[]{new NavLocation(crossing,"ice"),bridge})
+                {
+                    Send(PlayableCommandKind.SetRally,new[]{factory.Id},destination);
+                    yield return Wait(() => View.Buildings.Single(b=>b.Id==factory.Id).PrivateState.RallySurface==destination.SurfaceId,
+                        40,"factory accepts rally on "+destination.SurfaceId);
+                }
                 for (int count = 2; count <= 4; count++)
                 {
                     yield return Wait(() => View.Credits >= profile.CopyData().tankCreditCost,120,"credits for tank " + count);
                     Send(PlayableCommandKind.QueueTank,new[] { factory.Id });
                     yield return Wait(() => Army().Length >= count,120,"ordinary tank production " + count);
+                    if (count==2)
+                    {
+                        int produced=Army().Last();
+                        yield return Wait(() => View.Entities.Any(e=>e.Id==produced && e.Location?.SurfaceId==bridge.SurfaceId),
+                            100,"produced tank follows flag to bridge deck");
+                    }
                 }
                 int[] upper = Army().Take(2).ToArray();
                 int[] lower = Army().Skip(2).Take(2).ToArray();

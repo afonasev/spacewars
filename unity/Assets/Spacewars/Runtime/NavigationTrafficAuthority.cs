@@ -107,7 +107,17 @@ namespace Spacewars.Runtime
             LastTrafficDispatchStage=1;if(terrain==null&&!HasTraffic)return null;
             LastTrafficDispatchStage=2;if(!TryPrepareAnswerNamesBatch(out var names,false,true))return false;
             using(names){
-                var required=RequiresTrafficFrame(names);if(!required.HasValue){LastTrafficDispatchStage=3;return false;}if(!required.Value){LastTrafficDispatchStage=4;return null;}
+                var required=RequiresTrafficFrame(names);if(!required.HasValue){LastTrafficDispatchStage=3;return false;}
+                if(!required.Value){
+                    LastTrafficDispatchStage=4;
+                    if(motionAuthority==null)return null;
+                    // Bound movement needs the complete frame even with no
+                    // passage. Keep the qualified answer names when they are
+                    // still current; the caller recaptures changed answers.
+                    if(PrepareOwnedReadyArrivals())return false;
+                    using(EnterTransport())if(!AnswerNamesSourceCurrent(names))return null;
+                    return TryPublishOwnedResultBatch(names,dt,true,requireTrafficFrame:true)??false;
+                }
                 // Ready-arrival PLAN publication emits work for a later Host.Service;
                 // it cannot be projected as an answer from that future service stage.
                 // End this maintenance dispatch before any corridor install or motion.

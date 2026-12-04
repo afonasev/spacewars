@@ -1,0 +1,371 @@
+{
+  "schema": 2,
+  "baseline": "v0.6.23",
+  "balance_reviewed": true,
+  "entries": [
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На Термальном разломе базы стоят на верхних плато, а ретранслятор находится в низине. К переправе ведут расширенные спуски.",
+      "en": "On Thermal Rift, bases occupy the upper plateaus and the relay sits in the valley. Broader ramps lead to the crossing.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На Термальном разломе склоны обрамляют уступы сланца под снегом.",
+      "en": "Snow-covered slate ledges line the slopes on Thermal Rift.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-rift-slate.png",
+          "source_commit": "962fc05ed572def6652611109c90b4e97939994a",
+          "ru": "Сланцевый уступ Термального разлома",
+          "en": "A slate ledge on Thermal Rift"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Служебные дороги соединяют оба плато Термального разлома, а площадки зданий получили покрытие.",
+      "en": "Service roads connect both Thermal Rift plateaus, and building sites are paved."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Одиночный игрок на Термальном разломе начинает у спуска, ближе к центральному проходу.",
+      "en": "A solo player on Thermal Rift starts near the descent toward the central passage."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Фланговые шахты и аванпосты Термального разлома освободили прямой проход через карту.",
+      "en": "Thermal Rift flank mines and outposts now leave the direct crossing clear."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На Нереиде у берегов качаются обломки льда.",
+      "en": "Broken ice drifts along Nereida’s shores."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Мосты Нереиды опираются на вмёрзшие в лёд опоры, а закрытые берега гасят волну.",
+      "en": "Nereida’s bridges rest on ice-bound piers, and sheltered shores have calmer water.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-nereida-water.png",
+          "source_commit": "9d4db27a1aad96f4a68e15f07c80aac02947a37a",
+          "ru": "Лёд у опор моста Нереиды",
+          "en": "Ice around a Nereida bridge pier"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На Нереиде расчищены подходы и обзор вокруг шахт.",
+      "en": "Mine approaches and sightlines are clearer on Nereida.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-nereida-mines.png",
+          "source_commit": "ffc5a19b0e6e29af6b5e119b6ae7ea7d37ef5dc8",
+          "ru": "Площадки и подходы на Нереиде",
+          "en": "Sites and approaches on Nereida"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "С въездов к лунным штабам убраны две полосы разметки.",
+      "en": "Two painted strips were removed from the lunar headquarters entrances."
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Если видимую команде машину заслоняет укрытие, её скрытая часть обводится цветом владельца.",
+      "en": "When cover blocks a vehicle visible to the team, its hidden portion is outlined in its owner’s color.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-cover.png",
+          "source_commit": "962fc05ed572def6652611109c90b4e97939994a",
+          "ru": "Контур танка под мостом Нереиды",
+          "en": "A tank outlined beneath a Nereida bridge"
+        }
+      ]
+    },
+    {
+      "category_ru": "Бой",
+      "category_en": "Combat",
+      "ru": "Орбитальные мины учитывают выбранный ярус поля боя и высоту под мостами.",
+      "en": "Orbital mines respect the targeted battlefield level and clearance under bridges."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Приказы наземным подразделениям сохраняют выбранный ярус, в том числе при смешанном выделении.",
+      "en": "Ground orders preserve the targeted level, including for mixed selections."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Задавайте общую точку сбора для нескольких производственных зданий.",
+      "en": "Set one rally point for multiple production buildings.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Подкрепления учитывают просвет под настилами при выходе к точке сбора.",
+      "en": "Reinforcements account for clearance under decks on the way to their rally point."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Исправлены остановки наземных групп при смене маршрута и в плотном строю.",
+      "en": "Fixed ground groups stalling during route changes and in dense formations.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "По своим юнитам проще попасть курсором при одиночном выборе.",
+      "en": "Friendly units are easier to click when selecting one unit."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Клавиша R по очереди переводит камеру к своим базам.",
+      "en": "Press R to cycle the camera through your bases."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Горячие клавиши и поворот камеры работают в режиме зрителя.",
+      "en": "Camera hotkeys and rotation work in spectator mode."
+    },
+    {
+      "category_ru": "Управление",
+      "category_en": "Controls",
+      "ru": "Колесо командных сигналов остаётся открытым при управлении мышью без геймпада.",
+      "en": "The team signal wheel stays open with mouse controls when no gamepad is connected."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Маркер приказа ложится на видимую поверхность поля боя.",
+      "en": "Order markers sit on the visible battlefield surface."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Прицел орбитальной способности показывает, когда точка недоступна.",
+      "en": "Orbital targeting shows when a position is invalid."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Уведомления выравниваются по краю миникарты и оставляют место карточке выбранного объекта.",
+      "en": "Notifications align with the minimap and leave room for the selected object card."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Единые шевроны исследований видны в центре науки, карточках юнитов и обзоре зрителя.",
+      "en": "Research chevrons are consistent across the science center, unit cards, and spectator HUD."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В обзоре зрителя обновлены значки улучшений и способностей.",
+      "en": "Upgrade and ability icons were refreshed in the spectator HUD."
+    },
+    {
+      "category_ru": "Повторы",
+      "category_en": "Replays",
+      "ru": "Игра автоматически сохраняет последний матч, в том числе при досрочном выходе.",
+      "en": "The game automatically saves the latest match, including when you leave early.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Повторы",
+      "category_en": "Replays",
+      "ru": "Из итогов просмотра можно вернуться к выбранной записи в библиотеке повторов.",
+      "en": "From replay results, return to the selected recording in the replay library."
+    },
+    {
+      "category_ru": "Повторы",
+      "category_en": "Replays",
+      "ru": "Пауза, шкала перемотки и время помещаются под кнопками скорости.",
+      "en": "Pause, the seek bar, and the time display fit below the speed buttons.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-replay-hud.png",
+          "source_commit": "d14b045ca9eec13c515994d19bb687dbde3dfdcd",
+          "ru": "Перемотка в интерфейсе повтора",
+          "en": "Seeking in the replay HUD"
+        }
+      ]
+    },
+    {
+      "category_ru": "Повторы",
+      "category_en": "Replays",
+      "ru": "Кадры заранее загружаются и декодируются в фоне для более плавного просмотра на повышенной скорости.",
+      "en": "Frames are prefetched and decoded in the background for smoother fast playback."
+    },
+    {
+      "category_ru": "Повторы",
+      "category_en": "Replays",
+      "ru": "Подготовка рельефа и следов техники распределяется между кадрами при переходе к другому времени.",
+      "en": "Terrain and vehicle track preparation is spread across frames when seeking."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Следы техники зависят от верхнего покрытия. Грунт, перенесённый на плиты, постепенно исчезает.",
+      "en": "Vehicle tracks follow the top surface. Loose material carried onto paving gradually fades."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Прожекторы штаба стабильнее освещают землю при повороте камеры.",
+      "en": "Headquarters floodlights illuminate the ground more consistently as the camera turns."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Подвижные рабочие прожекторы освещают площадку вокруг бронированных аванпостов.",
+      "en": "Moving work lights sweep the area around armored outposts.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-outpost-lights.png",
+          "source_commit": "fc4afe696499ea08e29eab52074bf447bc69a65a",
+          "ru": "Рабочие прожекторы аванпоста",
+          "en": "Outpost work lights"
+        }
+      ]
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Прожекторы боевых башен освещают подходы за пределами площадки.",
+      "en": "Combat tower floodlights illuminate approaches beyond the platform.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.24-tower-lights.png",
+          "source_commit": "0ecb628ce19bdbbfcb10b35b6bc7fd9f2153724d",
+          "ru": "Прожектор башни освещает подход",
+          "en": "A tower floodlight illuminates the approach"
+        }
+      ]
+    },
+    {
+      "category_ru": "Производительность",
+      "category_en": "Performance",
+      "ru": "Сокращена нагрузка от записи матча, расчёта союзного обзора и отрисовки следов техники.",
+      "en": "Reduced work for match recording, allied visibility, and vehicle track rendering."
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Пулемётная турель. Дальность огня",
+      "en": "Machine-gun turret firing range",
+      "balance": {
+        "before": 9.5,
+        "after": 10.5,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Панцирь. Дальность огня",
+      "en": "Pantsir firing range",
+      "balance": {
+        "before": 10,
+        "after": 11,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Игла. Дальность огня",
+      "en": "Igla firing range",
+      "balance": {
+        "before": 10,
+        "after": 11,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Шквал. Базовая дальность",
+      "en": "Shkval base range",
+      "balance": {
+        "before": 12,
+        "after": 13,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Шквал. Дальность с наведением",
+      "en": "Shkval guided range",
+      "balance": {
+        "before": 16,
+        "after": 17,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Ремонтная вышка. Дальность ремонта",
+      "en": "Repair tower repair range",
+      "balance": {
+        "before": 7,
+        "after": 8,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Скат. Дальность ремонта",
+      "en": "Skat repair range",
+      "balance": {
+        "before": 6,
+        "after": 7,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    }
+  ]
+}

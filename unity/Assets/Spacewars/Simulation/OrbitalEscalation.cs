@@ -182,14 +182,16 @@ namespace Spacewars.Simulation
     {
         public const double DefaultTankBodies = 5;
 
-        public static bool Blocks(PlayableProfile profile, NavPoint point, NavPoint enemy, NavLocation? enemyLocation)
+        public static bool Blocks(PlayableProfile profile, NavPoint point, NavPoint enemy, NavLocation? enemyLocation, NavLocation? selected = null)
         {
             double x = point.X - enemy.X, z = point.Z - enemy.Z;
             double radius = profile.MineEnemyClearanceRadius;
             if (x*x + z*z > radius*radius) return false;
             var map = profile.AuthoredMap;
             if (map == null) return true;
-            if (!map.TryLocate(point, 0, out var mineLocation)) return false;
+            NavLocation mineLocation;
+            if (selected.HasValue) mineLocation = selected.Value;
+            else if (!map.TryLocate(point, 0, out mineLocation)) return false;
             if (enemyLocation.HasValue) return map.CompatibleCombatSurface(mineLocation, enemyLocation.Value);
             return map.TryLocate(enemy, 0, out var resolvedEnemy) && map.CompatibleCombatSurface(mineLocation, resolvedEnemy);
         }

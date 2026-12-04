@@ -17,7 +17,7 @@ namespace Spacewars.Presentation
         private bool abilityTargetValid;
         private string abilityTargetFailure;
         private double abilityCompletionUntil;
-        private NavPoint? abilityPreviousPoint;
+        private NavPoint? abilityPreviewPoint, abilityPreviousPoint;
         private int abilityPreviousTarget;
 
         private void EnsureAbilityTargetingHud()
@@ -79,9 +79,12 @@ namespace Spacewars.Presentation
         }
         private const string MineTooCloseMessage = "Слишком близко к врагу";
         private bool MineTooCloseToVisibleEnemy(NavPoint point)
-            => view.Entities.Any(unit => unit.Health>0 && !PlayableUnitRules.Aircraft(unit.Kind) &&
+        {
+            NavLocation? location=TryRepairTarget(point,out var at)?at:(NavLocation?)null;
+            return view.Entities.Any(unit => unit.Health>0 && !PlayableUnitRules.Aircraft(unit.Kind) &&
                 IsOpponent(unit.Owner) && view.Vision.IsVisible(unit.Position) &&
-                OrbitalMinePlacement.Blocks(profile,point,unit.Position,unit.Location));
+                OrbitalMinePlacement.Blocks(profile,point,unit.Position,unit.Location,location));
+        }
 
         private string AbilityTargetFeedback(NavPoint? point,int target,out bool valid)
         {
@@ -123,12 +126,39 @@ namespace Spacewars.Presentation
                 ReinforcementPreview(point.Value,out valid);
                 return valid?ReinforcementQuoteText():"Здесь нельзя разместить всю волну";
             }
-            if(scanTargetAbility==OrbitalAbilities.SystemFailure&&!view.Vision.IsVisible(point.Value))return "Сбой систем — только в текущем обзоре";
-            if(scanTargetAbility==2&&!view.Vision.IsVisible(point.Value))return "Установка мины — только в текущем обзоре";
-            if(scanTargetAbility==2&&MineTooCloseToVisibleEnemy(point.Value))return MineTooCloseMessage;
+            if(!double.IsFinite(point.Value.X)||!double.IsFinite(point.Value.Z)||
+                Math.Abs(point.Value.X)>profile.ArenaHalfExtent||Math.Abs(point.Value.Z)>profile.ArenaHalfExtent)
+                return "Точка за пределами карты";
+            if(scanTargetAbility==OrbitalAbilities.SystemFailure)
+            {
+                if(!view.Vision.IsVisible(point.Value))return "Сбой систем — только в текущем обзоре";
+                double radius=ScanData.orbitalSystemFailureRadius;
+                // Hidden buildings may still be affected. Only rule out an empty area when it is entirely observed.
+                bool fullyObserved=view.Vision.Sources.Any(source=>source.Radius>=radius&&
+                    SquaredDistance(source.Position,point.Value)<=Math.Pow(source.Radius-radius,2));
+                if(fullyObserved&&VisibleSystemFailureTargets(point.Value).Length==0)
+                    return "В области нет подходящих вражеских зданий";
+            }
+            if(scanTargetAbility==2)
+            {
+                if(!view.Vision.IsVisible(point.Value))return "Установка мины — только в текущем обзоре";
+                double radius=ScanData.orbitalMineModelRadius;
+                if(!TryRepairTarget(point.Value,out var surface)||!BattlefieldSurface.Free(profile,view.Geometry,point.Value,radius,surface))
+                    return "Здесь нет свободной поверхности для мины";
+                if(view.Buildings.Any(b=>b.Phase!=ConstructionPhase.Pending&&
+                    SquaredDistance(b.Position,point.Value)<Math.Pow(TerritoryRules.Radius(profile,b.Kind)+radius,2)))
+                    return "Место для мины занято зданием";
+                if(MineTooCloseToVisibleEnemy(point.Value))return MineTooCloseMessage;
+            }
             valid=true;
             return (scanTargetAbility==OrbitalAbilities.SystemFailure?"Два ближайших больших здания и все башни · радиус ":scanTargetAbility==2?"Радиус взрыва: ":"Радиус обзора: ")+TargetPreviewRadius.ToString("0.#")+" м";
         }
+        private static double SquaredDistance(NavPoint a,NavPoint b)
+        {
+            double x=a.X-b.X,z=a.Z-b.Z;
+            return x*x+z*z;
+        }
+
         private void UpdateAbilityTargetingHud()
         {
             EnsureAbilityTargetingHud();
@@ -137,20 +167,23 @@ namespace Spacewars.Presentation
             bool show=(scanTargeting||completed)&&CanOrbital&&!orbitalOpen&&!ResultsVisible&&!TacticalRosterOnly;
             abilityTargetHeader.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             abilityTargetControls.style.display=show&&scanTargeting?DisplayStyle.Flex:DisplayStyle.None;
-            if(!show){abilityHoveredTarget=0;return;}
+            if(!show){abilityHoveredTarget=0;abilityPreviewPoint=null;return;}
             var point=AbilityCursorPoint(out int target);
             if(target==0&&point.HasValue&&scanTargetAbility==OrbitalAbilities.ControlHack)target=HackTargetAt(point.Value);
             if(target==0&&point.HasValue&&BoostTargeting)target=BoostTargetAt(point.Value);
             if(target!=abilityPreviousTarget||point.HasValue!=abilityPreviousPoint.HasValue||point.HasValue&&abilityPreviousPoint.HasValue&&
                 (Math.Abs(point.Value.X-abilityPreviousPoint.Value.X)>double.Epsilon||Math.Abs(point.Value.Z-abilityPreviousPoint.Value.Z)>double.Epsilon))abilityTargetFailure=null;
-            abilityPreviousTarget=target;abilityPreviousPoint=point;abilityHoveredTarget=target;
+            abilityPreviousTarget=target;abilityPreviousPoint=abilityPreviewPoint=point;abilityHoveredTarget=target;
             string feedback=AbilityTargetFeedback(point,target,out abilityTargetValid);
+            if(abilityTargetFailure!=null)abilityTargetValid=false;
             if(!completed || scanTargetAbility!=OrbitalAbilities.Reinforcement)
                 abilityTargetIcon.SetId(scanTargetAbility,view.Orbital.ReinforcementQuote.Kind);
             abilityTargetTitle.text=OrbitalAbilities.Name(scanTargetAbility)+(completed?" · применено":" · выбор цели");
             abilityTargetStatus.text=completed?(MatrixTargeting?"Матрица активирована":NuclearTargeting?"Удар подтверждён":BoostTargeting?"Выработка ускорена":RepairNanobotsTargeting?"Зона ремонта активна":scanTargetAbility==OrbitalAbilities.Stasis?"Юниты заморожены":scanTargetAbility==OrbitalAbilities.Reinforcement?"Подкрепление прибывает":scanTargetAbility==OrbitalAbilities.SystemFailure?"Системы отключены":scanTargetAbility==OrbitalAbilities.ControlHack?"Контроль передан вам":scanTargetAbility==2?"Мина установлена":"Область сканируется"):
-                scanPendingSequence>=0?"Применение…":abilityTargetFailure??feedback;
-            abilityTargetStatus.style.color=completed||abilityTargetValid?OrbitalTheme.Cyan:OrbitalTheme.Amber;
+                scanPendingSequence>=0&&abilityTargetValid?"Применение…":abilityTargetFailure??feedback;
+            abilityTargetStatus.style.color=completed||abilityTargetValid?OrbitalTheme.Cyan:
+                point.HasValue?NuclearTargetArtwork.Style.invalidColor:OrbitalTheme.Amber;
+            abilityTargetHeader.style.borderLeftColor=abilityTargetStatus.style.color;
             string action=MatrixTargeting?"Активировать матрицу":NuclearTargeting?"Подтвердить удар":BoostTargeting?"Ускорить":RepairNanobotsTargeting?"Поставить зону":scanTargetAbility==OrbitalAbilities.Stasis?"Заморозить":scanTargetAbility==OrbitalAbilities.Reinforcement?"Призвать":scanTargetAbility==OrbitalAbilities.SystemFailure?"Отключить":scanTargetAbility==OrbitalAbilities.ControlHack?"Захватить":scanTargetAbility==2?"Установить":"Сканировать";
             abilityTargetApply.text=scanTargetPad?action:"ЛКМ — "+action;
             abilityTargetCancel.text=scanTargetPad?"Отменить":"ПКМ — отменить";
@@ -184,7 +217,7 @@ namespace Spacewars.Presentation
         }
         private void DrawHackTarget(MeshGenerationContext context)
         {
-            if(!scanTargeting||(scanTargetAbility!=OrbitalAbilities.ControlHack&&!BoostTargeting)||abilityHoveredTarget==0||mapOpen)return;
+            if(!scanTargeting||!abilityTargetValid||(scanTargetAbility!=OrbitalAbilities.ControlHack&&!BoostTargeting)||abilityHoveredTarget==0||mapOpen)return;
             var entity=view.Entities.FirstOrDefault(e=>e.Id==abilityHoveredTarget);
             var building=view.Buildings.FirstOrDefault(b=>b.Id==abilityHoveredTarget);
             if(entity==null&&building==null)return;

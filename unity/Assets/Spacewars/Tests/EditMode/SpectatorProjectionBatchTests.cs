@@ -33,6 +33,30 @@ namespace Spacewars.Tests.EditMode
             CollectionAssert.AreEqual(new long[]{1,10},published);
         }
 
+        [Test]
+        public void DeferredPrimaryTrailsRetainCapturedHistoryAndFog()
+        {
+            var domain = Create(8);
+            try
+            {
+                var journal = (GroundTrailJournal)typeof(PlayableDomain).GetField("groundTrails", Fields).GetValue(domain);
+                foreach (var owner in Frame(domain, true).Players)
+                {
+                    var unit = owner.Entities.First(e => e.Owner == owner.Owner);
+                    journal.Observe(unit.Id, unit.Kind, unit.Position, new NavPoint(unit.Position.X + .2, unit.Position.Z), 0, domain.Tick);
+                }
+                var expected = domain.PrimaryFrameSnapshot(9, RuntimeStatus.Running, false, Metrics, null, 7, false);
+                var actual = domain.PrimaryFrameSnapshot(9, RuntimeStatus.Running, false, Metrics, null, 7, true);
+                var history = domain.CapturePresentationTrails();
+                Assert.IsTrue(actual.HasTrailSource(history, actual.Vision));
+                journal.Expire(domain.Tick + 10000);
+                Assert.IsNotEmpty(expected.GroundTrails);
+                CollectionAssert.AreEqual(expected.GroundTrails, actual.GroundTrails);
+                Assert.AreNotSame(history, domain.CapturePresentationTrails());
+            }
+            finally { domain.DestroyOwnedNavigation(); }
+        }
+
         [TestCase(2),TestCase(8)] public void DetachedFramesMatchCurrentVisibilityAndReceiptOrder(int count)
         {
             var domain = Create(count);
@@ -65,6 +89,15 @@ namespace Spacewars.Tests.EditMode
                 foreach (var view in frames.Spectator.Players)
                     Assert.AreSame(view,frames.Offline.Views[view.OwnerId]);
                 CollectionAssert.AreEqual(receipts,frames.Offline.Receipts);
+                if (count == 8) {
+                    var owner = frames.Spectator.Players[0];
+                    var own = owner.Entities.First(e => e.Owner == owner.Owner);
+                    var allies = frames.Spectator.Players.Where(view => view.Team == owner.Team && view.Owner != owner.Owner)
+                        .Select(view => view.Entities.Single(e => e.Id == own.Id)).ToArray();
+                    Assert.AreEqual(3,allies.Length);
+                    Assert.AreNotSame(own,allies[0]);
+                    Assert.True(allies.All(row => ReferenceEquals(row,allies[0])));
+                }
             } finally { domain.DestroyOwnedNavigation(); }
         }
 
@@ -123,12 +156,52 @@ namespace Spacewars.Tests.EditMode
         }
         const BindingFlags Fields=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
         static readonly PlayableRuntimeMetrics Metrics=new PlayableRuntimeMetrics(0,0,0,0,0);
-        static PlayableDomain Create(int count)
+        static OfflineMatchConfiguration Configuration(int count)
         {
             var map=new CrimsonGroveMap();var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
             var roster=Enumerable.Range(0,count).Select(i=>new OfflineParticipant("owner-"+i,i+1,i%2+1,OfflineControl.Ai)).ToArray();
-            return new PlayableDomain(profile,71,map.Configuration(profile,838049288,roster));
+            return map.Configuration(profile,838049288,roster);
         }
+        static PlayableDomain Create(int count)
+        {
+            var configuration = Configuration(count);
+            return new PlayableDomain(configuration.Profile, 71, configuration);
+        }
+
+        [Test]
+        public void JournalBatchMatchesEightIndependentViewsWithVisibleTrails()
+        {
+            var authority = new PlayableAuthorityTick(Configuration(8), 71);
+            var domain = (PlayableDomain)typeof(PlayableAuthorityTick).GetField("domain", Fields).GetValue(authority);
+            try
+            {
+                var ids = authority.CaptureDiagnosticOwnerIds();
+                var history = (GroundTrailJournal)typeof(PlayableDomain).GetField("groundTrails", Fields).GetValue(domain);
+                foreach (string id in ids)
+                {
+                    var view = authority.ParticipantView(id);
+                    var actor = view.Entities.First(entity => entity.Owner == view.Owner);
+                    history.Observe(actor.Id, actor.Kind, actor.Position,
+                        new NavPoint(actor.Position.X + .25, actor.Position.Z), 0, domain.Tick);
+                }
+
+                var expected = ids.Select(authority.ParticipantView).ToArray();
+                Assert.That(expected.Any(view => view.GroundTrails.Count > 0));
+                long queries = GroundTrailJournal.VisibilityQueriesForTests;
+                var actual = authority.CaptureJournalViews();
+                Assert.AreEqual(queries, GroundTrailJournal.VisibilityQueriesForTests);
+                string JournalRows(PlayableSnapshot[] rows) => JsonConvert.SerializeObject(rows.Select(v =>
+                    new { v.OwnerId, v.Team, v.Credits, v.ExactCredits, v.IncomePerSecond, v.SettledIncome, v.Population,
+                        v.OwnerEliminated, v.Entities, v.Buildings, v.OwnerResearch, v.DiscoveredSites, v.Metrics, v.Failure }));
+                Assert.AreEqual(JournalRows(expected), JournalRows(actual));
+            }
+            finally
+            {
+                authority.Stop();
+                domain.DestroyOwnedNavigation();
+            }
+        }
+
         static PlayableSpectatorFrame Frame(PlayableDomain d,bool shared)
         {
             d.DisableProjectionBatchForTests=!shared;

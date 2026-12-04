@@ -58,7 +58,29 @@ namespace Spacewars.Presentation
                 ValidateInspection();
                 return;
             }
-            if(spectatorMode){ownerFrame=localBinding!=null?runtime.OfflineFrame:null;spectatorFrame=lanHost?.LocalSpectator == true ? runtime.NetworkObserverFrame : runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);view=spectatorFrame?.Perspective(spectatorPerspective);ValidateInspection();}else {ownerFrame=matchSetup?.Participants!=null?runtime.OfflineFrame:null;view=ownerFrame!=null?ownerFrame.Views[LocalOwnerId]:runtime.Latest;}
+            if (spectatorMode)
+            {
+                ownerFrame = localBinding != null ? runtime.OfflineFrame : null;
+                spectatorFrame = lanHost?.LocalSpectator == true ? runtime.NetworkObserverFrame :
+                    runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+                view = spectatorFrame?.Perspective(spectatorPerspective);
+                ValidateInspection();
+                return;
+            }
+
+            ownerFrame = matchSetup?.Participants != null ? runtime.OfflineFrame : null;
+            view = ownerFrame != null ? ownerFrame.Views[LocalOwnerId] : runtime.Latest;
+            if (LanMatch || view is not { OwnerEliminated: true, Outcome: PlayableMatchOutcome.Playing } ||
+                !runtime.EnableLocalDefeatObservation(view.OwnerId)) return;
+
+            var overview = runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId);
+            if (overview == null) return;
+            spectatorMode = true;
+            spectatorFrame = overview;
+            view = overview.Overview;
+            input.enabled = true;
+            selection.Clear();
+            ValidateInspection();
         }
         private void CreateSpectatorHud()
         {
@@ -121,14 +143,13 @@ namespace Spacewars.Presentation
             spectatorTooltip=new Label{name="spectator-tooltip",pickingMode=PickingMode.Ignore};spectatorTooltip.style.position=Position.Absolute;spectatorTooltip.style.backgroundColor=PanelColor;spectatorTooltip.style.paddingLeft=10;spectatorTooltip.style.paddingRight=10;spectatorTooltip.style.paddingTop=8;spectatorTooltip.style.paddingBottom=8;spectatorTooltip.style.maxWidth=300;spectatorTooltip.style.whiteSpace=WhiteSpace.Normal;spectatorTooltip.style.fontSize=12;spectatorTooltip.style.display=DisplayStyle.None;root.Add(spectatorTooltip);
             UpdateSpectatorTableMode();
             spectatorTooltip.RegisterCallback<GeometryChangedEvent>(_=>PlaceSpectatorTooltip());
-            spectatorPanel.RegisterCallback<KeyDownEvent>(evt=>{if(evt.keyCode==KeyCode.Tab&&!ModalVisible()){ToggleMap();evt.StopImmediatePropagation();}},TrickleDown.TrickleDown);
         }
         private static VisualElement SpectatorRow(){var r=new VisualElement();r.style.flexDirection=FlexDirection.Row;r.style.alignItems=Align.Center;r.style.height=32;r.style.flexShrink=0;return r;}
         private static Label SpectatorCell(string text,float width){var l=new Label(text);l.style.width=width;l.style.minWidth=width;l.style.flexShrink=0;l.style.fontSize=11;l.style.marginLeft=0;l.style.marginRight=0;l.style.paddingLeft=8;l.style.unityTextAlign=TextAnchor.MiddleLeft;l.style.overflow=Overflow.Hidden;return l;}
         private VisualElement SpectatorIcons(float width){var e=new VisualElement();e.style.width=width;e.style.flexShrink=0;e.style.flexDirection=FlexDirection.Row;e.style.alignItems=Align.Center;e.style.overflow=Overflow.Hidden;return e;}
-        private void SpectatorIcon(VisualElement parent,string glyph,string tooltip,double progress=-1,string badge=null,bool unitPortrait=false)
+        private void SpectatorIcon(VisualElement parent,string glyph,string tooltip,double progress=-1,string badge=null,bool unitPortrait=false,bool markResearchUpgrade=false)
         {
-            SpectatorTile(parent,glyph).Update(glyph,tooltip,progress,badge,unitPortrait:unitPortrait);
+            SpectatorTile(parent,glyph).Update(glyph,tooltip,progress,badge,unitPortrait:unitPortrait,markResearchUpgrade:markResearchUpgrade);
         }
 
         private SpectatorIconTile SpectatorTile(VisualElement parent,string glyph)
@@ -157,10 +178,10 @@ namespace Spacewars.Presentation
                 focusable=true;style.width=SpectatorTileWidth-2;style.height=SpectatorUpgradeRowHeight;style.flexShrink=0;style.marginRight=2;
                 icon=new OrbitalGlyph(glyph){pickingMode=PickingMode.Ignore};icon.style.width=21;icon.style.height=22;Add(icon);
             }
-            internal void Update(string glyph,string text,double progress,string badge,bool unitCount=false,bool unitPortrait=false)
+            internal void Update(string glyph,string text,double progress,string badge,bool unitCount=false,bool unitPortrait=false,bool markResearchUpgrade=false)
             {
                 tooltip=text;overflow?.RemoveFromHierarchy();
-                if(icon.parent!=this)Insert(0,icon);icon.SetArtwork(glyph,fitSquarePortrait:unitPortrait||unitCount);
+                if(icon.parent!=this)Insert(0,icon);icon.SetArtwork(glyph,fitSquarePortrait:unitPortrait||unitCount,markResearchUpgrade:markResearchUpgrade);
                 if(progress>=0){
                     if(bar==null){bar=new VisualElement{pickingMode=PickingMode.Ignore};bar.style.position=Position.Absolute;bar.style.left=0;bar.style.bottom=0;bar.style.height=2;bar.style.backgroundColor=Amber;}
                     if(bar.parent!=this)Insert(1,bar);
@@ -296,7 +317,7 @@ namespace Spacewars.Presentation
             foreach(var order in research)
                 SpectatorIcon(upgrades,OrbitalPrecision.ResearchGlyph(order.Kind),
                     ResearchName(order.Kind)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,order.Kind,player.OwnerResearch,player.OwnerHealthMultiplier),
-                    order.Active?order.Progress:-1,order.Complete?"✓":null);
+                    order.Active?order.Progress:-1,markResearchUpgrade:RadialActionPresentation.ResearchUsesUpgradeMark(order.Kind));
             int perLine=SpectatorIconColumnWidth/SpectatorTileWidth;
             int lines=(research.Length+perLine-1)/perLine;
             upgrades.parent.style.height=Mathf.Max(32,lines*SpectatorUpgradeRowHeight+6);

@@ -132,7 +132,7 @@ Shader "Spacewars/BasaltCrownSurface"
  stone=FAMILY(Stone,sampler_StoneTex,uv,weights);
  sand=FAMILY(Sand,sampler_SandTex,uv,weights);
  dark=lerp(1,clamp(dark,.2,2.5),_DetailSettings.w);stone=lerp(1,clamp(stone,.2,2.5),_DetailSettings.w);sand=lerp(1,clamp(sand,.2,2.5),_DetailSettings.w);
- float3 albedo=dark*(a.x*_RoleTints[0].rgb+b.x*_RoleTints[4].rgb)+stone*(a.y*_RoleTints[1].rgb+b.y*_RoleTints[5].rgb)+sand*(a.z*_RoleTints[2].rgb+a.w*_RoleTints[3].rgb+b.z*_RoleTints[6].rgb);
+ float3 albedo=dark*(a.x*_RoleTints[0].rgb+b.x*_RoleTints[4].rgb)+stone*(a.y*_RoleTints[1].rgb+a.z*_RoleTints[2].rgb+b.y*_RoleTints[5].rgb)+sand*(a.w*_RoleTints[3].rgb+b.z*_RoleTints[6].rgb);
  float3 n=normalize(v.n);
  albedo=mineApron(albedo,stone,sand,v.p,smoothstep(.7,.9,n.y));
  albedo=dressedRoad(albedo,stone,sand,v.p,smoothstep(.7,.9,n.y));

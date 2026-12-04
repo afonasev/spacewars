@@ -105,7 +105,43 @@ namespace Spacewars.Input.Tests
                 Assert.AreEqual(minimap.worldBound.yMax-minimap.resolvedStyle.borderBottomWidth,label.worldBound.yMax,.5f,"Notification follows the minimap lower border when moved");
                 minimap.style.width=originalWidth;minimap.style.marginBottom=originalMargin;for(int i=0;i<3;i++)yield return null;
                 var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/match-event-focus/screens"));Directory.CreateDirectory(folder);
-                var prior=RenderTexture.active;RenderTexture.active=ui;var pixels=new Texture2D(w,h,TextureFormat.RGBA32,false);pixels.ReadPixels(new Rect(0,0,w,h),0,0);pixels.Apply();File.WriteAllBytes(Path.Combine(folder,"notification-field.png"),pixels.EncodeToPNG());RenderTexture.active=prior;UnityEngine.Object.DestroyImmediate(pixels);
+                void Capture(string name)
+                {
+                    var prior=RenderTexture.active;RenderTexture.active=ui;
+                    var pixels=new Texture2D(w,h,TextureFormat.RGBA32,false);
+                    pixels.ReadPixels(new Rect(0,0,w,h),0,0);pixels.Apply();
+                    File.WriteAllBytes(Path.Combine(folder,name+".png"),pixels.EncodeToPNG());
+                    RenderTexture.active=prior;UnityEngine.Object.DestroyImmediate(pixels);
+                }
+                Capture("notification-field");
+
+                // Reuse the rendered minimap frame as an overlay on the right, like the shared split-screen map.
+                Set("compactMap",null);
+                Set("sharedMapFrame",minimap);
+                root.Add(minimap);
+                minimap.style.position=Position.Absolute;
+                minimap.style.right=minimap.style.bottom=0;
+                for(int i=0;i<3;i++)yield return null;
+                Call("PositionMatchNotification");
+                for(int i=0;i<3;i++)yield return null;
+                float gap=(float)Notes.Settings(PlayableProfile.Default).notificationBottomPixels;
+                Assert.AreEqual(minimap.worldBound.xMin-gap,label.worldBound.xMax,.5f);
+                Assert.AreEqual(minimap.worldBound.yMax-minimap.resolvedStyle.borderBottomWidth,label.worldBound.yMax,.5f);
+                Assert.AreEqual(TextAnchor.MiddleRight,label.resolvedStyle.unityTextAlign);
+                Capture("notification-minimap-right");
+
+                var deck=Get<VisualElement>("armyRegion");
+                root.Add(deck);
+                deck.style.display=DisplayStyle.Flex;
+                deck.style.position=Position.Absolute;
+                deck.style.right=deck.style.bottom=0;
+                deck.style.width=originalWidth+80;
+                deck.style.height=60;
+                for(int i=0;i<3;i++)yield return null;
+                Call("PositionMatchNotification");
+                for(int i=0;i<3;i++)yield return null;
+                Assert.AreEqual(minimap.worldBound.xMin-gap,label.worldBound.xMax,.5f,"HUD overlap must preserve the minimap anchor");
+                Assert.LessOrEqual(label.worldBound.yMax,deck.worldBound.yMin-gap+.5f);
                 Assert.Null(Notes.Visible(Notes.Latest.ShownAt+3,PlayableProfile.Default));Assert.NotNull(Notes.Focus(false,Notes.Latest.ShownAt+4,PlayableProfile.Default));
             }finally{panel.targetTexture=null;Camera.targetTexture=null;ui.Release();background.Release();UnityEngine.Object.DestroyImmediate(ui);UnityEngine.Object.DestroyImmediate(background);}
         }

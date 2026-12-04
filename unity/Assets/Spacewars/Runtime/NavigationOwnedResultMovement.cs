@@ -99,7 +99,8 @@ namespace Spacewars.Runtime
             }
             foreach(var actor in c.Frame.After)if(MovementGoalCanBeReleased(actor)&&!pending.ContainsKey(actor.Id)&&!c.Allocating.ContainsKey(actor.Id)){
                 var ledger=c.NextLedger??c.Ledger;
-                for(int i=0;i<ledger.Capacity;i++)if(ledger.TryReadSlot(i,out long key,out var row)&&row.Entity==actor.Id){
+                int ledgerLimit=ledger.Count==0?0:ledger.SlotLimit;
+                for(int i=0;i<ledgerLimit;i++)if(ledger.TryReadSlot(i,out long key,out var row)&&row.Entity==actor.Id){
                     if(c.NextLedger==null)c.NextLedger=ResultBatchCopy(c,c.Ledger,scope);c.NextLedger.Remove(key);
                 }
                 if(!PrepareResultBatchPrune(c,scope))return false;

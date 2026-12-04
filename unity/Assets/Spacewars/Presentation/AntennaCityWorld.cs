@@ -44,7 +44,7 @@ namespace Spacewars.Presentation
             var outposts=pads.Where(p=>p.Kind==PlayableBuildingKind.Outpost).ToArray();
             foreach(var yard in map.Yards.Where(yard=>!outposts.Any(p=>yard.Contains(p.Center)))){
                 var v=yard.Footprint.Vertices;var a=v[0];var b=v[1];ground.Add(TerrainMesh.Prism(yard,0,.01),AntennaCityArchitecture.Graphite(art.yardValue),1,Math.Atan2(b.Z-a.Z,b.X-a.X),new NavPoint(v.Average(p=>p.X),v.Average(p=>p.Z)));}
-            foreach(var road in map.Streets)ground.Add(TerrainMesh.Prism(road,0,.012),AntennaCityArchitecture.Graphite(art.roadValue),0);
+            foreach(var road in map.Streets)ground.Add(TerrainMesh.Prism(road,0,.011),AntennaCityArchitecture.Graphite(art.roadValue),0);
             Emit("City textured streets and ground",ground.Finish("Nova City surfaces"));
             var markings=new CityMesh();
             AddCityRoadMarkings(markings,map);
@@ -171,7 +171,7 @@ namespace Spacewars.Presentation
         }
         static void CityApron(CityMesh batch,AntennaCityPads.Pad pad)
         {
-            var points=pad.Inner.Footprint.Vertices;var center=new Vector3((float)points.Average(p=>p.X),(float)pad.Height+.038f,(float)points.Average(p=>p.Z));
+            var points=pad.Inner.Footprint.Vertices;var center=new Vector3((float)points.Average(p=>p.X),(float)pad.Height+ConstructionApronMesh.YardPaint,(float)points.Average(p=>p.Z));
             if(pad.Kind==PlayableBuildingKind.Outpost){
                 var chalk=new Color(.63f,.68f,.69f);
                 var amber=new Color(.86f,.58f,.29f);

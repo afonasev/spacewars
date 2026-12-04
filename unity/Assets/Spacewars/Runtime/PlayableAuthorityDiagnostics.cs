@@ -10,6 +10,20 @@ namespace Spacewars.Runtime
         public PlayableAiOwnerCheckpoint[] CaptureDiagnosticCheckpoints()=>scheduler.Owners.Select(o=>o.Checkpoint).ToArray();
         public PlayableRepairCancellation[] DrainDiagnosticRepairCancellations()=>domain.DrainRepairCancellations();
         public PlayableSnapshot ParticipantView(string id)=>domain.PlayerSnapshot(sequence,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,seed,domain.OwnerFor(id));
+
+        internal PlayableSnapshot[] CaptureJournalViews()
+        {
+            var ids = domain.DiagnosticOwnerIds;
+            var views = new PlayableSnapshot[ids.Length];
+            var metrics = new PlayableRuntimeMetrics(0, 0, 0, 0, 0);
+            // A journal state row only uses owner-visible entity, building,
+            // economy and discovery fields. Share one fog refresh for the batch.
+            using (domain.BeginProjectionBatch(includesOverview:false))
+                for (int i = 0; i < ids.Length; i++)
+                    views[i] = domain.CapturePresentationView(sequence, RuntimeStatus.Running, false,
+                        metrics, null, seed, domain.OwnerFor(ids[i]), visionPrepared:i>0);
+            return views;
+        }
         // Detached live ledger, not the older policy-observation checkpoint. Read-only diagnostics.
         public AiBudgetState[] CaptureDiagnosticBudgets()=>scheduler.Owners.Select(o=>o.Budget.Capture()).ToArray();
         public AiBudgetState CaptureDiagnosticBudget(string ownerId)

@@ -42,7 +42,7 @@ namespace Spacewars.Presentation
             }
             foreach(var pad in pads){
                 // Small depth separation from existing road decals, not a raised gameplay level.
-                Vector3 P(NavPoint p)=>new Vector3((float)p.X,(float)pad.Height+.025f,(float)p.Z);
+                Vector3 P(NavPoint p)=>new Vector3((float)p.X,(float)pad.Height+ConstructionApronMesh.YardSlab,(float)p.Z);
                 var inner=pad.Inner.Footprint;var outer=pad.Outer.Footprint;
                 if(border){
                     for(int i=0;i<outer.Vertices.Count;i++){int j=(i+1)%outer.Vertices.Count;

@@ -555,6 +555,7 @@ namespace Spacewars.Presentation
             {
                 if (runtime.Result == null) MarkHostReplayExit(view?.Tick ?? runtime.Latest?.Tick ?? 0);
                 backgroundMatches.Add((lanHost, runtime, routeService, profile.NavigationRequestsPerFrame));
+                localReplaySave = null;
                 lanHost = null;
                 runtime = null;
                 routeService = null;
@@ -735,6 +736,7 @@ namespace Spacewars.Presentation
         {
             var coordinator = localCoordinator ?? this;
             if (coordinator.LanGuest?.LostAt.HasValue == true && open) return;
+            if (open && coordinator.ReturnFromResultOverview()) return;
             if (open && !coordinator.menuPaused) coordinator.lanMenuSeat = this;
             if (!open) coordinator.lanMenuSeat = null;
             coordinator.menuPaused = open;
@@ -820,14 +822,18 @@ namespace Spacewars.Presentation
                 }, "lan-manual-pause");
                 modalCard.Insert(modalCard.IndexOf(resumeButton) + 1, lanManualPause);
                 leaveObserverMatch = OrbitalTheme.Action("Выйти из матча", () => {
-                    lanHost?.LeaveLocalObserver();
-                    LanGuest?.LeaveSpectator();
+                    if (spectatorMode)
+                    {
+                        lanHost?.LeaveLocalObserver();
+                        LanGuest?.LeaveSpectator();
+                    }
                     LeaveNetworkMatch();
                 }, "lan-leave-observer");
                 modalCard.Add(leaveObserverMatch);
             }
             if (lanPauseBanner == null) return;
-            leaveObserverMatch.style.display = active && localMenu && spectatorMode ? DisplayStyle.Flex : DisplayStyle.None;
+            leaveObserverMatch.style.display = active && localMenu && (spectatorMode || SurrenderSeat.view?.OwnerEliminated == true &&
+                !(localCoordinator ?? this).localPresentations.Any(seat => seat.view?.OwnerEliminated == false)) ? DisplayStyle.Flex : DisplayStyle.None;
             lanPauseBanner.style.display = banner ? DisplayStyle.Flex : DisplayStyle.None;
             lanSignalPadHint.style.display = CanUseLanSignalMap && SeatPad?.added == true ? DisplayStyle.Flex : DisplayStyle.None;
             lanManualPause.style.display = active && localMenu && !lostHost && !waiting && state?.Author == null &&

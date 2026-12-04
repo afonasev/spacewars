@@ -6,6 +6,7 @@ Shader "Spacewars/AntennaCitySurface"
   _CityFinishMap("Baked district finish",2D)="gray"{}
   _CityWindowActivity("Observed window activity",2D)="black"{} _CityWindowBlend("Window fade",Float)=0
   _MirrorDistricts("Observatory district albedo and hard cover",2D)="white"{}
+  _MirrorSteel("Exposed steel regions",2D)="black"{}
   _LunarPad("Apron concrete",2D)="gray"{} _LunarPadB("Apron concrete B",2D)="gray"{} _LunarPadC("Apron concrete C",2D)="gray"{}
   _Steel("Steel",2D)="gray"{} _SteelB("Steel B",2D)="gray"{} _SteelC("Steel C",2D)="gray"{}
   _IndustrialFinish("Steel and concrete highlights",Vector)=(.18,24,.03,12)
@@ -46,6 +47,7 @@ Shader "Spacewars/AntennaCitySurface"
    TEXTURE2D(_FogMask);SAMPLER(sampler_FogMask);
    TEXTURE2D(_Concrete);SAMPLER(sampler_Concrete);TEXTURE2D(_ConcreteB);TEXTURE2D(_ConcreteC);
    TEXTURE2D(_MirrorDistricts);SAMPLER(sampler_MirrorDistricts);
+   TEXTURE2D(_MirrorSteel);
    TEXTURE2D(_LunarPad);TEXTURE2D(_LunarPadB);TEXTURE2D(_LunarPadC);
    TEXTURE2D(_Steel);TEXTURE2D(_SteelB);TEXTURE2D(_SteelC);
    CBUFFER_START(UnityPerMaterial)
@@ -124,6 +126,7 @@ Shader "Spacewars/AntennaCitySurface"
      float3 base=SRGBToLinear(i.color.rgb);
     #endif
     float3 emission=0;
+    float polish=i.role.x>1.5?.60:.20;
     #if defined(SPACEWARS_CITY_WINDOWS) && defined(SPACEWARS_CITY_FINISH)
      float resurfaced=0;
     #endif
@@ -211,6 +214,22 @@ Shader "Spacewars/AntennaCitySurface"
       float worn=shoulder*exposed*smoothstep(.27,.64,patchiness);
       col*=1+uncovered*(.08*dust*(1-exposed)-.23*worn+.07*smoothstep(.65,1.50,elevation));
       col*=1+1.55*dot(n.xz,float2(.60,-.80));
+      float cover=1-uncovered;
+      if(cover>0){
+       float steel=SAMPLE_TEXTURE2D(_MirrorSteel,sampler_MirrorDistricts,districtUV).r;
+       float3 concrete=lerp(lerp(SAMPLE_TEXTURE2D(_LunarPad,sampler_Concrete,tile).rgb,
+           SAMPLE_TEXTURE2D(_LunarPadB,sampler_Concrete,tile).rgb,smoothstep(.36,.40,patch)),
+           SAMPLE_TEXTURE2D(_LunarPadC,sampler_Concrete,tile).rgb,smoothstep(.62,.66,patch));
+       float3 sheet=lerp(lerp(SAMPLE_TEXTURE2D(_Steel,sampler_Concrete,tile).rgb,
+           SAMPLE_TEXTURE2D(_SteelB,sampler_Concrete,tile).rgb,smoothstep(.36,.40,patch)),
+           SAMPLE_TEXTURE2D(_SteelC,sampler_Concrete,tile).rgb,smoothstep(.62,.66,patch));
+       float3 paving=SRGBToLinear(district.rgb);
+       float value=dot(paving,float3(.21,.72,.07));
+       float3 slab=paving*clamp(.65+.9*concrete,.70,1.3);
+       float3 plate=lerp(paving,value*float3(.70,.88,1.03),.78)*clamp(.70+3.1*sheet,.70,1.32);
+       col=lerp(col,lerp(slab,plate,steel),cover);
+       polish=lerp(polish,lerp(.18,.76,steel),cover);
+      }
 
      }
     }else if(i.role.x<.5 && i.role.x> -1.5){
@@ -355,7 +374,7 @@ Shader "Spacewars/AntennaCitySurface"
 
 #if defined(SPACEWARS_ENHANCED_SURFACES)
     if (!NOVA_CITY || (i.role.x>.5 && i.role.x<2.5))
-     litCol=FrontierSurface(litCol-emission,n,i.p,sun,i.role.x>1.5?.60:.20,NOVA_CITY?1:0)+emission;
+     litCol=FrontierSurface(litCol-emission,n,i.p,sun,polish,NOVA_CITY?1:0)+emission;
 #endif
     #if defined(SPACEWARS_CITY_WINDOWS) && defined(SPACEWARS_CITY_FINISH)
      // Street, concrete and painted sheet are distinct mesh roles. Keep paint,

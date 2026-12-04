@@ -698,6 +698,7 @@ namespace Spacewars.Runtime
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.WreckGeometryMemberV1))?InstalledGeometryMemberV2.Read(reader,true):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.WreckGeometryCertificateV1))?InstalledGeometryCertificateV2.Read(reader,tag.Value):
               (tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.FoundationMarchCertificateV1))||
+               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.MixedFoundationMarchCertificateV1))||
                tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.RemovedObstacleCertificateV1)))?InstalledGeometryCertificateV2.Read(reader,tag.Value):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.InstalledGeometryCertificateV2))?InstalledGeometryCertificateV2.Read(reader):
               tag.Equals(new NavPhysicalTag(NavPhysicalStorageKind.InstalledExecution,value:NavPhysicalValueKind.InstalledExecutionV2))?NavigationInstalledExecutionOwner.ReadPhysicalBody(reader,true):

@@ -29,7 +29,7 @@ namespace Spacewars.Presentation
                     model=new GameObject("Trap mine B "+mine.Id);model.transform.SetParent(root,false);var filter=model.AddComponent<MeshFilter>();filter.sharedMesh=mineMeshes[0];var renderer=model.AddComponent<MeshRenderer>();renderer.sharedMaterial=mineMaterial;
                     var lod=model.AddComponent<ModelDetailLod>();lod.Configure(new Renderer[]{renderer},new[]{mineMeshes[0]},new[]{mineMeshes[1]},new[]{mineMeshes[2]},mineMeshes[0].bounds);Layer(model);mineModels.Add(mine.Id,model);
                 }
-                model.transform.position=Point(mine.Point);var slope=profile.AuthoredMap?.SurfaceGradient(mine.Point)??default;model.transform.rotation=Quaternion.FromToRotation(Vector3.up,new Vector3(-(float)slope.X,1,-(float)slope.Z).normalized);
+                model.transform.position=SurfacePoint(mine.Point,mine.SurfaceId);var slope=SurfaceSlope(mine.Point,mine.SurfaceId);model.transform.rotation=Quaternion.FromToRotation(Vector3.up,new Vector3(-(float)slope.X,1,-(float)slope.Z).normalized);
                 model.transform.localScale=new Vector3((float)mine.ModelRadius,(float)mine.ModelHeight,(float)mine.ModelRadius);
                 var block=new MaterialPropertyBlock();block.SetColor("_OwnerColor",OwnerPaint?.Invoke(mine.Owner)??(mine.Owner==view.Owner?Ally:Enemy));model.GetComponent<MeshRenderer>().SetPropertyBlock(block);model.GetComponent<ModelDetailLod>().Select(camera);
             }
@@ -40,9 +40,9 @@ namespace Spacewars.Presentation
                     effect=new GameObject("Trap mine ground burst "+blast.Id);effect.transform.SetParent(root,false);effect.AddComponent<MeshFilter>().sharedMesh=new Mesh{name="Mine ground burst"};effect.AddComponent<MeshRenderer>().sharedMaterial=mineBurstMaterial;Layer(effect);mineEffects.Add(blast.Id,effect);
                 }
                 if(mineEffectTicks.TryGetValue(blast.Id,out var lastTick)&&lastTick==view.Tick)continue;mineEffectTicks[blast.Id]=view.Tick;
-                effect.transform.position=Point(blast.Point);float phase=Mathf.Clamp01((float)((view.Tick-blast.Tick)/30d/blast.Duration));
+                effect.transform.position=SurfacePoint(blast.Point,blast.SurfaceId);float phase=Mathf.Clamp01((float)((view.Tick-blast.Tick)/30d/blast.Duration));
                 var mesh=effect.GetComponent<MeshFilter>().sharedMesh;BuildMineBurst(mesh,phase,(float)blast.Radius,tuning,blast.Id);
-                if(profile.AuthoredMap!=null){var vertices=mesh.vertices;float ground=Point(blast.Point).y;for(int i=0;i<vertices.Length;i++)vertices[i].y+=(float)profile.AuthoredMap.SurfaceHeight(new NavPoint(blast.Point.X+vertices[i].x,blast.Point.Z+vertices[i].z))-ground;mesh.vertices=vertices;mesh.RecalculateBounds();}
+                if(profile.AuthoredMap!=null){var vertices=mesh.vertices;float ground=SurfacePoint(blast.Point,blast.SurfaceId).y;for(int i=0;i<vertices.Length;i++)vertices[i].y+=SurfacePoint(new NavPoint(blast.Point.X+vertices[i].x,blast.Point.Z+vertices[i].z),blast.SurfaceId).y-ground;mesh.vertices=vertices;mesh.RecalculateBounds();}
             }
         }
         // The outer edge is always exactly the authority radius, including at the first

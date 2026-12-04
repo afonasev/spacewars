@@ -26,6 +26,19 @@ namespace Spacewars.Presentation
             keyboard.SelectionKey=OfflineKeyboardSelection;keyboard.SelectSameType=OfflineSelectSameType;
             keyboard.EdgePanAxis=point=>AngularCommandCursor.EdgePan(point,views[0].Camera.pixelRect,(float)profile.CameraEdgePanZonePixels);
             keyboard.EdgePan=axis=>ScrollOfflineCamera(axis,NativeCameraScrollSettings.EdgeSpeed(profile.CameraEdgePanSpeed));
+            keyboard.Rotate=pixels=>
+            {
+                var view=views[0];
+                if(view.MapPanel.style.display==DisplayStyle.Flex||view.Camera.pixelWidth<=0)return;
+                view.CameraState.Rotate(pixels*360f/view.Camera.pixelWidth);
+                view.CameraState.Apply(view.Camera);
+            };
+            keyboard.CycleBase=()=>
+            {
+                var view=views[0];
+                var next=view.Groups.CycleBase(PadBases(view),view.OriginalHq);
+                if(next.HasValue)Focus(0,new NavPoint(next.Value.X,next.Value.Z));
+            };
             keyboard.ResetCamera=()=>{views[0].CameraState.Reset();views[0].CameraState.Apply(views[0].Camera);};
             offlineCommandCursor=new AngularCommandCursor();offlineCommandCursor.Set(false);
         }

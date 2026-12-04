@@ -80,10 +80,10 @@ namespace Spacewars.Runtime
 
         internal static LanOwnerFrame Project(PlayableSnapshot view) => Project(view, includeHeadquarters: false);
 
-        internal static LanOwnerFrame ProjectReplay(PlayableSnapshot view, bool includeBattleMarks=true) =>
-            Project(view, includeHeadquarters: true, includeSharedRows: false, includeBattleMarks: includeBattleMarks);
+        internal static LanOwnerFrame ProjectReplay(PlayableSnapshot view, bool includeBattleMarks=true, bool includeHistory=true) =>
+            Project(view, includeHeadquarters: true, includeSharedRows: false, includeBattleMarks: includeBattleMarks, includeHistory: includeHistory);
 
-        private static LanOwnerFrame Project(PlayableSnapshot view, bool includeHeadquarters, bool includeSharedRows = true, bool includeBattleMarks = true)
+        private static LanOwnerFrame Project(PlayableSnapshot view, bool includeHeadquarters, bool includeSharedRows = true, bool includeBattleMarks = true, bool includeHistory = true)
         {
             if (view.Vision == null) throw new ArgumentException("LAN needs a participant observation.", nameof(view));
             var serializer = LanJson.Serializer();
@@ -104,8 +104,8 @@ namespace Spacewars.Runtime
                 DiscoveredSites = view.DiscoveredSites.ToArray(),
                 MapRelayControl = view.MapRelayControl.ToArray(), ResearchAvailability = view.ResearchAvailability.ToArray(),
                 Research = view.OwnerResearch.ToArray(), Population = view.Population,
-                Events = view.MatchEvents.ToArray(), Impacts = view.Impacts.ToArray(), Sounds = view.Sounds.ToArray(),
-                IncomeEvents = view.IncomeEvents.ToArray(), GroundTrails = view.GroundTrails.ToArray(), BattleMarks = includeBattleMarks ? view.BattleMarks.Pack() : null,
+                Events = view.MatchEvents.ToArray(), Impacts = view.Impacts.ToArray(), Sounds = includeHistory ? view.Sounds.ToArray() : null,
+                IncomeEvents = view.IncomeEvents.ToArray(), GroundTrails = includeHistory ? view.GroundTrails.ToArray() : null, BattleMarks = includeBattleMarks ? view.BattleMarks.Pack() : null,
                 BuildingDestructions = view.BuildingDestructions.ToArray(), Wrecks = view.Wrecks.ToArray(),
                 ArtillerySupport = view.ArtillerySupport.ToArray(), Mines = view.Mines.ToArray(), MineBlasts = view.MineBlasts.ToArray(),
                 Scans = view.OrbitalScans.ToArray(), ScanLines = view.ScanLines.ToArray(), ScanTriangles = view.ScanTriangles.ToArray(),
@@ -225,6 +225,9 @@ namespace Spacewars.Runtime
                         ("original", "OriginalLocation"), ("assigned", "AssignedLocation"));
                 if (type == typeof(OrbitalEscalationSnapshot))
                     UseConstructor(contract, type.GetConstructors()[0], ("pending", "PendingLevel"), ("common", "CommonRemaining"));
+                // The wire carries both timer values, while the simulation constructor takes an untransmitted speed.
+                if (type == typeof(OrbitalAbilitySnapshot))
+                    contract.DefaultCreator = () => new OrbitalAbilitySnapshot(0, 0, 0, 1);
                 if (type == typeof(PlayableBuildingLifecycleSnapshot))
                     UseConstructor(contract, type.GetConstructors()[0], ("waiting", "WaitingForCredits"),
                         ("saleBlocked", "SaleBlockedReason"), ("repairBlocked", "RepairBlockedReason"));

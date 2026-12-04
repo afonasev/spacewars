@@ -92,17 +92,17 @@ namespace Spacewars.Presentation
             double radius = PlayableUnitRules.Radius(profile, quote.Kind);
             var map = profile.AuthoredMap;
             string surface = null;
-            if (map != null && map.TryLocate(center, 0, out var location)) surface = location.SurfaceId;
+            if (map != null && TryRepairTarget(center,out var location)) surface = location.SurfaceId;
             double clearance = ScanData.orbitalReinforcementClearance;
             bool SameSurface(NavPoint p) => map == null || map.TryLocate(p, 0, out var at) && at.SurfaceId == surface;
             bool Fits(NavPoint point)
             {
                 if (!view.Vision.IsVisible(center) || !view.Vision.IsVisible(point) ||
-                    map != null && (!map.TryLocate(point, radius, out var at) || at.SurfaceId != surface)) return false;
+                    map != null && (surface==null || !map.IsValidLocation(new NavLocation(point,surface),radius))) return false;
 
                 foreach (var unit in view.Entities)
                 {
-                    if (unit.Kind == PlayableEntityKind.Hawk || unit.Health <= 0 || !SameSurface(unit.Position)) continue;
+                    if (unit.Kind == PlayableEntityKind.Hawk || unit.Health <= 0 || !(unit.Location.HasValue ? unit.Location.Value.SurfaceId==surface || map==null : SameSurface(unit.Position))) continue;
                     double minimum = radius + PlayableUnitRules.Radius(profile, unit.Kind) + (IsOpponent(unit.Owner) ? clearance : 0);
                     double dx = point.X - unit.Position.X, dz = point.Z - unit.Position.Z;
                     if (dx * dx + dz * dz < minimum * minimum) return false;
@@ -113,7 +113,7 @@ namespace Spacewars.Presentation
                     double margin = radius + (IsOpponent(building.Owner) ? clearance : 0);
                     if (OrbitalReinforcement.OverlapsBuilding(point, building.Position, TerritoryRules.Radius(profile, building.Kind), margin)) return false;
                 }
-                return view.Geometry == null || view.Geometry.IsFree(point, radius);
+                return view.Geometry == null || view.Geometry.IsFree(point,radius,BattlefieldSurface.Layer(map,surface));
             }
             return OrbitalReinforcement.Layout(center, quote, radius, Fits, out valid);
         }

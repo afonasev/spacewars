@@ -114,6 +114,42 @@ namespace Spacewars.Presentation
                 renderer.SetPropertyBlock(properties);
             }
         }
+        // Value noise used by MossHighlandSurface's world-space natural finish.
+        static float HighlandNoise(Vector2 p)
+        {
+            float x=Mathf.Floor(p.x),z=Mathf.Floor(p.y);
+            float Hash(float a,float b){
+                float v=Mathf.Sin(a*127.1f+b*311.7f)*43758.5453f;
+                return v-Mathf.Floor(v);
+            }
+            float u=Mathf.SmoothStep(0,1,p.x-x),v=Mathf.SmoothStep(0,1,p.y-z);
+            return Mathf.Lerp(Mathf.Lerp(Hash(x,z),Hash(x+1,z),u),
+                              Mathf.Lerp(Hash(x,z+1),Hash(x+1,z+1),u),v);
+        }
+        GroundTrailSurfaceKind MossContact(NavPoint point,MossHighlandArtProfile art)
+        {
+            var p=new Vector2((float)point.X,(float)point.Z);
+            float span=2*(float)profile.AuthoredMap.HalfExtent;
+            Vector2 uv=p/span+Vector2.one*.5f;
+            float slab=mossPaintMask.GetPixelBilinear(uv.x,uv.y).b;
+            if(slab>=.5f)return GroundTrailSurfaceKind.Hard;
+            var warp=new Vector2(HighlandNoise(p*.28f+Vector2.one*11),HighlandNoise(p*.31f+Vector2.one*37));
+            uv+=(warp-Vector2.one*.5f)*(art.naturalFeather/span);
+            var a=mossPaintMask.GetPixelBilinear(uv.x,uv.y);
+            var b=mossAccentMask.GetPixelBilinear(uv.x,uv.y);
+            p/=art.soilScale;
+            float Patch(float scale,float fineScale,float first,float second) =>
+                HighlandNoise(p*scale+Vector2.one*first)*.7f+HighlandNoise(p*fineScale+Vector2.one*second)*.3f;
+            float Cover(float field,float threshold) => threshold<.001f?0:
+                1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(threshold-art.patchFeather,threshold+art.patchFeather,field));
+            float rock=Cover(Patch(2.3f,6.9f,83,53),art.stoneCoverage);
+            float damp=Cover(Patch(1,2.7f,19,41),art.soilCoverage);
+            float hard=a.r+a.g+b.r*rock;
+            float grass=b.r*(1-rock)*(1-damp),soil=b.g+b.r*(1-rock)*damp,sand=a.a+b.b;
+            if(hard>grass+soil+sand)return GroundTrailSurfaceKind.Hard;
+            return soil>grass && soil>sand?GroundTrailSurfaceKind.Soil:sand>grass?GroundTrailSurfaceKind.Sand:GroundTrailSurfaceKind.Grass;
+        }
+
         private Texture2D mossPaintMask,mossAccentMask,mossTransitionMask;
         private Material mossTerrainMaterial;
         // Compact presentation envelope follows every native building slot, including

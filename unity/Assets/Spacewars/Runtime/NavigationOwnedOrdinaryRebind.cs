@@ -9,16 +9,16 @@ namespace Spacewars.Runtime
             internal NavigationLiveGroupObservation Source;
             internal NavigationAuthorityGroup Next,Retired;
             internal int Writes;
-            internal bool HasRemovalEdits;
-            internal GroupOrderState RemovalInput;
-            internal NavigationAuthorityMember[] RemovalEdits;
-            internal IDisposable RemovalScratch;
+            internal bool HasGeometryEdits;
+            internal GroupOrderState GeometryInput;
+            internal NavigationAuthorityMember[] GeometryEdits;
+            internal IDisposable GeometryScratch;
 
             internal void ReleaseDraft()
             {
-                if(RemovalEdits!=null)foreach(var member in RemovalEdits)member?.ReleaseStorage();
-                RemovalEdits=null;RemovalInput=null;
-                RemovalScratch?.Dispose();RemovalScratch=null;
+                if(GeometryEdits!=null)foreach(var member in GeometryEdits)member?.ReleaseStorage();
+                GeometryEdits=null;GeometryInput=null;
+                GeometryScratch?.Dispose();GeometryScratch=null;
             }
         }
         private struct RebindDrain
@@ -47,9 +47,8 @@ namespace Spacewars.Runtime
             internal NavOwnedStorage RetiredPending,RetiredOrders,RetiredReservations,RetiredGoals,RetiredFailures,RetiredProbes;
             internal void SealOrdinaryDestinations(){for(int i=0;i<Actors.Length;i++)if(Actors[i].NextInstalled!=null){Actors[i].NextInstalled.Retain();Actors[i].InstalledDestination=true;}Core.Retain();coreDestination=true;Identities.Retain();identityDestination=true;NextPending.Retain();NextOrders.Retain();NextReservations.Retain();NextGoals.Retain();NextFailures.Retain();NextProbes?.Retain();NextLedger?.Retain();NextArrival?.Retain();if(Allocating!=null){Allocating.Retain();allocatingDestination=true;}if(RemovalIds==null)for(int i=0;i<GroupCount;i++)RebindGroups[i].Next.Retain();SealRemovalDestinations();ordinaryDestinations=true;mailboxDestinations=true;for(int i=0;i<Retries.Length;i++){var row=Retries[i];if(!row.Assigned&&!row.GeometryRejected&&!row.GeometryCarried&&!row.Removed)row.Next.Retain();mailboxRetainedPrefix=i+1;}}
             internal void TransferOrdinaryNoThrow(){TransferRemovalDestinations();ordinaryDestinations=mailboxDestinations=false;}
-            internal void ReleaseRemovalDrafts()
+            internal void ReleaseGeometryDrafts()
             {
-                if(RemovalIds==null)return;
                 for(int i=0;i<GroupCount;i++)RebindGroups[i].ReleaseDraft();
             }
 
@@ -150,9 +149,9 @@ namespace Spacewars.Runtime
                         }
                         if(c.NextLedger!=null&&!PrepareRebindCancellation(c,row.Entity,scope))return null;
                         ref var group=ref c.RebindGroups[row.GroupIndex];var actor=c.Actors[row.ActorIndex];var old=row.Source?.Request;GroupOrderState metadata;GroupMemberState member;
-                        if(c.RemovalIds!=null){
-                            PrepareRemovalDraft(c,ref group,r);
-                            metadata=group.RemovalInput;member=metadata.Members[row.MemberIndex].Copy();
+                        if(c.GeometryChange || c.RemovalIds!=null){
+                            PrepareGeometryDraft(c,ref group,r);
+                            metadata=group.GeometryInput;member=metadata.Members[row.MemberIndex].Copy();
                         }else{
                             using(EnterTransport()){
                                 if(!OrdinaryRebindSourceCurrent(c))return false;
@@ -192,7 +191,7 @@ namespace Spacewars.Runtime
                         row.Next=NavigationHostRequest.CreateOwned(Generation,checked(++c.NextSequence),row.Entity,checked(c.SourceOrders[row.Entity]+1),nextProfile.ForUnit(actor.Radius,actor.TargetSpeed,actor.TargetTurn),RebindMovementGeometry(c,actor,basis),actor.Position,row.Goal,basis,RebindHeldIdentity(c,actor),new NavigationMemberIdentity(actor.Incarnation,actor.Mobility,metadata.GroupId,member.OrderRevision,RemovalMembership(c,metadata.GroupId,metadata.MembershipRevision)),actor.Location,goalLocation,null,r);
                         if(c.GeometryChange)geometryQueued++;member.Goal=row.Goal;member.GoalLocation=goalLocation;member.HasGoal=true;member.MobilityRevision=actor.Mobility;member.Reservation=row.Entity;member.Phase=actor.Held?GroupMemberPhase.Held:member.FormationReleased?GroupMemberPhase.Combat:GroupMemberPhase.PendingRoute;
                         var prior=group.Next??group.Source.Version;var changed=NavigationAuthorityMember.CopyWithValuesOwned((NavigationAuthorityMember)prior.Members[row.MemberIndex],new NavigationAuthorityMember.Values(member),r);
-                        if(c.RemovalIds!=null)StageRemovalMember(ref group,row.MemberIndex,changed);
+                        if(c.GeometryChange || c.RemovalIds!=null)StageGeometryMember(ref group,row.MemberIndex,changed);
                         else{
                             try{var version=NavigationAuthorityGroup.CopyWithMemberAndMarchOwned(prior,row.MemberIndex,changed,new NavigationAuthorityGroup.Values(metadata),r);group.Next?.ReleaseStorage();group.Next=version;}finally{changed.ReleaseStorage();}
                         }
@@ -233,7 +232,7 @@ namespace Spacewars.Runtime
                     else RouteRequested?.Invoke(row.Next.Request);
                 }
                 SignalHost();return true;
-            }catch(InvalidOperationException error){if(c?.Published==true)throw;if(geometryTarget!=null)LastGeometryPreparationFailure=error;return false;}finally{c?.ReleaseRemovalDrafts();c?.Dispose();}}
+            }catch(InvalidOperationException error){if(c?.Published==true)throw;if(geometryTarget!=null)LastGeometryPreparationFailure=error;return false;}finally{c?.ReleaseGeometryDrafts();c?.Dispose();}}
         }
     }
 }

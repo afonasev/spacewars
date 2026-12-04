@@ -13,7 +13,7 @@ namespace Spacewars.Input
         public Action<Vector2> SelectSameType;
         // Index zero selects the whole army; other indices assign/recall groups.
         public Action<int, bool, double> SelectionKey;
-        public Action ResetCamera;
+        public Action ResetCamera, CycleBase;
         public Action DeleteSelection;
         public Action FocusLatestEvent;
         public Action<bool> OpenChat;
@@ -51,10 +51,12 @@ namespace Spacewars.Input
         public Action<int,Vector2,Vector2,bool> MapSelect;
         public Action<int,Vector2> MapPan;
         public Action<int,Vector2,bool,bool> MapOrder;
+        public Func<int,Vector2,bool> TrySharedRally;
         private int mapDrag;
         public Action<Vector2> Pan, EdgePan;
         public Func<Vector2,Vector2> EdgePanAxis;
-        public Action<float> Zoom;
+        public Action<float> Zoom, Rotate;
+        private bool orbiting;
         public Action<Vector2, Vector2, bool> Drag;
         public Action<bool> AttackModeChanged;
         public Func<Vector2, bool> IsPointerOverUi;
@@ -96,6 +98,8 @@ namespace Spacewars.Input
         {
             public Vector2 Position;
             public bool Left, Down, Shift, Append, AttackAction, Alt;
+            public bool OrbitStart, OrbitStop;
+            public float OrbitDelta;
             public int Group;
             public bool SelectionAction, Assign, Home;
             public double Time;
@@ -140,6 +144,8 @@ namespace Spacewars.Input
                             for (int index = 1; index <= 9; index++)
                                 if (CommandAllowed&&(Pressed((Key)((int)Key.Digit1 + index - 1)) || Pressed((Key)((int)Key.Numpad1 + index - 1))))
                                     pointerEdges.Enqueue(new PointerEdge { SelectionAction = true, Group = index, Assign = modifier, Time = evt.time });
+                            if (CommandAllowed && !modifier && Pressed(Key.R))
+                                pointerEdges.Enqueue(new PointerEdge { Command = Key.R });
                             if (CommandAllowed&&!modifier && (Pressed(Key.F2) || Pressed(Key.Digit0) || Pressed(Key.Numpad0)))
                                 pointerEdges.Enqueue(new PointerEdge { SelectionAction = true, Time = evt.time });
                         }
@@ -152,18 +158,32 @@ namespace Spacewars.Input
                 (!evt.IsA<StateEvent>() && !evt.IsA<DeltaStateEvent>())) return;
             if (!HasFocus || !WorldAllowed) return;
             Vector2 position = mouse.position.ReadValueFromEvent(evt, out var point) ? point : mouse.position.ReadValue();
+            if (Rotate != null)
+            {
+                bool wasHeld = mouse.middleButton.isPressed;
+                bool held = mouse.middleButton.ReadValueFromEvent(evt, out var middle) ? middle > 0 : wasHeld;
+                if (held != wasHeld)
+                    pointerEdges.Enqueue(new PointerEdge { Position = position, OrbitStart = held, OrbitStop = !held });
+                else if (held)
+                {
+                    float delta = mouse.delta.ReadValueFromEvent(evt, out var motion) && motion.x != 0
+                        ? motion.x : position.x - mouse.position.ReadValue().x;
+                    if (delta != 0) pointerEdges.Enqueue(new PointerEdge { OrbitDelta = delta });
+                }
+            }
             var keyboard = SeatKeyboard;
             bool append = keyboard != null && (keyboard.leftShiftKey.isPressed || keyboard.rightShiftKey.isPressed);
             bool shift = append || keyboard != null && (keyboard.leftCtrlKey.isPressed || keyboard.rightCtrlKey.isPressed);
+            bool alt = keyboard != null && (keyboard.leftAltKey.isPressed || keyboard.rightAltKey.isPressed);
             // onEvent runs before device state is applied, so the current button is the prior state.
             // Simultaneous edges in one device event use a stable LMB-then-RMB tie break.
             if (mouse.leftButton.ReadValueFromEvent(evt, out var left) && (left > 0) != mouse.leftButton.isPressed)
-                pointerEdges.Enqueue(new PointerEdge { Position = position, Left = true, Down = left > 0, Shift = shift, Append = append, Alt=keyboard!=null&&(keyboard.leftAltKey.isPressed||keyboard.rightAltKey.isPressed), Time = evt.time });
+                pointerEdges.Enqueue(new PointerEdge { Position = position, Left = true, Down = left > 0, Shift = shift, Append = append, Alt = alt, Time = evt.time });
             if (mouse.rightButton.ReadValueFromEvent(evt, out var right) && (right > 0) != mouse.rightButton.isPressed)
-                pointerEdges.Enqueue(new PointerEdge { Position = position, Left = false, Down = right > 0, Shift = shift, Append = append });
+                pointerEdges.Enqueue(new PointerEdge { Position = position, Left = false, Down = right > 0, Shift = shift, Append = append, Alt = alt });
         }
         public void ClearMode() { pointerEdges.Clear(); lastClickTime = double.NegativeInfinity; ResetMode(); }
-        private void ResetMode() { attackMode = false; dragging = false; mapDrag = 0; AttackModeChanged?.Invoke(false); Drag?.Invoke(origin, origin, false); }
+        private void ResetMode() { attackMode = false; dragging = false; orbiting = false; mapDrag = 0; AttackModeChanged?.Invoke(false); Drag?.Invoke(origin, origin, false); }
         private void Update() { Poll(); }
         private void OnApplicationFocus(bool focused) { SetFocus(focused); }
         public void SetFocus(bool focused)
@@ -216,12 +236,15 @@ namespace Spacewars.Input
                         if (edge.Command == Key.Tab) OpenFrozenMap?.Invoke();
                         continue;
                     }
-                    if(uiFocus)continue;
+                    bool observerShortcut = InspectionInputEnabled && (edge.Command == Key.Escape || edge.Command == Key.Tab || edge.Command == Key.Space)
+                        && (IsKeyboardBlockingCamera ?? IsKeyboardInUi)?.Invoke() != true;
+                    if (uiFocus && !observerShortcut) continue;
                     if(edge.Command==Key.Escape){if(attackMode||dragging||mapDrag>0)ResetMode();else if(CancelContext?.Invoke()!=true)TogglePause?.Invoke();}
                     else if(edge.Command==Key.F12)Capture?.Invoke();
                     else if(WorldAllowed)
                     {
                         if(edge.Command==Key.Delete||edge.Command==Key.Backspace){if(CommandAllowed)DeleteSelection?.Invoke();continue;}
+                        if (edge.Command == Key.R) { if (CommandAllowed) CycleBase?.Invoke(); continue; }
                         lastClickTime=double.NegativeInfinity;ResetMode();
                         if(edge.Command==Key.Space)FocusLatestEvent?.Invoke();
                         else if(edge.Command==Key.Tab)ToggleMap?.Invoke();
@@ -243,6 +266,7 @@ namespace Spacewars.Input
             var mouse = SeatMouse;
             if (mouse == null) return;
             Vector2 position = mouse.position.ReadValue();
+            if (orbiting) return;
             if (dragging) Drag?.Invoke(origin, position, true);
             if (mapDrag > 0)
             {
@@ -270,6 +294,22 @@ namespace Spacewars.Input
         }
         private void DispatchPointerEdge(PointerEdge edge)
         {
+            if (edge.OrbitStart || edge.OrbitStop || edge.OrbitDelta != 0)
+            {
+                if (edge.OrbitStop) orbiting = false;
+                else if (SignalModal?.Invoke() == true) orbiting = false;
+                else if (edge.OrbitStart)
+                {
+                    if ((MapAt?.Invoke(edge.Position) ?? 0) == 0 && IsPointerOverUi?.Invoke(edge.Position) != true)
+                    {
+                        ResetMode();
+                        orbiting = true;
+                    }
+                }
+                else if (orbiting) Rotate?.Invoke(edge.OrbitDelta);
+                return;
+            }
+            if (orbiting && !edge.Home) return;
             if(!edge.AttackAction&&!edge.SelectionAction&&!edge.Home&&SignalPointer?.Invoke(edge.Position,edge.Left,edge.Down,edge.Alt)==true){ResetMode();return;}
             if(SignalModal?.Invoke()==true)return;
             if (edge.AttackAction&&CommandAllowed)
@@ -279,7 +319,8 @@ namespace Spacewars.Input
             }
             if ((edge.SelectionAction&&CommandAllowed) || edge.Home)
             {
-                if (IsKeyboardInUi?.Invoke() != true)
+                var blocksKeyboard = edge.Home && InspectionInputEnabled ? IsKeyboardBlockingCamera ?? IsKeyboardInUi : IsKeyboardInUi;
+                if (blocksKeyboard?.Invoke() != true)
                 {
                     if (edge.Home) ResetCamera?.Invoke();
                     else SelectionKey?.Invoke(edge.Group, edge.Assign, edge.Time);
@@ -295,13 +336,14 @@ namespace Spacewars.Input
                 if(!CommandInputEnabled){ResetMode();return;}
                 if (!edge.Down) return;
                 lastClickTime=double.NegativeInfinity;
-                if (map > 0)
-                {
-                    bool cancel = attackMode;
-                    ResetMode();
-                    if (!cancel && map < 3&&CommandAllowed) MapOrder?.Invoke(map, position, false, edge.Append);
-                }
-                else if (!overUi) { bool cancel=attackMode; ResetMode(); if(!cancel&&CommandAllowed)Order?.Invoke(position, false, edge.Append); }
+                if (map == 0 && overUi) return;
+                bool cancel = attackMode;
+                ResetMode();
+                if (map >= 3 || !CommandAllowed) return;
+                if (edge.Alt && TrySharedRally?.Invoke(map, position) == true) return;
+                if (cancel) return;
+                if (map > 0) MapOrder?.Invoke(map, position, false, edge.Append);
+                else Order?.Invoke(position, false, edge.Append);
                 return;
             }
             if (edge.Down)

@@ -92,7 +92,7 @@ namespace Spacewars.Tests.PlayMode
             using var log=new StreamWriter(Path.Combine(output,"basalt-human.txt")){AutoFlush=true};
             var author=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("Spacewars.Editor.PreparedMapsAuthoring")).First(t=>t!=null);
             var p=(PlayableProfile)author.GetMethod("Profile").Invoke(null,new object[]{"BasaltCrown"});
-            Assert.AreEqual(28,p.Revision);
+            Assert.AreEqual(29,p.Revision);
             Assert.AreEqual(15,p.RelayCaptureSeconds);
             log.WriteLine("Default @"+p.Revision+" relay.captureSeconds="+p.RelayCaptureSeconds);
             var setup=new NativeLobbyConfiguration{BasaltCrown=true,HasExplicitSeed=true,ExplicitSeed=3112026,Participants=new List<NativeLobbyParticipant>{
