@@ -80,6 +80,9 @@ namespace Spacewars.Input.Tests
                 KeyboardState(Key.W, Key.D);
                 Assert.AreEqual(Vector2.one.normalized, pan);
 
+                KeyboardState(Key.LeftMeta, Key.Q);
+                Assert.IsFalse(input.AttackMode, "Command+Q must not enter attack mode.");
+                KeyboardState();
                 KeyboardState(Key.Q);
                 Assert.IsTrue(input.AttackMode);
                 MouseState(new Vector2(150, 80), 1);
@@ -102,6 +105,50 @@ namespace Spacewars.Input.Tests
             {
                 if (hadPreference) PlayerPrefs.SetInt(preference, previous);
                 else PlayerPrefs.DeleteKey(preference);
+            }
+        }
+
+        [TestCase(RuntimePlatform.OSXPlayer, Key.LeftMeta, Key.Q)]
+        [TestCase(RuntimePlatform.OSXPlayer, Key.RightMeta, Key.Q)]
+        [TestCase(RuntimePlatform.WindowsPlayer, Key.LeftAlt, Key.F4)]
+        [TestCase(RuntimePlatform.WindowsPlayer, Key.RightAlt, Key.F4)]
+        public void DesktopQuitRequiresThePlatformShortcutAndANewKeyPress(RuntimePlatform platform, Key modifier, Key key)
+        {
+            int requests = 0, wrongPlatform = 0;
+            var otherPlatform = platform == RuntimePlatform.OSXPlayer ? RuntimePlatform.WindowsPlayer : RuntimePlatform.OSXPlayer;
+
+            void ReadShortcut(InputEventPtr inputEvent, InputDevice device)
+            {
+                if (device != keyboard) return;
+                if (PlayableBootstrap.DesktopQuitPressed(platform, keyboard, inputEvent)) requests++;
+                if (PlayableBootstrap.DesktopQuitPressed(otherPlatform, keyboard, inputEvent) ||
+                    PlayableBootstrap.DesktopQuitPressed(Application.platform, keyboard, inputEvent)) wrongPlatform++;
+            }
+
+            InputSystem.onEvent += ReadShortcut;
+            try
+            {
+                KeyboardState(key);
+                KeyboardState(modifier);
+                KeyboardState(modifier, Key.LeftShift, key);
+                KeyboardState(modifier);
+                Assert.Zero(requests);
+
+                KeyboardState(modifier, key);
+                Assert.AreEqual(1, requests);
+                KeyboardState(modifier, key);
+                Assert.AreEqual(1, requests, "Holding the shortcut must not request quit again.");
+
+                KeyboardState();
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(modifier, key));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+                InputSystem.Update();
+                Assert.AreEqual(2, requests, "A complete shortcut in one input update must still request quit.");
+                Assert.Zero(wrongPlatform);
+            }
+            finally
+            {
+                InputSystem.onEvent -= ReadShortcut;
             }
         }
 

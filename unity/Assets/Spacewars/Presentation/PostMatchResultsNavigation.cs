@@ -11,7 +11,7 @@ namespace Spacewars.Presentation
     {
         bool Move(Vector2 direction);
         bool Submit(VisualElement focused);
-        bool Cancel();
+        bool Cancel(bool gamepadBack = false);
         bool ReadGamepad(Gamepad pad,float now);
         bool IncludesControl(VisualElement control);
         string Hints(Gamepad pad);
@@ -19,8 +19,8 @@ namespace Spacewars.Presentation
     public sealed partial class PostMatchResultsView
     {
         private bool inspecting,usingPad;
-        private VisualElement shoulderLeft,shoulderRight;
-        private Label shoulderLeftSymbol,shoulderRightSymbol;
+        private NativeControllerGlyph shoulderLeft, shoulderRight, menuExitGlyph;
+        private Gamepad hintPad;
         private float lastPadTime,nextEventAt;
         private int selectedStack=-1;
         bool INativeMenuScope.IncludesControl(VisualElement control)
@@ -65,11 +65,14 @@ namespace Spacewars.Presentation
             var stack=graphs[activeGraphIndex].Stacks.OrderBy(s=>Math.Abs(s.Time-cursorTime)).ThenBy(s=>s.Facts[0].Sequence).FirstOrDefault();
             if(stack!=null)OpenEvents(stack.Anchor,stack.Facts);return true;
         }
-        bool INativeMenuScope.Cancel()
+        bool INativeMenuScope.Cancel(bool gamepadBack)
         {
             if(popup!=null){CloseDetails(true);return true;}
             if(inspecting){inspecting=false;selectedStack=-1;graphTip.style.display=DisplayStyle.None;if(activeGraphIndex>=0&&activeGraphIndex<graphs.Count)graphs[activeGraphIndex].Focus();return true;}
-            return false;
+            if (!gamepadBack || menuExit == null) return false;
+
+            menuExit();
+            return true;
         }
         bool INativeMenuScope.ReadGamepad(Gamepad pad,float now)
         {
@@ -96,10 +99,39 @@ namespace Spacewars.Presentation
         }
         string INativeMenuScope.Hints(Gamepad pad)
         {
-            usingPad=true;bool sony=pad!=null&&pad.layout.IndexOf("Dual",StringComparison.OrdinalIgnoreCase)>=0;bool nintendo=pad!=null&&pad.layout.IndexOf("Switch",StringComparison.OrdinalIgnoreCase)>=0;
-            shoulderLeftSymbol.text=sony?"L1":nintendo?"L":"LB";shoulderRightSymbol.text=sony?"R1":nintendo?"R":"RB";
-            tabs[0].style.paddingLeft=56;shoulderLeft.style.display=shoulderRight.style.display=DisplayStyle.Flex;return "";
+            usingPad = true;
+            SetShortcutHints(true, pad);
+            return "";
         }
-        public void HideGamepadHints(){usingPad=false;tabs[0].style.paddingLeft=12;shoulderLeft.style.display=shoulderRight.style.display=DisplayStyle.None;}
+
+        public void HideGamepadHints()
+        {
+            usingPad = false;
+            SetShortcutHints(false, null);
+        }
+
+        private void SetShortcutHints(bool visible, Gamepad pad)
+        {
+            hintPad = pad;
+            tabs[0].Q("result-shoulder-left").style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            tabs[2].Q("result-shoulder-right").style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            shoulderLeft.SetMenuVisibility(visible, pad);
+            shoulderRight.SetMenuVisibility(visible, pad);
+            tabs[0].style.paddingLeft = visible ? 44 : 12;
+            tabs[2].style.paddingRight = visible ? 44 : 12;
+
+            bool showExit = visible && menuExit != null && popup == null && !inspecting;
+            menuButton.Q("result-exit-shortcut").style.display = showExit ? DisplayStyle.Flex : DisplayStyle.None;
+            menuExitGlyph.SetMenuVisibility(showExit, pad);
+            const int shortcutPadding = 43;
+            menuButton.style.paddingRight = showExit ? shortcutPadding : 8;
+            if (showExit)
+            {
+                float captionWidth = menuButton.MeasureTextSize(menuButton.text, 0, VisualElement.MeasureMode.Undefined,
+                    0, VisualElement.MeasureMode.Undefined).x;
+                menuButton.style.minWidth = Mathf.Ceil(menuButton.style.paddingLeft.value.value + captionWidth + shortcutPadding + 2);
+            }
+            else menuButton.style.minWidth = StyleKeyword.Null;
+        }
     }
 }

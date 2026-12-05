@@ -67,6 +67,25 @@ namespace Spacewars.Input.Tests
             }
             finally{NativeDevicePreferences.ShowFps=previous;}
         }
+        [UnityTest]
+        public IEnumerator SplitDividerHidesOnSurrenderResultsWithoutSharedMinimap()
+        {
+            yield return StartOrdinary(2, configureRoster: roster =>
+                roster.Participants.RemoveRange(2, roster.Participants.Count - 2));
+            Get<VisualElement>(app, "sharedMapFrame").RemoveFromHierarchy();
+            Put(app, "sharedMapFrame", null);
+            Put(app, "sharedLocalMap", null);
+
+            var divider = Get<SplitScreenDividers>(app, "splitDividers");
+            Call(app, "UpdateFrame");
+            Assert.AreEqual(DisplayStyle.Flex, divider.style.display.value);
+
+            Assert.IsTrue(Runtime.RequestSurrender(Get<PlayableSnapshot>(app, "view").OwnerId));
+            yield return Wait(() => Get<VisualElement>(app, "root").Q<Button>("result-menu") != null,
+                "surrender results");
+            Assert.AreEqual(DisplayStyle.None, divider.style.display.value);
+        }
+
         [UnityTest] public IEnumerator TwoPlayerFpsStaysAboveSeam()=>CenteredFps(2);
         [UnityTest] public IEnumerator ThreePlayerFpsStaysAboveSeam()=>CenteredFps(3);
         [UnityTest] public IEnumerator FourPlayerFpsStaysAboveSeam()=>CenteredFps(4);

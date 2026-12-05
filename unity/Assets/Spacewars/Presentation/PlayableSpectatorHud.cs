@@ -25,11 +25,15 @@ namespace Spacewars.Presentation
         private VisualElement spectatorTooltipTarget;
         private ScrollView spectatorTableScroll;
         private VisualElement spectatorTable;
-        private const int SpectatorNameWidth=96, SpectatorCreditsWidth=80, SpectatorArmyWidth=54;
+        private const int SpectatorNameWidth=68, SpectatorCreditsWidth=80, SpectatorArmyWidth=54;
         private const int SpectatorIconColumnWidth=96, SpectatorEscalationWidth=154;
         private const int SpectatorTileWidth=24, SpectatorUpgradeRowHeight=26;
-        private const int SpectatorTeamColumnsWidth=SpectatorNameWidth+SpectatorCreditsWidth+SpectatorArmyWidth;
-        private const int SpectatorTableWidth=SpectatorTeamColumnsWidth+3*SpectatorIconColumnWidth+SpectatorEscalationWidth;
+        // Preserve the usual table width and its clearance from the centered flag.
+        private const int SpectatorLossWidth = 52;
+        private const int SpectatorUpgradesWidth = 3 * SpectatorTileWidth;
+        private const int SpectatorLossColumn = 3;
+        private const int SpectatorTeamColumnsWidth=SpectatorNameWidth+SpectatorCreditsWidth+SpectatorArmyWidth+SpectatorLossWidth;
+        private const int SpectatorTableWidth=SpectatorTeamColumnsWidth+2*SpectatorIconColumnWidth+SpectatorUpgradesWidth+SpectatorEscalationWidth;
         private const float SpectatorModeButtonWidth=88;
         private const float SpectatorPrimaryControlsWidth=4*(42+8)+SpectatorModeButtonWidth+2*8+2;
         private const float SpectatorControlsWidth=SpectatorPrimaryControlsWidth+SpectatorColorsButtonWidth+SpectatorColorsButtonGap;
@@ -138,7 +142,8 @@ namespace Spacewars.Presentation
             spectatorTableScroll=new ScrollView(ScrollViewMode.VerticalAndHorizontal){name="spectator-table-scroll"};spectatorTableScroll.horizontalScrollerVisibility=ScrollerVisibility.Auto;spectatorTableScroll.verticalScrollerVisibility=ScrollerVisibility.Hidden;spectatorTableScroll.style.flexShrink=0;spectatorPanel.Add(spectatorTableScroll);
             spectatorTableScroll.horizontalScroller.style.height=18;
             spectatorTable=new VisualElement{name="spectator-table"};spectatorTable.style.width=SpectatorTableWidth;spectatorTable.style.flexShrink=0;spectatorTableScroll.Add(spectatorTable);
-            spectatorHead=SpectatorRow();var widths=new[]{SpectatorNameWidth,SpectatorCreditsWidth,SpectatorArmyWidth,SpectatorIconColumnWidth,SpectatorIconColumnWidth,SpectatorIconColumnWidth,SpectatorEscalationWidth};var names=new[]{"ИГРОК","КРЕДИТЫ","АРМИЯ","ЮНИТЫ","ПРОИЗВОДСТВО","АПГРЕЙДЫ","ЭСКАЛАЦИЯ"};for(int i=0;i<names.Length;i++){var label=SpectatorCell(names[i],widths[i]);label.style.fontSize=10;label.style.color=Muted;spectatorHead.Add(label);}spectatorHead.style.height=26;spectatorTable.Add(spectatorHead);
+            spectatorHead=SpectatorRow();var widths=new[]{SpectatorNameWidth,SpectatorCreditsWidth,SpectatorArmyWidth,SpectatorLossWidth,SpectatorIconColumnWidth,SpectatorIconColumnWidth,SpectatorUpgradesWidth,SpectatorEscalationWidth};var names=new[]{"ИГРОК","КРЕДИТЫ","АРМИЯ","ПОТЕРИ","ЮНИТЫ","ПРОИЗВОДСТВО","АПГРЕЙДЫ","ЭСКАЛАЦИЯ"};for(int i=0;i<names.Length;i++){var label=SpectatorCell(names[i],widths[i]);label.style.fontSize=10;label.style.color=Muted;spectatorHead.Add(label);}spectatorHead.style.height=26;spectatorTable.Add(spectatorHead);
+            spectatorHead[SpectatorLossColumn].tooltip = "Стоимость потерянных юнитов и зданий, в кредитах";
             spectatorRows=new VisualElement();spectatorRows.RegisterCallback<GeometryChangedEvent>(_=>FitSpectatorNameColumn());spectatorTable.Add(spectatorRows);UpdateSpectatorSpeed();
             spectatorTooltip=new Label{name="spectator-tooltip",pickingMode=PickingMode.Ignore};spectatorTooltip.style.position=Position.Absolute;spectatorTooltip.style.backgroundColor=PanelColor;spectatorTooltip.style.paddingLeft=10;spectatorTooltip.style.paddingRight=10;spectatorTooltip.style.paddingTop=8;spectatorTooltip.style.paddingBottom=8;spectatorTooltip.style.maxWidth=300;spectatorTooltip.style.whiteSpace=WhiteSpace.Normal;spectatorTooltip.style.fontSize=12;spectatorTooltip.style.display=DisplayStyle.None;root.Add(spectatorTooltip);
             UpdateSpectatorTableMode();
@@ -318,7 +323,7 @@ namespace Spacewars.Presentation
                 SpectatorIcon(upgrades,OrbitalPrecision.ResearchGlyph(order.Kind),
                     ResearchName(order.Kind)+"\n"+PlayableMenuDescriptions.ResearchDetail(profile,order.Kind,player.OwnerResearch,player.OwnerHealthMultiplier),
                     order.Active?order.Progress:-1,markResearchUpgrade:RadialActionPresentation.ResearchUsesUpgradeMark(order.Kind));
-            int perLine=SpectatorIconColumnWidth/SpectatorTileWidth;
+            int perLine=SpectatorUpgradesWidth/SpectatorTileWidth;
             int lines=(research.Length+perLine-1)/perLine;
             upgrades.parent.style.height=Mathf.Max(32,lines*SpectatorUpgradeRowHeight+6);
             FinishSpectatorCell(upgrades);
@@ -399,7 +404,7 @@ namespace Spacewars.Presentation
             spectatorTableScroll.style.display=spectatorHead.style.display=spectatorRows.style.display=
                 collapsed?DisplayStyle.None:DisplayStyle.Flex;
             ((Label)spectatorHead[0]).text=teamsOnly?"КОМАНДА":"ИГРОК";
-            for(int i=3;i<spectatorHead.childCount;i++)
+            for(int i=SpectatorLossColumn+1;i<spectatorHead.childCount;i++)
                 spectatorHead[i].style.display=teamsOnly?DisplayStyle.None:DisplayStyle.Flex;
             FitSpectatorNameColumn();
         }
@@ -460,15 +465,16 @@ namespace Spacewars.Presentation
                 bool created=!spectatorRowCache.TryGetValue(player.OwnerId,out var row);if(created){row=SpectatorRow();spectatorRowCache.Add(player.OwnerId,row);spectatorRows.Add(row);}row.name="spectator-row-"+player.OwnerId;bool eliminated=player.OwnerEliminated||!player.Buildings.Any(b=>b.Owner==player.Owner&&TerritoryRules.Center(b.Kind)&&b.Phase!=ConstructionPhase.Pending);StyleRosterElimination(row,eliminated,shades[Array.IndexOf(teams,SpectatorTeam(player))]);
                 Button name;if(created){name=Button(SpectatorName(player),()=>SetSpectatorPerspective(player.Owner));name.name="spectator-player-"+player.OwnerId;name.style.width=SpectatorNameWidth;name.style.minWidth=SpectatorNameWidth;name.style.height=30;name.style.minHeight=30;name.style.fontSize=11;name.style.whiteSpace=WhiteSpace.NoWrap;name.style.paddingTop=name.style.paddingBottom=0;name.style.paddingLeft=8;name.style.paddingRight=2;name.style.marginRight=0;name.style.marginBottom=0;name.style.backgroundColor=Color.clear;name.style.unityTextAlign=TextAnchor.MiddleLeft;name.style.borderTopWidth=name.style.borderRightWidth=name.style.borderBottomWidth=0;name.style.borderLeftWidth=3;name.tooltip=SpectatorName(player);row.Add(name);
                 row.RegisterCallback<ClickEvent>(e=>{var target=e.target as VisualElement;for(var at=target;at!=null&&at!=row;at=at.parent)if(at.focusable)return;SetSpectatorPerspective(player.Owner);});
-                row.Add(SpectatorCell("",SpectatorCreditsWidth));row.Add(SpectatorCell("",SpectatorArmyWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));var upgrades=SpectatorIcons(SpectatorIconColumnWidth);upgrades.style.flexWrap=Wrap.Wrap;row.Add(upgrades);row.Add(CreateSpectatorEscalation());}
+                row.Add(SpectatorCell("",SpectatorCreditsWidth));row.Add(SpectatorCell("",SpectatorArmyWidth));row.Add(SpectatorCell("",SpectatorLossWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));row.Add(SpectatorIcons(SpectatorIconColumnWidth));var upgrades=SpectatorIcons(SpectatorUpgradesWidth);upgrades.style.flexWrap=Wrap.Wrap;row.Add(upgrades);row.Add(CreateSpectatorEscalation());}
                 row.style.display=teamsOnly||spectatorCollapsedTeams.Contains(SpectatorTeam(player))
                     ?DisplayStyle.None:DisplayStyle.Flex;
                 if(teamsOnly)continue;
-                UpdateSpectatorEscalation(row[6],player.Orbital);
+                UpdateSpectatorEscalation(row[7],player.Orbital);
                 name=(Button)row[0];name.text=SpectatorName(player);name.style.backgroundColor=spectatorPerspective==player.Owner?new Color(1,1,1,.08f):Color.clear;name.style.color=name.style.borderLeftColor=SpectatorPaint(player.Owner);((Label)row[1]).text=player.Credits+" +"+player.IncomePerSecond.ToString("0.#")+"/с";((Label)row[2]).text=player.Population.Living+"/"+player.Population.Capacity;
-                UpdateSpectatorUnits(row[3],player);
-                UpdateSpectatorProduction(row[4],player);
-                UpdateSpectatorUpgrades(row[5],player);
+                ((Label)row[SpectatorLossColumn]).text = FormatSpectatorLoss(spectatorFrame.LossCost(player.Owner));
+                UpdateSpectatorUnits(row[4],player);
+                UpdateSpectatorProduction(row[5],player);
+                UpdateSpectatorUpgrades(row[6],player);
             }
             foreach(var team in players.GroupBy(SpectatorTeam))
             {
@@ -505,6 +511,7 @@ namespace Spacewars.Presentation
                 header.Add(title);
                 header.Add(SpectatorCell("",SpectatorCreditsWidth));
                 header.Add(SpectatorCell("",SpectatorArmyWidth));
+                header.Add(SpectatorCell("",SpectatorLossWidth));
                 foreach(var cell in header.Children())cell.pickingMode=PickingMode.Ignore;
                 header.clicked+=()=>
                 {
@@ -529,7 +536,11 @@ namespace Spacewars.Presentation
             var capacity=active.Sum(player=>player.Population.Capacity);
             ((Label)row[1]).text="+"+income.ToString("0.#")+"/с";
             ((Label)row[2]).text=living+"/"+capacity;
+            ((Label)row[SpectatorLossColumn]).text = FormatSpectatorLoss(
+                spectatorFrame.LossCost(team.First().Owner).HasValue ? team.Sum(player => spectatorFrame.LossCost(player.Owner).Value) : null);
         }
+        private static string FormatSpectatorLoss(long? cost) => cost?.ToString() ?? "—";
+
         private static void SetSpectatorTeamHeader(Button header,string teamName,bool interactive,bool collapsed)
         {
             header.focusable=interactive;

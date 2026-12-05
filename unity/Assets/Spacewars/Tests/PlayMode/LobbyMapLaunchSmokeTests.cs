@@ -80,6 +80,79 @@ namespace Spacewars.Tests.PlayMode
                 File.WriteAllBytes(path,pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);
             }finally{panel.targetTexture=null;camera.targetTexture=prior;camera.aspect=aspect;layer.RemoveFromHierarchy();image.Release();scene.Release();UnityEngine.Object.DestroyImmediate(image);UnityEngine.Object.DestroyImmediate(scene);}
         }
+        [UnityTest, Timeout(180000)]
+        public IEnumerator StartingScoutIsVisibleSelectableAndMovesThroughTheOrdinaryHost()
+        {
+            CreateHost();
+            Get<VisualElement>("lobbyScreen").Q<DropdownField>("lobby-map-choice").value=MossHighlandMap.DisplayName;
+            var draft=Get<NativeLobbyConfiguration>("lobbySetup");
+            draft.HasExplicitSeed=true;
+            draft.ExplicitSeed=Seed;
+            draft.Participants.RemoveRange(2,draft.Participants.Count-2);
+            Call("LaunchLobbyMatch");
+
+            double deadline=Time.realtimeSinceStartupAsDouble+110;
+            PlayableRuntime match=null;
+            while(Time.realtimeSinceStartupAsDouble<deadline)
+            {
+                Frame();
+                match=Get<PlayableRuntime>("runtime");
+                if(match?.IsStopped==true||(!Get<bool>("preparing")&&match?.Latest?.Tick>0))break;
+                yield return null;
+            }
+            Assert.That(match?.Latest?.Tick,Is.GreaterThan(0),UiFailure());
+            Assert.That(match.Latest.Failure,Is.Null.Or.Empty);
+            var view=Get<PlayableSnapshot>("view");
+            var scout=view.Entities.Single(e=>e.Owner==view.Owner&&e.Kind==PlayableEntityKind.Explorer);
+            var home=view.Buildings.Single(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+            var camera=Get<Camera>("cameraView");
+            var world=Get<PlayableWorld>("world");
+            Assert.Greater(home.Position.Z-scout.Position.Z,Get<PlayableProfile>("profile").HeadquartersFootprintRadius);
+            var screen=(Vector2)camera.WorldToScreenPoint(world.Point(scout.Position)+Vector3.up*.3f);
+            Assert.True(camera.pixelRect.Contains(screen),"The explorer is on the initial camera field.");
+            Call("Select",screen,screen,false);
+            Assert.That(Get<HashSet<int>>("selection"),Does.Contain(scout.Id),"Select the model with the ordinary pointer path.");
+
+            var output=Environment.GetEnvironmentVariable("SPACEWARS_START_SCOUT_EVIDENCE");
+            if(!string.IsNullOrEmpty(output))
+            {
+                Directory.CreateDirectory(output);
+                yield return Capture(Path.Combine(output,"starting-scout-moss.png"));
+            }
+
+            var profile=Get<PlayableProfile>("profile");
+            double x=scout.Position.X-home.Position.X,z=scout.Position.Z-home.Position.Z;
+            Assert.Less(Math.Sqrt(x*x+z*z),profile.SlotRingRadius,"The scout waits inside the HQ's ring of building plots.");
+            double radius=PlayableUnitRules.Radius(profile,PlayableEntityKind.Explorer);
+            double distance=2*radius+profile.Navigation.ArrivalSlotSpacing;
+            Assert.True(profile.AuthoredMap.TryLocate(scout.Position,radius,out var surface));
+            NavPoint Goal(int direction)=>new NavPoint(scout.Position.X+Math.Sin(direction*Math.PI/4)*distance,
+                scout.Position.Z-Math.Cos(direction*Math.PI/4)*distance);
+            int next=Enumerable.Range(0,8).First(direction=>view.Geometry.SegmentFree(scout.Position,Goal(direction),radius)&&
+                profile.AuthoredMap.TryTraverse(surface,Goal(direction),radius,out _));
+            var target=(Vector2)camera.WorldToScreenPoint(world.Point(Goal(next)));
+            Call("Order",target,false,false);
+            double end=Time.realtimeSinceStartupAsDouble+16;
+            bool moved=false,aiMoved=false;
+            var config=(OfflineMatchConfiguration)typeof(PlayableRuntime).GetField("offlineConfiguration",Hidden).GetValue(match);
+            var aiView=match.ParticipantView("foundry-2");
+            var aiStart=aiView.Entities.Single(e=>e.Owner==aiView.Owner&&e.Kind==PlayableEntityKind.Explorer);
+            var aiAnchor=config.Starts[config.Assignments[(int)aiView.Owner]].ExplorerAnchor;
+            while(Time.realtimeSinceStartupAsDouble<end&&(!moved||!aiMoved))
+            {
+                Frame();
+                var current=match.ParticipantView("player-1").Entities.Single(e=>e.Id==scout.Id);
+                moved=Vector2.Distance(new Vector2((float)scout.Position.X,(float)scout.Position.Z),
+                    new Vector2((float)current.Position.X,(float)current.Position.Z))>.25f;
+                aiMoved=match.ParticipantView("foundry-2").Entities.Any(e=>e.Id==aiStart.Id&&!e.Position.Equals(aiAnchor));
+                Assert.That(match.Latest.Failure,Is.Null.Or.Empty);
+                yield return null;
+            }
+            Assert.True(moved,"The selected Explorer starts moving after its real host accepts the pointer order.");
+            Assert.True(aiMoved,"The bot's starting Explorer also leaves its position.");
+            TestContext.WriteLine($"{profile.ProfileId}@{profile.Revision}, {profile.AuthoredMap.Id}, seed {Seed}");
+        }
+
         [UnityTest, Timeout(300000)]
         public IEnumerator NereidaLobbyShowsItsDescriptionAndOverheadTerrain()
         {

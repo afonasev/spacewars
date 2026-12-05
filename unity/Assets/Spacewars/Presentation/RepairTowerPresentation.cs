@@ -7,6 +7,8 @@ namespace Spacewars.Presentation
 {
     public sealed class RepairTowerPresentation:MonoBehaviour
     {
+        internal const float RepairBeamWidthMultiplier = 1.3f;
+
         SentryTurretRig rig;Transform emitter;LineRenderer beam;
         public LineRenderer Beam=>beam;
         public void Initialize()
@@ -50,7 +52,7 @@ namespace Spacewars.Presentation
                 double height=(profile.AuthoredMap?.SurfaceHeight(target.Position)??0)+(profile.AuthoredMap?.DirectFireHeight??1);
                 end=new Vector3((float)target.Position.X,(float)height,(float)target.Position.Z);
             }
-            beam.startWidth=beam.endWidth=width;
+            beam.startWidth=beam.endWidth=width*RepairBeamWidthMultiplier;
             var block=new MaterialPropertyBlock();block.SetColor("_BaseColor",new Color(.015f,1,.06f)*(float)profile.TurretLaserIntensity);beam.SetPropertyBlock(block);
             beam.SetPosition(0,emitter.position);beam.SetPosition(1,end);
         }

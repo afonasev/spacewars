@@ -14,6 +14,149 @@ namespace Spacewars.Tests.PlayMode
   [UnityTest] public IEnumerator MossImpressionsAreActuallyVisibleOnGround()=>RenderImpressions(PlayableEntityKind.Tank);
   [UnityTest] public IEnumerator CerberusImpressionsAreActuallyVisibleOnGround()=>RenderImpressions(PlayableEntityKind.Cerberus);
   [UnityTest] public IEnumerator IglaImpressionsAreActuallyVisibleOnGround()=>RenderImpressions(PlayableEntityKind.Igla);
+  [UnityTest] public IEnumerator SnowTreadsAreMoreVisibleOnThermalRift()
+      => SurfaceContrast(new ThermalRiftMap(), new NavPoint(75, 38), "thermal-rift", GroundTrailSurfaceKind.Snow);
+
+  [UnityTest] public IEnumerator SnowTreadsAreMoreVisibleOnNereida()
+  {
+   var map = new NereidaMap(NereidaPreview.LoadProfile());
+   return SurfaceContrast(map, map.Point(0, -9, 75), "nereida", GroundTrailSurfaceKind.Snow);
+  }
+
+  [UnityTest] public IEnumerator TracksStandOutOnTexturedMoss()
+      => SurfaceContrast(new MossHighlandMap(), new NavPoint(12, 12), "moss", GroundTrailSurfaceKind.Grass, 1.2);
+
+  [UnityTest] public IEnumerator SlagTreadsAreMoreVisibleOnFoundry()
+      => SurfaceContrast(new FoundryMap(new FoundryProfileData()), new NavPoint(0, 0), "foundry", GroundTrailSurfaceKind.Slag);
+
+  [UnityTest] public IEnumerator SaltTreadsAreMoreVisibleOnWhiteMeridian()
+      => SurfaceContrast(new WhiteMeridianMap(), new NavPoint(-12, -8), "white-meridian", GroundTrailSurfaceKind.Salt, 1.15);
+
+  static IEnumerator SurfaceContrast(IPlayableTerrain map, NavPoint searchCenter, string label,
+      GroundTrailSurfaceKind surface, double minimumContrast = 1.25)
+  {
+   var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), map);
+   var host = new GameObject("Trail contrast " + label);
+   var camera = new GameObject("Snow trail camera").AddComponent<Camera>();
+   camera.transform.SetParent(host.transform);
+   var target = new RenderTexture(960, 640, 24);
+   var pixels = new Texture2D(960, 640, TextureFormat.RGB24, false);
+   bool enabled = NativeGraphicsSettings.GroundTrailsEnabled;
+   try
+   {
+    using var world = new PlayableWorld(host.transform, profile, staged: true);
+    yield return world.Preparation;
+    var travel = FindLooseLane(world, searchCenter, surface);
+    var first = world.Point(travel.From);
+    var last = world.Point(travel.To);
+    var focus = (first + last) / 2;
+    var sun = new GameObject("Map sunlight").AddComponent<Light>();
+    sun.transform.SetParent(host.transform);
+    IndustrialLightingProfile.Load(map.Id).ApplyScene(sun);
+    world.Fog.ShowPublic();
+    camera.orthographic = true;
+    camera.orthographicSize = 10;
+    camera.transform.position = focus + new Vector3(8, 24, -16);
+    camera.transform.LookAt(focus);
+    target.Create();
+    camera.targetTexture = target;
+    var view = new PlayableSnapshot(profile.ProfileId, profile.Revision, 1, 7319, 1, 5,
+        RuntimeStatus.Running, false, PlayableMatchOutcome.Playing, 0, null,
+        Array.Empty<PlayableEntitySnapshot>(), Array.Empty<PlayableBuildingSnapshot>(),
+        Array.Empty<PlayableProjectileSnapshot>(), new PlayableRuntimeMetrics(0, 0, 0, 0, 0), null,
+        groundTrails: new[] { travel });
+    var output = Environment.GetEnvironmentVariable("SPACEWARS_TRAIL_RENDER_OUTPUT");
+    Color32[] Capture(string state)
+    {
+     camera.Render();
+     var previous = RenderTexture.active;
+     try
+     {
+      RenderTexture.active = target;
+      pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+      pixels.Apply();
+     }
+     finally { RenderTexture.active = previous; }
+     if (!string.IsNullOrEmpty(output))
+     {
+      Directory.CreateDirectory(output);
+      File.WriteAllBytes(Path.Combine(output, label + "-" + state + ".png"), pixels.EncodeToPNG());
+     }
+     return pixels.GetPixels32();
+    }
+    var style = world.TrailArt;
+    var defaultStyle = new GroundTrailProfile();
+    var candidateSnow = style.snowTint;
+    var candidateMoss = style.mossStrength;
+    var candidateSalt = style.saltStrength;
+    var candidateSlag = style.slagStrength;
+    NativeGraphicsSettings.GroundTrailsEnabled = false;
+    world.RenderGroundTrails(view);
+    yield return null;
+    var clean = Capture("clean");
+    NativeGraphicsSettings.GroundTrailsEnabled = true;
+    style.snowTint = defaultStyle.snowTint;
+    style.mossStrength = defaultStyle.mossStrength;
+    style.saltStrength = defaultStyle.saltStrength;
+    style.slagStrength = defaultStyle.slagStrength;
+    world.RenderGroundTrails(view);
+    int quads = world.GroundTrailQuadCount;
+    Assert.Greater(quads, 0);
+    yield return null;
+    var before = Capture("before");
+    NativeGraphicsSettings.GroundTrailsEnabled = false;
+    world.RenderGroundTrails(view);
+    style.snowTint = candidateSnow;
+    style.mossStrength = candidateMoss;
+    style.saltStrength = candidateSalt;
+    style.slagStrength = candidateSlag;
+    NativeGraphicsSettings.GroundTrailsEnabled = true;
+    world.RenderGroundTrails(view);
+    Assert.AreEqual(quads, world.GroundTrailQuadCount);
+    yield return null;
+    var after = Capture("after");
+    long Contrast(Color32[] tracked)
+    {
+     long darkening = 0;
+     for (int i = 0; i < clean.Length; i++)
+      darkening += Math.Max(0, clean[i].r + clean[i].g + clean[i].b - tracked[i].r - tracked[i].g - tracked[i].b);
+     return darkening;
+    }
+    long beforeContrast = Contrast(before), afterContrast = Contrast(after);
+    TestContext.WriteLine(label + " quads=" + quads + " prior contrast=" + beforeContrast + " candidate contrast=" + afterContrast);
+    Assert.Greater(beforeContrast, 1000, "The baseline needs a visible impression on the photographed surface.");
+    Assert.Greater(afterContrast, beforeContrast * minimumContrast, "Readability needs a visible pixel contrast gain.");
+   }
+   finally
+   {
+    NativeGraphicsSettings.GroundTrailsEnabled = enabled;
+    camera.targetTexture = null;
+    target.Release();
+    UnityEngine.Object.DestroyImmediate(target);
+    UnityEngine.Object.DestroyImmediate(pixels);
+    UnityEngine.Object.DestroyImmediate(host);
+   }
+  }
+
+  static PlayableGroundTrail FindLooseLane(PlayableWorld world, NavPoint center, GroundTrailSurfaceKind surface)
+  {
+   foreach (double heading in new[] { 0d, Math.PI / 2, Math.PI / 3, 2 * Math.PI / 3 })
+   for (int z = -9; z <= 9; z++)
+   for (int x = -9; x <= 9; x++)
+   {
+    double dx = Math.Cos(heading), dz = Math.Sin(heading);
+    var from = new NavPoint(center.X + x, center.Z + z);
+    bool onSurface = true;
+    for (double step = -1.5; step <= 7 && onSurface; step += .5)
+    for (int side = -1; side <= 1 && onSurface; side++)
+     onSurface = world.TrailSurface(new NavPoint(from.X + step * dx - side * 1.2 * dz,
+         from.Z + step * dz + side * 1.2 * dx)) == surface;
+    if (onSurface) return new PlayableGroundTrail(from, new NavPoint(from.X + 7 * dx, from.Z + 7 * dz),
+        heading, 0, 3, PlayableEntityKind.Tank);
+   }
+   throw new AssertionException("No lane on the requested surface fits both tracks.");
+  }
+
   [UnityTest] public IEnumerator ThermalRiftPermanentPavingFollowsMapSites()
   {
    var map = new ThermalRiftMap();
@@ -106,7 +249,8 @@ namespace Spacewars.Tests.PlayMode
       "WhiteMeridian"=>GroundTrailSurfaceKind.Salt,
       "CrimsonGrove" or "ThreeCrossings"=>GroundTrailSurfaceKind.Soil,
       "ThermalRift" or "Nereida"=>GroundTrailSurfaceKind.Snow,
-      "Foundry" or "BasaltCrown" or "DeafMirror" or "AiTest" or "Campaign"=>GroundTrailSurfaceKind.Sand,
+      "Foundry"=>GroundTrailSurfaceKind.Slag,
+      "BasaltCrown" or "DeafMirror" or "AiTest" or "Campaign"=>GroundTrailSurfaceKind.Sand,
       "AntennaCity" or "NullDock" or "Diagnostic" or "ProvingGround" or "ProvingGroundNarrow" or "ProvingGroundMedium" or "ProvingGroundWide"=>GroundTrailSurfaceKind.Hard,
       _=>throw new AssertionException("Classify the new map "+key)
      };

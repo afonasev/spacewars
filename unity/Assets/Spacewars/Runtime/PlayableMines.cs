@@ -74,7 +74,8 @@ namespace Spacewars.Runtime
                 }
             }
             if(!mines.Any(m=>m.Pending))return;
-            var solids=SolidObstacles();var bodies=BallisticBodies();
+            var solids=SolidObstacles();
+            var bodies=BallisticBodies().Where(body => !AirTarget(body.Id)).ToArray();
             // Resolve the closure before any mutation, so chains and lethal splash share
             // one geometry publication. A refusal leaves the complete burst retryable.
             var burst=mines.Where(m=>m.Pending).ToList();
@@ -100,9 +101,7 @@ namespace Spacewars.Runtime
                 if(units.TryGetValue(pair.Key,out var unit)&&!Frozen(unit)&&unit.Health<=MatrixDamage(unit.Id,pair.Value)&&TryActor(unit.Id,out var actor))prospective.Add(unit.Id,CreateUnitWreck(unit,actor));
                 if(buildings.TryGetValue(pair.Key,out var building)&&building.Health<=pair.Value*(building.Ready?1:profile.ConstructionDamageMultiplier))removals.Add(building);
             }
-            var removedActors=prospective.Values.Where(w=>w.Kind!=PlayableEntityKind.Hawk).Select(w=>w.Id).ToArray();
-            bool geometryChange=removals.Count>0||removedActors.Length>0||prospective.Values.Any(w=>w.Blocks(Tick));
-            if(geometryChange&&!TryRebuildGeometry(removals:removals,additionalWrecks:prospective.Values,removedActors:removedActors.Length==0?null:removedActors))return;
+            if(!TryRemoveCasualties(removals,prospective.Values))return;
             foreach(var mine in burst){MarkGround(BattleMarkKind.Mine,mine.Point,mine.Radius*.39);AddLingeringVision(mine.Owner,mine.Point,mine.Vision);mines.Remove(mine);mineBlasts.Add(new OrbitalMineBlastSnapshot(mine.Id,mine.Owner,mine.Point,mine.Radius,Tick,mine.Duration,mine.Location?.SurfaceId));Sound(PlayableSoundKind.Impact,mine.Point,PlayableEntityKind.Shkval);MatchEvent(MatchEventKind.MineTriggered,mine.Owner,mine.Point,mine.Id);}
             var notified=new HashSet<(int mine,PlayableOwner owner)>();
             foreach(var hit in hits)
@@ -114,7 +113,6 @@ namespace Spacewars.Runtime
                     MatchEvent(MatchEventKind.MineHit,damaged.Value,hit.mine.Point,hit.mine.Id);
             }
             visionInputProfile=null;
-            if(geometryChange){ReconcileWreckRoutes();RetryWreckWaits();}
         }
         private void WriteMines(BinaryWriter w)
         {

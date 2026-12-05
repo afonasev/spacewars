@@ -11,7 +11,7 @@ namespace Spacewars.Runtime
         internal long AllocateAiSequence()=>checked(nextAiSequence++);
 
         internal const string PlayerId="player-1";
-        private sealed class Unit { public NavPoint SweepCenter; public double SweepHeading; public FlameArm FlameLeft,FlameRight; public bool FlameSync; public Unit CopyForAir()=>(Unit)MemberwiseClone(); public DroneRepairState DroneRepair; public DefaultCombatState DefaultCombat; public int LastCombatShotTarget; public double MaterializationUntil,MaterializationDuration,StasisUntil; public double ShkvalPitch=ShkvalLaunchGeometry.NeutralPitch; public double[] ShkvalCells; public bool WreckWaiting; public int WreckObservedRevision=-1,WreckFailureGeometry=-1; public WreckConnectorFailure WreckConnector; public AirState Air; public int ScenarioIndex=-1; public bool? AuthoredUpgrade; public PlayableOrderStamp LastOrder; public PlayableEntityKind Kind; public int BurstRemaining,BurstTarget,BurstSequence,BurstSize; public double BurstSpread,HawkBurstReload; public double BurstDelay; public bool ExplicitTarget; public BallisticPoint? IglaBeamEnd; public NavPoint PreviousPosition,Velocity; public int Id,Target; public double Health; public PlayableOwner Owner; public double Turret,Reload,StoppedSeconds,Repath; public NavPoint AttackMove; public bool HasAttackMove,PatrolStarted; public PlayableTacticalOrderSnapshot CurrentOrder; }
+        private sealed class Unit { public NavPoint SweepCenter; public double SweepHeading; public FlameArm FlameLeft,FlameRight; public bool FlameSync; public Unit CopyForAir()=>(Unit)MemberwiseClone(); public DroneRepairState DroneRepair; public DefaultCombatState DefaultCombat; public int LastCombatShotTarget; public double MaterializationUntil,MaterializationDuration,StasisUntil; public double ShkvalPitch=ShkvalLaunchGeometry.NeutralPitch; public double[] ShkvalCells; public bool WreckWaiting; public int WreckObservedRevision=-1,WreckFailureGeometry=-1; public WreckConnectorFailure WreckConnector; public AirState Air; public int ScenarioIndex=-1; public bool? AuthoredUpgrade; public PlayableOrderStamp LastOrder; public PlayableEntityKind Kind; public int BurstRemaining,BurstTarget,BurstSequence,BurstSize; public double BurstSpread,HawkBurstReload; public double BurstDelay; public bool ExplicitTarget; public BallisticPoint? IglaBeamEnd; public int PreviousGroundLayer; public NavPoint PreviousPosition,Velocity; public int Id,Target; public double Health; public PlayableOwner Owner; public double Turret,Reload,StoppedSeconds,Repath; public NavPoint AttackMove; public bool HasAttackMove,PatrolStarted; public PlayableTacticalOrderSnapshot CurrentOrder; }
         private sealed class Building { public GaussShotState Gauss; public RepairTowerState Healing; public SentryTurretState Weapon; public int LastCombatShotTarget; public int LaunchPhase,LaunchedId; public double LaunchTime; public int TermsRevision; public RefineryUpgrade Upgrade,ProducerUpgrade; public double? LastDamageTime; public SaleState Sale; public RepairState Repair; public int Id,SiteId,SlotId,ParentId,PaidCost; public double Health,Heading=TerritoryRules.BuildingHeading,RetryAt; public ConstructionPhase Phase; public string BlockedReason; public readonly HashSet<int> Evacuated=new HashSet<int>(); public PlayableOwner Owner; public PlayableBuildingKind Kind; public NavPoint Position,Rally; public bool HasRally; public double Build; public bool Ready; public readonly List<ProductionOrder> Orders=new List<ProductionOrder>(); public bool RepeatTank; public PlayableEntityKind RepeatKind; public int Queue=>Orders.Count; public double ProductionProgress=>Orders.Count>0&&Orders[0].Active?1-Orders[0].Remaining/Orders[0].Duration:0; }
         private sealed class Projectile { public long? DirectLaunchTick; public int DirectBarrel; public HawkRocketFlight Hawk;public bool Spatial,Warheads;public double DirectionY; public int TermsRevision; public Rocket Rocket; public int Id,Owner,Target; public NavPoint Position; public PlayableEntityKind Kind; public double Damage; public double Speed,Radius,Remaining,DirectionX,DirectionZ,Height,VerticalSlope; public PlayableOwner Faction; }
         private readonly NavGeometry projectileGeometry;
@@ -31,10 +31,10 @@ namespace Spacewars.Runtime
         private bool IsExplorer(int id)
             => units.TryGetValue(id,out var unit)&&unit.Kind==PlayableEntityKind.Explorer;
 
-        // A formation leader's early sideways travel can exhaust the formation's
-        // route while its rear ranks are still turning. Use the tight turn on that march.
+        // Contact releases the leader from formation steering while its group
+        // membership survives for resuming the march after combat.
         private bool NeedsTightFormationTurn(int id)
-            => navigation.Crowd.LeadsFormation?.Invoke(id)==true && navigation.IsMultiUnitGroupMember(id);
+            => navigation.Crowd.LeadsFormation?.Invoke(id)==true && navigation.IsMarchingFormationMember(id);
 
         private NavGroundTurn GroundTurnForOrder(int id)
         {
@@ -319,15 +319,15 @@ namespace Spacewars.Runtime
             double movementMs=0,visionMs=0,contactsMs=0,combatMs=0,economyMs=0,firingMs=0,projectilesMs=0,queuesMs=0;
             double Phase(){if(!navigationPerformanceTrace)return 0;long now=System.Diagnostics.Stopwatch.GetTimestamp();double ms=(now-phase)*1000d/System.Diagnostics.Stopwatch.Frequency;phase=now;return ms;}
             using(PerformanceProfile.Measure(ProfileStage.DomainPrelude)){ObserveSoundMotion();
-            Tick++;elapsed+=dt;if(encounters.Count!=0 && Tick%30==0)FinishQuietEncounters(Tick);AdvanceLingeringVision(dt);AdvanceOrbital(dt);AdvanceWrecks();ReconcileWreckRoutes();ServiceWreckRoutes();buildingDestructions.RemoveAll(d=>Tick>=d.Snapshot.EndTick);incomeEvents.RemoveAll(e=>(Tick-e.Tick)/30d>=profile.IncomeMarkerDurationSeconds);impacts.RemoveAll(p=>(Tick-p.Tick)/30d>profile.ImpactEffectSec);
+            Tick++;elapsed+=dt;if(encounters.Count!=0 && Tick%30==0)FinishQuietEncounters(Tick);AdvanceLingeringVision(dt);AdvanceOrbital(dt);AdvanceWrecks();buildingDestructions.RemoveAll(d=>Tick>=d.Snapshot.EndTick);incomeEvents.RemoveAll(e=>(Tick-e.Tick)/30d>=profile.IncomeMarkerDurationSeconds);impacts.RemoveAll(p=>(Tick-p.Tick)/30d>profile.ImpactEffectSec);
             // Pinned web ordering: movement/projectiles precede capture, foundations, construction and settlement.
             ContinueDirectAttacks();
-            foreach(var u in units.Values)if(TryActor(u.Id,out var before)){ObserveWreckConnectorInputs(u,before);u.PreviousPosition=before.Position;if(Frozen(u)){if(u.DefaultCombat?.Deadline>0)u.DefaultCombat.Deadline+=dt;}else{RetireLostTargetOrder(u);EnforceCombatResponseRadius(u,before,dt);}}
+            foreach(var u in units.Values)if(TryActor(u.Id,out var before)){u.PreviousPosition=before.Position;if(wrecks.Count>0&&u.Air==null)u.PreviousGroundLayer=navigation.Crowd.PhysicalLayer(before.Location);if(Frozen(u)){if(u.DefaultCombat?.Deadline>0)u.DefaultCombat.Deadline+=dt;}else{RetireLostTargetOrder(u);EnforceCombatResponseRadius(u,before,dt);}}
             AdvanceCampaignGuards(dt);AdvanceFollow();
             if(combatExecutionOwners!=null&&RoutingProfile.UsesRecastGroundRoutes)
                 foreach(var owner in combatExecutionOwners())
                     if(Authorizes(owner.OwnerId))owner.RetireUnavailableGroundRepairs(this);
-            }using(PerformanceProfile.Measure(ProfileStage.Movement))StepNavigation(dt);using(PerformanceProfile.Measure(ProfileStage.DomainMotionExtras)){AdvanceHawks(dt);RefreshSpatialCompletions();foreach(var u in units.Values)if(TryActor(u.Id,out var after)){u.Velocity=new NavPoint((after.Position.X-u.PreviousPosition.X)/dt,(after.Position.Z-u.PreviousPosition.Z)/dt);if(Frozen(u))continue;RetireExhaustedTacticalMove(u,after);if(after.Held&&!navigation.IsPending(u.Id)){u.CurrentOrder=null;u.HasAttackMove=false;}if(!u.DroneRepair.Detour&&!WaitingForWreck(u.Id)&&!HasQueueExecution(u.Id)&&u.CurrentOrder!=null&&u.CurrentOrder.Kind!=PlayableTacticalOrderKind.Repair&&u.CurrentOrder.Kind!=PlayableTacticalOrderKind.Attack&&u.CurrentOrder.Kind!=PlayableTacticalOrderKind.Follow&&!navigation.IsPending(u.Id)&&!after.Moving&&(after.Outcome==NavigationOutcome.Arrived||after.Outcome==NavigationOutcome.Unreachable||after.Outcome==NavigationOutcome.Blocked||after.Outcome==NavigationOutcome.Rejected))u.CurrentOrder=null;}AdvanceFollow(false);ObserveGroundTrails();}movementMs=Phase();RefreshVision();ContinueDirectAttacks();AdvanceMatrix();AdvanceNuclearStrikes();visionMs=Phase();RefreshFormationContacts();AdvanceMines();contactsMs=Phase();using(PerformanceProfile.Measure(ProfileStage.Firing)){AdvanceIndexedCombat(dt);AdvanceTurrets(dt);repairedUnits.Clear();AdvanceRepairTowers(dt);AdvanceRepairDrones(dt);AdvanceRepairNanobots(dt);}firingMs=Phase();using(PerformanceProfile.Measure(ProfileStage.Projectiles))AdvanceProjectiles(dt);AdvanceMines();projectilesMs=Phase();using(PerformanceProfile.Measure(ProfileStage.Queues)){
+            }using(PerformanceProfile.Measure(ProfileStage.Movement))StepNavigation(dt);using(PerformanceProfile.Measure(ProfileStage.DomainMotionExtras)){CrushContactedWrecks();AdvanceHawks(dt);RefreshSpatialCompletions();foreach(var u in units.Values)if(TryActor(u.Id,out var after)){u.Velocity=new NavPoint((after.Position.X-u.PreviousPosition.X)/dt,(after.Position.Z-u.PreviousPosition.Z)/dt);if(Frozen(u))continue;RetireExhaustedTacticalMove(u,after);if(after.Held&&!navigation.IsPending(u.Id)){u.CurrentOrder=null;u.HasAttackMove=false;}if(!u.DroneRepair.Detour&&!WaitingForWreck(u.Id)&&!HasQueueExecution(u.Id)&&u.CurrentOrder!=null&&u.CurrentOrder.Kind!=PlayableTacticalOrderKind.Repair&&u.CurrentOrder.Kind!=PlayableTacticalOrderKind.Attack&&u.CurrentOrder.Kind!=PlayableTacticalOrderKind.Follow&&!navigation.IsPending(u.Id)&&!after.Moving&&(after.Outcome==NavigationOutcome.Arrived||after.Outcome==NavigationOutcome.Unreachable||after.Outcome==NavigationOutcome.Blocked||after.Outcome==NavigationOutcome.Rejected))u.CurrentOrder=null;}AdvanceFollow(false);ObserveGroundTrails();}movementMs=Phase();RefreshVision();ContinueDirectAttacks();AdvanceMatrix();AdvanceNuclearStrikes();visionMs=Phase();RefreshFormationContacts();AdvanceMines();contactsMs=Phase();using(PerformanceProfile.Measure(ProfileStage.Firing)){AdvanceIndexedCombat(dt);AdvanceTurrets(dt);repairedUnits.Clear();AdvanceRepairTowers(dt);AdvanceRepairDrones(dt);AdvanceRepairNanobots(dt);}firingMs=Phase();using(PerformanceProfile.Measure(ProfileStage.Projectiles))AdvanceProjectiles(dt);AdvanceMines();projectilesMs=Phase();using(PerformanceProfile.Measure(ProfileStage.Queues)){
                 ContinueDirectAttacks();
                 foreach(var unit in units.Values)if(!Frozen(unit))RetireLostTargetOrder(unit);
                 RefreshTacticalQueues();
@@ -734,7 +734,6 @@ namespace Spacewars.Runtime
                 BuildingSegment(building,segment,out double t);
                 if(t<best&&(!observer.HasValue||VisibleTarget(observer.Value,building.Id))){best=t;hit=building.Id;}
             }
-            if(wrecks.TryGetValue(explicitWreck,out var wreck)&&wreck.Blocks(Tick)){double t=HitTime(wreck.Position,wreck.Radius,Math.Max(DirectFireHeight*2,wreck.Radius*2));if(t<best){best=t;hit=wreck.Id;}}
             fraction=best;
             return hit;
             double HitTime(NavPoint p,double radius,double height,double? baseHeight=null)
@@ -812,7 +811,7 @@ namespace Spacewars.Runtime
             =>TryDamagePrepared(id,amount,attackerId,sourceOwner,impact,impactPoint,impactContact,null,incoming);
         private bool TryDamagePrepared(int id,double amount,int attackerId,PlayableOwner? sourceOwner,Projectile impact,NavPoint impactPoint,BallisticPoint? impactContact,Dictionary<int,PlayableWreckSnapshot> preparedWrecks,NavPoint incoming=default,bool uniformDamage=false,BallisticPoint? matrixOrigin=null)
         {
-            if(amount<=0)return true;if(wrecks.ContainsKey(id))return DestroyWreck(id,impact?.Kind??(units.TryGetValue(attackerId,out var shooter)?shooter.Kind:PlayableEntityKind.Shkval));
+            if(amount<=0)return true;
             var creditedOwner=sourceOwner??(units.TryGetValue(attackerId,out var source)?(PlayableOwner?)source.Owner:null);
             if(impact!=null)incoming=new NavPoint(impact.DirectionX,impact.DirectionZ);
             if(units.TryGetValue(id,out var u)){
@@ -821,10 +820,8 @@ namespace Spacewars.Runtime
                 PlayableWreckSnapshot prospective=null;NavUnit destroyed=null;
                 if(u.Health-amount<=0&&(preparedWrecks!=null&&preparedWrecks.ContainsKey(u.Id)||TryActor(u.Id,out destroyed))){
                     prospective=preparedWrecks==null?CreateUnitWreck(u,destroyed):preparedWrecks[u.Id];
-                    // Publish the prospective blocking body before consuming the lethal hit.
-                    // A busy host or refused reservation leaves all world facts unchanged,
-                    // so the existing projectile retry keeps exactly this impact available.
-                    if(preparedWrecks==null&&(u.Air==null||prospective.Blocks(Tick))&&!TryRebuildGeometry(additionalWreck:prospective,removedActors:u.Air!=null?null:new[]{u.Id}))return false;
+                    // Retire the live ground body before committing the lethal hit.
+                    if(preparedWrecks==null&&u.Air==null&&!navigation.TryRemoveActor(u.Id))return false;
                 }
                 if(prospective!=null||destroyed!=null||TryActor(id,out destroyed))MatchEvent(MatchEventKind.UnitsAttacked,u.Owner,impact!=null?impactPoint:prospective?.DeathPosition??destroyed.Position);
                 if(destroyed!=null || prospective!=null) ObserveRemarkHit(id,u.Owner,prospective?.DeathPosition??destroyed.Position,attackerId,creditedOwner);
@@ -852,11 +849,13 @@ namespace Spacewars.Runtime
                             fallingMarkVelocity[u.Id] = u.Velocity;
                         if(WrecksActive)wrecks.Add(u.Id,prospective);
                         Sound(PlayableSoundKind.Destroyed,prospective.DeathPosition,u.Kind,u.Owner,unitId:u.Id,hullHeading:prospective.Heading,altitude:u.Air?.Height??0);}
-                    RecordKill(creditedOwner,u.Owner,id,false,(int)u.Kind,PlayableUnitRules.Cost(profile,u.Kind));InvalidateSpatialCompletion(id);tacticalQueues.Remove(id);
+                    int lossCost = PlayableUnitRules.Cost(profile, u.Kind);
+                    Fact(u.Owner, MatchFactKind.UnitLost, lossCost, (int)u.Kind);
+                    RecordKill(creditedOwner,u.Owner,id,false,(int)u.Kind,lossCost);InvalidateSpatialCompletion(id);tacticalQueues.Remove(id);
                     if(!Materializing(u)&&(prospective!=null||destroyed!=null))AddLingeringVision(u.Owner,prospective?.DeathPosition??destroyed.Position,PlayableUnitRules.Vision(profile,u.Kind));
                     units.Remove(id);
                     NotifyAiUnitLoss(u.Owner, id);
-                    if(preparedWrecks==null&&prospective?.Blocks(Tick)==true)ReconcileWreckRoutes();RecordArmy(u.Owner);
+                    RecordArmy(u.Owner);
                     foreach(var key in centerDamage.Where(pair=>pair.Value.AttackerId==id).Select(pair=>pair.Key).ToArray())centerDamage.Remove(key);
                 }else SoundUnitDamage(u);
                 return true;
@@ -879,7 +878,7 @@ namespace Spacewars.Runtime
             else {Sound(PlayableSoundKind.HeavyDamage,b.Position,PlayableEntityKind.Tank,b.Owner,true);Sound(PlayableSoundKind.BaseThreat,b.Position,PlayableEntityKind.Tank,b.Owner,true);}
             return true;
         }
-        private bool Target(int id,out NavPoint p,out int hp){if(wrecks.TryGetValue(id,out var wreck)&&wreck.Blocks(Tick)){p=wreck.Position;hp=1;return true;}Unit u;if(units.TryGetValue(id,out u)){NavUnit n;if(TryActor(id,out n)){p=n.Position;hp=(int)Math.Ceiling(u.Health);return true;}}Building b;if(buildings.TryGetValue(id,out b)&&b.Phase!=ConstructionPhase.Pending){p=b.Position;hp=(int)Math.Ceiling(b.Health);return true;}p=default(NavPoint);hp=0;return false;}
+        private bool Target(int id,out NavPoint p,out int hp){Unit u;if(units.TryGetValue(id,out u)){NavUnit n;if(TryActor(id,out n)){p=n.Position;hp=(int)Math.Ceiling(u.Health);return true;}}Building b;if(buildings.TryGetValue(id,out b)&&b.Phase!=ConstructionPhase.Pending){p=b.Position;hp=(int)Math.Ceiling(b.Health);return true;}p=default(NavPoint);hp=0;return false;}
         private int NearestDefenseTarget(NavPoint point,PlayableOwner observer,double range)
             =>NearestSpatialTarget(point,observer,range,true);
         private int NearestDefenseTargetWithAir(NavPoint point,PlayableOwner observer,double range,bool includeAir)
@@ -925,7 +924,7 @@ namespace Spacewars.Runtime
         internal void ObservePreparedGeometry(GeometryFoundationSource[] rows){if(rows.Length!=PreparedGeometryFoundationCount)throw new InvalidOperationException("Foundation source count changed.");for(int i=0;i<rows.Length;i++)rows[i]=new GeometryFoundationSource(geometryFoundations[i],this);}
         internal bool PreparedGeometryCurrent(NavGeometry source,GeometryFoundationSource[] rows){if(!ReferenceEquals(Geometry,source)||rows.Length!=PreparedGeometryFoundationCount)return false;for(int i=0;i<rows.Length;i++)if(!rows[i].Matches(this))return false;return true;}
         internal void ApplyPreparedGeometryNoThrow(NavGeometry next,GeometryFoundationSource[] rows){Geometry=next;for(int i=0;i<rows.Length;i++)rows[i].ApplyNoThrow();}
-        private void RebuildGeometry(){if(!TryRebuildGeometry())throw new InvalidOperationException("Geometry publication preparation refused.",navigation.LastGeometryPreparationFailure);ReconcileWreckRoutes();}
+        private void RebuildGeometry(){if(!TryRebuildGeometry())throw new InvalidOperationException("Geometry publication preparation refused.",navigation.LastGeometryPreparationFailure);}
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
         // Keep the same atomic removal of dead actors in both arms of the benchmark.
         private static readonly bool BenchmarkWithoutWrecks=Array.IndexOf(Environment.GetCommandLineArgs(),"-battleBenchmark")>=0
@@ -933,7 +932,15 @@ namespace Spacewars.Runtime
 #else
         private const bool BenchmarkWithoutWrecks=false;
 #endif
-        private bool TryRebuildGeometry(List<Building> foundations=null,Building removal=null,int[] removedWrecks=null,PlayableWreckSnapshot additionalWreck=null,ICollection<Building> removals=null,ICollection<PlayableWreckSnapshot> additionalWrecks=null,IEnumerable<PlayableWreckSnapshot> wreckState=null,int[] removedActors=null)
+        private bool TryRemoveCasualties(ICollection<Building> removals, ICollection<PlayableWreckSnapshot> deaths)
+        {
+            int[] groundActors=deaths.Where(wreck=>!PlayableUnitRules.Aircraft(wreck.Kind)).Select(wreck=>wreck.Id).ToArray();
+            if(removals.Count==0&&groundActors.Length<=1)
+                return groundActors.Length==0||navigation.TryRemoveActor(groundActors[0]);
+            return TryRebuildGeometry(removals:removals,removedActors:groundActors.Length==0?null:groundActors);
+        }
+
+        private bool TryRebuildGeometry(List<Building> foundations=null,Building removal=null,ICollection<Building> removals=null,int[] removedActors=null)
         {
             using var wreckGeometryTiming=PerformanceProfile.Measure(ProfileStage.WreckGeometry);
             var obstacles=new List<NavObstacle>(StaticObstacles());
@@ -943,12 +950,6 @@ namespace Spacewars.Runtime
                 if(removal!=null||removals!=null)for(var ancestor=b;ancestor!=null;ancestor=buildings.TryGetValue(ancestor.ParentId,out var parent)?parent:null)if(ReferenceEquals(ancestor,removal)||removals!=null&&removals.Contains(ancestor)){removed=true;break;}
                 if(!removed&&(b.Phase!=ConstructionPhase.Pending||foundations!=null&&foundations.Contains(b))){double r=BuildingRadius(b.Kind);obstacles.Add(new NavObstacle(b.Position.X-r,b.Position.Z-r,b.Position.X+r,b.Position.Z+r));}
             }
-            // Prospective deaths can have lower IDs than existing wrecks. Publish
-            // the same canonical ID order that current-format restoration validates.
-            var retainedWrecks=wreckState??wrecks.Values.Where(w=>(!w.IsAirborneKind||WreckObstaclePublished(w))&&(removedWrecks==null||!removedWrecks.Contains(w.Id)));
-            var combinedWrecks=retainedWrecks.Concat(additionalWreck==null?Array.Empty<PlayableWreckSnapshot>():new[]{additionalWreck})
-                .Concat(additionalWrecks??Array.Empty<PlayableWreckSnapshot>());
-            if(WrecksActive)obstacles.AddRange(combinedWrecks.Where(w=>w.Blocks(Tick)).OrderBy(w=>w.Id).Select(w=>new NavObstacle(w.Position,w.Radius,w.PhysicalLayer)));
             var next=NavGeometry.CreateRebindSource(profile.ArenaHalfExtent,obstacles.ToArray(),Geometry.Revision+1);geometryFoundations=foundations;
             try{bool changed;using(PerformanceProfile.Measure(ProfileStage.WreckRebind))changed=navigation.TryChangeGeometry(next,this,removedActors);if(!changed)return false;navigation.UsesRecastGroundRoutes=profile.UsesRecastGroundRoutes;Geometry=navigation.AuthorityGeometry;if(foundations!=null)foreach(var b in foundations)if(b.Phase==ConstructionPhase.Pending){b.Phase=ConstructionPhase.Constructing;b.BlockedReason=null;b.Health=BuildingMaximumHealth(b.Owner,b.Kind,Terms(b.TermsRevision))*Terms(b.TermsRevision).ConstructionInitialHealthRatio;}InvalidateTacticalArrivalAfterGeometryChange();return true;}finally{geometryFoundations=null;}
         }

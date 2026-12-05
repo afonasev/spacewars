@@ -1,6 +1,7 @@
 """Focused native-view packaging contracts, without Unity or publication."""
 import importlib.util
 import pathlib
+import plistlib
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,8 @@ class LauncherPackaging(unittest.TestCase):
             self.assertEqual((root/'LauncherView.ps1').read_bytes(),source.read_bytes())
             self.assertTrue(source.read_bytes().startswith(b'\xef\xbb\xbf'))
             self.assertEqual((root/'LauncherCover.png').read_bytes(),(package.ROOT/'landing/hero.png').read_bytes())
+            icon=package.ROOT/'tools/native-release/icons/Spacewars.ico'
+            self.assertEqual((root/icon.name).read_bytes(),icon.read_bytes())
             run.assert_not_called()
     def test_mac_compiles_universal_view_and_seals_complete_bundle(self):
         with tempfile.TemporaryDirectory() as temp,patch.object(package,'run') as run:
@@ -26,8 +29,13 @@ class LauncherPackaging(unittest.TestCase):
             self.assertEqual(compile.count('-arch'),2)
             self.assertIn('arm64',compile);self.assertIn('x86_64',compile)
             self.assertEqual(compile[-1],root/'LauncherView.app/Contents/MacOS/LauncherView')
-            import plistlib
-            info=plistlib.loads((root/'LauncherView.app/Contents/Info.plist').read_bytes())
+            contents=root/'LauncherView.app/Contents'
+            info=plistlib.loads((contents/'Info.plist').read_bytes())
             self.assertEqual(info['LSMinimumSystemVersion'],'11.0')
-            self.assertEqual((root/'LauncherView.app/Contents/Resources/LauncherCover.png').read_bytes(),(package.ROOT/'landing/hero.png').read_bytes())
+            self.assertEqual(info['CFBundleIconFile'],'Spacewars.icns')
+            icon=(contents/'Resources'/info['CFBundleIconFile']).read_bytes()
+            self.assertEqual(icon,(package.ROOT/'tools/native-release/icons/Spacewars.icns').read_bytes())
+            game_icon=package.ROOT/'unity/Assets/Spacewars/Content/Brand/Icon.png'
+            self.assertIn(game_icon.read_bytes(),icon)
+            self.assertEqual((contents/'Resources/LauncherCover.png').read_bytes(),(package.ROOT/'landing/hero.png').read_bytes())
             self.assertEqual(commands[1],['codesign','--force','--sign','-',root/'LauncherView.app'])

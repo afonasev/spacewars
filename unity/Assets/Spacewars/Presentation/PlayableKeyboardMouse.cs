@@ -103,7 +103,7 @@ namespace Spacewars.Presentation
             bool units=view.Entities.Any(e=>e.Owner==view.Owner&&e.Health>0&&selection.Contains(e.Id));
             bool map=MapAt(point)>0;
             bool building=selection.Any(id=>view.Buildings.Any(b=>b.Id==id));
-            commandCursor?.Set(field&&!building&&(input.AttackMode||units&&!map&&(HostileAt(point)||IsWreckAt(point)))&&!battleRally&&!scanTargeting);
+            commandCursor?.Set(field&&!building&&(input.AttackMode||units&&!map&&HostileAt(point))&&!battleRally&&!scanTargeting);
 
         }
     }

@@ -8,6 +8,11 @@ namespace Spacewars.Presentation
     {
         public string id="ground-trails-readable-soft-v1";public int revision=5;
         [SurfaceSetting("Appearance","Opacity","Strength of soft-ground impressions.","ratio",0,1,.02f)] public float opacity=.65f;
+        // Fallback for older profiles without a snow-specific tint.
+        public Color snowTint = new Color(.41f, .51f, .64f, .7f);
+        public float mossStrength = 1f;
+        public float saltStrength = 1f;
+        public float slagStrength = 1f;
         [SurfaceSetting("Appearance","Soft edges","Feathered width of each contact strip.","ratio",.01f,.45f,.01f)] public float edgeSoftness=.14f;
         [SurfaceSetting("Appearance","Grass strength","Relative contrast on compressed moss and grass.","ratio",0,1,.02f)] public float grassStrength=1f;
         [SurfaceSetting("Appearance","Grain","Broken organic impression grain.","ratio",0,1,.02f)] public float grain=.24f;
@@ -39,7 +44,20 @@ namespace Spacewars.Presentation
         [SurfaceSetting("Igla","RearContact","Track contact in authored model coordinates.","m",.01f,3,.001f)] public float iglaRearContact=1.02f;
         [SurfaceSetting("Igla","FrontContact","Track contact in authored model coordinates.","m",.01f,3,.001f)] public float iglaFrontContact=1.06f;
         public IEnumerable<SurfaceParameter> Parameters(){foreach(var f in GetType().GetFields()){var a=f.GetCustomAttribute<SurfaceSettingAttribute>();if(a!=null)yield return new SurfaceParameter("visual.groundTrails."+f.Name,a.Group,a.Label,a.Description,a.Unit,a.Minimum,a.Maximum,a.Step,()=> (float)f.GetValue(this),v=>f.SetValue(this,v));}}
-        public void Validate(){if(id!="ground-trails-readable-soft-v1"||revision<1)throw new ArgumentException("Invalid ground trail profile");foreach(var p in Parameters())if(float.IsNaN(p.Read())||float.IsInfinity(p.Read())||p.Read()<p.Minimum||p.Read()>p.Maximum)throw new ArgumentException(p.Path);}
-        public static GroundTrailProfile Load(){var text=Resources.Load<TextAsset>("GroundTrailProfile");if(!text)throw new InvalidOperationException("Missing ground trail profile");var p=JsonUtility.FromJson<GroundTrailProfile>(text.text);p.Validate();return p;}
+        public void Validate()
+        {
+            if(id!="ground-trails-readable-soft-v1"||revision<1)throw new ArgumentException("Invalid ground trail profile");
+            foreach(var p in Parameters())if(float.IsNaN(p.Read())||float.IsInfinity(p.Read())||p.Read()<p.Minimum||p.Read()>p.Maximum)throw new ArgumentException(p.Path);
+            for(int i=0;i<4;i++)
+                if(!(snowTint[i]>=0 && snowTint[i]<=1))throw new ArgumentException(nameof(snowTint));
+            ValidateSurfaceStrength(mossStrength, nameof(mossStrength));
+            ValidateSurfaceStrength(saltStrength, nameof(saltStrength));
+            ValidateSurfaceStrength(slagStrength, nameof(slagStrength));
+        }
+        private static void ValidateSurfaceStrength(float value, string name)
+        {
+            if (!(value >= 0 && value <= 1.5f)) throw new ArgumentException(name);
+        }
+        public static GroundTrailProfile Load(){var text=Resources.Load<TextAsset>("GroundTrailProfile");if(!text)throw new InvalidOperationException("Missing ground trail profile");var p=new GroundTrailProfile();JsonUtility.FromJsonOverwrite(text.text,p);p.Validate();return p;}
     }
 }

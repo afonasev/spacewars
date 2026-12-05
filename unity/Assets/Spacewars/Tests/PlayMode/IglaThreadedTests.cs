@@ -182,6 +182,81 @@ public sealed class IglaThreadedTests
         }
     }
 
+    [UnityTest, Timeout(60000)]
+    public IEnumerator PiercingShotDestroysBuildingWithoutKillingUnits()
+    {
+        const long generation = 133;
+        const string owner = "player-1";
+        var release = new NativeBalanceStore(PlayableBootstrap.LoadNormalProfile(),
+            Path.GetFullPath("../.local/igla-building-only-shot/isolated-balance.json"),
+            authoring: false, startOnRelease: true).Active;
+        Assert.IsTrue(release.TypedCombat);
+        var balance = release.CopyData();
+        balance.outpostHealth = 1; // Start at lethal health so one beam exercises the geometry change.
+        var setup = new ProvingGroundSetup(PlayableProfile.Create(balance));
+        setup.SetResearch(0, PlayableResearchKind.IglaPiercing, true);
+        var target = setup.Profile.AuthoredMap.Sites(setup.Profile).Single(site =>
+            site.Kind == PlayableBuildingKind.Outpost && site.Position.X > 0);
+        var start = new NavPoint(-4, target.Position.Z);
+        var approach = new NavPoint(target.Position.X - setup.Profile.IglaRange - 1.5, target.Position.Z);
+        Assert.IsNull(setup.PlaceUnit(0, PlayableEntityKind.Igla, start));
+
+        using var runtime = new PlayableRuntime(setup.Configuration(), generation);
+        using var routes = new UnityHostRouteService();
+        try
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 50;
+            IEnumerator AdvanceUntil(Func<PlayableSnapshot, bool> condition, string stage)
+            {
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    routes.Service(runtime, setup.Profile.NavigationRequestsPerFrame);
+                    var frame = runtime.Latest;
+                    Assert.IsNull(frame.Failure, stage + " at tick " + frame.Tick);
+                    Assert.IsNull(routes.LastProjectionFailure, stage);
+                    Assert.IsFalse(runtime.IsStopped, stage);
+                    if (condition(frame)) yield break;
+                    yield return null;
+                }
+                Assert.Fail(stage + " timed out at tick " + runtime.Latest.Tick);
+            }
+
+            yield return AdvanceUntil(_ => runtime.IsPrepared, "Prepare proving ground");
+            var gun = runtime.Latest.Entities.Single();
+            Assert.That(gun.Kind, Is.EqualTo(PlayableEntityKind.Igla));
+            Assert.IsTrue(gun.Piercing);
+            Assert.IsTrue(runtime.TrySubmit(new PlayableCommand(generation, 1, owner, PlayableCommandKind.Move,
+                new[] { gun.Id }, approach).AsHuman()).Accepted);
+
+            yield return AdvanceUntil(frame => frame.Vision?.IsVisible(target.Position) == true &&
+                frame.Buildings.Any(b => b.SiteId == target.Id && b.Kind == target.Kind), "Approach the enemy outpost");
+            var observed = runtime.Latest;
+            var outpost = observed.Buildings.Single(b => b.SiteId == target.Id && b.Kind == target.Kind);
+            Assert.That(outpost.Owner, Is.EqualTo(PlayableOwner.Enemy));
+            Assert.That(outpost.Health, Is.GreaterThan(0).And.LessThan(setup.Profile.IglaDamage));
+            Assert.IsTrue(runtime.TrySubmit(new PlayableCommand(generation, 2, owner, PlayableCommandKind.Attack,
+                new[] { gun.Id }, targetId: outpost.Id).AsHuman()).Accepted);
+
+            yield return AdvanceUntil(frame => frame.Vision?.IsVisible(target.Position) == true &&
+                frame.Buildings.All(b => b.Id != outpost.Id), "Destroy the outpost with a piercing shot");
+            long destroyedAt = runtime.Latest.Tick;
+            yield return AdvanceUntil(frame => frame.Tick > destroyedAt, "Continue simulation after destruction");
+            var result = runtime.Latest;
+            Assert.That(result.Outcome, Is.EqualTo(PlayableMatchOutcome.Playing));
+            Assert.That(result.Entities.Single().Id, Is.EqualTo(gun.Id));
+            Assert.That(result.Entities.Single().Health, Is.EqualTo(gun.Health));
+            Assert.IsEmpty(result.Wrecks);
+            TestContext.WriteLine($"Outpost {outpost.Id} destroyed by tick {destroyedAt}, seed {result.Seed}, " +
+                $"diagnostic profile {setup.Profile.ProfileId}@{setup.Profile.Revision}, enemy outpost HP={outpost.Health}");
+        }
+        finally
+        {
+            runtime.RequestStop();
+            routes.Dispose();
+            Assert.True(System.Threading.SpinWait.SpinUntil(() => runtime.IsStopped, 5000));
+        }
+    }
+
     [UnityTest]
     public IEnumerator DriveTurnAndFire()
     {

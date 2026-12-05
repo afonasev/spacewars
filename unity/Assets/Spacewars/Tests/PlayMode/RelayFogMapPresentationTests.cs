@@ -76,6 +76,83 @@ namespace Spacewars.Tests.PlayMode
                 foreach(var texture in textures){texture.Release();UnityEngine.Object.DestroyImmediate(texture);}
             }
         }
+        [UnityTest] public IEnumerator RelayCaptureRingShowsTeamColorAndHidesOutsideVision()
+        {
+            var profile = PlayableProfile.ThreeCrossingsDefault;
+            var relay = TerritoryRules.Sites(profile).First(site => site.Kind == PlayableBuildingKind.RelayTower);
+            var roster = new[]
+            {
+                new OfflineParticipant("player", 1, 1, OfflineControl.Human),
+                new OfflineParticipant("enemy", 2, 2, OfflineControl.Ai),
+                new OfflineParticipant("ally", 3, 1, OfflineControl.Ai)
+            };
+            var palette = new[] { new Color32(0x69, 0xB6, 0xFF, 255), new Color32(0xF5, 0x70, 0x60, 255), new Color32(0xF3, 0xA0, 0x5D, 255) };
+            var host = new GameObject("Relay team capture progress");
+            var cameraHost = new GameObject("Relay capture camera");
+            var camera = cameraHost.AddComponent<Camera>();
+            var target = new RenderTexture(720, 560, 24);
+            var world = new PlayableWorld(host.transform, profile) { OwnerPaint = owner => palette[(int)owner.Value] };
+            var vision = new PlayableVision(0, profile.ArenaHalfExtent, profile.ArenaHalfExtent, profile.VisionCellSize, profile.FogEdgeFeather);
+            try
+            {
+                var point = world.Point(relay.Position);
+                camera.orthographic = true;
+                camera.orthographicSize = 4;
+                camera.enabled = false;
+                camera.transform.position = point + new Vector3(6, 11, -9);
+                camera.transform.LookAt(point + Vector3.up);
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.035f, .05f, .065f);
+                target.Create();
+                camera.targetTexture = target;
+
+                IEnumerator Check(PlayableOwner claimant, bool visible, Color32 expected, string screenshot = null)
+                {
+                    vision.Refresh(visible ? new[] { new VisionSource(relay.Position, 9) } : Array.Empty<VisionSource>(), Array.Empty<KnownBuilding>());
+                    var state = new TerritorySiteSnapshot(relay, claimant, null, .65, false, 0, false);
+                    var view = new PlayableSnapshot(profile.ProfileId, profile.Revision, 1, 71, 1, 1,
+                        RuntimeStatus.Running, false, PlayableMatchOutcome.Playing, 0, null,
+                        Array.Empty<PlayableEntitySnapshot>(), Array.Empty<PlayableBuildingSnapshot>(),
+                        Array.Empty<PlayableProjectileSnapshot>(), null, null,
+                        sites: visible ? new[] { state } : Array.Empty<TerritorySiteSnapshot>(),
+                        vision: vision.Snapshot(), participants: roster, activeProfile: profile, publicSites: new[] { relay });
+                    world.Fog.Update(view.Vision, 100);
+                    world.RenderSites(view, camera);
+                    var tower = host.GetComponentInChildren<RelayTowerPresentation>();
+                    var ring = tower.transform.Find("Circular capture progress");
+                    var mesh = ring.GetComponent<MeshFilter>().sharedMesh;
+                    Assert.That(mesh.vertexCount > 0, Is.EqualTo(visible));
+                    var block = new MaterialPropertyBlock();
+                    var renderer = ring.GetComponent<MeshRenderer>();
+                    renderer.GetPropertyBlock(block);
+                    Assert.That((Color32)block.GetColor("_BaseColor"), Is.EqualTo(expected));
+                    renderer.GetPropertyBlock(block, 0);
+                    Assert.That(block.isEmpty, Is.True, "Tower paint must not override the ring's renderer color.");
+                    var output = Environment.GetEnvironmentVariable("RELAY_FOG_EVIDENCE");
+                    if (screenshot != null && !string.IsNullOrEmpty(output))
+                    {
+                        Directory.CreateDirectory(output);
+                        yield return null;
+                        camera.Render();
+                        Save(target, Path.Combine(output, screenshot));
+                    }
+                }
+
+                yield return Check(PlayableOwner.Third, true, palette[0], "relay-team-blue.png");
+                yield return Check(PlayableOwner.Enemy, true, palette[1], "relay-team-red.png");
+                yield return Check(PlayableOwner.Third, false, Color.gray);
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                target.Release();
+                UnityEngine.Object.DestroyImmediate(target);
+                world.Dispose();
+                UnityEngine.Object.DestroyImmediate(cameraHost);
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
         static void Save(RenderTexture target,string path)
         {
             var prior=RenderTexture.active;RenderTexture.active=target;var image=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);

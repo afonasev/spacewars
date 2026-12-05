@@ -18,9 +18,11 @@ namespace Spacewars.Runtime
             internal readonly OfflineReceipt[] Receipts;
             internal readonly long ReceiptOrdinal;
             internal readonly PlayableSnapshot Primary;
+            internal readonly long[] LossCosts;
 
             internal PresentationInput(PlayableSnapshot[] players, PlayableSnapshot overview,
-                PlayableGroundTrail[] trails, PlayableOwner? completedOwner, OfflineReceipt[] receipts, long ordinal, PlayableSnapshot primary = null)
+                PlayableGroundTrail[] trails, PlayableOwner? completedOwner, OfflineReceipt[] receipts, long ordinal,
+                PlayableSnapshot primary = null, long[] lossCosts = null)
             {
                 Players = players;
                 Overview = overview;
@@ -29,6 +31,7 @@ namespace Spacewars.Runtime
                 Receipts = receipts;
                 ReceiptOrdinal = ordinal;
                 Primary = primary;
+                LossCosts = lossCosts;
             }
         }
 
@@ -65,7 +68,7 @@ namespace Spacewars.Runtime
                     players[i] = view;
                 }
                 if (input.Overview != null) {
-                    var current = new PlayableSpectatorFrame(input.Overview.WithFrameTrails(input.Trails), players);
+                    var current = new PlayableSpectatorFrame(input.Overview.WithFrameTrails(input.Trails), players, input.LossCosts);
                     Spectator = new PlayableSpectatorFrame(current, previous?.Spectator);
                 }
                 if (input.Receipts != null) {

@@ -250,7 +250,7 @@ namespace Spacewars.Presentation
             if(battleCursorVisual.parent!=cursorParent)cursorParent.Add(battleCursorVisual);
             if(cursorParent!=root)point=GlobalPanelPoint(battleCursor)-cursorParent.worldBound.position;
             battleCursorVisual.Q<Label>("pad-queue-preview").style.display=battleGestures.QueuePreview?DisplayStyle.Flex:DisplayStyle.None;
-            battleCursorVisual.style.backgroundImage=battleRally?Resources.Load<Texture2D>("OrbitalIcons/rally"):battleGestures.AttackPreview||!mapOpen&&MapAt(battleCursor)==0&&(HostileAt(battleCursor)||IsWreckAt(battleCursor))?padRedArrow:padWhiteArrow;
+            battleCursorVisual.style.backgroundImage=battleRally?Resources.Load<Texture2D>("OrbitalIcons/rally"):battleGestures.AttackPreview||!mapOpen&&MapAt(battleCursor)==0&&(HostileAt(battleCursor))?padRedArrow:padWhiteArrow;
             battleCursorVisual.style.unityBackgroundImageTintColor=battleRally?MatchPaint(view.Owner):Color.white;var hotspot=battleRally?new Vector2(AngularCommandCursor.Size/2,AngularCommandCursor.Size):AngularCommandCursor.Hotspot;battleCursorVisual.style.left=point.x-hotspot.x;battleCursorVisual.style.top=point.y-hotspot.y;battleCursorVisual.style.display=battleController&&!PadAuxiliaryWheel&&battleGestures.Mode!="buildingWheel"&&(!battleRally||mapOpen)?DisplayStyle.Flex:DisplayStyle.None;battleCursorVisual.BringToFront();
             if(battleGestures.SelectionHeldMs>0&&!PadAuxiliaryWheel)
             {

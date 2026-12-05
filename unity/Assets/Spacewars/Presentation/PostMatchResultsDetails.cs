@@ -87,19 +87,29 @@ namespace Spacewars.Presentation
 
         private static string WithoutTitle(string text)=>text.Substring(text.IndexOf('\n')+1);
 
-        private static VisualElement ShoulderBadge(Button tab,string name,out Label symbol)
+        private NativeControllerGlyph ShortcutBadge(Button button, string name, string shortcut, bool onLeft, float inset)
         {
-            var holder=new VisualElement{name=name,pickingMode=PickingMode.Ignore};holder.style.position=Position.Absolute;if(name=="result-shoulder-left")holder.style.left=10;else holder.style.right=10;holder.style.top=0;holder.style.bottom=0;holder.style.width=38;holder.style.justifyContent=Justify.Center;
-            var badge=new VisualElement{pickingMode=PickingMode.Ignore};badge.style.width=38;badge.style.height=22;holder.Add(badge);
-            badge.generateVisualContent+=ctx=>{var p=ctx.painter2D;p.fillColor=new Color(.045f,.075f,.09f);p.strokeColor=OrbitalTheme.Cyan;p.lineWidth=1.2f;p.BeginPath();p.MoveTo(new Vector2(6,1));p.LineTo(new Vector2(31,1));p.LineTo(new Vector2(37,6));p.LineTo(new Vector2(37,21));p.LineTo(new Vector2(1,21));p.LineTo(new Vector2(1,6));p.ClosePath();p.Fill();p.Stroke();};
-            symbol=new Label{pickingMode=PickingMode.Ignore};symbol.style.position=Position.Absolute;symbol.style.left=symbol.style.right=symbol.style.top=symbol.style.bottom=0;symbol.style.paddingLeft=symbol.style.paddingRight=symbol.style.paddingTop=symbol.style.paddingBottom=0;symbol.style.marginLeft=symbol.style.marginRight=symbol.style.marginTop=symbol.style.marginBottom=0;symbol.style.unityTextAlign=TextAnchor.MiddleCenter;symbol.style.fontSize=11;symbol.style.unityFontStyleAndWeight=FontStyle.Bold;symbol.style.color=OrbitalTheme.Ink;badge.Add(symbol);tab.Add(holder);holder.style.display=DisplayStyle.None;return holder;
+            var holder = new VisualElement { name = name, pickingMode = PickingMode.Ignore };
+            holder.style.position = Position.Absolute;
+            if (onLeft) holder.style.left = inset;
+            else holder.style.right = inset;
+            holder.style.top = holder.style.bottom = 0;
+            holder.style.justifyContent = Justify.Center;
+            holder.style.display = DisplayStyle.None;
+            var glyph = new NativeControllerGlyph(shortcut, () => hintPad, contextual: false);
+            glyph.style.marginRight = 0;
+            holder.Add(glyph);
+            button.Add(holder);
+            return glyph;
         }
         private void InstallDetails()
         {
             Root.userData=this;Root.AddToClassList("result-spatial-navigation");
             overlays=new VisualElement{name="result-overlays",pickingMode=PickingMode.Ignore};overlays.style.position=Position.Absolute;overlays.style.left=overlays.style.right=overlays.style.top=overlays.style.bottom=0;Root.Add(overlays);
             graphTip=Panel("result-graph-tooltip");graphTip.pickingMode=PickingMode.Ignore;cursorHeader=Text("",12,OrbitalTheme.Ink);cursorHeader.pickingMode=PickingMode.Ignore;graphTip.Add(cursorHeader);cursorRows=new VisualElement{pickingMode=PickingMode.Ignore};graphTip.Add(cursorRows);overlays.Add(graphTip);graphTip.style.display=DisplayStyle.None;
-            shoulderLeft=ShoulderBadge(tabs[0],"result-shoulder-left",out shoulderLeftSymbol);shoulderRight=ShoulderBadge(tabs[2],"result-shoulder-right",out shoulderRightSymbol);
+            shoulderLeft = ShortcutBadge(tabs[0], "result-shoulder-left", "LB", onLeft: true, inset: 10);
+            shoulderRight = ShortcutBadge(tabs[2], "result-shoulder-right", "RB", onLeft: false, inset: 10);
+            menuExitGlyph = ShortcutBadge(menuButton, "result-exit-shortcut", "B", onLeft: false, inset: 9);
             Root.RegisterCallback<PointerMoveEvent>(e=>
             {
                 usingPad=false;

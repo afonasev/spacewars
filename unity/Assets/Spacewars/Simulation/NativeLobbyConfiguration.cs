@@ -115,6 +115,8 @@ namespace Spacewars.Simulation
         public int LobbyCapacity(PlayableProfile profile) => profile.AuthoredMap is ThreeCrossingsMap ? 2 : Capacity(profile);
         public string ValidateLobby(PlayableProfile profile, bool keyboardConnected, bool mouseConnected)
         {
+            if (Participants != null && Participants.Count < 2)
+                return "Добавьте не менее двух участников.";
             if (profile.AuthoredMap is ThreeCrossingsMap && Participants?.Count > LobbyCapacity(profile))
                 return "Переправа доступна только для матча 1×1.";
             return Validate(profile, keyboardConnected, mouseConnected);

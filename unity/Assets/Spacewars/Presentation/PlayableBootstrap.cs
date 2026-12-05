@@ -8,6 +8,7 @@ using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.UIElements;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace Spacewars.Presentation
 {
@@ -85,9 +86,11 @@ namespace Spacewars.Presentation
         private readonly List<NavPoint> pads=new List<NavPoint>();
         private GameObject startupLoadingHost;
         private PanelSettings startupLoadingPanel;
-        private bool initializingMenu;
+        private bool initializingMenu, desktopQuitRequested;
         private System.Collections.IEnumerator Start()
         {
+            if (localCoordinator == null && (Application.platform == RuntimePlatform.OSXPlayer || Application.platform == RuntimePlatform.WindowsPlayer))
+                InputSystem.onEvent += ReadDesktopQuitShortcut;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             InitializeQaDeadline();
 #endif
@@ -236,7 +239,13 @@ namespace Spacewars.Presentation
         {
             var panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ConstantPixelSize;
             var doc=localCoordinator==null?gameObject.AddComponent<UIDocument>():localCoordinator.GetComponent<UIDocument>();if(localCoordinator==null){doc.panelSettings=panel;ownedPanelSettings=panel;}else{Destroy(panel);panel=doc.panelSettings;}
-            panelRoot=doc.rootVisualElement;root=new VisualElement{name="local-seat-hud"};root.style.position=Position.Absolute;root.style.left=root.style.right=root.style.top=root.style.bottom=0;panelRoot.Add(root);if(localCoordinator==null)OrbitalTheme.ConfigurePanel(panel,panelRoot,()=> (runtime?.Latest,runtime?.TargetTicksPerSecond??0),ReadHostPing);root.pickingMode=PickingMode.Ignore;root.focusable=true;root.tabIndex=-1;OrbitalTheme.Install(root);menuNavigation=new NativeMenuNavigation(root,()=>MenuPad,()=>WorldPadOwnsToolkit||WorldKeyboardOwnsToolkit,()=>MenuOwnsInput||SeatUsesKeyboard){Focused=()=>localInputFocused,WorldOwnsNavigation=()=>WorldCameraOwnsToolkit,ShowGamepadHints=()=>MenuPadHints,GamepadShortcut=CatalogShortcut,KeyboardShortcut=CatalogShortcut};
+            panelRoot=doc.rootVisualElement;root=new VisualElement{name="local-seat-hud"};root.style.position=Position.Absolute;root.style.left=root.style.right=root.style.top=root.style.bottom=0;panelRoot.Add(root);
+            if (localCoordinator == null)
+            {
+                OrbitalTheme.SetDeviceDiagnosticsVisible(panelRoot, false);
+                OrbitalTheme.ConfigurePanel(panel, panelRoot, () => (runtime?.Latest, runtime?.TargetTicksPerSecond ?? 0), ReadHostPing);
+            }
+            root.pickingMode=PickingMode.Ignore;root.focusable=true;root.tabIndex=-1;OrbitalTheme.Install(root);menuNavigation=new NativeMenuNavigation(root,()=>MenuPad,()=>WorldPadOwnsToolkit||WorldKeyboardOwnsToolkit,()=>MenuOwnsInput||SeatUsesKeyboard){Focused=()=>localInputFocused,WorldOwnsNavigation=()=>WorldCameraOwnsToolkit,ShowGamepadHints=()=>MenuPadHints,GamepadShortcut=CatalogShortcut,KeyboardShortcut=CatalogShortcut};
             orderMarkerLayer=new PlayableOrderMarkerLayer(location=>PlayableOrderMarkerLayer.WorldPoint(root,cameraView,profile,location));root.Insert(0,orderMarkerLayer);
             root.style.unityFont=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");root.style.fontSize=16;root.style.color=Ink;
             top=Panel();top.name="match-header";top.style.right=20;top.style.top=16;top.style.minHeight=48;top.style.flexDirection=FlexDirection.Row;top.style.flexWrap=Wrap.Wrap;top.style.alignItems=Align.Center;StyleRegion(top);root.Add(top);
@@ -356,7 +365,13 @@ namespace Spacewars.Presentation
         private Button Button(string text,Action action){var b=new Button(()=>{action();if(ModalVisible())SyncModalFocus();else root.Focus();}){text=text,focusable=true};StyleAction(b);return b;}
         private bool OverUi(Vector2 p){if(cameraView!=null&&!cameraView.pixelRect.Contains(p))return true;if(root?.panel==null)return false;var q=RuntimePanelUtils.ScreenToPanel(root.panel,new Vector2(p.x,Screen.height-p.y));return SharedMapClockAt(q)||orbitalOpen||OrbitalHudAtPanel(q)||ChatMessageAtPanel(q)||ProvingGroundOverUi(q)||(spectatorMode&&spectatorPanel!=null&&spectatorPanel.worldBound.Contains(q))||top.worldBound.Contains(q)||compactMap.parent.worldBound.Contains(q)||armyRegion.worldBound.Contains(q)||(armyComposition.style.display.value==DisplayStyle.Flex&&armyComposition.worldBound.Contains(q))||(battleRing.style.display.value==DisplayStyle.Flex&&battleRing.ContainsPanelPoint(q))||(ResultsVisible&&postMatch.Root.worldBound.Contains(q))||(modal.style.display==DisplayStyle.Flex&&modal.worldBound.Contains(q));}
 
-        private void StartSession()=>StartSessionCore(true);
+        private void StartSession()
+        {
+            StartSessionCore(true);
+            if (matchSetup == null || campaignConfiguration != null || LanMatch) return;
+            ActivatePreparedLobbyMatch();
+            Pause(false);
+        }
         private void StartSessionCore(bool initializeLocal){CloseChat();ResetSpectatorPresentation();gameplayAudio?.ResetAudio();keyboardGroups.Reset();ResetKeyboardCamera();ResetPostMatch();ClearArtilleryEffects();confirmSaleBuilding=0;menuPaused=paused=false;routeService?.Dispose();routeService=new UnityHostRouteService(routeLane);world.Clear();CloseMap();input?.ClearMode();foreach(var shell in shells.Values)Destroy(shell);shells.Clear();runtime=CreateSessionRuntime(++generation);
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             if(earlyScoutOutput!=null)earlyScoutProbe=runtime.EnableEarlyScoutPerformanceProbe();
@@ -465,17 +480,6 @@ namespace Spacewars.Presentation
             }
             return picked;
         }
-        private int PickWreck(Vector2 point)
-        {
-            int picked=0;float best=float.MaxValue;
-            foreach(var wreck in view.Wrecks){
-                if(!wreck.Blocks(view.Tick))continue;var center=cameraView.WorldToScreenPoint(world.Point(wreck.Position));
-                var rim=cameraView.WorldToScreenPoint(world.Point(wreck.Position)+Vector3.right*(float)(wreck.Radius*profile.TargetPickRadiusMultiplier));float distance=Vector2.Distance(point,center);
-                if(center.z>0&&distance<Vector2.Distance(center,rim)&&distance<best){best=distance;picked=wreck.Id;}
-            }
-            return picked;
-        }
-        private bool IsWreckAt(Vector2 point)=>view!=null&&world!=null&&cameraView!=null&&Pick(point,false)==0&&PickWreck(point)!=0;
         private NavPoint Ground(Vector2 p)=>GroundFromRay(cameraView.ScreenPointToRay(p),out _);
         private NavPoint GroundFromRay(Ray ray,out double surfaceDistance)
             => GroundFromRay(ray,out surfaceDistance,out _);
@@ -541,7 +545,6 @@ namespace Spacewars.Presentation
                     return;
                 }
             }
-            if(id==0&&SelectedRallyProducer()==null){int wreckId=PickWreck(p);if(wreckId!=0){var wreck=view.Wrecks.Single(w=>w.Id==wreckId);Submit(PlayableCommandKind.Attack,null,wreck.Position,wreck.Id,mode:append?PlayableOrderMode.Append:PlayableOrderMode.Replace);return;}}
             if(SelectedRallyProducer()!=null)Submit(PlayableCommandKind.SetRally,new[]{SelectedRallyProducer().Id},target,location:location);
             else if(!attackMode && view.Entities.Any(e=>e.Id==id&&!IsOpponent(e.Owner))) { if(!append)Submit(PlayableCommandKind.Follow,null,target,id); }
             else if(!enemy&&view.Buildings.Any(b=>b.Id==id&&!IsOpponent(b.Owner)))return;
@@ -675,8 +678,44 @@ namespace Spacewars.Presentation
             if(localCoordinator!=null){localCoordinator.Quit();return;}if(quitting)return;Record("exit requested");quitting=true;runtime?.RequestStop();}
         private void Pan(Vector2 axis){if(BotSeat)return;PanCameraManually(NativeCameraScrollSettings.Displacement(cameraView.transform,axis,NativeCameraScrollSettings.ArrowSpeed(profile.CameraPanSpeed),Time.unscaledDeltaTime));Record("camera pan");}
         private void Zoom(float delta){if(BotSeat)return;ZoomCameraManually(Mathf.Clamp(cameraView.orthographicSize-delta*(float)profile.CameraZoomSpeed,(float)profile.CameraMinZoom,provingGround!=null?Mathf.Max(keyboardHomeZoom,(float)profile.CameraMaxZoom):(float)profile.CameraMaxZoom));Record("camera zoom");}
+        internal static bool DesktopQuitPressed(RuntimePlatform platform, Keyboard keyboard, InputEventPtr inputEvent)
+        {
+            if (!inputEvent.IsA<StateEvent>() && !inputEvent.IsA<DeltaStateEvent>()) return false;
+            if (platform != RuntimePlatform.OSXPlayer && platform != RuntimePlatform.WindowsPlayer) return false;
+
+            // onEvent sees the event before it replaces the previous device state.
+            bool Held(Key key) => keyboard[key].ReadValueFromEvent(inputEvent, out var value)
+                ? value > 0 : keyboard[key].isPressed;
+            if (Held(Key.LeftShift) || Held(Key.RightShift) || Held(Key.LeftCtrl) || Held(Key.RightCtrl)) return false;
+
+            bool command = Held(Key.LeftMeta) || Held(Key.RightMeta);
+            bool alt = Held(Key.LeftAlt) || Held(Key.RightAlt);
+            bool mac = platform == RuntimePlatform.OSXPlayer;
+            if (mac ? !command || alt : !alt || command) return false;
+
+            var trigger = mac ? keyboard.FindKeyOnCurrentKeyboardLayout("q") ?? keyboard.qKey : keyboard.f4Key;
+            return !trigger.isPressed && trigger.ReadValueFromEvent(inputEvent, out var pressed) && pressed > 0;
+        }
+
+        private void ReadDesktopQuitShortcut(InputEventPtr inputEvent, InputDevice device)
+        {
+            if (localCoordinator == null && !waitingForReplayQuit && Application.isFocused && device is Keyboard keyboard &&
+                DesktopQuitPressed(Application.platform, keyboard, inputEvent))
+                desktopQuitRequested = true;
+        }
+
         private void Update()
         {
+            if (desktopQuitRequested)
+            {
+                desktopQuitRequested = false;
+                // Use the ordinary quit hooks whether Unity or the OS received the shortcut.
+                if (!waitingForReplayQuit)
+                {
+                    Application.Quit();
+                    return;
+                }
+            }
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if(ServiceQaCompletion())return;
 #endif
@@ -692,8 +731,23 @@ namespace Spacewars.Presentation
         private void UpdateFrame()
         {
             try{UpdateFrameState();}
-            finally{SyncSystemCursor();}
+            finally
+            {
+                RefreshDeviceDiagnostics();
+                SyncSystemCursor();
+            }
         }
+
+        private void RefreshDeviceDiagnostics()
+        {
+            if (localCoordinator != null) return;
+
+            bool matchFieldVisible = view?.Outcome == PlayableMatchOutcome.Playing
+                && !inLobby && !preparing && !restarting && !returningToLobby && !quitting
+                && !menuPaused && childMenu == null && !ModalVisible() && !ResultsVisible && !resultOverview;
+            OrbitalTheme.SetDeviceDiagnosticsVisible(panelRoot, matchFieldVisible);
+        }
+
         private void UpdateFrameState()
         {
             if (playingReplay != null) { UpdateReplayPlayback(); return; }
@@ -711,8 +765,7 @@ namespace Spacewars.Presentation
                 return;
             }
             if(runtime==null&&!RemoteMatch)return;
-            runtime?.RequestUnitWrecksEnabled(NativeGraphicsSettings.UnitWrecksEnabled);
-            if(runtime?.IsStopped==true){if(quitting){if(Runtime.OriginalGroupDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.OriginalGroupDiagnostics.Save(Path.Combine(evidence,"original-group-disposition.bin"));Runtime.OriginalGroupDiagnostics.Stop();}if(Runtime.NavigationArrivalDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.NavigationArrivalDiagnostics.Save(Path.Combine(evidence,"arrival-diagnostic.bin"));Record("arrival-diagnostic FLUSH dropped="+Runtime.NavigationArrivalDiagnostics.Dropped);Runtime.NavigationArrivalDiagnostics.Stop();}Flush();Application.Quit();return;}if(restarting&&LocalReplayReady)StartSession();}
+            if(runtime?.IsStopped==true){if(quitting){if(Runtime.OriginalGroupDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.OriginalGroupDiagnostics.Save(Path.Combine(evidence,"original-group-disposition.bin"));Runtime.OriginalGroupDiagnostics.Stop();}if(Runtime.NavigationArrivalDiagnostics.Active){if(!routeService.StopDiagnosticWorker())return;Runtime.NavigationArrivalDiagnostics.Save(Path.Combine(evidence,"arrival-diagnostic.bin"));Record("arrival-diagnostic FLUSH dropped="+Runtime.NavigationArrivalDiagnostics.Dropped);Runtime.NavigationArrivalDiagnostics.Stop();}Flush();if(!waitingForReplayQuit)Application.Quit();return;}if(restarting&&LocalReplayReady)StartSession();}
             ReadPresentationFrame();var captured=ownerFrame;if(view==null)return;DrainHumanOrders();
             RefreshLocalKeyboardBinding();input.WorldInputEnabled=!BotSeat&&childMenu==null&&!inLobby&&!preparing&&!returningToLobby&&(SeatReady||spectatorMode)&&!menuPaused&&(!paused||ProvingPreparation)&&!restarting&&!quitting&&(view.Outcome==PlayableMatchOutcome.Playing||resultOverview)&&!ResultsVisible&&string.IsNullOrEmpty(view.Failure);input.CommandInputEnabled=input.WorldInputEnabled&&view.Outcome==PlayableMatchOutcome.Playing&&!view.OwnerEliminated&&!spectatorMode&&matchSetup?.Spectator!=true;
             input.InspectionInputEnabled=ViewingField;
@@ -947,6 +1000,7 @@ namespace Spacewars.Presentation
 #endif
             Flush();}
         private void OnDestroy(){
+            InputSystem.onEvent -= ReadDesktopQuitShortcut;
             Application.wantsToQuit -= WaitForReplayBeforeQuit;
             if(matrixMaterial)Destroy(matrixMaterial);
             if(matrixContactMaterial)Destroy(matrixContactMaterial);

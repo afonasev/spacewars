@@ -58,7 +58,13 @@ namespace Spacewars.Input.Tests
             {
                 var a=white.GetPixels32();var b=red.GetPixels32();Assert.AreEqual(32,white.width);Assert.AreEqual(new Vector2(3,2),AngularCommandCursor.Hotspot);
                 for(int i=0;i<a.Length;i++)Assert.AreEqual(a[i].a,b[i].a);
-                Assert.True(a.Any(p=>p.r>200&&p.g>200&&p.b>200));Assert.True(b.Any(p=>p.r>200&&p.g<100));
+                Assert.True(a.Any(p=>p.r>230&&p.g>230&&p.b>230));
+                Assert.True(b.Any(p=>p.r==255&&p.g<50&&p.b<50), "Attack mode has a saturated red fill.");
+                foreach (var pixels in new[] { a, b })
+                {
+                    Assert.True(pixels.Any(p=>p.a==255&&p.r<25&&p.g<25&&p.b<25), "Dark inner outline.");
+                    Assert.True(pixels.Any(p=>p.a==255&&p.r==189&&p.g==205&&p.b==215), "Light outer outline.");
+                }
                 string destination=Environment.GetEnvironmentVariable("SPACEWARS_CURSOR_EVIDENCE");
                 if(!string.IsNullOrEmpty(destination)){Directory.CreateDirectory(destination);File.WriteAllBytes(Path.Combine(destination,"arrow-white.png"),white.EncodeToPNG());File.WriteAllBytes(Path.Combine(destination,"arrow-red.png"),red.EncodeToPNG());}
             }

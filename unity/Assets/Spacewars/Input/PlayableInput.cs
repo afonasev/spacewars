@@ -137,9 +137,11 @@ namespace Spacewars.Input
                     }
                     if(WorldAllowed)
                     {
-                        if(CommandAllowed&&Pressed(layout.Attack))pointerEdges.Enqueue(new PointerEdge {AttackAction=true});
+                        bool systemModifier = Held(Key.LeftMeta) || Held(Key.RightMeta);
+                        if(CommandAllowed && !systemModifier && Pressed(layout.Attack))
+                            pointerEdges.Enqueue(new PointerEdge {AttackAction=true});
                         bool modifier = Held(Key.LeftCtrl) || Held(Key.RightCtrl) || Held(Key.LeftShift) || Held(Key.RightShift);
-                        if (!Held(Key.LeftAlt) && !Held(Key.RightAlt) && !Held(Key.LeftMeta) && !Held(Key.RightMeta))
+                        if (!Held(Key.LeftAlt) && !Held(Key.RightAlt) && !systemModifier)
                         {
                             for (int index = 1; index <= 9; index++)
                                 if (CommandAllowed&&(Pressed((Key)((int)Key.Digit1 + index - 1)) || Pressed((Key)((int)Key.Numpad1 + index - 1))))

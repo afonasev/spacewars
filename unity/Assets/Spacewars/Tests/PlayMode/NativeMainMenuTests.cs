@@ -25,10 +25,18 @@ public sealed class NativeMainMenuTests
             foreach(var element in screen.Query<VisualElement>().ToList())element.MarkDirtyRepaint();
             for(int i=0;i<5;i++)yield return null;
             var copyright=screen.Q<Label>("menu-copyright");
-            Assert.AreEqual(DisplayStyle.Flex,copyright.resolvedStyle.display,name+" copyright display");
-            Debug.Log(name+" copyright bounds "+copyright.worldBound+" screen "+screen.worldBound);
-            Assert.Greater(copyright.worldBound.height,0,name+" copyright height");
-            Assert.LessOrEqual(copyright.worldBound.yMax,screen.worldBound.yMax,name+" copyright viewport");
+            if (screen == menu.ScreenRoot)
+            {
+                Assert.That(copyright, Is.Not.Null, name + " main menu copyright");
+                Assert.AreEqual(DisplayStyle.Flex,copyright.resolvedStyle.display,name+" copyright display");
+                Debug.Log(name+" copyright bounds "+copyright.worldBound+" screen "+screen.worldBound);
+                Assert.Greater(copyright.worldBound.height,0,name+" copyright height");
+                Assert.LessOrEqual(copyright.worldBound.yMax,screen.worldBound.yMax,name+" copyright viewport");
+            }
+            else
+            {
+                Assert.That(copyright, Is.Null, name + " copyright is only shown on the main menu");
+            }
             var prior=RenderTexture.active;RenderTexture.active=texture;var png=new Texture2D(width,height,TextureFormat.RGB24,false);
             try{png.ReadPixels(new Rect(0,0,width,height),0,0);png.Apply();System.IO.Directory.CreateDirectory(output);System.IO.File.WriteAllBytes(System.IO.Path.Combine(output,name+".png"),png.EncodeToPNG());}
             finally{RenderTexture.active=prior;UnityEngine.Object.Destroy(png);}
@@ -176,7 +184,13 @@ public sealed class NativeMainMenuTests
         {
             var root=go.GetComponent<UIDocument>().rootVisualElement;
             var actions=root.Query<Button>().ToList().FindAll(button=>NativeMenuNavigation.Visible(button));
-            CollectionAssert.AreEqual(new[]{"В бой!","Сетевая игра","Настройки","Лаборатория геймдизайна","Выйти"},actions.ConvertAll(b=>b.text));
+            CollectionAssert.AreEqual(new[]{"В бой!","Сетевая игра","Настройки","Лаборатория геймдизайна","Выйти"},actions.ConvertAll(button => button.Q<Label>("menu-action-caption")?.text ?? button.text));
+            foreach (var action in actions)
+            {
+                var icon = action.Q("menu-action-icon");
+                Assert.That(icon, Is.Not.Null, action.name);
+                Assert.That(icon.pickingMode, Is.EqualTo(PickingMode.Ignore), action.name);
+            }
             Assert.AreEqual(DisplayStyle.None,root.Q<Button>("main-campaign").style.display.value);
             Assert.IsTrue(root.Q<Button>("main-network").enabledInHierarchy);
             Assert.IsNull(root.Q(className:"orbital-hints"));

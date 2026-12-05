@@ -18,7 +18,10 @@ namespace Spacewars.Presentation
         public static Texture2D Create(bool hostile)
         {
             var texture=new Texture2D(Size,Size,TextureFormat.RGBA32,false){name=hostile?"angular-arrow-attack":"angular-arrow-normal",filterMode=FilterMode.Point};
-            var pixels=new Color32[Size*Size];var ink=new Color32(9,13,20,255);var fill=hostile?new Color32(255,75,82,255):new Color32(242,248,255,255);
+            var pixels = new Color32[Size * Size];
+            var darkOutline = new Color32(9, 13, 20, 255);
+            var lightOutline = new Color32(189, 205, 215, 255);
+            var fill = hostile ? new Color32(255, 35, 43, 255) : new Color32(242, 248, 255, 255);
             var shape=new[]{new Vector2(3,2),new Vector2(3,27),new Vector2(10,20),new Vector2(23,20)};
             bool Inside(float x,float y)
             {
@@ -26,11 +29,20 @@ namespace Spacewars.Presentation
                 for(int i=0,j=shape.Length-1;i<shape.Length;j=i++)if((shape[i].y>y)!=(shape[j].y>y)&&x<(shape[j].x-shape[i].x)*(y-shape[i].y)/(shape[j].y-shape[i].y)+shape[i].x)inside=!inside;
                 return inside;
             }
-            for(int y=0;y<Size;y++)for(int x=0;x<Size;x++)
+            var silhouette = new bool[Size, Size];
+            for (int y = 0; y < Size; y++)
+                for (int x = 0; x < Size; x++)
+                    silhouette[x, y] = Inside(x + .5f, y + .5f);
+
+            // The dark edge separates the fill from light terrain; the outer edge carries the silhouette over shadows.
+            for (int y = 1; y < Size - 1; y++)
+            for (int x = 1; x < Size - 1; x++)
             {
-                if(!Inside(x+.5f,y+.5f))continue;
-                bool border=!Inside(x-1,y+.5f)||!Inside(x+2,y+.5f)||!Inside(x+.5f,y-1)||!Inside(x+.5f,y+2);
-                pixels[(Size-1-y)*Size+x]=border?ink:fill;
+                bool inside = silhouette[x, y];
+                bool edge = silhouette[x - 1, y] != inside || silhouette[x + 1, y] != inside ||
+                    silhouette[x, y - 1] != inside || silhouette[x, y + 1] != inside;
+                if (inside || edge)
+                    pixels[(Size - 1 - y) * Size + x] = inside ? (edge ? darkOutline : fill) : lightOutline;
             }
             texture.SetPixels32(pixels);texture.Apply(false,false);return texture;
         }

@@ -613,7 +613,13 @@ namespace Spacewars.Simulation
                 bool directArrival = active && (arrivalHint.DirectArrival||arrivalHint.SingleMoveDirect) &&
                     target.Equals(unit.Goal) && unit.localIndex >= unit.localRoute.Length;
                 var turn=active?GroundTurnForOrder?.Invoke(unit.Id)??NavGroundTurn.None:NavGroundTurn.None;
-                motion[i]=new NavMotionBody{DirectArrival=directArrival,LocalLookaheadSeconds=active&&preparedStep?.RecastRoutes[i]!=null&&unit.localIndex<unit.localRoute.Length&&speed>0?Math.Max(dt,Distance(unit.Position,target)/speed):0,OwnPaceCap=ownPaceCap,Id=unit.Id,Position=unit.Position,Target=target,Heading=unit.Heading,Radius=unit.Radius,Speed=speed,TurnSpeed=unit.TurnSpeed,ReverseDistance=unit.ReverseDistance,OwnedShortReverseDistance=ownedReverse,ReverseSpeedRatio=unit.ReverseSpeedRatio,ReverseConeRadians=unit.ReverseConeRadians,ExplorerMayYield=explorerMayYield,GroundOrderArc=turn==NavGroundTurn.Open,TightFormationTurn=turn==NavGroundTurn.Formation,MovingTurn=active&&unit.localIndex>=unit.localRoute.Length&&AllowsMovingTurn?.Invoke(unit.Id)==true,Active=active,MissingTypedTarget=missingTypedTarget,OwnRouteIndex=ownRouteIndex,OwnLocalIndex=ownLocalIndex,OwnMoving=ownMoving,OwnOutcome=ownOutcome,TerminalSeed=preparedStep!=null&&preparedStep.TerminalSeeds[i]};
+                // A certified route ends at its assigned endpoint. Extrapolating
+                // beyond it makes a clear firing position look like a collision.
+                bool boundedMotor = active && preparedStep?.RecastRoutes[i] != null &&
+                    (unit.localIndex < unit.localRoute.Length ||
+                        unit.routeIndex + 1 == unit.route.Length && target.Equals(unit.Goal));
+                double motorLookahead = boundedMotor && speed > 0 ? Math.Max(dt, Distance(unit.Position, target) / speed) : 0;
+                motion[i]=new NavMotionBody{DirectArrival=directArrival,LocalLookaheadSeconds=motorLookahead,OwnPaceCap=ownPaceCap,Id=unit.Id,Position=unit.Position,Target=target,Heading=unit.Heading,Radius=unit.Radius,Speed=speed,TurnSpeed=unit.TurnSpeed,ReverseDistance=unit.ReverseDistance,OwnedShortReverseDistance=ownedReverse,ReverseSpeedRatio=unit.ReverseSpeedRatio,ReverseConeRadians=unit.ReverseConeRadians,ExplorerMayYield=explorerMayYield,GroundOrderArc=turn==NavGroundTurn.Open,TightFormationTurn=turn==NavGroundTurn.Formation,MovingTurn=active&&unit.localIndex>=unit.localRoute.Length&&AllowsMovingTurn?.Invoke(unit.Id)==true,Active=active,MissingTypedTarget=missingTypedTarget,OwnRouteIndex=ownRouteIndex,OwnLocalIndex=ownLocalIndex,OwnMoving=ownMoving,OwnOutcome=ownOutcome,TerminalSeed=preparedStep!=null&&preparedStep.TerminalSeeds[i]};
             }
             using(PerformanceProfile.Measure(ProfileStage.CrowdYield))PrepareProductionClearance(dt,motion,yieldQueue,yieldLabels);
             if(preparedStep!=null)RedirectOccupiedExitGuides(motion);

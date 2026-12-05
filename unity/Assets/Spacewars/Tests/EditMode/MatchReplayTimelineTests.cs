@@ -47,7 +47,9 @@ namespace Spacewars.Tests.EditMode
                     var rows = prior == null ? new[] { trail } : new[] { prior, trail };
                     var players = frame.Players.ToArray();
                     players[1] = players[1].WithFrameTrails(rows);
-                    return new PlayableSpectatorFrame(frame.Overview.WithFrameTrails(rows), players);
+                    var lossCosts = new long[players.Length];
+                    if (prior != null) lossCosts[1] = 730;
+                    return new PlayableSpectatorFrame(frame.Overview.WithFrameTrails(rows), players, lossCosts);
                 }
                 var first = WithTrail(authority.SpectatorSnapshot(1, RuntimeStatus.Running, false, metrics, null, configuration.Seed));
                 authority.Step(.1);
@@ -60,6 +62,14 @@ namespace Spacewars.Tests.EditMode
                     writer.Append(second);
                     Assert.Throws<System.ArgumentException>(() => writer.Append(first));
                 }
+
+                var observerPacket = LanPacket.Encode(LanMessage.SpectatorFrame,
+                    MatchReplayTimeline.MatchReplayFrame.Project(second, compact: true));
+                var observer = LanPacket.Decode<MatchReplayTimeline.MatchReplayFrame>(observerPacket);
+                Assert.That(observer.Materialize(profile, roster).LossCost(PlayableOwner.Enemy), Is.EqualTo(730));
+                observer = LanPacket.Decode<MatchReplayTimeline.MatchReplayFrame>(observerPacket);
+                observer.LossCosts = null;
+                Assert.That(observer.Materialize(profile, roster).LossCost(PlayableOwner.Enemy), Is.Null);
 
                 var nextBalance = profile.CopyData();
                 nextBalance.followDistance += .1;
@@ -520,6 +530,8 @@ namespace Spacewars.Tests.EditMode
             Assert.That(actual.Overview.Tick, Is.EqualTo(expected.Overview.Tick));
             Assert.That(actual.Overview.Outcome, Is.EqualTo(expected.Overview.Outcome));
             Assert.That(actual.Players.Count, Is.EqualTo(expected.Players.Count));
+            Assert.That(actual.Players.Select(player => actual.LossCost(player.Owner)),
+                Is.EqualTo(expected.Players.Select(player => expected.LossCost(player.Owner))));
             AssertView(expected.Overview, actual.Overview);
             for (int i = 0; i < expected.Players.Count; i++)
                 AssertView(expected.Players[i], actual.Players[i]);

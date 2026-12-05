@@ -147,7 +147,7 @@ namespace Spacewars.Runtime
         }
         private bool VisibleTarget(PlayableOwner observer,int id)
         {
-            if(VisibleWreck(observer,id))return true;if(!Target(id,out var pos,out _)||wrecks.ContainsKey(id))return false;
+            if(!Target(id,out var pos,out _))return false;
             var owner=units.TryGetValue(id,out var unit)?unit.Owner:buildings[id].Owner;
             return Hostile(owner,observer)&&Vision(observer).IsVisible(pos);
         }
@@ -500,7 +500,7 @@ namespace Spacewars.Runtime
             try{
                 var perspectives=Owners.Select(owner=>ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,owner,null,false)).ToArray();
                 var overview=ProjectPlayerSnapshot(sequence,status,paused,metrics,failure,seed,PlayableOwner.Player,null,false,fullOverview:true);
-                return new PlayableSpectatorFrame(overview,perspectives);
+                return new PlayableSpectatorFrame(overview, perspectives, CaptureMatchLossCosts(perspectives.Length));
             }finally{projectionBatch=previous;}
         }
         // Synchronous observer memoization is confined to authority. Async lanes own

@@ -691,7 +691,7 @@ public sealed class NativeLobbyUiTests
         var lobby=Get<VisualElement>("lobbyScreen");var bounds=root.worldBound;
         var map=Get<VisualElement>("mapPanel").worldBound;var preview=Get<PlayableMapSurface>("lobbyPreview").worldBound;
         Assert.LessOrEqual(preview.yMax,map.yMax+.5f,"Preview overflows map card");
-        Assert.LessOrEqual(map.yMax,Get<Label>("lobbyStatus").worldBound.yMin+.5f,"Map overlaps launch status");
+        Assert.LessOrEqual(map.yMax,Get<Button>("launchButton").parent.worldBound.yMin+.5f,"Map overlaps launch status");
         Assert.Less(Mathf.Abs(preview.width-preview.height),1,"Narrow preview must remain square");
         foreach(var control in lobby.Query<VisualElement>().ToList().Where(e=>e is Button||e is TextField||e is DropdownField))
         {
@@ -722,7 +722,7 @@ public sealed class NativeLobbyUiTests
         var lobby=Get<VisualElement>("lobbyScreen");var bind=lobby.Q<Button>("lobby-join");
         foreach(var field in lobby.Query<DropdownField>().ToList().Take(2))
             Assert.LessOrEqual(field.worldBound.yMax,bind.worldBound.yMin+.5f,"Settings overlap device assignment");
-        Assert.LessOrEqual(Get<VisualElement>("rosterPanel").worldBound.yMax,Get<Label>("lobbyStatus").worldBound.yMin+.5f);
+        Assert.LessOrEqual(Get<VisualElement>("rosterPanel").worldBound.yMax,Get<Button>("launchButton").parent.worldBound.yMin+.5f);
         Assert.IsNull(lobby.Q("lobby-mode-reason"), "An ordinary lobby needs no device-count explanation");
         Assert.That(bind.parent.layout.yMax, Is.EqualTo(Get<VisualElement>("rosterPanel").contentRect.yMax).Within(1),
             "Roster actions sit at the bottom of the panel at both window sizes");
@@ -1166,7 +1166,7 @@ public sealed class NativeLobbyUiTests
             {Assert.Greater(control.worldBound.width,0,control.name);Assert.LessOrEqual(control.worldBound.xMax,root.worldBound.xMax+.5f,control.name);Assert.LessOrEqual(control.worldBound.yMax,root.worldBound.yMax+.5f,control.name);}
             foreach(var label in lobby.Query<Label>().ToList().Where(l=>l.name!=null&&l.name.StartsWith("lobby-ai-label-")))
                 Assert.LessOrEqual(label.parent.worldBound.yMax,label.parent.parent.worldBound.yMax+.5f,"Bot identity must fit its row");
-            Assert.LessOrEqual(Get<VisualElement>("rosterPanel").worldBound.yMax,Get<Label>("lobbyStatus").worldBound.yMin+.5f);
+            Assert.LessOrEqual(Get<VisualElement>("rosterPanel").worldBound.yMax,Get<Button>("launchButton").parent.worldBound.yMin+.5f);
         }
     }
     [Test] public void BackPreservesDraftAndOnlySwitchesMenu()

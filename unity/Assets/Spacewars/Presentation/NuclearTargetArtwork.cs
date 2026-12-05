@@ -8,7 +8,7 @@ namespace Spacewars.Presentation
     {
         private static NuclearTargetingProfile style;
         public static NuclearTargetingProfile Style=>style??(style=NuclearTargetingProfile.Load());
-        public static void Draw(MeshGenerationContext context,Func<float,Vector2> perimeter,Vector2 center,bool valid,bool compact,string reason=null,bool nuclear=true)
+        public static void Draw(MeshGenerationContext context,Func<float,Vector2> perimeter,Vector2 center,bool valid,bool compact)
         {
             var s=Style;var p=context.painter2D;var color=valid?s.validColor:s.invalidColor;
             const int steps=128; // Circle tessellation accuracy, independent of gameplay radius.
@@ -44,11 +44,6 @@ namespace Spacewars.Presentation
             // The dot is the exact projected radius center. Offset only the missile, with a clear gap above it.
             float dotRadius=Mathf.Min(s.aimDotPixels,Mathf.Max(1,size*.12f));
             var rocket=center+new Vector2(0,-size*.72f-dotRadius-s.aimDotGapPixels);
-            if(!valid)
-            {
-                var plateMin=center+new Vector2(-size*.95f,-size*1.65f);var plateMax=center+new Vector2(size*.95f,size*1.4f);
-                p.fillColor=s.panelColor;p.BeginPath();p.MoveTo(plateMin);p.LineTo(new Vector2(plateMax.x,plateMin.y));p.LineTo(plateMax);p.LineTo(new Vector2(plateMin.x,plateMax.y));p.ClosePath();p.Fill();
-            }
             if(valid)
             {
                 // Nose-down missile silhouette; normalized artwork vertices are shape invariants.
@@ -68,13 +63,12 @@ namespace Spacewars.Presentation
                 p.strokeColor=color;p.lineWidth=s.ringWidth;p.BeginPath();float cross=size*.55f;
                 p.MoveTo(center-new Vector2(cross,cross));p.LineTo(center+new Vector2(cross,cross));p.MoveTo(center+new Vector2(cross,-cross));p.LineTo(center+new Vector2(-cross,cross));p.Stroke();
             }
-            if(compact)return;
+            if(!valid||compact)return;
             // The standard match chat runs below screen center; keep the aim title above its perimeter.
             float y=Mathf.Max(s.reasonFontPixels*2,center.y-projectedRadius-s.labelFontPixels*2.4f),width=s.labelWidthPixels;
             p.fillColor=s.panelColor;p.BeginPath();p.MoveTo(new Vector2(center.x-width/2,y));p.LineTo(new Vector2(center.x+width/2,y));p.LineTo(new Vector2(center.x+width/2,y+s.labelFontPixels*1.8f));p.LineTo(new Vector2(center.x-width/2,y+s.labelFontPixels*1.8f));p.ClosePath();p.Fill();
-            string title=valid?"ЯДЕРНЫЙ УДАР":nuclear?"УДАР НЕДОСТУПЕН":"ЦЕЛЬ НЕДОСТУПНА";
+            const string title="ЯДЕРНЫЙ УДАР";
             context.DrawText(title,new Vector2(center.x-title.Length*s.labelFontPixels*.3f,y+s.labelFontPixels*.25f),s.labelFontPixels,color,null);
-            if(!valid&&!string.IsNullOrEmpty(reason))context.DrawText(reason,new Vector2(center.x-reason.Length*s.reasonFontPixels*.26f,y-s.reasonFontPixels*1.5f),s.reasonFontPixels,color,null);
         }
     }
 }

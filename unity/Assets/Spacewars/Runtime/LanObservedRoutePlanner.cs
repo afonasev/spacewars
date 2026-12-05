@@ -35,8 +35,6 @@ namespace Spacewars.Runtime
                     obstacles.Add(new NavObstacle(building.Position.X - buildingRadius, building.Position.Z - buildingRadius,
                         building.Position.X + buildingRadius, building.Position.Z + buildingRadius));
                 }
-                obstacles.AddRange(observation.Wrecks.Where(wreck => wreck.Blocks(observation.Tick))
-                    .Select(wreck => new NavObstacle(wreck.Position, wreck.Radius, wreck.PhysicalLayer)));
                 var geometry = new NavGeometry(profile.ArenaHalfExtent, obstacles.ToArray(), 1);
                 var mobility = profile.Navigation.ForUnit(radius, speed,
                     PlayableUnitRules.Turn(profile, unit.Kind));

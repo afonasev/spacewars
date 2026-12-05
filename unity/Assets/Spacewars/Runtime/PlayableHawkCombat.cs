@@ -227,7 +227,7 @@ namespace Spacewars.Runtime
                 double healthBefore=unit?.Health??0;
                 bool hostile=unit!=null?Hostile(unit.Owner,p.Faction):
                     buildings.TryGetValue(hit,out var building)&&Hostile(building.Owner,p.Faction);
-                if((hostile||wrecks.ContainsKey(hit))&&!TryDamageWithOwner(hit,ProjectileDamage(p,hit,p.Damage),p.Owner,p.Faction,incoming:new NavPoint(to.X-from.X,to.Z-from.Z)))
+                if(hostile&&!TryDamageWithOwner(hit,ProjectileDamage(p,hit,p.Damage),p.Owner,p.Faction,incoming:new NavPoint(to.X-from.X,to.Z-from.Z)))
                 {if(before!=null)p.Hawk=HawkRocketFlight.Restore(p.Target,from,oldDirection,before.Speed,before.TurnSpeed,oldLife);return false;}
                 if (hit == 0 && p.Hawk != null) MarkGround(BattleMarkKind.Rocket, contact.Ground, .42,
                     Math.Atan2(to.Z-from.Z,to.X-from.X), contact.Y);
@@ -290,7 +290,6 @@ namespace Spacewars.Runtime
                 BuildingSegment(b,segment,out double t);
                 if(t<fraction){fraction=t;hit=b.Id;}
             }
-            if(wrecks.TryGetValue(explicitWreck,out var wreck)&&wreck.Blocks(Tick)){double t=AirCylinderContact(from,to,wreck.Position,wreck.Radius+radius,GroundHeight(wreck.Position),GroundHeight(wreck.Position)+Math.Max(DirectFireHeight*2,wreck.Radius*2));if(t<fraction){fraction=t;hit=wreck.Id;}}
         }
         private static BallisticPoint LerpAir(BallisticPoint a,BallisticPoint b,double t)=>new BallisticPoint(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,a.Z+(b.Z-a.Z)*t);
         private static double AirCylinderContact(BallisticPoint a,BallisticPoint b,NavPoint center,double radius,double bottom,double top)

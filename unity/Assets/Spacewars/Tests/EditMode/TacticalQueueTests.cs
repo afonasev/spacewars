@@ -1063,133 +1063,6 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(2,Queue(id).Completion.Order.Sequence);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void WreckReconciliationUsesAndRetainsTheAssignedGroupSlot(bool blocksAssignedSlot)
-        {
-            UseCertifiedFlatArrival();
-            UseActualRoutes();
-            var anchor=new NavPoint(-10,-26);
-            int first=Spawn(-14,-26),second=Spawn(-18,-26);
-            Assert.AreEqual(PlayableCommandStatus.Applied,Send(new[]{first,second},anchor));
-            Deliver();
-            var actor=nav.Crowd.Units.First(u=>(u.Id==first||u.Id==second)&&!u.Goal.Equals(anchor));
-            int id=actor.Id,other=id==first?second:first;
-            var assigned=actor.GoalLocation.Value;
-            Assert.True(actor.Moving);
-            Assert.AreNotEqual(anchor,assigned.Position);
-            Assert.AreEqual(PlayableCommandStatus.Applied,Send(new[]{other},default,PlayableCommandKind.Stop));
-            Relocate(other,new NavPoint(-22,-26));
-
-            // Model a stopped motor with its original execution still active.
-            // Wreck creation, reconciliation and route delivery use real authority.
-            nav.Crowd.Suspend(id);
-            var blocked=blocksAssignedSlot?assigned.Position:anchor;
-            var clear=blocksAssignedSlot?anchor:assigned.Position;
-            int wreck=Spawn(blocked.X,blocked.Z,PlayableOwner.Enemy);
-            Call("Damage",wreck,int.MaxValue);
-            Assert.False(nav.AuthorityGeometry.IsFree(blocked,actor.Radius));
-            Assert.True(nav.AuthorityGeometry.IsFree(clear,actor.Radius));
-            Step(8);
-
-            Assert.AreEqual(blocksAssignedSlot,(bool)Call("WaitingForWreck",id));
-            if(!blocksAssignedSlot)return;
-            object execution=InternalExecution(id,"Active");
-            Assert.AreEqual(assigned,(NavLocation?)execution.GetType().GetField("Assigned",F).GetValue(execution));
-            Assert.AreEqual(1,Queue(id).Active.CommandSequence);
-            Assert.IsNull(Queue(id).Completion);
-            Restore();
-            Assert.True((bool)Call("WaitingForWreck",id));
-            Assert.AreEqual(1,Queue(id).Active.CommandSequence);
-
-            Assert.True((bool)Call("TrySetUnitWrecksEnabled",false));
-            Advance(240);
-            var completion=Queue(id).Completion;
-            Assert.NotNull(completion);
-            Assert.AreEqual(1,completion.Order.Sequence);
-            Assert.AreEqual(anchor,completion.OriginalLocation.Value.Position);
-            Assert.AreEqual(assigned,completion.AssignedLocation.Value);
-        }
-
-        [TestCase(NavSolveStatus.BlockedConnector,false)]
-        [TestCase(NavSolveStatus.BlockedConnector,true)]
-        [TestCase(NavSolveStatus.CapacityExceeded,false)]
-        public void WreckResumeRetriesWhenNavigationInputsChange(NavSolveStatus status,bool releaseHold)
-        {
-            UseActualRoutes();
-            int id=Spawn(-14,-26,kind:PlayableEntityKind.Explorer);
-            var goal=new NavPoint(-8,-26);
-            Assert.AreEqual(PlayableCommandStatus.Applied,Send(new[]{id},goal));
-            Deliver();
-            Assert.True(nav.Crowd.TryGet(id,out var actor));
-            Assert.True(actor.Moving);
-            var assigned=actor.GoalLocation.Value;
-            nav.Crowd.Suspend(id);
-            int blocking=Spawn(assigned.Position.X,assigned.Position.Z,PlayableOwner.Enemy);
-            int remote=Spawn(4,-26,PlayableOwner.Enemy);
-            int held=releaseHold?Spawn(-14,-18):0;
-            if(releaseHold)Assert.AreEqual(PlayableCommandStatus.Applied,Send(new[]{held},default,PlayableCommandKind.Hold));
-            Call("Damage",blocking,int.MaxValue);
-            Call("Damage",remote,int.MaxValue);
-            Step(8);
-            Assert.True((bool)Call("WaitingForWreck",id));
-            Assert.True((bool)Call("TryDestroyWrecks",new[]{blocking},PlayableEntityKind.Tank));
-
-            for(int tick=0;tick<30&&!nav.IsPending(id);tick++)Step();
-            var request=nav.PendingRequestFor(id);
-            Assert.NotNull(request,"Opening the wrecked endpoint must arm the original fixed-slot retry.");
-            Assert.AreEqual(assigned,request.GoalLocation);
-            Assert.True(nav.Requests.TryDequeue(out var issued));
-            Assert.AreSame(request,issued);
-            Assert.True(nav.PhysicalHostBudget.TryOpenScope(NavigationPreparationKind.Admission,
-                nav.Generation,nav.Admission.PublicationIdentity,out var scope));
-            using(scope)
-            {
-                var answer=NavigationHostAnswer.CreateTerminal(request.StorageOwner,status,scope.OwnedReservation());
-                try
-                {
-                    scope.Attach(answer);
-                    scope.Commit(answer,_=>Assert.True(nav.Answers.TryEnqueue(answer.Answer)));
-                }
-                finally { answer.ReleaseStorage(); }
-            }
-            nav.ApplyResults();
-            Assert.Zero(nav.PendingCount);
-            Assert.AreEqual(status,nav.TechnicalFailureFor(id));
-            Assert.AreEqual(request.Request,actor.FailedRequest);
-            long requests=nav.Admission.PublishedThroughRequestSequence;
-            var location=actor.Location;
-            Step(24);
-            if(status==NavSolveStatus.CapacityExceeded)
-            {
-                Assert.AreEqual(requests+1,nav.Admission.PublishedThroughRequestSequence,"A transient resource failure remains eligible for retry.");
-                Advance(240);
-                Assert.AreEqual(1,Queue(id).Completion?.Order.Sequence);
-                return;
-            }
-            Assert.AreEqual(requests,nav.Admission.PublishedThroughRequestSequence,"A matching terminal connector must not schedule the same route again.");
-            Assert.True((bool)Call("WaitingForWreck",id));
-            Assert.AreEqual(location,actor.Location);
-            Assert.AreEqual(1,Queue(id).Active.CommandSequence);
-            Assert.IsNull(Queue(id).Completion);
-
-            var bytes=(byte[])Call("CaptureWorldBytes",7,"queue-test");
-            Restore();
-            CollectionAssert.AreEqual(bytes,(byte[])Call("CaptureWorldBytes",7,"queue-test"));
-            Step(24);
-            Assert.AreEqual(requests,nav.Admission.PublishedThroughRequestSequence,"Restore must retain the terminal observation.");
-            if(releaseHold)
-            {
-                var geometry=nav.AuthorityGeometry;
-                Assert.AreEqual(PlayableCommandStatus.Applied,Send(new[]{held},default,PlayableCommandKind.Stop));
-                Assert.AreSame(geometry,nav.AuthorityGeometry,"The retry must observe the held footprint independently of static geometry.");
-            }
-            else Assert.True((bool)Call("TryDestroyWrecks",new[]{remote},PlayableEntityKind.Tank));
-            Advance(240);
-            Assert.AreEqual(1,Queue(id).Completion?.Order.Sequence);
-            Assert.AreEqual(assigned,Queue(id).Completion?.AssignedLocation);
-        }
-
         [Test] public void WreckAtGroupAnchorDoesNotReopenAnArrivedAttackMoveMember()
         {
             UseCertifiedFlatArrival();
@@ -1209,7 +1082,7 @@ namespace Spacewars.Tests.EditMode
             Relocate(enemy,new NavPoint(assigned.X,assigned.Z+5));
             int wreck=Spawn(anchor.X,anchor.Z,PlayableOwner.Enemy);
             Call("Damage",wreck,int.MaxValue);
-            Assert.False(nav.AuthorityGeometry.IsFree(anchor,Actor(settled).Radius));
+            Assert.True(nav.AuthorityGeometry.IsFree(anchor,Actor(settled).Radius));
             Assert.True(nav.AuthorityGeometry.IsFree(assigned,Actor(settled).Radius));
             Step(8);
             Assert.AreEqual(NavigationOutcome.Arrived,Actor(settled).Outcome,"Wreck reconciliation must respect the completed formation slot.");

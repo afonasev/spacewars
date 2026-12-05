@@ -25,10 +25,22 @@ namespace Spacewars.Input.Tests
         [UnityTest] public IEnumerator TacticalMapFollowsEachCameraAndKeepsPointerAndBoxInScreenSpace()
         {
             yield return StartOrdinary(2);
-            foreach(var seat in Seats)Call(seat,"ToggleMap");
             var first=Seats[0];var second=Seats[1];
+            // Open and release View through the frame loop so the gesture state is ready
+            // for stick input before measuring the first frame of movement.
+            for (int i = 0; i < Seats.Length; i++)
+            {
+                Tap(pads[i], pads[i].selectButton);
+                var seat = Seats[i];
+                Assert.True(Get<bool>(seat, "mapOpen"));
+                var gestures = Get<OfflinePadGestures>(seat, "battleGestures");
+                Assert.AreEqual("tacticalMap", gestures.Mode);
+                Assert.False(gestures.Blocked, "Releasing View rearms the map controls.");
+            }
             var camera=Get<Camera>(first,"cameraView");var other=Get<Camera>(second,"cameraView");
             var firstMap=Get<PlayableMapSurface>(first,"tacticalMap");var secondMap=Get<PlayableMapSurface>(second,"tacticalMap");
+            var snapshot = Get<PlayableSnapshot>(first, "view");
+            TestContext.WriteLine($"Profile {snapshot.ProfileId}@{snapshot.ProfileRevision}, seed {snapshot.Seed}");
             yield return Capture("tab-camera-before",captureWidth:1280,captureHeight:800,captureChecks:()=>Assert.True(Get<bool>(first,"mapOpen")));
             var otherRotation=other.transform.rotation;
             foreach(float yaw in new[]{45f,90f,180f,270f})
@@ -46,13 +58,16 @@ namespace Spacewars.Input.Tests
                 var expected=view.Entities.Where(e=>e.Owner==view.Owner&&Math.Abs(firstMap.Point(e.Position).x-center.x)<12&&Math.Abs(firstMap.Point(e.Position).y-center.y)<8).Select(e=>e.Id);
                 CollectionAssert.AreEquivalent(expected,firstMap.SelectOwnUnits(view,a,b));
                 PadCursor(first,default);Put(first,"battleController",true);
-                Set(pads[0].leftStick,Vector2.right);InputSystem.Update();yield return null;Call(first,"UpdateFrame");
+                var secondCursor = Get<NavPoint>(second, "padCursorGround");
+                Set(pads[0].leftStick,Vector2.right);InputSystem.Update();yield return null;Call(app,"UpdateFrame");
                 var moved=firstMap.Point(Get<NavPoint>(first,"padCursorGround"));Assert.Greater(moved.x,origin.x);Assert.That(moved.y,Is.EqualTo(origin.y).Within(.001));
+                Assert.AreEqual(secondCursor, Get<NavPoint>(second, "padCursorGround"), "The other seat must keep its own aim.");
                 Set(pads[0].leftStick,Vector2.zero);InputSystem.Update();
-                Call(first,"RenderOrdinaryPadCursor");var cursor=Get<VisualElement>(first,"battleCursorVisual");
+                var cursor=Get<VisualElement>(first,"battleCursorVisual");
                 var root=Get<VisualElement>(first,"root");var projected=firstMap.LocalToWorld(moved)-root.worldBound.position;
                 Assert.That(cursor.style.left.value.value,Is.EqualTo(projected.x-AngularCommandCursor.Hotspot.x).Within(.01));
                 Assert.That(cursor.style.top.value.value,Is.EqualTo(projected.y-AngularCommandCursor.Hotspot.y).Within(.01));
+                TestContext.WriteLine($"Yaw {yaw:0}°: displayed cursor moved right by {moved.x - origin.x:F2} px; second cursor unchanged.");
             }
             camera.transform.rotation=Quaternion.Euler(55,45,0);Call(first,"UpdateMaps");
             yield return Capture("tab-camera-rotated",captureWidth:1280,captureHeight:800,captureChecks:()=>Assert.True(Get<bool>(first,"mapOpen")));

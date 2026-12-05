@@ -32,6 +32,9 @@ public sealed class LoadingScreenTests
         Assert.IsNull(Get<GameObject>(game,"startupLoadingHost"),"Startup overlay must be removed.");
         var menu=Get<NativeMainMenu>(game,"nativeMainMenu");Assert.NotNull(menu.ScreenRoot);
         Assert.AreEqual(OrbitalTheme.FooterText,menu.ScreenRoot.Q<Label>("menu-copyright").text);
+        Assert.That(Get<VisualElement>(game, "menuScreen").Q("menu-copyright"), Is.Null);
+        Assert.That(Get<VisualElement>(game, "root").Query<Label>("menu-copyright").ToList(),
+            Is.EqualTo(new[] { menu.ScreenRoot.Q<Label>("menu-copyright") }));
         Call(game,"ShowLobby");var lobby=Get<VisualElement>(game,"lobbyScreen");Assert.IsNull(lobby.Q<Label>("menu-copyright"));
         Call(game,"LaunchLobbyMatch");var loading=Get<VisualElement>(game,"loadingScreen");
         Assert.IsTrue(Get<bool>(game,"preparing"));Assert.AreEqual(DisplayStyle.Flex,loading.style.display.value);

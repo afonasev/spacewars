@@ -48,6 +48,47 @@ namespace Spacewars.Tests.EditMode
 
         [TestCase(false, "direct")]
         [TestCase(true, "relay")]
+        public void InternetGuestStartsWithReplayAccessAndNoLanEndpoint(bool blockDirect, string path)
+        {
+            var service = LocalService(blockDirect);
+            var setup = new NativeLobbyConfiguration { MossHighland = true, NetworkRoom = true };
+            setup.InitializeParticipants();
+            setup.Participants.RemoveRange(1, setup.Participants.Count - 1);
+            string name = "Split start " + Guid.NewGuid().ToString("N");
+            using var host = new LanRoomHost("Split start QA", name, "Moss", 4, setup, service: service);
+            Assert.IsNull(host.EditLocal(new LanSeatRequest
+                { Operation = LanSeatOperation.Add, LocalControl = 1, Name = "Second local player" }));
+            var clock = Stopwatch.StartNew();
+            Wait(() => { host.Pump(clock.Elapsed.TotalSeconds); return host.Published; }, "published room");
+            var listing = service.List(CancellationToken.None).GetAwaiter().GetResult().Single(room => room.Name == name);
+            using var guest = new LanRoomGuest(null, listing.RoomId, listing.Version, "Guest", service);
+            void Pump() { host.Pump(clock.Elapsed.TotalSeconds); guest.Pump(); }
+            Wait(() => { Pump(); return guest.Room?.Roster.Length == 3; }, "two host players and one guest");
+            Assert.That(guest.TransportPath, Is.EqualTo(path));
+
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), new MossHighlandMap());
+            using var runtime = PlayableRuntime.CreateLobbyMatch(profile, 31, host.Setup, startPaused: true);
+            using var routes = new UnityHostRouteService();
+            var replay = host.PrepareReplay(Guid.NewGuid(), null);
+            host.Begin(runtime, profile);
+            host.MarkHostPrepared();
+
+            void Advance() { Pump(); routes.Service(runtime, profile.NavigationRequestsPerFrame); }
+            Wait(() => { Advance(); return guest.Start != null; }, "received start before reporting readiness");
+            Assert.That(host.LocalSeats.Length, Is.EqualTo(2));
+            Assert.That(guest.Start.Seats.Length, Is.EqualTo(1));
+            Assert.That(guest.Start.ReplayId, Is.EqualTo(replay.Id));
+            Assert.That(InternetRoomService.IsPin(guest.Start.ReplayToken), Is.True);
+            Assert.That(guest.ReplayAddress, Is.Null, "Internet replay tickets use the archive service.");
+
+            Wait(() => { Advance(); return guest.Frame != null; }, "received initial frame");
+            Assert.That(host.Started, Is.False);
+            guest.Ready();
+            Wait(() => { Advance(); return host.Started && guest.Frame.Tick > 0; }, "match advanced");
+        }
+
+        [TestCase(false, "direct")]
+        [TestCase(true, "relay")]
         public void LobbyCountdownArrivesOverInternetRoomLink(bool blockDirect, string path)
         {
             var service = LocalService(blockDirect);

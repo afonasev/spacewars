@@ -1,0 +1,268 @@
+{
+  "schema": 2,
+  "baseline": "v0.6.24",
+  "balance_reviewed": true,
+  "entries": [
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Стартовый «Исследователь» ждёт перед штабом. Его видно сразу, а строительные площадки свободны.",
+      "en": "The starting Explorer waits in front of headquarters, in view and clear of construction plots.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.25-scout.png",
+          "source_commit": "a23f3257a2e6b59a318432d203e2c61a343f5673",
+          "ru": "Стартовый «Исследователь» на «Мшистом нагорье»",
+          "en": "Starting Explorer on Moss Highland"
+        }
+      ]
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Наземная техника давит остовы при контакте и свободно проходит через них. Показ остовов можно отключить на своём устройстве.",
+      "en": "Ground vehicles crush wrecks on contact and drive through them. Wreck visibility can be turned off per device.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Сетевые и локальные матчи",
+      "category_en": "Online and local matches",
+      "ru": "Исправлен запуск интернет-матча, когда у хозяина два локальных игрока, а у гостя один.",
+      "en": "Fixed Internet match startup with two local players on the host and one on the guest.",
+      "highlight": true
+    },
+    {
+      "category_ru": "Сетевые и локальные матчи",
+      "category_en": "Online and local matches",
+      "ru": "Полоса разделения экрана скрывается при переходе к итогам матча.",
+      "en": "The split-screen divider disappears when match results open."
+    },
+    {
+      "category_ru": "Сетевые и локальные матчи",
+      "category_en": "Online and local matches",
+      "ru": "Сетевое лобби выравнивает панели хозяина и гостя и показывает, какие настройки доступны каждому.",
+      "en": "The online lobby aligns host and guest panels and shows which options each side can use."
+    },
+    {
+      "category_ru": "Сетевые и локальные матчи",
+      "category_en": "Online and local matches",
+      "ru": "Повторы снова записываются при возобновлении перезапущенного локального матча.",
+      "en": "Replay recording resumes when a restarted local match continues."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Приказ союзному боту действует пять минут. Бот может отправлять подкрепления, а при одном союзном боте выбор адресата пропускается.",
+      "en": "Orders to an allied bot last five minutes and can draw reinforcements. With one allied bot, the recipient step is skipped."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "«Цербер» быстрее начинает стрелять из обеих установок после одиночного приказа и выходит из строя для атаки.",
+      "en": "A Cerberus starts firing both streams promptly after a solo order and leaves formation to engage."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Пробивающий выстрел «Иглы» корректно обрабатывает попадание, которое уничтожило только здание.",
+      "en": "Igla piercing shots now handle hits that destroy only a building."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Орбитальная мина наносит площадной урон наземным целям и зданиям.",
+      "en": "Orbital mine splash damage affects ground targets and buildings."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "При наведении орбитальной мины отдельно видны зона взрыва и зона запрета рядом с противником. Игра подсвечивает видимого противника, мешающего установке.",
+      "en": "Orbital mine targeting separates the blast and enemy clearance zones and highlights a visible enemy blocking placement."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Причина отказа орбитальной способности появляется возле точки наведения. После подтверждения защитной матрицы прицеливание закрывается.",
+      "en": "Orbital targeting errors appear beside the aim point. Confirming Protective Matrix exits targeting."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Подсказка над кнопкой старта объясняет, что мешает запустить матч.",
+      "en": "The tooltip above Start explains what is blocking match launch."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Выпадающие списки подстраиваются под самый длинный вариант. Строки разделены тонкими линиями.",
+      "en": "Dropdowns fit their longest option and use thin row separators."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В таблице зрителя видна стоимость потерь игроков и команд. Для старых сохранений без этих данных поле помечается как недоступное.",
+      "en": "The spectator table shows the credit value of player and team losses. Older saves without loss data show it as unavailable.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.25-losses.png",
+          "source_commit": "02b066faf822e69a9c8526fb984716ed16ad3216",
+          "ru": "Стоимость потерь в таблице зрителя",
+          "en": "Loss value in the spectator table"
+        }
+      ]
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "На итоговом экране отображается длительность матча. Кнопка Back на геймпаде выходит из статистики.",
+      "en": "The results screen shows match duration. The gamepad Back button exits statistics.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.25-results.png",
+          "source_commit": "47127b898a8e9bcaadb916ba03aad876bdf70cce",
+          "ru": "Подсказка геймпада на экране статистики",
+          "en": "Gamepad prompt on the statistics screen"
+        }
+      ]
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Лаунчер закрывается, когда игра готова. Системное сочетание клавиш выхода закрывает игру.",
+      "en": "The launcher closes when the game is ready. The system quit shortcut closes the game."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В главном меню появились значки у кнопок. Версия видна в главном меню, а счётчики устройств — на поле боя.",
+      "en": "Main-menu actions have icons. The main menu shows the version, and device counters appear on the battlefield."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Предпросмотр строительства виден только для своих площадок.",
+      "en": "Construction previews appear only on your building plots."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Юниты за укрытием заметнее благодаря более плотному контуру и окраске скрытой части корпуса в цвет владельца.",
+      "en": "Units behind cover are easier to read with stronger outlines and owner-colored occluded hulls."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "У обычного и атакующего курсоров появился контур. Красный курсор атаки стал ярче.",
+      "en": "Normal and attack cursors have outlines, and the red attack cursor is brighter."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Кольца захвата ретрансляторов окрашиваются в цвета команд.",
+      "en": "Relay capture rings use team colors."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Следы техники лучше видны на снегу, шлаке и рыхлой соли.",
+      "en": "Vehicle tracks are clearer on snow, slag and loose salt."
+    },
+    {
+      "category_ru": "Графика",
+      "category_en": "Graphics",
+      "ru": "Размер модели «Ската» вырос на 30%.",
+      "en": "The Skat model is 30% larger."
+    },
+    {
+      "category_ru": "Производительность",
+      "category_en": "Performance",
+      "ru": "Орбитальное сканирование создаёт меньше работы для отрисовки подсветки и пунктирного кольца.",
+      "en": "Orbital scans render the light sweep and dashed rim with less work."
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Стоимость «Ската»",
+      "en": "Skat cost",
+      "balance": {
+        "before": 200,
+        "after": 150,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Скорость ремонта «Ската»",
+      "en": "Skat repair rate",
+      "balance": {
+        "before": 3,
+        "after": 4,
+        "unit": {
+          "ru": "ОЗ/с",
+          "en": "HP/s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Скорость ремонта вышки",
+      "en": "Repair tower repair rate",
+      "balance": {
+        "before": 4,
+        "after": 5,
+        "unit": {
+          "ru": "ОЗ/с",
+          "en": "HP/s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Прямой урон орбитальной мины",
+      "en": "Orbital mine direct damage",
+      "balance": {
+        "before": 80,
+        "after": 105,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Площадной урон орбитальной мины",
+      "en": "Orbital mine splash damage",
+      "balance": {
+        "before": 50,
+        "after": 65,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс",
+      "category_en": "Balance",
+      "ru": "Радиус взрыва орбитальной мины",
+      "en": "Orbital mine blast radius",
+      "balance": {
+        "before": 1.4,
+        "after": 1.9,
+        "unit": {
+          "ru": "м",
+          "en": "m"
+        }
+      }
+    }
+  ]
+}

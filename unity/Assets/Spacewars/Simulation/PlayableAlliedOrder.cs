@@ -37,6 +37,16 @@ namespace Spacewars.Simulation
             _ => 0
         };
 
+        internal const int ReinforcingOrder = 1;
+
+        public static PlayableCommand Issue(long generation, string author, TeamSignalKind kind, PlayableOwner? bot,
+            NavPoint target) =>
+            new PlayableCommand(generation, 0, author,
+                kind == TeamSignalKind.Attack ? PlayableCommandKind.AlliedAttack : PlayableCommandKind.AlliedDefend,
+                Array.Empty<int>(), target, pad: (int)AlliedDefenseDuration.FiveMinutes,
+                siteId: (int)AlliedOrderForces.MainArmy, slotId: ReinforcingOrder,
+                targetId: bot.HasValue ? (int)bot.Value + 1 : 0);
+
         // These commands use existing scalar wire fields. They never carry unit IDs.
         public static PlayableCommand Issue(long generation, string author, TeamSignalKind kind, PlayableOwner? bot,
             AlliedOrderForces forces, AlliedDefenseDuration duration, NavPoint target) =>

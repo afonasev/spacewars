@@ -63,7 +63,7 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(physical,flight.Start);Assert.AreEqual(expectedEnd,flight.End);Assert.AreEqual(new BallisticFlight(physical,expectedEnd,profile.ShkvalArcHeight,profile.ShkvalProjectileSpeed).Duration,flight.Duration);
                 byte[] bytes=world.CaptureWorldBytes(seed,source);restored=PlayableDomain.RestoreConfiguredWorldBytes(bytes,profile,seed,source,config);
                 CollectionAssert.AreEqual(bytes,restored.CaptureWorldBytes(seed,source));
-                foreach(var d in new[]{world,restored}){Call(d,"RefreshVision");Call(d,"ReconcileWreckRoutes");}
+                foreach(var d in new[]{world,restored}){Call(d,"RefreshVision");}
                 string Difference(object a,object b,string path,int depth){
                     if(depth>7||a==null||b==null||a.GetType()!=b.GetType())return path;
                     var t=a.GetType();if(t.IsPrimitive||t.IsEnum||a is string)return path+"="+a+"/"+b;
@@ -72,7 +72,7 @@ namespace Spacewars.Tests.EditMode
                 }
                 Assert.AreEqual(PlayableWorldRestoreTests.Facts(world,true),PlayableWorldRestoreTests.Facts(restored,true),Difference(world,restored,"domain",0));
                 for(int tick=0;tick<40;tick++){
-                    foreach(var d in new[]{world,restored}){Call(d,"AdvanceIndexedCombat",1d/30);Call(d,"AdvanceProjectiles",1d/30);Call(d,"RefreshVision");Call(d,"ReconcileWreckRoutes");}
+                    foreach(var d in new[]{world,restored}){Call(d,"AdvanceIndexedCombat",1d/30);Call(d,"AdvanceProjectiles",1d/30);Call(d,"RefreshVision");}
                     Assert.AreEqual(PlayableWorldRestoreTests.Facts(world,true),PlayableWorldRestoreTests.Facts(restored,true),"Current Shkval authority suffix "+tick);
                 }
                 CollectionAssert.AreEqual(world.CaptureWorldBytes(seed,source),restored.CaptureWorldBytes(seed,source));
@@ -110,7 +110,7 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(1,(int)Units(restored)[gun].GetType().GetField("BurstSequence").GetValue(Units(restored)[gun]));
 Assert.AreEqual(PlayableWorldRestoreTests.Facts(Shots(world),true),PlayableWorldRestoreTests.Facts(Shots(restored),true));
                 for(int tick=0;tick<40;tick++){
-                    foreach(var d in new[]{world,restored}){Call(d,"AdvanceIndexedCombat",1d/30);Call(d,"AdvanceProjectiles",1d/30);Call(d,"RefreshVision");Call(d,"ReconcileWreckRoutes");}
+                    foreach(var d in new[]{world,restored}){Call(d,"AdvanceIndexedCombat",1d/30);Call(d,"AdvanceProjectiles",1d/30);Call(d,"RefreshVision");}
                     Assert.AreEqual(PlayableWorldRestoreTests.Facts(Shots(world),true),PlayableWorldRestoreTests.Facts(Shots(restored),true),"Current Shkval authority suffix "+tick);
                 }
                 CollectionAssert.AreEqual(world.CaptureWorldBytes(seed,source),restored.CaptureWorldBytes(seed,source));

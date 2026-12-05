@@ -8,7 +8,7 @@ namespace Spacewars.Runtime
         private double TurretRange=>profile.TurretRange;
         private double DefenseRange(Building b)=>TerritoryRules.DefenseRange(profile,b.Kind);
         private bool TurretLegal(Building b,int id)
-            =>(b.Kind!=PlayableBuildingKind.GaussTower||!AirTarget(id))&&id!=b.Id&&!wrecks.ContainsKey(id)&&VisibleTarget(b.Owner,id)&&Target(id,out var point,out var hp)&&hp>0&&Distance(b.Position,point)<=DefenseRange(b);
+            =>(b.Kind!=PlayableBuildingKind.GaussTower||!AirTarget(id))&&id!=b.Id&&VisibleTarget(b.Owner,id)&&Target(id,out var point,out var hp)&&hp>0&&Distance(b.Position,point)<=DefenseRange(b);
         private PlayableTurretSnapshot TurretSnapshot(Building b,PlayableOwner? observer=null)
         {
             var s=b.Weapon;

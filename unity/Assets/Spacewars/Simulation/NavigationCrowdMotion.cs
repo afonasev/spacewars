@@ -13,8 +13,8 @@ namespace Spacewars.Simulation
         // Zero is the legacy/default sentinel. A zero voluntary cap already
         // makes Active false; receiver reach remains Speed until actual yield.
         internal double OwnPaceCap;
-        // A certified local prefix ends here; forecasting straight beyond its
-        // motor invents motion through the obstacle that prefix bends around.
+        // A certified local prefix or terminal leg ends at its motor target.
+        // Forecasting beyond it can invent motion through a nearby obstacle.
         internal double LocalLookaheadSeconds;
         internal double OwnSpeed=>!Yielding&&OwnPaceCap>0?Math.Min(Speed,OwnPaceCap):Speed;
         internal double ReverseDistance,ReverseSpeedRatio,ReverseConeRadians,OwnedShortReverseDistance;

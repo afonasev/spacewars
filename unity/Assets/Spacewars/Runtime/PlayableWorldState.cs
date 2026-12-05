@@ -461,7 +461,6 @@ namespace Spacewars.Runtime
             foreach(var i in impacts)Require(i!=null&&HasOwner(i.Owner)&&i.Id>0&&i.Id<nextProjectile&&i.Tick>=0&&i.Tick<=Tick&&i.Radius>0&&i.VisibleMask>=0&&i.VisibleMask<=(1<<ownerCredits.Count)-1,"impact fact");
             foreach(var receipt in rallyReceipts)Require(receipt!=null&&receipt.Sequence>0&&receipt.AppliedTick>=0&&receipt.AppliedTick<=Tick&&receipt.Status!=PlayableCommandStatus.Accepted,"rally terminal receipt");
             var obstacles=new System.Collections.Generic.List<NavObstacle>(StaticObstacles());foreach(var b in buildings.Values)if(b.Phase!=ConstructionPhase.Pending){double r=BuildingRadius(b.Kind);obstacles.Add(new NavObstacle(b.Position.X-r,b.Position.Z-r,b.Position.X+r,b.Position.Z+r));}
-            obstacles.AddRange(WreckObstacles(includePendingRetirement:true));
             Require(Geometry.HalfExtent==profile.ArenaHalfExtent&&obstacles.Count==Geometry.Obstacles.Count&&obstacles.Select((o,i)=>o.GeometryEquals(Geometry.Obstacles[i])).All(x=>x),"saved building geometry");
         }
     }

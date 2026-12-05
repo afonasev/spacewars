@@ -55,18 +55,16 @@ namespace Spacewars.Runtime
             double envelope=Distance(u.Position,goal)+2*p.RepairTowerRange;
             bool NearRoute(NavPoint point,double reach)=>Distance(u.Position,point)+Distance(point,goal)<=envelope+2*reach;
             string Building(PlayableBuildingSnapshot b)=>FormattableString.Invariant($"b{b.Id}/{b.Position.X:R}/{b.Position.Z:R}");
-            string Wreck(PlayableWreckSnapshot w)=>FormattableString.Invariant($"w{w.Id}/{w.Position.X:R}/{w.Position.Z:R}/{w.PhysicalLayer}");
             var buildings=o.Buildings.Where(b=>b.Health>0&&b.Phase!=ConstructionPhase.Pending&&
                 NearRoute(b.Position,radius+Math.Max(TerritoryRules.Radius(p,b.Kind),
                     o.IsHostile(b.Owner)&&TerritoryRules.ArmedDefense(b.Kind)?TerritoryRules.AiDefenseRange(p,b.Kind):0)))
                 .OrderBy(b=>b.Id).Select(Building);
-            var wrecks=o.VisibleWrecks.Where(w=>NearRoute(w.Position,w.Radius+radius)).OrderBy(w=>w.Id).Select(Wreck);
             bool OccupiesApproach(PlayableEntitySnapshot other,NavPoint point)=>
                 Distance(other.Position,point)<=radius+PlayableUnitRules.Radius(p,other.Kind)+p.Navigation.ArrivalTolerance;
             var occupancy=o.Entities.Where(other=>other.Id!=u.Id&&other.Health>0&&!PlayableUnitRules.Aircraft(other.Kind)&&
                 (OccupiesApproach(other,u.Position)||OccupiesApproach(other,goal))).OrderBy(other=>other.Id).Select(other=>
                     FormattableString.Invariant($"u{other.Id}/{OccupiesApproach(other,u.Position)}/{OccupiesApproach(other,goal)}"));
-            return p.Revision.ToString(CultureInfo.InvariantCulture)+":"+string.Join(",",buildings.Concat(wrecks).Concat(occupancy));
+            return p.Revision.ToString(CultureInfo.InvariantCulture)+":"+string.Join(",",buildings.Concat(occupancy));
         }
 
         internal bool BlocksRepairRetry(PlayableAiObservation o,PlayableProfile p,PlayableEntitySnapshot unit,int tower)

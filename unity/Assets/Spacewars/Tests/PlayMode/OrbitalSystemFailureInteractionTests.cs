@@ -35,9 +35,10 @@ namespace Spacewars.Input.Tests
             Domain("AdvanceProduction",.5d);Domain("AdvanceResearch",.5d);
             var point=new NavPoint((factory.Position.X+science.Position.X)/2,(factory.Position.Z+science.Position.Z)/2);
             var data=profile.CopyData();Domain("CreditOrbital",(PlayableOwner?)owner,enemy,data.orbitalThreshold1+data.orbitalThreshold2+data.orbitalThreshold3);
-            foreach(int id in new[]{1,2,3})Assert.AreEqual(PlayableCommandStatus.Applied,Domain("ChooseOrbital",owner,id));
+            var choices=data.orbitalProgressionVersion==OrbitalAbilities.CompactProgressionVersion?new[]{1,3,4}:new[]{1,2,3};
+            foreach(int id in choices)Assert.AreEqual(PlayableCommandStatus.Applied,Domain("ChooseOrbital",owner,id));
             Assert.False(Get<PlayableSnapshot>(caster,"view").Vision.IsVisible(point));Put(caster,"scanTargetAbility",3);
-            StringAssert.Contains("текущем обзоре",(string)Call(caster,"AbilityTargetFeedback",(NavPoint?)point,0,false));
+            StringAssert.Contains("текущем обзоре",(string)Call(caster,"AbilityTargetFeedback",(NavPoint?)point,0,false,null));
             Assert.AreEqual(PlayableCommandStatus.InvalidTarget,Domain("UseOrbital",owner,3,point));Assert.Zero(((OrbitalEscalationState)Domain("Orbital",owner)).CommonRemaining);
             // Arrange a live shared scan to make the enemy target preview observable.
             Assert.AreEqual(PlayableCommandStatus.Applied,Domain("UseOrbital",owner,1,point));var orbital=Domain("Orbital",owner);orbital.GetType().GetMethod("Advance").Invoke(orbital,new object[]{10d,data});

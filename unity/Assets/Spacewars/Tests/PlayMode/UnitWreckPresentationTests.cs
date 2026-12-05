@@ -254,7 +254,7 @@ namespace Spacewars.Tests.PlayMode
             Assert.True(Model().activeSelf);
         }
 
-        [Test] public void DisabledObstaclesStillShowTheVisibleKillWithoutMakingAWreck()
+        [Test] public void HiddenWrecksStillShowTheVisibleKill()
         {
             NativeGraphicsSettings.UnitWrecksEnabled=false;
             var hull = world.Tank(41,true).Hull;

@@ -20,6 +20,7 @@ namespace Spacewars.Presentation
         public static readonly Color Line = new Color(.23f,.33f,.39f);
         // One scale authority for installed menu routes and HUD, including Retina backing pixels.
         public static float ReadableScale(int width,int height)=>Mathf.Max(1f,Mathf.Min(width/1280f,height/800f));
+        private const string DeviceDiagnosticsHidden = "device-diagnostics-hidden";
         private const float DeviceFpsWidth=64, DeviceTpsWidth=88, DevicePingWidth=80;
         internal static float SplitDiagnosticsInset()=>
             ((NativeDevicePreferences.ShowFps?DeviceFpsWidth:0)+(NativeDevicePreferences.ShowTps?DeviceTpsWidth:0))/2;
@@ -44,9 +45,6 @@ namespace Spacewars.Presentation
             Func<(bool active,int? milliseconds)> pingSource=null)
         {
             panel.scaleMode=PanelScaleMode.ConstantPixelSize;
-            var fps=DeviceCounter(root,"device-fps",DeviceFpsWidth);
-            var tps=DeviceCounter(root,"device-tps",DeviceTpsWidth);
-            var ping=pingSource==null?null:DeviceCounter(root,"device-ping",DevicePingWidth);
             void Resize()
             {
                 var target=panel.targetTexture;
@@ -55,6 +53,13 @@ namespace Spacewars.Presentation
                 if(!Mathf.Approximately(panel.scale,scale))panel.scale=scale;
                 LayoutDeviceDiagnostics(root);
             }
+
+            Resize();root.RegisterCallback<GeometryChangedEvent>(_=>Resize());root.schedule.Execute(Resize).Every(100);
+            if (tickSource == null && pingSource == null) return;
+
+            var fps=DeviceCounter(root,"device-fps",DeviceFpsWidth);
+            var tps=DeviceCounter(root,"device-tps",DeviceTpsWidth);
+            var ping=pingSource==null?null:DeviceCounter(root,"device-ping",DevicePingWidth);
             double lastFrameAt=Time.realtimeSinceStartupAsDouble;
             int frames=Time.frameCount;
             double sampleAt=0,sampleTarget=0;
@@ -107,8 +112,16 @@ namespace Spacewars.Presentation
             root.schedule.Execute(ReadCounters).Every(500);
             fps.RegisterCallback<GeometryChangedEvent>(_=>LayoutDeviceDiagnostics(root));
             tps.RegisterCallback<GeometryChangedEvent>(_=>LayoutDeviceDiagnostics(root));
-            Resize();root.RegisterCallback<GeometryChangedEvent>(_=>Resize());root.schedule.Execute(Resize).Every(100);
         }
+
+        internal static void SetDeviceDiagnosticsVisible(VisualElement root, bool visible)
+        {
+            if (root == null || root.ClassListContains(DeviceDiagnosticsHidden) == !visible) return;
+
+            root.EnableInClassList(DeviceDiagnosticsHidden, !visible);
+            LayoutDeviceDiagnostics(root);
+        }
+
         public static void LayoutDeviceDiagnostics(VisualElement root)=>LayoutDeviceDiagnostics(root,null,null);
         internal static void LayoutDeviceDiagnostics(VisualElement root,VisualElement divider,VisualElement map)
         {
@@ -124,13 +137,14 @@ namespace Spacewars.Presentation
                 if(divider!=null)flag?.BringToFront();
                 return;
             }
-            bool showFps=NativeDevicePreferences.ShowFps;
-            bool showTps=NativeDevicePreferences.ShowTps&&!string.IsNullOrEmpty(tps.text);
+            bool visible = !root.ClassListContains(DeviceDiagnosticsHidden);
+            bool showFps=visible&&NativeDevicePreferences.ShowFps;
+            bool showTps=visible&&NativeDevicePreferences.ShowTps&&!string.IsNullOrEmpty(tps.text);
             fps.style.display=showFps?DisplayStyle.Flex:DisplayStyle.None;
             tps.style.display=showTps?DisplayStyle.Flex:DisplayStyle.None;
             float fpsWidth=showFps?DeviceFpsWidth:0;
             float localCountersWidth=fpsWidth+(showTps?DeviceTpsWidth:0);
-            bool showPing=NativeDevicePreferences.ShowPing&&!string.IsNullOrEmpty(ping?.text);
+            bool showPing=visible&&NativeDevicePreferences.ShowPing&&!string.IsNullOrEmpty(ping?.text);
             if(ping!=null)ping.style.display=showPing?DisplayStyle.Flex:DisplayStyle.None;
             float countersWidth=localCountersWidth+(showPing?DevicePingWidth:0);
             const float gutter=8;
@@ -223,7 +237,7 @@ namespace Spacewars.Presentation
             if(artwork){screen.style.backgroundImage=Resources.Load<Texture2D>("OrbitalBackdrop");screen.AddToClassList("orbital-art");}
             root.Add(screen);return screen;
         }
-        public const string Copyright = "© 2026 Evgeniy Afonasev · afonasev.tech · Made with Codex";
+        public const string Copyright = "© 2026 Evgeniy Afonasev · afonasev.tech";
         [Serializable] private sealed class ReleaseInfo { public string date; }
         public static string FooterText
         {

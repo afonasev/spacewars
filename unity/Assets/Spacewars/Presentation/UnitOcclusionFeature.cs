@@ -28,7 +28,7 @@ namespace Spacewars.Presentation
             private Material outline;
             private sealed class MaskData { internal readonly List<RendererListHandle> Lists = new(); }
             private sealed class VisibleData { internal RendererListHandle Units; }
-            private sealed class EdgeData { internal TextureHandle Mask; internal Material Material; }
+            private sealed class CompositeData { internal TextureHandle Mask; internal Material Material; }
 
             internal OutlinePass()
             {
@@ -90,13 +90,13 @@ namespace Spacewars.Presentation
                     builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
                     builder.SetRenderFunc((VisibleData d, RasterGraphContext ctx) => ctx.cmd.DrawRendererList(d.Units));
                 }
-                using (var builder = graph.AddRasterRenderPass<EdgeData>("Owner-colored occluded edges", out var data))
+                using (var builder = graph.AddRasterRenderPass<CompositeData>("Owner-colored occluded units", out var data))
                 {
                     data.Mask = mask;
                     data.Material = outline;
                     builder.UseTexture(mask);
                     builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                    builder.SetRenderFunc((EdgeData d, RasterGraphContext ctx) =>
+                    builder.SetRenderFunc((CompositeData d, RasterGraphContext ctx) =>
                         Blitter.BlitTexture(ctx.cmd, d.Mask, new Vector4(1, 1, 0, 0), d.Material, 2));
                 }
 

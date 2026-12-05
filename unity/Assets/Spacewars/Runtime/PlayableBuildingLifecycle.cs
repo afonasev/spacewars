@@ -129,7 +129,6 @@ namespace Spacewars.Runtime
                     if(terminal||b.Health>=maximum-1e-9)CompletePaidRepair(b);
                 }
             }
-            if(demolish)ReconcileWreckRoutes();
         }
         private double LocalCenterUpgradeInvestment(Building b)=>research.TryGetValue(b.Owner,out var orders)?orders.Where(o=>o.CenterId==b.Id&&PlayableResearchRules.Local(o.Kind)&&(o.Active||o.Complete)).Sum(o=>o.PaidCost):0;
         private int SaleRefund(Building b)=>(int)Math.Floor((b.PaidCost+(b.Upgrade?.PaidCost??0)+(b.ProducerUpgrade?.PaidCost??0)+b.Orders.Where(o=>o.IsUpgrade&&o.Active).Sum(o=>o.PaidCost)+LocalCenterUpgradeInvestment(b))*profile.BuildingSaleRefundRatio*Math.Max(0,b.Health)/BuildingMaximumHealth(b.Owner,b.Kind));

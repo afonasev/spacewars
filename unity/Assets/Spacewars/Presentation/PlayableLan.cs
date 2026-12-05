@@ -27,7 +27,8 @@ namespace Spacewars.Presentation
         private LanRoomDiscovery lanSearch;
         private LanRoomHost lanHost;
         private LanRoomGuest lanGuest;
-        private VisualElement lanScreen, lanRooms, lanRosterRows;
+        private VisualElement lanScreen, lanRooms;
+        private ScrollView lanRosterRows;
         private VisualElement lanMapPanel, lanPreviewSlot;
         private DropdownField lanMapChoice;
         private Texture2D lanPreviewTexture;
@@ -42,6 +43,8 @@ namespace Spacewars.Presentation
         private TextField createRoomPassword;
         private Toggle allowSpectators;
         private (LanAnnouncement Room, IPEndPoint Endpoint) pendingPasswordRoom;
+        private string lanRoomNotice, lanValidatedMap, lanRosterBlocker;
+        private int lanValidatedRevision = -1;
         private Button lanStart, lanAddBot, lanJoin;
         private int lanRosterRevision = -1;
         private string lanRosterMap;
@@ -172,7 +175,8 @@ namespace Spacewars.Presentation
             lanRoomChat = null;
             lanRoomMessage = null;
             lanRosterMap = null;
-            lanRosterRevision = -1;
+            lanRosterRevision = lanValidatedRevision = -1;
+            lanRoomNotice = lanValidatedMap = lanRosterBlocker = null;
             lanPadIds = Array.Empty<int>();
             lanStart = lanAddBot = null;
             return content;
@@ -391,6 +395,8 @@ namespace Spacewars.Presentation
             var back = MatchBack("Выйти из комнаты", "lan-back", () => ShowLanCatalog(), withIcon: true);
             header.Add(back);
             lanTitle.style.marginLeft = 16;
+            lanTitle.style.minWidth = 0;
+            lanTitle.style.flexShrink = 1;
             header.Add(lanTitle);
             if (host)
             {
@@ -400,12 +406,12 @@ namespace Spacewars.Presentation
                     if (lanHost?.Rename(change.newValue) == true)
                     {
                         name.SetValueWithoutNotify(lanHost.Name);
-                        lanStatus.text = "";
+                        lanRoomNotice = null;
                     }
                     else
                     {
                         name.SetValueWithoutNotify(change.previousValue);
-                        lanStatus.text = "Укажите название комнаты.";
+                        lanRoomNotice = "Укажите название комнаты.";
                     }
                 });
                 StyleLobbyField(name);
@@ -431,21 +437,14 @@ namespace Spacewars.Presentation
             columns.Add(roster);
             lanMapPanel = MatchSidebar();
             columns.Add(lanMapPanel);
-            lanScreen.RegisterCallback<GeometryChangedEvent>(evt => {
-                bool narrow = FitMatchSidebar(lanMapPanel, evt.newRect.width);
-                lanMapPanel.style.flexGrow = narrow ? 1 : 0;
-                lanMapPanel.style.flexBasis = narrow ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto);
-                SizeLobbyRows(lanRosterRows, evt.newRect.width);
-                columns.style.flexDirection = narrow ? FlexDirection.ColumnReverse : FlexDirection.Row;
-                lanMapPanel.style.flexDirection = narrow ? FlexDirection.Row : FlexDirection.Column;
-                lanMapPanel.style.minHeight = narrow ? 150 : 0;
-                lanMapStory.style.display = narrow ? DisplayStyle.None : DisplayStyle.Flex;
-                lanMapPanel.style.marginLeft = narrow ? 0 : 12;
-            });
             lanMap = LobbyText(LanMapName, 18);
             lanMapPanel.Add(lanMap);
             lanMap.style.display = DisplayStyle.None;
             lanMapChoice = LobbyMapField("lan-map-choice",LanMaps.Select(choice => choice.Name).ToList());
+            lanMapChoice.style.marginLeft = lanMapChoice.style.marginRight = 0;
+            lanMapChoice.style.minWidth = 0;
+            var mapInput = lanMapChoice.Q(className: "unity-base-field__input");
+            mapInput.style.marginLeft = mapInput.style.marginRight = 0;
             lanMapChoice.SetEnabled(host);
             lanMapChoice.RegisterValueChangedCallback(evt => {
                 if (lanHost != null) ChangeLanMap(LanMaps.First(choice => choice.Name == evt.newValue));
@@ -454,6 +453,7 @@ namespace Spacewars.Presentation
             lanPreviewSlot = new VisualElement { style = { flexGrow = 1, minWidth = 100 } };
             lanMapPanel.Add(lanPreviewSlot);
             lanMapStory = LobbyText("", 14, Muted);
+            lanMapStory.style.marginLeft = lanMapStory.style.marginRight = 0;
             lanMapPanel.Add(lanMapStory);
             lanPreviewSlot.RegisterCallback<DetachFromPanelEvent>(_ => {
                 if (lanPreviewTexture) Destroy(lanPreviewTexture);
@@ -469,6 +469,9 @@ namespace Spacewars.Presentation
             lanRosterRows.style.flexShrink = 1;
             lanRosterRows.style.minHeight = 0;
             roster.Add(lanRosterRows);
+            var rosterRows = lanRosterRows;
+            rosterRows.contentViewport.RegisterCallback<GeometryChangedEvent>(evt =>
+                SizeLanRoomRows(rosterRows, evt.newRect.width));
             lanRoomChat = new Label(string.Join("\n", roomChatLines)) { name = "lan-chat-lines", enableRichText = true, parseEscapeSequences = false };
             StyleChatText(lanRoomChat);
             lanRoomChat.style.whiteSpace = WhiteSpace.Normal;
@@ -524,11 +527,66 @@ namespace Spacewars.Presentation
             lanModeSlot = new VisualElement();
             toolbar.Add(lanModeSlot);
             lanStart = LobbyLaunchAction(BeginLanHostMatch, "lan-start");
-            lanStart.SetEnabled(host);
-            AddLobbyFooter(content,lanStatus,lanStart);
+            if (!host)
+            {
+                StyleLanGuestAction(lanAddBot);
+                lanStart.Q<NativeControllerGlyph>()?.RemoveFromHierarchy();
+            }
+            var launchTarget = AddLobbyFooter(content, lanStatus, lanStart);
+            launchTarget.AddToClassList("lan-room-launch");
+            launchTarget.style.width = StyleKeyword.Null;
+            RefreshLanLaunch(host ? lanHost?.Room : lanGuest?.Room, host);
+
+            lanScreen.RegisterCallback<GeometryChangedEvent>(evt => {
+                bool narrow = FitMatchSidebar(lanMapPanel, evt.newRect.width);
+                lanMapPanel.style.height = narrow ? new StyleLength(134) : new StyleLength(StyleKeyword.Auto);
+                lanMapPanel.style.paddingTop = lanMapPanel.style.paddingBottom = narrow ? 10 : 18;
+                columns.style.flexDirection = narrow ? FlexDirection.ColumnReverse : FlexDirection.Row;
+                lanMapPanel.style.flexDirection = narrow ? FlexDirection.Row : FlexDirection.Column;
+                lanTitle.style.fontSize = narrow ? 24 : 28;
+                lanMapStory.style.display = narrow ? DisplayStyle.None : DisplayStyle.Flex;
+                lanMapPanel.style.marginLeft = narrow ? 0 : 12;
+                lanMapChoice.style.alignSelf = narrow ? Align.Center : Align.Stretch;
+                lanMapChoice.style.marginBottom = narrow ? 0 : 8;
+                lanMapChoice.style.flexGrow = narrow ? 1 : 0;
+                lanMapChoice.style.flexBasis = narrow ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto);
+                lanMapChoice.style.marginRight = narrow ? 12 : 0;
+                lanPreviewSlot.style.flexBasis = narrow ? new StyleLength(0f) : new StyleLength(StyleKeyword.Auto);
+                launchTarget.EnableInClassList("lan-room-launch--stacked", narrow);
+            });
+            toolbar.RegisterCallback<GeometryChangedEvent>(evt => {
+                const float gap = 12;
+                bool stacked = evt.newRect.width < 600;
+                toolbar.style.flexDirection = stacked ? FlexDirection.Column : FlexDirection.Row;
+                toolbar.style.flexWrap = Wrap.NoWrap;
+                var width = stacked ? new StyleLength(Length.Percent(100)) :
+                    new StyleLength((evt.newRect.width - 2 * gap) / 3);
+                foreach (var action in toolbar.Children())
+                {
+                    action.style.width = width;
+                    action.style.minWidth = 0;
+                    action.style.marginLeft = 0;
+                    action.style.marginRight = !stacked && action != lanModeSlot ? gap : 0;
+                }
+            });
             lobbyPadArmed = false;
             menuNavigation.Start = StartLobbyMatchFromGamepad;
             menuNavigation.SetScope(lanScreen, () => ShowLanCatalog(), host ? lanStart : back);
+        }
+
+        private static void StyleLanGuestAction(Button button, bool showState = false)
+        {
+            button.SetEnabled(false);
+            button.Q<NativeControllerGlyph>()?.RemoveFromHierarchy();
+            button.style.opacity = 1;
+            button.style.backgroundColor = new Color(.07f, .10f, .12f);
+            var border = new Color(.24f, .31f, .35f);
+            button.style.borderLeftColor = button.style.borderRightColor =
+                button.style.borderTopColor = button.style.borderBottomColor = border;
+            button.style.borderLeftWidth = button.style.borderRightWidth =
+                button.style.borderTopWidth = button.style.borderBottomWidth = 1;
+            button.style.unityFontStyleAndWeight = FontStyle.Normal;
+            button.style.color = showState ? new Color(.71f, .77f, .81f) : new Color(.48f, .55f, .60f);
         }
 
         private readonly List<(LanRoomHost Host, PlayableRuntime Runtime, UnityHostRouteService Routes, int Budget)> backgroundMatches = new();
@@ -604,9 +662,6 @@ namespace Spacewars.Presentation
                 if (lanRoster != null)
                 {
                     PaintLanRoom(lanHost.Room, true);
-                    const string unavailable = "Связь с каталогом интернет-игр недоступна.";
-                    if (lanInternet && lanHost.Published && lanStatus.text == unavailable) lanStatus.text = "";
-                    else if (lanInternet && !lanHost.Published && string.IsNullOrEmpty(lanStatus.text)) lanStatus.text = unavailable;
                 }
                 if (!inLobby && runtime != null) ApplyLanPausePanel();
             }
@@ -657,7 +712,6 @@ namespace Spacewars.Presentation
                     if (lanKeyboardControl >= 0 && !confirmed.Contains(lanKeyboardControl)) lanKeyboardControl = -1;
                 }
                 PaintLanRoom(room, false);
-                lanStatus.text = room.Error ?? "Ожидаем запуска хостом.";
             }
             if (lanGuest.Start != null && !lanPreparingGuest) BeginLanGuestMatch(lanGuest.Start);
             else if (RemoteMatch && !preparing && !inLobby) ApplyLanPausePanel();
@@ -1062,11 +1116,7 @@ namespace Spacewars.Presentation
             lanTitle.text = room.Name;
             lanMap.text = room.Map;
             lanRoster.text = "Свободных мест: " + (room.Capacity - room.Roster.Count(row => row.Player.Team != 0));
-            if (host)
-            {
-                lanStart.SetEnabled(lanHost.CanStart && !lanHost.CountingDown && lanHost.Published &&
-                    !preparing && LanRoomControlsPresent(room));
-            }
+            RefreshLanLaunch(room, host);
             bool space = room.Roster.Count(row => row.Player.Team != 0) < room.Capacity && !preparing;
             lanAddBot.SetEnabled(host && space);
             lanJoin.SetEnabled(space && !room.Roster.Any(row => row.LocalControl >= 0 && row.Player.Team == 0) && room.Roster.Count(row => row.LocalControl >= 0) < LanSeatRoster.DeviceLimit &&
@@ -1087,7 +1137,10 @@ namespace Spacewars.Presentation
                     lanPreviewTexture = PlayableTacticalMapTerrain.LoadPackagedTexture(mapProfile);
                     var preview = new PlayableMapSurface(mapProfile, lanPreviewTexture);
                     SetLobbyMapMarks(preview,mapProfile);
-                    lanPreviewSlot.Add(LobbyPreviewFrame(preview));
+                    var frame = LobbyPreviewFrame(preview);
+                    frame.AddToClassList("lan-room-preview-frame");
+                    frame.style.minHeight = frame.style.marginTop = frame.style.marginBottom = StyleKeyword.Null;
+                    lanPreviewSlot.Add(frame);
                     lanHasRelays = mapProfile.AuthoredMap.Sites(mapProfile).Any(site => site.Kind == PlayableBuildingKind.RelayTower);
                 }
             }
@@ -1098,7 +1151,11 @@ namespace Spacewars.Presentation
                 lanDisplayedDomination = room.Domination;
                 AddLobbyMatchMode(lanModeSlot, lanHasRelays, () => host ? lanHost.Setup.Domination : room.Domination,
                     host ? lanHost.SetDomination : null);
-                if (focusedMode) lanModeSlot.Q<Button>("lobby-match-mode").Focus();
+                var mode = lanModeSlot.Q<Button>("lobby-match-mode");
+                mode.style.width = StyleKeyword.Auto;
+                mode.style.marginLeft = mode.style.marginRight = 0;
+                if (!host) StyleLanGuestAction(mode, showState: true);
+                if (focusedMode) mode.Focus();
             }
             int humans = room.Roster.Count(row => row.Player.Human && row.Player.Team != 0);
             lanMapChoice.choices = LanMaps.Where(choice => choice.Starts >= humans).Select(choice => choice.Name).ToList();
@@ -1145,9 +1202,15 @@ namespace Spacewars.Presentation
                 }
                 AddLanRosterRow(row, host, room, screen);
             }
-            SizeLobbyRows(lanRosterRows, lanScreen.resolvedStyle.width);
+            SizeLanRoomRows(lanRosterRows, lanRosterRows.contentViewport.resolvedStyle.width);
             if (!string.IsNullOrEmpty(restore)) lanRosterRows.Q(restore)?.Focus();
             menuNavigation.UpdateHints();
+        }
+
+        private static void SizeLanRoomRows(ScrollView rows, float width)
+        {
+            rows.EnableInClassList("lan-roster--wrapped", width < 780);
+            SizeLobbyRows(rows, width);
         }
 
         private void JoinLanRoomWithPad(Gamepad pad)
@@ -1185,10 +1248,10 @@ namespace Spacewars.Presentation
             else identity.Add(LobbyText("ИИ",18,Ink));
 
             var team = LobbyTeamField("lan-team-"+row.Id, Math.Max(1, player.Team), 8);
+            team.style.width = 108;
             if (watching || row.CanWatch)
             {
                 team.choices.Add("Зритель");
-                team.style.width = 108;
                 if (watching)
                 {
                     team.AddToClassList(NativeMenuNavigation.CompactDropdownClass);
@@ -1221,6 +1284,9 @@ namespace Spacewars.Presentation
             color.RegisterValueChangedCallback(_ => Update());
             color.SetEnabled(local || host);team.SetEnabled(local || host);
             controls.Add(color);controls.Add(team);
+            var detailsBreak = new VisualElement { pickingMode = PickingMode.Ignore };
+            detailsBreak.AddToClassList("lan-seat-detail-break");
+            controls.Add(detailsBreak);
             if (player.Human)
             {
                 lanPads.TryGetValue(row.LocalControl, out var bound);
@@ -1291,7 +1357,7 @@ namespace Spacewars.Presentation
                     Name = PlayerPrefs.GetString(pad == null ? LanKeyboardName : PadNameKey(pad, control), "Игрок " + (control + 1)) });
                 return;
             }
-            lanStatus.text = "На устройстве заняты все четыре места.";
+            lanRoomNotice = "На устройстве заняты все четыре места.";
         }
 
         private bool LanRoomControlsPresent(LanRoomState room) =>
@@ -1346,14 +1412,14 @@ namespace Spacewars.Presentation
             if (lanHost != null)
             {
                 string error = lanHost.EditLocal(request);
-                lanStatus.text = error ?? "";
+                lanRoomNotice = error;
                 if (error != null && request.Operation == LanSeatOperation.Add) lanPads.Remove(request.LocalControl);
                 lanRosterRevision = -1;
             }
             else if (lanGuest?.Edit(request) != true)
             {
                 if (request.Operation == LanSeatOperation.Add) lanPads.Remove(request.LocalControl);
-                lanStatus.text = "Изменение не отправлено.";
+                lanRoomNotice = "Изменение не отправлено.";
             }
         }
 
@@ -1391,8 +1457,12 @@ namespace Spacewars.Presentation
         private void ChangeLanMap(LanMapChoice choice)
         {
             if (!lanHost.ChangeMap(choice.Key, choice.Name, choice.Starts, setup => ConfigureLanMap(setup, choice)))
-                lanStatus.text = "На карте нет стартов для всех игроков.";
-            else RememberMatchMap(choice.Key);
+                lanRoomNotice = "На карте нет стартов для всех игроков.";
+            else
+            {
+                lanRoomNotice = null;
+                RememberMatchMap(choice.Key);
+            }
         }
 
         private void PumpLanCatalog(double now)
@@ -1469,42 +1539,64 @@ namespace Spacewars.Presentation
             lanScreen.Q<Button>("lan-create").SetEnabled(!lanResumeCatalog);
         }
 
+        private void RefreshLanLaunch(LanRoomState room, bool host)
+        {
+            string blocker = host ? LanHostLaunchBlocker(room) :
+                room == null ? "Подключаемся к хосту." : "Матч запускает хост.";
+            string notice = room?.Error ?? lanRoomNotice;
+            SetLobbyLaunchState(lanStart, lanStatus, blocker, notice);
+        }
+
+        private string LanHostLaunchBlocker(LanRoomState room)
+        {
+            if (lanHost == null || room?.Roster == null) return "Комната ещё не готова.";
+            if (preparing) return "Матч готовится к запуску.";
+            if (lanHost.CountingDown) return "Идёт отсчёт до начала матча.";
+            if (!lanHost.Published) return "Связь с каталогом интернет-игр недоступна.";
+            if (room.Roster.Count(row => row.Player.Team != 0) < 2) return "Добавьте не менее двух участников.";
+            if (!LanRoomControlsPresent(room)) return "Подключите геймпады участников.";
+            if (!lanHost.CanStart) return "Матч уже запущен.";
+            if (room.Revision != lanValidatedRevision || room.MapKey != lanValidatedMap)
+            {
+                var setup = lanHost.Setup;
+                lanRosterBlocker = setup.ValidateLobby(ComposeLobbyProfile(lanBalance, setup), true, true);
+                lanValidatedRevision = room.Revision;
+                lanValidatedMap = room.MapKey;
+            }
+            return lanRosterBlocker;
+        }
+
         private void BeginLanHostMatch()
         {
-            if (lanHost?.Published != true || lanHost.CountingDown || !TryGetLanHostSetup(out _)) return;
+            var room = lanHost?.Room;
+            if (LanHostLaunchBlocker(room) != null)
+            {
+                RefreshLanLaunch(room, true);
+                return;
+            }
+            lanRoomNotice = null;
             lanHost.RequestStartCountdown(Time.realtimeSinceStartupAsDouble);
-            lanStart.SetEnabled(false);
+            RefreshLanLaunch(room, true);
         }
 
         private void StartLanHostPreparation()
         {
-            if (!TryGetLanHostSetup(out var setup)) return;
-            matchSetup = setup;
-            BeginLanPreparation();
-            StartCoroutine(LoadingPreparation.Run(PrepareLobbyMatch(), FailLanPreparation));
-        }
-
-        private bool TryGetLanHostSetup(out NativeLobbyConfiguration setup)
-        {
-            setup = null;
-            if (lanHost?.CanStart != true || preparing) return false;
-            if (!LanRoomControlsPresent(lanHost.Room))
+            var room = lanHost?.Room;
+            if (LanHostLaunchBlocker(room) != null)
             {
-                lanStatus.text = "Подключите геймпады участников.";
-                return false;
+                RefreshLanLaunch(room, true);
+                return;
             }
-            setup = lanHost.Setup;
+            matchSetup = lanHost.Setup;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if (lanRouteComparison)
             {
-                setup.HasExplicitSeed = true;
-                setup.ExplicitSeed = 7;
+                matchSetup.HasExplicitSeed = true;
+                matchSetup.ExplicitSeed = 7;
             }
 #endif
-            var error = setup.Validate(ComposeLobbyProfile(lanBalance, setup), true, true);
-            if (error != null) { lanStatus.text = error; return false; }
-            lanStatus.text = "";
-            return true;
+            BeginLanPreparation();
+            StartCoroutine(LoadingPreparation.Run(PrepareLobbyMatch(), FailLanPreparation));
         }
 
         private void BeginLanGuestMatch(LanMatchStart start)

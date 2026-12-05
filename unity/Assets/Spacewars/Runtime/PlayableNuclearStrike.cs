@@ -126,22 +126,13 @@ namespace Spacewars.Runtime
                 if (building.Health <= strike.Damage) removals.Add(building);
             }
 
-            bool geometryChange = removals.Count != 0 || prospective.Values.Any(wreck => wreck.Blocks(Tick));
-            if (geometryChange)
-            {
-                var removedActors = prospective.Values.Where(wreck => wreck.Kind != PlayableEntityKind.Hawk)
-                    .Select(wreck => wreck.Id).ToArray();
-                if (!TryRebuildGeometry(removals:removals, additionalWrecks:prospective.Values,
-                    removedActors:removedActors.Length == 0 ? null : removedActors))
-                    return false;
-            }
+            if (!TryRemoveCasualties(removals, prospective.Values)) return false;
             MarkGround(BattleMarkKind.Nuclear, strike.Center.Position, strike.Radius,
                 height:OrbitalRepairNanobots.Height(profile.AuthoredMap,strike.Center));
             var blastCenter=new BallisticPoint(strike.Center.Position.X,OrbitalRepairNanobots.Height(profile.AuthoredMap,strike.Center),strike.Center.Position.Z);
             foreach (int id in victims)
                 TryDamagePrepared(id, strike.Damage, 0, strike.Owner, null, default, null, prospective, uniformDamage:true,matrixOrigin:blastCenter);
             Sound(PlayableSoundKind.OrbitalNuclearImpact, strike.Center.Position, PlayableEntityKind.Shkval);
-            if (geometryChange) { ReconcileWreckRoutes(); RetryWreckWaits(); }
             return true;
         }
 

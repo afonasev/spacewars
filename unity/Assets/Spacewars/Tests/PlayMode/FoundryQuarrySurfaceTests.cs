@@ -33,7 +33,7 @@ namespace Spacewars.Tests.PlayMode
                         }
                     }
                     foreach(var q in new[]{map.Point(17,0),map.Point(65,80),map.Point(77,13),map.Point(0,116)})
-                        Assert.AreEqual(GroundTrailSurfaceKind.Sand,world.TrailSurface(q),"Open supported quarry ground accepts impressions");
+                        Assert.AreEqual(GroundTrailSurfaceKind.Slag,world.TrailSurface(q),"Open supported quarry ground accepts impressions");
                     foreach(var rock in map.Solids)
                         Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(rock.Footprint.Vertices[0]));
                     var homePads=root.GetComponentsInChildren<MeshRenderer>().Where(r=>r.name.StartsWith("Hexagonal steel home ")).ToArray();
@@ -71,7 +71,7 @@ namespace Spacewars.Tests.PlayMode
                 Assert.Zero(capture.sharedMesh.vertexCount);
                 Assert.AreEqual(GroundTrailSurfaceKind.Hard,world.TrailSurface(site.Position));
                 var outside=technical.transform.TransformPoint(technical.sharedMesh.bounds.max+Vector3.right*.2f);
-                Assert.AreEqual(GroundTrailSurfaceKind.Sand,world.TrailSurface(new NavPoint(outside.x,outside.z)));
+                Assert.AreEqual(GroundTrailSurfaceKind.Slag,world.TrailSurface(new NavPoint(outside.x,outside.z)));
                 world.RenderSites(Frame(1,false));
                 Assert.Greater(technical.sharedMesh.vertexCount,0);
                 Assert.Greater(capture.sharedMesh.vertexCount,0,"Capture progress must remain visible");
@@ -154,7 +154,7 @@ namespace Spacewars.Tests.PlayMode
                 var filter=root.GetComponentsInChildren<MeshFilter>().Single(f=>f.name=="Ground vehicle trails");
                 foreach(var v in filter.sharedMesh.vertices)
                 {
-                    var q=new NavPoint(v.x,v.z);Assert.AreEqual(GroundTrailSurfaceKind.Sand,world.TrailSurface(q),"No impression crosses steel, concrete or rock");
+                    var q=new NavPoint(v.x,v.z);Assert.AreEqual(GroundTrailSurfaceKind.Slag,world.TrailSurface(q),"No impression crosses steel, concrete or rock");
                     Assert.That(v.y,Is.EqualTo(p.AuthoredMap.SurfaceHeight(q)+.012).Within(.0001));
                 }
                 var channels=new System.Collections.Generic.List<Vector4>();filter.sharedMesh.GetUVs(1,channels);

@@ -243,7 +243,7 @@ namespace Spacewars.Simulation
             V("orbitalMineCapacity","Лимит мин","orbital-trap-mine-v1: Максимум одновременно установленных мин; новая заменяет старейшую.","шт",1,3,1,p=>p.orbitalMineCapacity),
             V("orbitalMineVision","Обзор мины","orbital-trap-mine-v1: Радиус постоянного обзора владельца и команды.","м",0.5,30,0.5,p=>p.orbitalMineVision),
             V("orbitalMineDirectDamage","Урон при наезде","orbital-trap-mine-v1: Полный урон сработавшему юниту; сплэш ему повторно не наносится.","HP",1,1000,1,p=>p.orbitalMineDirectDamage),
-            V("orbitalMineSplashDamage","Площадной урон","orbital-trap-mine-v1: Урон остальным целям, включая своих и союзников.","HP",1,1000,1,p=>p.orbitalMineSplashDamage),
+            V("orbitalMineSplashDamage","Площадной урон","orbital-trap-mine-v1: Урон остальным наземным юнитам и зданиям, включая свои и союзные.","HP",1,1000,1,p=>p.orbitalMineSplashDamage),
             V("orbitalMineBlastRadius","Радиус взрыва","orbital-trap-mine-v1: Общий радиус игрового урона, видимой границы и preview.","м",0.1,20,0.1,p=>p.orbitalMineBlastRadius),
             V("orbitalMineModelRadius","Размер мины","orbital-trap-mine-v1: Радиус низкого корпуса и физического контакта с юнитом.","м",0.1,1,0.05,p=>p.orbitalMineModelRadius),
             V("orbitalMineModelHeight","Высота корпуса","orbital-trap-mine-v1: Высота модели относительно местности.","м",0.05,0.5,0.01,p=>p.orbitalMineModelHeight),

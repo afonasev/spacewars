@@ -1,9 +1,12 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Pool;
 using UnityEngine.UIElements;
 
 namespace Spacewars.Presentation
@@ -34,6 +37,8 @@ namespace Spacewars.Presentation
         private bool CancelScanTarget()
         {
             if(!scanTargeting)return false;ReturnReinforcementPayment();abilityTargetFailure=null;abilityCompletionUntil=0;scanTargeting=false;scanPendingSequence=-1;scanAppliedTick=-1;notice="";
+            confirmedMatrixCenter=null;
+            if(abilityTargetReason!=null)abilityTargetReason.style.display=DisplayStyle.None;
             compactMap?.SetScanPreview(null,0);tacticalMap?.SetScanPreview(null,0);
             world?.HideReinforcementPreviewModels();
             compactMap?.SetReinforcementPreview(null,default,0,false);tacticalMap?.SetReinforcementPreview(null,default,0,false);return true;
@@ -61,7 +66,7 @@ namespace Spacewars.Presentation
                 if(scanTargetAbility==OrbitalAbilities.ControlHack)entityId=HackTargetAt(point);
                 if(BoostTargeting)entityId=BoostTargetAt(point);
             }
-            AbilityTargetFeedback(point,entityId,out bool allowed);
+            AbilityTargetFeedback(point,entityId,out bool allowed,out _);
             if(!allowed)return;
             abilityTargetFailure=null;
             var intent=new PlayableCommand(generation,0,LocalOwnerId,PlayableCommandKind.UseOrbital,scanTargetAbility==OrbitalAbilities.ControlHack||BoostTargeting||scanTargetAbility==OrbitalAbilities.Stasis&&StasisHawk(entityId)!=null?new[]{entityId}:null,target:point,targetId:scanTargetAbility);
@@ -100,6 +105,7 @@ namespace Spacewars.Presentation
             // older fog projection; wait until this owner's applied state arrives.
             if(scanAppliedTick<0||view==null||view.Tick<scanAppliedTick||!view.Orbital.Abilities.Any(a=>a.Id==scanTargetAbility&&a.Remaining>0))return;
             scanPendingSequence=scanAppliedTick=-1;
+            confirmedMatrixCenter=null;
             if(scanPendingTab){CloseMap();if(scanTargetAbility!=OrbitalAbilities.ControlHack)FocusScanPoint(scanPendingPoint);}
             abilityCompletionUntil=Time.unscaledTimeAsDouble+ScanData.orbitalUiPulseSeconds;abilityTargetFailure=null;scanTargeting=false;notice="";compactMap?.SetScanPreview(null,0);tacticalMap?.SetScanPreview(null,0);
         }
@@ -146,7 +152,7 @@ namespace Spacewars.Presentation
             compactMap?.SetReinforcementPreview(points,kind,footprint,valid);
             tacticalMap?.SetReinforcementPreview(points,kind,footprint,valid);
         }
-        private void SetOrbitalMapPreview(PlayableMapSurface map,NavPoint? point)
+        private void SetOrbitalMapPreview(PlayableMapSurface map,NavPoint? point,bool showProximityBlockers=true)
         {
             if(map==null)return;
             bool blocked=point.HasValue&&!abilityTargetValid;
@@ -156,8 +162,12 @@ namespace Spacewars.Presentation
             var center=point;
             double radius=TargetPreviewRadius;
             if(blocked)center=InvalidPreviewCenter(point.Value,out radius,out _);
-            map.SetNuclearPreview(NuclearTargeting&&point.HasValue,blocked&&NuclearTargeting?abilityTargetStatus?.text:null);
-            map.SetScanPreview(!blocked&&(ReinforcementTargeting||objectTarget)?null:center,radius,blocked,count);
+            map.SetNuclearPreview(NuclearTargeting&&point.HasValue);
+            var blockers=blocked&&showProximityBlockers?proximityBlockers.Select(unit=>unit.Position).ToArray():null;
+            (double Clearance, double Footprint, float Width)? mine = scanTargetAbility==2&&point.HasValue
+                ? (profile.MineEnemyClearanceRadius, ScanData.orbitalMineModelRadius, (float)ScanData.orbitalMinePreviewWidth)
+                : null;
+            map.SetScanPreview(!blocked&&(ReinforcementTargeting||objectTarget)?null:center,radius,blocked,count,blockers,mine);
             var matrixTargets=point.HasValue && MatrixTargeting && !blocked && TryRepairTarget(point.Value,out var matrixCenter)
                 ? MatrixPreview(matrixCenter).Select(unit=>unit.Position).ToArray() : Array.Empty<NavPoint>();
             var publicPulses=map==sharedLocalMap&&sharedMapHasOpposingTeams?Array.Empty<MatrixPulseView>():view.Orbital.MatrixPulses;
@@ -209,7 +219,7 @@ namespace Spacewars.Presentation
             painter.Stroke();
         }
 
-        private NavPoint? ScanPreviewPoint() => confirmedMatrixCenter?.Position ?? abilityPreviewPoint;
+        private NavPoint? ScanPreviewPoint() => scanTargeting ? confirmedMatrixCenter?.Position ?? abilityPreviewPoint : null;
 
         private NavPoint InvalidPreviewCenter(NavPoint point,out double radius,out PlayableEntitySnapshot air)
         {
@@ -239,17 +249,28 @@ namespace Spacewars.Presentation
             var painter=context.painter2D;
             DrawHackTarget(context);
             DrawScanFaces(context,view.ScanTriangles,Project,scanProjectionCache);
-            foreach(var segment in view.ScanLines)DrawScanLine(painter,Project(segment.From),Project(segment.To),(float)segment.Opacity,(float)ScanData.orbitalScanLineWidth);
+            DrawScanLines(painter,view.ScanLines,Project,(float)ScanData.orbitalScanLineWidth);
             DrawRepairEffects(painter);
             DrawNuclearStrikes(context);
             DrawMatrixEffects(painter);
             var preview=ScanPreviewPoint();
+            if(preview.HasValue&&scanTargetAbility==2)
+            {
+                var surface=TryRepairTarget(preview.Value,out var mineCenter)?mineCenter.SurfaceId:null;
+                Vector2 ProjectMine(NavPoint point)=>RepairPixel(world.SurfacePoint(point,surface));
+                DrawMinePlacementPreview(painter,ProjectMine,preview.Value,TargetPreviewRadius,
+                    profile.MineEnemyClearanceRadius,ScanData.orbitalMineModelRadius,(float)ScanData.orbitalMinePreviewWidth,
+                    !abilityTargetValid);
+                foreach(var unit in proximityBlockers)
+                    DrawOrbitalWorldTarget(painter,world.EntityPoint(unit),(float)PlayableUnitRules.Radius(profile,unit.Kind),InvalidOrbitalPreview);
+                return;
+            }
             if(preview.HasValue&&!abilityTargetValid)
             {
                 var target=InvalidPreviewCenter(preview.Value,out double radius,out var air);
-                var center=air!=null?world.EntityPoint(air):TryRepairTarget(target,out var location)?NuclearGround(location):world.Point(target);
+                var center=OrbitalPreviewWorldAnchor(target,air);
                 NuclearTargetArtwork.Draw(context,angle=>RepairPixel(center+new Vector3(Mathf.Cos(angle)*(float)radius,0,Mathf.Sin(angle)*(float)radius)),
-                    RepairPixel(center),false,false,NuclearTargeting?abilityTargetStatus?.text:null,NuclearTargeting);
+                    RepairPixel(center),false,false);
                 return;
             }
             if(ReinforcementTargeting||scanTargetAbility==OrbitalAbilities.ControlHack||BoostTargeting)return;
@@ -262,7 +283,7 @@ namespace Spacewars.Presentation
             if(preview.HasValue&&NuclearTargeting)
             {
                 var origin=TryRepairTarget(preview.Value,out var nuclearCenter)?NuclearGround(nuclearCenter):world.Point(preview.Value);
-                NuclearTargetArtwork.Draw(context,angle=>RepairPixel(origin+new Vector3(Mathf.Cos(angle)*(float)TargetPreviewRadius,0,Mathf.Sin(angle)*(float)TargetPreviewRadius)),RepairPixel(origin),abilityTargetValid,false,abilityTargetValid?null:abilityTargetStatus?.text);
+                NuclearTargetArtwork.Draw(context,angle=>RepairPixel(origin+new Vector3(Mathf.Cos(angle)*(float)TargetPreviewRadius,0,Mathf.Sin(angle)*(float)TargetPreviewRadius)),RepairPixel(origin),true,false);
                 return;
             }
             if(preview.HasValue&&RepairNanobotsTargeting)
@@ -281,40 +302,176 @@ namespace Spacewars.Presentation
                 }
             }
             if(preview.HasValue&&scanTargetAbility==OrbitalAbilities.SystemFailure)DrawSystemFailureTargets(context,Project,preview.Value);
-            NavLocation? rimSurface = preview.HasValue && (scanTargetAbility==2 || scanTargetAbility==OrbitalAbilities.Stasis)
+            NavLocation? rimSurface = preview.HasValue && scanTargetAbility==OrbitalAbilities.Stasis
                 && TryRepairTarget(preview.Value,out var rim) ? rim : (NavLocation?)null;
             Vector2 ProjectRim(NavPoint at) => rimSurface.HasValue ? RepairPixel(world.SurfacePoint(at,rimSurface.Value.SurfaceId)) : Project(at);
             if(preview.HasValue)for(int i=0;i<128;i++){
                 NavPoint At(int step)=>new NavPoint(preview.Value.X+Math.Cos(step*Math.PI/64)*TargetPreviewRadius,preview.Value.Z+Math.Sin(step*Math.PI/64)*TargetPreviewRadius);
-                if(scanTargetAbility==2||scanTargetAbility==OrbitalAbilities.SystemFailure||scanTargetAbility==OrbitalAbilities.Stasis){
+                if(scanTargetAbility==OrbitalAbilities.SystemFailure||scanTargetAbility==OrbitalAbilities.Stasis){
                     painter.strokeColor=(scanTargetAbility==OrbitalAbilities.SystemFailure?view.Vision.IsVisible(preview.Value):abilityTargetValid)?OrbitalTheme.Cyan:InvalidOrbitalPreview;painter.lineWidth=(float)ScanData.orbitalMinePreviewWidth;painter.BeginPath();painter.MoveTo(ProjectRim(At(i)));painter.LineTo(ProjectRim(At(i+1)));painter.Stroke();
                 }else DrawScanLine(painter,Project(At(i)),Project(At(i+1)),1,(float)ScanData.orbitalScanLineWidth);
             }
         }
-        internal static void DrawScanFaces(MeshGenerationContext context,IReadOnlyList<OrbitalScanTriangle> faces,Func<NavPoint,Vector2> project,Dictionary<(double,double),Vector2> projections=null)
+        internal static void DrawMinePlacementPreview(Painter2D painter,Func<NavPoint,Vector2> project,
+            NavPoint center,double blastRadius,double clearanceRadius,double mineRadius,float width,bool blocked)
         {
-            // One indexed mesh avoids per-face Painter2D antialias seams; vertex colors
-            // interpolate the continuous light field. Chunking respects UInt16 indices.
-            projections?.Clear();
-            Vector2 Project(NavPoint p)
+            const int steps=96;
+            const int dashPeriod=6;
+            const int dashLength=4;
+            Vector2 PointAt(double radius,double angle) =>
+                project(new NavPoint(center.X+radius*Math.Cos(angle),center.Z+radius*Math.Sin(angle)));
+            void Ring(double radius,Color color,float stroke,bool dashed)
             {
-                if(projections==null)return project(p);
-                var key=(p.X,p.Z);if(projections.TryGetValue(key,out var found))return found;
-                var value=project(p);projections.Add(key,value);return value;
-            }
-            const int chunkFaces=16000;
-            for(int first=0;first<faces.Count;first+=chunkFaces){
-                int count=Math.Min(chunkFaces,faces.Count-first);var mesh=context.Allocate(count*3,count*3);
-                void VertexAt(Vector2 point,double opacity,double highlight){var color=Color.Lerp(OrbitalTheme.Cyan,Color.white,(float)highlight);color.a=Mathf.Clamp01((float)opacity);mesh.SetNextVertex(new Vertex{position=new Vector3(point.x,point.y,Vertex.nearZ),tint=color});}
-                for(int i=0;i<count;i++){
-                    var f=faces[first+i];var a=Project(f.A);var b=Project(f.B);var c=Project(f.C);
-                    VertexAt(a,f.Opacity,f.Highlight);VertexAt(b,f.OpacityB,f.HighlightB);VertexAt(c,f.OpacityC,f.HighlightC);
-                    ushort index=(ushort)(i*3);mesh.SetNextIndex(index);
-                    bool clockwise=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)>=0;
-                    mesh.SetNextIndex((ushort)(index+(clockwise?1:2)));mesh.SetNextIndex((ushort)(index+(clockwise?2:1)));
+                painter.strokeColor=color;painter.lineWidth=stroke;painter.BeginPath();
+                for(int i=0;i<steps;i++)
+                {
+                    if(dashed&&i%dashPeriod>=dashLength)continue;
+                    if(i==0||dashed&&i%dashPeriod==0)painter.MoveTo(PointAt(radius,i*Math.PI*2/steps));
+                    painter.LineTo(PointAt(radius,(i+1)*Math.PI*2/steps));
                 }
+                if(!dashed)painter.ClosePath();
+                painter.Stroke();
+            }
+            var blastColor=blocked?InvalidOrbitalPreview:OrbitalTheme.Cyan;
+            var clearanceColor=new Color(.74f,.85f,.91f,.38f);
+            Ring(clearanceRadius,clearanceColor,width*.6f,true);
+            Ring(blastRadius,blastColor,width,false);
+
+            var anchor=project(center);
+            var art=RadialCardProfile.Load();
+            // Give the silhouette a readable size where there is room inside the blast ring.
+            float blastPixels=Mathf.Min(Vector2.Distance(anchor,PointAt(blastRadius,0)),
+                Vector2.Distance(anchor,PointAt(blastRadius,Math.PI/2)));
+            float size=Mathf.Min(blastPixels*.5f,Mathf.Max(art.labelGap*2,Vector2.Distance(anchor,PointAt(mineRadius,0))));
+            Vector2 Corner(int i)=>anchor+size*new Vector2(Mathf.Cos(i*Mathf.PI/3),Mathf.Sin(i*Mathf.PI/3));
+            painter.fillColor=new Color(blastColor.r,blastColor.g,blastColor.b,.28f);
+            painter.strokeColor=blastColor;painter.lineWidth=art.opticalEdgeInset;
+            painter.BeginPath();painter.MoveTo(Corner(0));
+            for(int i=1;i<6;i++)painter.LineTo(Corner(i));
+            painter.ClosePath();painter.Fill();painter.Stroke();
+            // A short recessed mark echoes the plate on the placed mine's model.
+            painter.BeginPath();painter.MoveTo(anchor-Vector2.right*size*.35f);
+            painter.LineTo(anchor+Vector2.right*size*.35f);painter.Stroke();
+        }
+        internal sealed class ScanFaceMesh
+        {
+            private const int ChunkFaces = 16000;
+            private static readonly ConditionalWeakTable<IReadOnlyList<OrbitalScanTriangle>, ScanFaceMesh> Cache = new();
+            internal readonly (NavPoint Point, Color32 Tint)[] Vertices;
+            internal readonly ushort[] Indices;
+            internal readonly ScanFaceMesh Next;
+
+            internal static ScanFaceMesh For(IReadOnlyList<OrbitalScanTriangle> faces) =>
+                Cache.GetValue(faces, static source => Build(source));
+
+            private static ScanFaceMesh Build(IReadOnlyList<OrbitalScanTriangle> faces)
+            {
+                ScanFaceMesh next = null;
+                for (int end = faces.Count; end > 0;)
+                {
+                    int first = (end - 1) / ChunkFaces * ChunkFaces;
+                    next = new ScanFaceMesh(faces, first, end - first, next);
+                    end = first;
+                }
+                return next;
+            }
+
+            private ScanFaceMesh(IReadOnlyList<OrbitalScanTriangle> faces, int first, int count, ScanFaceMesh next)
+            {
+                Next = next;
+                Indices = new ushort[count * 3];
+                using var vertexLease = ListPool<(NavPoint, Color32)>.Get(out var vertices);
+                // Scalar keys avoid NavPoint's boxed ValueType hashing in this hot loop.
+                using var lookupLease = DictionaryPool<(double, double, double, double), ushort>.Get(out var lookup);
+                ushort Index(NavPoint point, double opacity, double highlight)
+                {
+                    var key = (point.X, point.Z, opacity, highlight);
+                    if (lookup.TryGetValue(key, out ushort index)) return index;
+                    index = (ushort)vertices.Count;
+                    var color = Color.Lerp(OrbitalTheme.Cyan, Color.white, (float)highlight);
+                    color.a = Mathf.Clamp01((float)opacity);
+                    vertices.Add((point, color));
+                    lookup.Add(key, index);
+                    return index;
+                }
+                for (int i = 0; i < count; i++)
+                {
+                    var face = faces[first + i];
+                    int slot = i * 3;
+                    Indices[slot] = Index(face.A, face.Opacity, face.Highlight);
+                    Indices[slot + 1] = Index(face.B, face.OpacityB, face.HighlightB);
+                    Indices[slot + 2] = Index(face.C, face.OpacityC, face.HighlightC);
+                }
+                Vertices = vertices.ToArray();
             }
         }
+
+        internal static void DrawScanFaces(MeshGenerationContext context,IReadOnlyList<OrbitalScanTriangle> faces,Func<NavPoint,Vector2> project,Dictionary<(double,double),Vector2> projections=null)
+        {
+            projections?.Clear();
+            if (faces.Count == 0) return;
+
+            Vector2 Project(NavPoint point)
+            {
+                if (projections == null) return project(point);
+                var key = (point.X, point.Z);
+                if (projections.TryGetValue(key, out var projected)) return projected;
+                projected = project(point);
+                projections.Add(key, projected);
+                return projected;
+            }
+
+            // Share the indexed, clipped light field across every surface. Winding
+            // is evaluated after projection because the world mesh follows terrain.
+            for (var batch = ScanFaceMesh.For(faces); batch != null; batch = batch.Next)
+            {
+                var mesh = context.Allocate(batch.Vertices.Length, batch.Indices.Length);
+                var points = ArrayPool<Vector2>.Shared.Rent(batch.Vertices.Length);
+                try
+                {
+                    for (int i = 0; i < batch.Vertices.Length; i++)
+                    {
+                        var vertex = batch.Vertices[i];
+                        var point = points[i] = Project(vertex.Point);
+                        mesh.SetNextVertex(new Vertex { position = new Vector3(point.x, point.y, Vertex.nearZ), tint = vertex.Tint });
+                    }
+                    for (int i = 0; i < batch.Indices.Length; i += 3)
+                    {
+                        ushort ai = batch.Indices[i], bi = batch.Indices[i + 1], ci = batch.Indices[i + 2];
+                        var a = points[ai]; var b = points[bi]; var c = points[ci];
+                        bool clockwise = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) >= 0;
+                        mesh.SetNextIndex(ai);
+                        mesh.SetNextIndex(clockwise ? bi : ci);
+                        mesh.SetNextIndex(clockwise ? ci : bi);
+                    }
+                }
+                finally { ArrayPool<Vector2>.Shared.Return(points); }
+            }
+        }
+
+        internal static void DrawScanLines(Painter2D painter,IReadOnlyList<OrbitalScanLine> lines,Func<NavPoint,Vector2> project,float width)
+        {
+            if (lines.Count == 0) return;
+            painter.lineWidth = width;
+            var color = OrbitalTheme.Cyan;
+            color.a = (float)lines[0].Opacity;
+            painter.strokeColor = color;
+            painter.BeginPath();
+            foreach (var line in lines)
+            {
+                if (color.a != (float)line.Opacity)
+                {
+                    painter.Stroke();
+                    color.a = (float)line.Opacity;
+                    painter.strokeColor = color;
+                    painter.BeginPath();
+                }
+                painter.MoveTo(project(line.From));
+                painter.LineTo(project(line.To));
+            }
+            painter.Stroke();
+        }
+
         internal static void DrawScanLine(Painter2D painter,Vector2 from,Vector2 to,float opacity,float width,Color? tint=null)
         {var color=tint??OrbitalTheme.Cyan;color.a=opacity;painter.strokeColor=color;painter.lineWidth=width;painter.BeginPath();painter.MoveTo(from);painter.LineTo(to);painter.Stroke();}
     }

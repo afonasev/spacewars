@@ -1,7 +1,10 @@
 using System;
+using System.Collections;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
 
@@ -87,6 +90,119 @@ namespace Spacewars.Tests.EditMode
             Assert.Zero(view.Mines.Count);Assert.AreEqual(1,view.MineBlasts.Count);Assert.AreEqual(1.4,view.MineBlasts[0].Radius);
             Assert.AreEqual(remaining,view.Entities.SingleOrDefault(e=>e.Id==enemy)?.Health??0);Assert.AreEqual(50,view.Entities.Single(e=>e.Id==friendly).Health);
         }
+        private void LoadMineBalance(NereidaMap map = null)
+        {
+            var path = Path.Combine(Path.GetTempPath(), "spacewars-mine-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new NativeBalanceStore(PlayableProfile.Default, Path.Combine(path, "profiles.json"),
+                    authoring: false, startOnRelease: true);
+                Assert.IsTrue(store.HasActive, store.Problem);
+                store.Select(NativeBalanceStore.DefaultId, 31);
+                domain.DestroyOwnedNavigation();
+                domain = null;
+                var data = store.Selected.CopyData();
+                var hostile = PlayableOwner.Enemy;
+                if (map == null)
+                {
+                    profile = PlayableProfile.Create(data, new AiTestMap());
+                    domain = new PlayableDomain(profile, 1, false);
+                }
+                else
+                {
+                    profile = PlayableProfile.Create(data, map);
+                    var lobby = new NativeLobbyConfiguration { Nereida = true, HasExplicitSeed = true, ExplicitSeed = 7 };
+                    lobby.InitializeParticipants();
+                    domain = new PlayableDomain(profile, 1, NativeLobbyMatch.Create(profile, lobby));
+                    hostile = PlayableOwner.Third;
+                }
+                Call("CreditOrbital", (PlayableOwner?)PlayableOwner.Player, hostile, data.orbitalThreshold1);
+                Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.ChooseOrbital));
+            }
+            finally
+            {
+                if (Directory.Exists(path)) Directory.Delete(path, true);
+            }
+        }
+
+        [Test]
+        public void MineBalanceLeavesFullVeprAliveAndDeals65ToAdjacentGroundUnit()
+        {
+            LoadMineBalance();
+            var point = new NavPoint(-8, 0);
+            int nearby = Spawn(new NavPoint(-8, 2));
+            Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.UseOrbital, point));
+            Assert.AreEqual(1.9, View().Mines.Single().BlastRadius);
+            int vepr = Spawn(point, PlayableOwner.Enemy);
+            Assert.AreEqual(110, View(PlayableOwner.Enemy).Entities.Single(u => u.Id == vepr).ExactHealth);
+
+            Call("AdvanceMines");
+
+            Assert.IsEmpty(View().Mines);
+            Assert.AreEqual(1.9, View().MineBlasts.Single().Radius);
+            Assert.AreEqual(5, View(PlayableOwner.Enemy).Entities.Single(u => u.Id == vepr).ExactHealth);
+            Assert.AreEqual(45, View().Entities.Single(u => u.Id == nearby).ExactHealth);
+        }
+
+        [Test]
+        public void MineBalanceChainsFromOneContactOnNereidaBridgeExactlyOnce()
+        {
+            var map = new NereidaMap(new NereidaProfileData());
+            LoadMineBalance(map);
+            var first = map.Point(0, 0, 42);
+            var second = new NavPoint(first.X + 2.1, first.Z);
+            const string surface = "bridge/0";
+            int SpawnOnBridge(NavPoint point, PlayableOwner owner) =>
+                (int)Call("SpawnUnitCore", point, owner, PlayableEntityKind.Tank, true, new NavLocation(point, surface));
+            void PlaceOnBridge(NavPoint point)
+            {
+                var command = new PlayableCommand(1, ++sequence, "player-1", PlayableCommandKind.UseOrbital,
+                    null, point, targetId: 2).WithResolvedLocation(new NavLocation(point, surface));
+                Assert.AreEqual(PlayableCommandStatus.Applied, domain.Apply(command, out var reason), reason);
+            }
+            SpawnOnBridge(map.Point(0, 0, 46), PlayableOwner.Player);
+            PlaceOnBridge(first);
+            Call("AdvanceOrbital", View().Orbital.Abilities.Single().Remaining);
+            PlaceOnBridge(second);
+            CollectionAssert.AreEqual(new[] { first, second }, View().Mines.Select(m => m.Point));
+            SpawnOnBridge(first, PlayableOwner.Third);
+
+            Call("AdvanceMines");
+            Assert.IsEmpty(View().Mines);
+            CollectionAssert.AreEqual(new[] { first, second }, View().MineBlasts.Select(b => b.Point));
+            Call("AdvanceMines");
+            Assert.AreEqual(2, View().MineBlasts.Count);
+        }
+
+        [TestCase(PlayableEntityKind.Hawk, PlayableOwner.Enemy)]
+        [TestCase(PlayableEntityKind.Skat, PlayableOwner.Player)]
+        [TestCase(PlayableEntityKind.Leviathan, PlayableOwner.Enemy)]
+        public void MineSplashSparesAircraftEvenInsideTheBlast(PlayableEntityKind kind, PlayableOwner owner)
+        {
+            LoadMineBalance();
+            var point = new NavPoint(-8, 0);
+            Spawn(new NavPoint(-12, 0));
+            Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.UseOrbital, point));
+            int aircraft = Spawn(point, owner, kind);
+            var units = (IDictionary)typeof(PlayableDomain).GetField("units", F).GetValue(domain);
+            var unit = units[aircraft];
+            var air = unit.GetType().GetField("Air", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(unit);
+            air.GetType().GetField("Height").SetValue(air, 0.1d);
+            double? before = View(owner).Entities.Single(u => u.Id == aircraft).ExactHealth;
+            var bodies = (BallisticBody[])Call("BallisticBodies", null, 0d);
+            var target = bodies.Single(b => b.Id == aircraft);
+            Assert.IsTrue(PlayableBallistics.BlastHits(new BallisticPoint(point.X, 0.07, point.Z), 1.9, target,
+                Array.Empty<NavObstacle>(), 0, bodies), "The aircraft must be within the ordinary blast geometry.");
+
+            Call("AdvanceMines");
+            Assert.AreEqual(1, View().Mines.Count);
+            Spawn(point, PlayableOwner.Enemy);
+            Call("AdvanceMines");
+
+            Assert.AreEqual(1, View().MineBlasts.Count);
+            Assert.AreEqual(before, View(owner).Entities.Single(u => u.Id == aircraft).ExactHealth);
+        }
+
         [Test] public void LethalBlastNotifiesVictimAndMineOwnerWithoutGrantingVisionOrLeakingTargets()
         {
             Spawn(new NavPoint(-10,0));

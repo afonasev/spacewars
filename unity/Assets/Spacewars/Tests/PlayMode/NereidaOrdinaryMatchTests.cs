@@ -130,7 +130,7 @@ namespace Spacewars.Tests.PlayMode
                 runtime = Get<PlayableRuntime>("runtime");
                 Assert.That(runtime, Is.Not.Null);
                 Assert.That(View.ProfileId, Is.EqualTo("unity-owner-research-queue-u6-v1"));
-                Assert.That(View.ProfileRevision, Is.EqualTo(29));
+                Assert.That(View.ProfileRevision, Is.EqualTo(31));
                 var profile = Get<PlayableProfile>("profile");
                 var map = (NereidaMap)profile.AuthoredMap;
                 Assert.True(profile.UsesRecastGroundRoutes);

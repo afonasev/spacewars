@@ -98,19 +98,6 @@ namespace Spacewars.Runtime
         private readonly int seed;
         public int MatchSeed=>seed;
         private PlayableSnapshot latest;
-        private int requestedWrecksEnabled=1,appliedWrecksEnabled=1;
-        public bool UnitWrecksEnabled=>Volatile.Read(ref appliedWrecksEnabled)!=0;
-        public void RequestUnitWrecksEnabled(bool enabled)
-        {
-            if(IsStopRequested)return;
-            if(Interlocked.Exchange(ref requestedWrecksEnabled,enabled?1:0)!=(enabled?1:0))Signal();
-        }
-        private void ApplyRequestedWreckRule()
-        {
-            int desired=Volatile.Read(ref requestedWrecksEnabled);
-            if(desired==Volatile.Read(ref appliedWrecksEnabled)||!domain.TrySetUnitWrecksEnabled(desired!=0))return;
-            Volatile.Write(ref appliedWrecksEnabled,desired);PresentationChanged();
-        }
         private PlayableProfile requestedBalance;
         private AiProfile requestedAiProfile;
         private int requestedBalanceBase;
@@ -408,14 +395,15 @@ namespace Spacewars.Runtime
                     if (motion.TryGetValue(view.OwnerId, out var historyForSeat)) historyForSeat.Record(view);
             var trails = domain.CapturePresentationTrails();
             var completedOwner = reusePlayer ? currentPlayer.Owner : (PlayableOwner?)null;
+            var lossCosts = includesOverview ? domain.CaptureMatchLossCosts(ownerCount) : null;
             if (record)
             {
                 if (replayResult == null && (replayTerminal || capture.NeedsCheckpoint(domain.Tick)))
                     replayResult = domain.CaptureResult();
-                capture.Submit(new PresentationInput(views, overview, trails, completedOwner, null, 0), replayResult, replayTerminal);
+                capture.Submit(new PresentationInput(views, overview, trails, completedOwner, null, 0, lossCosts: lossCosts), replayResult, replayTerminal);
             }
             var input = new PresentationInput(views, spectator ? overview : null, trails,
-                completedOwner, history, ordinal, currentPlayer);
+                completedOwner, history, ordinal, currentPlayer, spectator ? lossCosts : null);
             if (presentationWorker == null) CompletePresentation(input);
             else presentationWorker.Submit(input);
         }
@@ -576,7 +564,6 @@ namespace Spacewars.Runtime
 #endif
                     // Pause may park a fixed route barrier. The geometry transaction
                     // still validates its own physical-host boundary and can safely retry.
-                    if(isPaused||!authorityTick.AwaitingRoutes)ApplyRequestedWreckRule();
                     if(!authorityTick.AwaitingRoutes){ApplyProvingGroundEdits(isPaused);ApplyRequestedBalance(isPaused);domain.SetRallyPaused(isPaused);ApplyCommands(isPaused);}
                     ApplyMatchActions(isPaused);isPaused=Volatile.Read(ref paused)!=0;
                     // Publish command-generated geometry before main-thread service admission.
@@ -656,7 +643,7 @@ namespace Spacewars.Runtime
             lock(gate)
             {
                 if(inbox.Count==0 || !IsHumanUnitOrder(inbox.Peek().Command) || requestedBalance!=null ||
-                    requestedAiProfile!=null || provingEdits.Count!=0 || requestedWrecksEnabled!=appliedWrecksEnabled)
+                    requestedAiProfile!=null || provingEdits.Count!=0)
                     return false;
             }
             var nav=domain.Navigation;

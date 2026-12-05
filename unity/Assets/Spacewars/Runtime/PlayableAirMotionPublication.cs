@@ -86,8 +86,7 @@ namespace Spacewars.Runtime
             private bool Visible(PlayableOwner owner,NavPoint point){Observations.Add(new AirVisibility(owner,point));return Domain.AirVisible(owner,point);}
             internal bool VisibleTarget(PlayableOwner observer,int id)
             {
-                if(Domain.wrecks.TryGetValue(id,out var wreck)&&wreck.Blocks(Domain.Tick)&&Visible(observer,wreck.Position))return true;
-                if(!Target(id,out var pos,out _)||Domain.wrecks.ContainsKey(id))return false;
+                if(!Target(id,out var pos,out _))return false;
                 var owner=Domain.units.TryGetValue(id,out var u)?u.Owner:Domain.buildings[id].Owner;
                 return Domain.Hostile(owner,observer)&&Visible(observer,pos);
             }
@@ -176,7 +175,7 @@ namespace Spacewars.Runtime
                 Profile=profile,Solids=solids,ProfileStart=profileStart,ProfileLength=profileEnd-profileStart,
                 SolidsStart=solidsStart,SolidsLength=checked((int)w.BaseStream.Position)-solidsStart
             };
-            w.Write(wrecks.Count);foreach(var wreck in wrecks.Values.OrderBy(v=>v.Id)){w.Write(wreck.Id);WorldWire.Write(w,wreck.Position);w.Write(wreck.Blocks(Tick));}
+            w.Write(0); // The former wreck observation count. Cosmetic state is absent from air motion inputs.
             w.Write(observations.Length);foreach(var v in observations){w.Write((int)v.Owner);WorldWire.Write(w,v.Point);w.Write(AirVisible(v.Owner,v.Point));}
             // Preserve the legacy wire for flights without a waiting policy subject.
             // The same live eligibility is re-read during final input validation.
@@ -548,7 +547,7 @@ namespace Spacewars.Runtime
             if(r.BaseStream.Position==r.BaseStream.Length)return;
             long start=r.BaseStream.Position;
             int marker=r.ReadInt32();
-            if(marker==ProjectileWarheadsMarker||marker==AlliedOrderMarker){r.BaseStream.Position=start;return;}
+            if(marker==ProjectileWarheadsMarker||marker==AlliedOrderMarker||marker==ReinforcingAlliedOrderMarker){r.BaseStream.Position=start;return;}
             if(marker!=0x41495231)throw new ArgumentException("Invalid air source extension.");
             long watermark=r.ReadInt64();int count=r.ReadInt32();if(watermark<1||count<0||count>100000)throw new ArgumentException("Invalid air source registry.");
             AirRegistry registry=null;

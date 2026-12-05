@@ -75,7 +75,7 @@ namespace Spacewars.Presentation
                         }
                         w.Model.name="Unit wreck "+state.Id;Layer(w.Model);
                         w.Detail=state.Kind==PlayableEntityKind.Breacher||state.Kind==PlayableEntityKind.Leviathan||derived||state.Kind==PlayableEntityKind.Cerberus?w.Model.GetComponent<ModelDetailLod>():BindWreckDetail(w.Model,kind+(state.Upgraded?"-upgraded-":"-")+state.Variant);
-                        double scale=state.Kind==PlayableEntityKind.Breacher?BreacherPresentation.Scale:state.Kind==PlayableEntityKind.Leviathan?1:state.Kind==PlayableEntityKind.Skat?PlayableUnitRules.SkatModelScale:state.Kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:state.Kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):state.Kind==PlayableEntityKind.Hawk?profile.HawkModelScale:state.Kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:state.Kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585;
+                        double scale=state.Kind==PlayableEntityKind.Breacher?BreacherPresentation.Scale:state.Kind==PlayableEntityKind.Leviathan?1:state.Kind==PlayableEntityKind.Skat?SkatVisualModelScale:state.Kind==PlayableEntityKind.Igla?PlayableUnitRules.IglaModelScale:state.Kind==PlayableEntityKind.Cerberus?PlayableUnitRules.CerberusModelScale(profile):state.Kind==PlayableEntityKind.Hawk?profile.HawkModelScale:state.Kind==PlayableEntityKind.Shkval?profile.ShkvalModelRadius*profile.ShkvalModelScale/2.05:state.Kind==PlayableEntityKind.Explorer?profile.ExplorerModelRadius*profile.ExplorerModelScale/1.0773:profile.TankModelRadius*profile.TankModelScale/1.585;
                         w.Model.transform.localScale=Vector3.one*(float)scale;
                         foreach(var renderer in w.Model.GetComponentsInChildren<Renderer>())
                             if(renderer is MeshRenderer or SkinnedMeshRenderer)MaterialFinish?.ApplyWreck(renderer,WreckKeyColor);
@@ -207,7 +207,7 @@ namespace Spacewars.Presentation
             float pitch = WreckProfile.skatDiveDegrees * glide * t * t * settle;
             tilt = Quaternion.Euler(pitch, turn * progress, side * bank);
             // The wingtip touches first. Lower the centre as the wing comes to rest.
-            offset.y = (float)PlayableUnitRules.SkatModelScale * Mathf.Sin(bank * Mathf.Deg2Rad) * t * t;
+            offset.y = SkatVisualModelScale * Mathf.Sin(bank * Mathf.Deg2Rad) * t * t;
         }
         void ReleaseWreck(UnitWreck w){ReleaseWorldObject(w.Model);ReleaseWorldObject(w.Smoke);ReleaseWorldObject(w.Hit);}
         void ClearUnitWrecks(){ClearVehicleBursts();foreach(var w in unitWrecks.Values)ReleaseWreck(w);unitWrecks.Clear();wreckSmokeVisuals.Dispose();wreckGeneration=long.MinValue;wreckTick=-1;}

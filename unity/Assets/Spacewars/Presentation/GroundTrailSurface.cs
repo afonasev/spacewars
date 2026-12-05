@@ -1,7 +1,7 @@
 using Spacewars.Simulation;
 namespace Spacewars.Presentation
 {
-    public enum GroundTrailSurfaceKind{Hard,Soil,Grass,Sand,Salt,Snow}
+    public enum GroundTrailSurfaceKind{Hard,Soil,Grass,Sand,Salt,Snow,Slag}
     public static class GroundTrailSurface
     {
         // Authored semantic materials, never inferred from a pixel's brightness.
@@ -54,7 +54,7 @@ namespace Spacewars.Presentation
             // footprints are excluded by PlayableWorld with the active art profile.
             if(map is FoundryMap foundry){
                 foreach(var lava in foundry.Lava)if(lava.Contains(p))return GroundTrailSurfaceKind.Hard;
-                return GroundTrailSurfaceKind.Sand;
+                return GroundTrailSurfaceKind.Slag;
             }
             return GroundTrailSurfaceKind.Hard;
         }

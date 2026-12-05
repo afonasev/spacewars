@@ -129,7 +129,7 @@ namespace Spacewars.Runtime
         private bool FlameContact(Unit source, NavLocation location, int id, NavPoint from, out NavPoint point, double? streamYaw=null, double? damageLength=null, double? aimLimit=null)
         {
             point = default;
-            if (id == source.Id || !Target(id,out point,out _) || AirTarget(id) || wrecks.ContainsKey(id)) return false;
+            if (id == source.Id || !Target(id,out point,out _) || AirTarget(id)) return false;
             NavUnit nav = null;
             if (units.TryGetValue(id,out var victim) && (!TryActor(id,out nav) || Materializing(victim) ||
                 !FlameSurfacesConnect(profile.AuthoredMap, location, nav.Location))) return false;

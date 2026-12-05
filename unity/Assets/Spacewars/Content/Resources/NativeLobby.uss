@@ -18,16 +18,23 @@
 .menu-dropdown-popup { background-color: #0d1112; }
 .menu-dropdown-popup .unity-base-dropdown__item {
     border-width: 0;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(135, 163, 179, 0.16);
     padding-left: 10px;
     padding-right: 10px;
 }
+.unity-base-dropdown__item.menu-dropdown-alternate { background-color: #0f1416; }
+.unity-base-dropdown__item.menu-dropdown-selected { background-color: #182b30; }
 .menu-dropdown-popup .menu-dropdown-selected .unity-base-dropdown__label { color: #70d9e8; }
 
 /* GenericDropdownMenu owns its ScrollView internally. Collapse both axes before layout. */
 .unity-base-dropdown .unity-scroller { visibility: hidden; }
 .unity-base-dropdown .unity-scroller--horizontal { height: 0; min-height: 0; }
 .unity-base-dropdown .unity-scroller--vertical { width: 0; min-width: 0; }
-#lobby-map-choice .unity-base-popup-field__text { white-space: normal; min-width: 0; }
+#lobby-map-choice .unity-base-popup-field__text,
+#lan-map-choice .unity-base-popup-field__text { white-space: normal; min-width: 0; }
+#native-lan-screen .unity-base-popup-field:disabled { opacity: 0.65; }
+#native-lan-screen .unity-base-popup-field:disabled .unity-base-popup-field__arrow { visibility: hidden; }
 
 .unity-base-dropdown__item:hover,
 .unity-base-dropdown__item:focus {
@@ -134,3 +141,25 @@
 
 .match-roster-actions > Button { margin-left: 0; margin-right: 12px; }
 .match-menu-actions > Button { margin-left: 12px; margin-right: 0; }
+
+/* The network room footer follows the map card's width. */
+.lan-room-launch { width: 340px; }
+.lan-room-launch--stacked { width: 100%; }
+
+.lan-room-preview-frame { min-height: 130px; margin: 14px 0; }
+.match-menu-sidebar--stacked .lan-room-preview-frame { min-height: 0; margin: 0; }
+.lan-seat-detail-break { display: none; flex-basis: 100%; height: 0; flex-shrink: 0; }
+.lan-roster--wrapped .lan-seat-detail-break { display: flex; }
+
+.match-launch-hint {
+    position: absolute;
+    bottom: 60px;
+    left: 0;
+    right: 0;
+    margin: 0;
+    padding: 8px 12px;
+    background-color: #101f28;
+    border-width: 1px;
+    border-color: #53636a;
+    white-space: normal;
+}

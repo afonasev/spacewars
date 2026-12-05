@@ -27,6 +27,8 @@ namespace Spacewars.Presentation
         private readonly bool showAiApm;
         private readonly PlayableProfile matchProfile;
         private readonly Button[] tabs=new Button[3];
+        private readonly Button menuButton;
+        private readonly Action menuExit;
         private readonly int[] logSlots={0,1};private readonly bool[] aiLogs={false,false};
         public Button FirstTab=>tabs[0];
         public PostMatchResultsView(MatchResult result,Action overview,Action menu,Action repeat,
@@ -49,7 +51,10 @@ namespace Spacewars.Presentation
                 _=>null
             };
             if(reason!=null)heading.Add(Text(reason,13,OrbitalTheme.Muted));
-            var metadata=Text(TimeLabel(result.Duration)+"  ·  Профиль: "+result.ProfileLabel,11,OrbitalTheme.Muted);metadata.style.maxWidth=Length.Percent(48);metadata.style.whiteSpace=WhiteSpace.Normal;header.Add(metadata);
+            var duration = Text(TimeLabel(result.Duration), 11, OrbitalTheme.Muted);
+            duration.name = "result-match-duration";
+            duration.style.flexShrink = 0;
+            header.Add(duration);
             var nav=Row();nav.style.flexShrink=0;nav.style.marginTop=6;nav.style.marginBottom=8;Root.Add(nav);
             string[] names={"Результаты","Графики","Лог действий"};for(int i=0;i<3;i++){int page=i;tabs[i]=OrbitalTheme.Action(names[i],()=>ShowTab(page),"result-tab-"+i);CompactButton(tabs[i]);tabs[i].style.flexGrow=1;nav.Add(tabs[i]);}
             content=new VisualElement{name="result-content"};content.style.flexGrow=1;content.style.minHeight=0;Root.Add(content);
@@ -57,7 +62,9 @@ namespace Spacewars.Presentation
             OrbitalTheme.Install(Root);
             var actions=Row();actions.name="result-actions";actions.style.flexShrink=0;actions.style.justifyContent=Justify.FlexEnd;actions.style.marginTop=8;Root.Add(actions);
             actions.Add(FooterAction("Обзор карты", overview, "result-overview", DrawMapIcon));
-            actions.Add(FooterAction("В меню", menu, "result-menu", DrawMenuIcon));
+            menuExit = menu;
+            menuButton = FooterAction("В меню", menuExit, "result-menu", DrawMenuIcon);
+            actions.Add(menuButton);
             actions.Add(FooterAction("Повторить", repeat, "result-repeat", DrawRepeatIcon, primary: true));
             InstallDetails();
             ShowTab(0);

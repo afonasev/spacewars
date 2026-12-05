@@ -230,6 +230,8 @@ namespace Spacewars.Presentation
             }
             finally{trailPadCandidates.Clear();trailPadQueriesActive=false;}
             trailMaterial.SetFloat("_Extent",(float)profile.ArenaHalfExtent);trailMaterial.SetFloat("_Now",view.Tick/30f);
+            trailMaterial.SetVector("_SnowTint", TrailArt.snowTint);
+            trailMaterial.SetVector("_SurfaceStrength", new Vector4(TrailArt.saltStrength, TrailArt.slagStrength, TrailArt.mossStrength, 0));
             trailMaterial.SetFloat("_Lifetime",lifetimeTicks/30f);trailMaterial.SetFloat("_Fade",lifetimeTicks/30f);trailMaterial.SetFloat("_Opacity",TrailArt.opacity);trailMaterial.SetFloat("_Edge",TrailArt.edgeSoftness);trailMaterial.SetFloat("_Grain",TrailArt.grain);
         }
 

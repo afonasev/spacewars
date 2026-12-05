@@ -34,10 +34,15 @@ namespace Spacewars.Input.Tests
         {savedCursorVisible=Cursor.visible;base.Setup();savedControls.Clear();foreach(var key in controlKeys){if(PlayerPrefs.HasKey(key))savedControls[key]=PlayerPrefs.GetFloat(key);PlayerPrefs.DeleteKey(key);}}
         [TearDown] public override void TearDown()
         {if(host!=null)UnityEngine.Object.DestroyImmediate(host);Cursor.visible=savedCursorVisible;foreach(var key in controlKeys){if(savedControls.TryGetValue(key,out var value))PlayerPrefs.SetFloat(key,value);else PlayerPrefs.DeleteKey(key);}PlayerPrefs.Save();base.TearDown();}
-        private IEnumerator StartOrdinary(int humans,bool humanAfterBots=false,bool allied=false,Action<NativeLobbyConfiguration> configureRoster=null,string mapName=null,bool technicalCrossings=false)
+        private IEnumerator StartOrdinary(int humans,bool humanAfterBots=false,bool allied=false,Action<NativeLobbyConfiguration> configureRoster=null,string mapName=null,bool technicalCrossings=false,MatchReplayLibrary replayLibrary=null)
         {
             var keyboard=InputSystem.AddDevice<Keyboard>();var mouse=InputSystem.AddDevice<Mouse>();keyboard.MakeCurrent();mouse.MakeCurrent();pads=Enumerable.Range(0,humans).Select(_=>InputSystem.AddDevice<Gamepad>()).ToArray();
             host=new GameObject("Ordinary lobby gamepad test");app=host.AddComponent<PlayableBootstrap>();app.enabled=false;Put(app,"profile",PlayableProfile.ThreeCrossingsDefault);Call(app,"CreateWorld");Call(app,"CreateHud");Put(app,"input",host.AddComponent<PlayableInput>());Call(app,"BindLocalKeyboardInput");Call(app,"CreateLobby");Call(app,"ShowLobby");
+            if(replayLibrary!=null)
+            {
+                Put(app,"replayLibrary",replayLibrary);
+                Put(app,"replayTickets",new ReplayTicketStore(Path.Combine(replayLibrary.StorageDirectory,"tickets")));
+            }
             Get<UnityEngine.UIElements.VisualElement>(app,"lobbyScreen").Q<UnityEngine.UIElements.DropdownField>("lobby-map-choice").value=mapName??"Огненный разлом (6)";
             var draft=Get<NativeLobbyConfiguration>(app,"lobbySetup");draft.HasExplicitSeed=true;draft.ExplicitSeed=19092026;
             while (draft.Participants.Count < humans)
@@ -53,6 +58,151 @@ namespace Spacewars.Input.Tests
             foreach(var seat in Seats){Assert.IsTrue(Get<Camera>(seat,"cameraView").enabled,"Prepared local seat must render.");Assert.AreSame(Runtime,Get<PlayableRuntime>(seat,"runtime"));Assert.AreEqual(Runtime.Generation,Get<PlayableSnapshot>(seat,"view").Generation);Assert.True(Get<PlayableInput>(seat,"input").WorldInputEnabled);}
             Call(app,"OnApplicationFocus",true);Call(app,"UpdateFrame");yield return null;
         }
+        private enum ReplayEnd { Victory, Surrender, Exit }
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator SplitScreenReplayAfterVictoryRepeatAndSurrender() =>
+            VerifySplitScreenReplays(ReplayEnd.Victory, ReplayEnd.Surrender, ReplayEnd.Exit);
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator SplitScreenReplayAfterSurrenderRepeatAndExit() =>
+            VerifySplitScreenReplays(ReplayEnd.Surrender, ReplayEnd.Exit, ReplayEnd.Victory);
+
+        [UnityTest, Timeout(120000)]
+        public IEnumerator SplitScreenReplayAfterFirstLobbyExit() =>
+            VerifySplitScreenReplays(ReplayEnd.Exit, ReplayEnd.Victory, ReplayEnd.Surrender);
+
+        private IEnumerator VerifySplitScreenReplays(ReplayEnd first, ReplayEnd repeated, ReplayEnd restarted)
+        {
+            string path=Path.Combine(Path.GetTempPath(),"spacewars-split-replay-"+Guid.NewGuid().ToString("N"));
+            var library=new MatchReplayLibrary(path);
+            try
+            {
+                yield return StartOrdinary(2, configureRoster:roster =>
+                    roster.Participants.RemoveRange(2,roster.Participants.Count-2), replayLibrary:library);
+                yield return Wait(()=>Runtime.Latest?.Tick>3,"first match advances");
+                yield return EndMatch(first);
+                Guid firstRecording=CheckReplay(first,null);
+                yield return ReturnToLibrary(first,firstRecording);
+                yield return LaunchAgain();
+
+                ReplayEnd result=first==ReplayEnd.Exit?ReplayEnd.Victory:first;
+                var before=Runtime;
+                yield return EndMatch(result);
+                Guid recordingToRepeat=CheckReplay(result,firstRecording);
+                Activate("result-repeat");
+                yield return WaitForRestart(before,"Повторить");
+                var repeat=Runtime;
+                yield return EndMatch(repeated);
+                Guid repeatedRecording=CheckReplay(repeated,recordingToRepeat);
+                yield return ReturnToLibrary(repeated,repeatedRecording);
+                yield return LaunchAgain();
+
+                before=Runtime;
+                Call(app,"PauseFrom",Seats[0],true);
+                Call(app,"UpdateFrame");
+                var restart=Get<Button>(app,"modalRestartButton");
+                Assert.AreEqual("Начать заново",restart.text);
+                Get<NativeMenuNavigation>(app,"menuNavigation").ActivateElement(restart);
+                yield return WaitForRestart(before,"Начать заново");
+                Guid abandoned=CheckReplay(ReplayEnd.Exit,repeatedRecording);
+                yield return EndMatch(restarted);
+                Guid restartedRecording=CheckReplay(restarted,abandoned);
+                yield return ReturnToLibrary(restarted,restartedRecording);
+            }
+            finally
+            {
+                Runtime?.RequestStop();
+                if(Directory.Exists(path)) Directory.Delete(path,recursive:true);
+            }
+
+            IEnumerator EndMatch(ReplayEnd end)
+            {
+                Assert.AreEqual(2,Seats.Length,"match must use two local viewports");
+                if(end==ReplayEnd.Exit)
+                {
+                    Call(app,"PauseFrom",Seats[0],true);
+                    Call(app,"UpdateFrame");
+                    Activate("pause-main");
+                    yield return Wait(()=>Runtime==null,"exit through the pause menu");
+                    yield break;
+                }
+
+                var match=Runtime;
+                if(end==ReplayEnd.Surrender)
+                {
+                    Call(app,"PauseFrom",Seats[0],true);
+                    Call(app,"UpdateFrame");
+                    Activate("pause-surrender");
+                    Activate("pause-surrender");
+                }
+                else
+                {
+                    var opponent=Seats[1];
+                    var view=Get<PlayableSnapshot>(opponent,"view");
+                    int headquarters=view.Buildings.Single(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.Headquarters).Id;
+                    Assert.IsTrue(match.TrySubmit(new PlayableCommand(match.Generation,1,
+                        match.MatchConfiguration.Roster[1].Id,PlayableCommandKind.SellBuilding,new[]{headquarters})).Accepted);
+                }
+                yield return Wait(()=>Get<VisualElement>(app,"root").Q<Button>("result-repeat")!=null,
+                    "match results");
+                Assert.AreEqual(end==ReplayEnd.Victory?MatchVictoryReason.Destruction:MatchVictoryReason.Surrender,
+                    match.Result?.VictoryReason);
+                Assert.AreEqual(end==ReplayEnd.Victory?1:2,match.Result?.WinnerTeam);
+                yield return Wait(()=>(bool)typeof(PlayableBootstrap).GetProperty("LocalReplayReady",F).GetValue(app),"replay writer");
+            }
+
+            IEnumerator WaitForRestart(PlayableRuntime previous,string action)
+            {
+                yield return Wait(()=>Runtime!=previous&&Runtime?.Latest?.Tick>3&&!Get<bool>(app,"preparing"),action);
+                Assert.AreEqual(2,Seats.Length);
+            }
+
+            Guid CheckReplay(ReplayEnd end,Guid? previous)
+            {
+                var (entries,last)=library.Read();
+                Assert.That(last,Is.Not.Null.And.Not.EqualTo(previous),end.ToString());
+                var entry=entries.Single();
+                Assert.AreEqual(last,entry.Match.Id);
+                Assert.IsFalse(entry.Saved,"The replay must be automatic.");
+                Assert.AreEqual(2,entry.Match.Players.Length);
+                Assert.AreEqual(end==ReplayEnd.Exit,entry.Match.LeftEarly);
+                Assert.Greater(entry.Match.LastTick,3);
+                using var stream=library.Open(entry.Match.Id);
+                using var timeline=new MatchReplayTimeline(stream);
+                Assert.LessOrEqual(timeline.TickAt(0),1,"capture must start before gameplay advances");
+                Assert.AreEqual(entry.Match.LastTick,timeline.LastTick);
+                return entry.Match.Id;
+            }
+
+            IEnumerator ReturnToLibrary(ReplayEnd end,Guid id)
+            {
+                if(end!=ReplayEnd.Exit) Activate("result-menu");
+                yield return Wait(()=>Runtime==null,"return to main menu");
+
+                Call(app,"ShowReplayLibrary");
+                var screen=Get<VisualElement>(app,"replayScreen");
+                var row=screen.Q<Button>("replay-"+id.ToString("N"));
+                Assert.That(row?.Q<Label>()?.text,Does.Contain("Последний"));
+                Assert.IsTrue(screen.Q<Button>("replay-watch").enabledSelf);
+            }
+
+            IEnumerator LaunchAgain()
+            {
+                Call(app,"CloseReplayLibrary");
+                Call(app,"ShowLobby");
+                Call(app,"LaunchLobbyMatch");
+                yield return Wait(()=>Runtime!=null&&!Get<bool>(app,"preparing")&&Runtime.Latest?.Tick>3,"fresh lobby match");
+            }
+
+            void Activate(string name)
+            {
+                var button=Get<VisualElement>(app,"root").Q<Button>(name);
+                Assert.That(button,Is.Not.Null,name);
+                Get<NativeMenuNavigation>(app,"menuNavigation").ActivateElement(button);
+            }
+        }
+
         [UnityTest]
         public IEnumerator MinimapClockOpensMatchMenuInSplitScreen()
         {

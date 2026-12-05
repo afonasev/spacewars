@@ -1273,8 +1273,14 @@ namespace Spacewars.Runtime
         {
             AssertMotionOperational();
             using(EnterTransport())if(!Crowd.TryGet(id,out _))return false;
+            if(!TryRemoveActor(id))throw new InvalidOperationException("Owned actor removal preparation refused.");
+            return true;
+        }
+
+        internal bool TryRemoveActor(int id)
+        {
             var owned=TryOwnedStopGroup(new[]{id},false,remove:true);
-            if(owned.HasValue){if(!owned.Value)throw new InvalidOperationException("Owned actor removal preparation refused.");return true;}
+            if(owned.HasValue)return owned.Value;
             using(EnterTransport())return RemoveLocked(id);
         }
         private bool RemoveLocked(int id)

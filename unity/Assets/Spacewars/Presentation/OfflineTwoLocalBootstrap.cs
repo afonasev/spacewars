@@ -145,7 +145,6 @@ namespace Spacewars.Presentation
         private void Update()
         {
             if(runtime==null)return;
-            runtime.RequestUnitWrecksEnabled(NativeGraphicsSettings.UnitWrecksEnabled);
             if(assignedPad==null){foreach(var pad in Gamepad.all)if(pad.allControls.OfType<ButtonControl>().Any(c=>c.wasPressedThisFrame)){assignedPad=pad;TryBind();break;}}
             TryBind();PollPadLobby();
             if(session==null){Render(runtime.OfflineFrame);UpdateGameplayAudio();return;}

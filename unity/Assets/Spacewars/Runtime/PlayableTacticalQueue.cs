@@ -92,7 +92,6 @@ namespace Spacewars.Runtime
             QueueIssuance issuance=QueueKind(command.Kind)?NewIssuance(command,revision):null;
             foreach(int id in recipients){
                 ResetDefaultCombat(units[id]);units[id].WreckObservedRevision=-1;
-                if(wrecks.Count>0)ScheduleWreckScan();
                 if(!QueueKind(command.Kind)){units[id].WreckWaiting=false;tacticalQueues.Remove(id);StageOriginalQueue(command,id,null);continue;}
                 var u=units[id];var q=QueueFor(id);q.Deferred.Clear();q.Completion=null;
                 var group=prepared==null?navigation.GroupFor(id):prepared.Groups[prepared.MemberGroups[id]];issuance.GroupId=group.GroupId;
@@ -235,14 +234,13 @@ namespace Spacewars.Runtime
         {
             if(!tacticalQueues.TryGetValue(r.Entity,out var q))return;var e=Matches(q.Pending,r)?q.Pending:Matches(q.Active,r)?q.Active:null;if(e==null)return;
             e.AttemptRequest=r.Request;e.AttemptOrder=r.Order;e.AttemptLocation=DomainLocation(r.GoalLocation);e.TerminalFailure=new TerminalRouteFailure{Request=r.Request,Order=r.Order,GroupId=r.MemberIdentity.GroupId,Revision=r.MemberIdentity.OrderRevision,Incarnation=r.MemberIdentity.Incarnation,Location=DomainLocation(r.GoalLocation),Outcome=outcome,Tick=Tick};
-            RevisitWreckFailure(r,q.Active==e?e:null);
             if(ReferenceEquals(e,q.Pending))e.Failed=true;TraceOriginalQueue(r,OriginalGroupEvent.Terminal,(int)outcome);
         }
         private bool RetainsInstalledExecution(int id)=>tacticalQueues.TryGetValue(id,out var q)&&(q.Active!=null||units.TryGetValue(id,out var u)&&u.CurrentOrder!=null);
         private void QueueMovementCancelled(int id,bool pending){if(!tacticalQueues.TryGetValue(id,out var q)||pending)return;if(q.Pending!=null)q.Pending.Failed=true;else if(q.Active?.Interrupted==true)q.Active.Failed=true;}
         private bool CanResumeCombat(int id)=>!WaitingForWreck(id)&&(!navigation.IsPending(id)||tacticalQueues.TryGetValue(id,out var q)&&(q.Active?.Suspended==true||q.OldMotionSuspended));
         private bool HasQueueExecution(int id)=>tacticalQueues.TryGetValue(id,out var q)&&(q.Active!=null&&!q.Active.Interrupted||q.Pending!=null);
-        private bool TargetAlive(int id)=>wrecks.TryGetValue(id,out var wreck)&&wreck.Blocks(Tick)||units.TryGetValue(id,out var u)&&u.Health>0||buildings.TryGetValue(id,out var b)&&b.Health>0;
+        private bool TargetAlive(int id)=>units.TryGetValue(id,out var u)&&u.Health>0||buildings.TryGetValue(id,out var b)&&b.Health>0;
         private bool AnchorOccupied(Unit u,QueueExecution e)
         {
             var anchor=e.Issuance.Command.TargetLocation;if(!anchor.HasValue)return false;
@@ -309,7 +307,7 @@ namespace Spacewars.Runtime
         private bool TryObserveDirectAttack(PlayableOwner owner, int target, out NavLocation location)
         {
             location = default;
-            if (wrecks.ContainsKey(target) || !VisibleTarget(owner, target) ||
+            if (!VisibleTarget(owner, target) ||
                 !Target(target, out var point, out int health) || health <= 0) return false;
             if (units.TryGetValue(target, out var unit) && unit.Air == null && TryActor(target, out var actor))
             {

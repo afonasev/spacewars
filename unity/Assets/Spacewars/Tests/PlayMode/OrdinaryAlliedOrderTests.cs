@@ -68,14 +68,14 @@ namespace Spacewars.Input.Tests
             }
 
             Choose(2, 3); // Защита
-            Choose(1, 3); // Единственный союзный бот
-            Choose(0, 3); // Все войска
-            Choose(0, 4); // Постоянно
             Assert.False(Get<bool>(seat, "signalWheelOpen"));
             yield return Wait(() => Runtime.ParticipantView(humanId).AlliedOrders.Count == 1, "allied order accepted");
             var order = Runtime.ParticipantView(humanId).AlliedOrders.Single();
             Assert.AreEqual(botView.Owner, order.Bot);
             Assert.AreEqual(point, order.Point);
+            Assert.AreEqual(AlliedOrderForces.MainArmy, order.Forces);
+            Assert.AreEqual(AlliedDefenseDuration.FiveMinutes, order.Duration);
+            Assert.That(order.Deadline, Is.GreaterThan(Runtime.Latest.Tick));
             yield return Wait(() => Runtime.ParticipantView(bot.Id).Entities.Any(unit => unit.Id == scout.Id &&
                 unit.OrderStamp?.Source == "allied-player-order" && !unit.Position.Equals(scout.Position)),
                 "bot moves under the accepted order");
@@ -106,14 +106,55 @@ namespace Spacewars.Input.Tests
             CollectionAssert.AreEqual(selected, Selection(seat));
         }
         [UnityTest]
+        public IEnumerator SignalsReachHumanAllyWithoutOpeningOrderMenus()
+        {
+            yield return StartOrdinary(2, allied: true, mapName: MossHighlandMap.DisplayName);
+            var seat = Seats[0];
+            var pad = pads[0];
+            var initial = Get<PlayableSnapshot>(seat, "view");
+            var ally = Get<PlayableSnapshot>(Seats[1], "view");
+            Assert.AreEqual(initial.Team, ally.Team);
+            Assert.IsFalse(initial.Participants.Any(p => p.Control == OfflineControl.Ai && p.Team == initial.Team));
+            Assert.IsTrue(initial.Participants.Any(p => p.Control == OfflineControl.Ai && p.Team != initial.Team));
+
+            Tap(pad, pad.selectButton);
+            Assert.IsTrue(Get<bool>(seat, "mapOpen"));
+            yield return null;
+            var point = initial.Buildings.First(b => b.Owner == initial.Owner).Position;
+            PadCursor(seat, point);
+
+            foreach (var signal in new[] { TeamSignalKind.Attack, TeamSignalKind.Defend, TeamSignalKind.Recon })
+            {
+                Tap(pad, pad.dpad.down);
+                Assert.IsTrue(Get<bool>(seat, "signalWheelOpen"));
+                Assert.AreEqual("Kind", Get<object>(seat, "signalStage").ToString());
+                int sector = System.Array.IndexOf(TeamSignalArtwork.Sectors, signal);
+                float angle = sector * Mathf.PI * 2 / TeamSignalArtwork.Sectors.Length;
+                Set(pad.leftStick, new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * .96f);
+                InputSystem.Update();
+                Call(app, "UpdateFrame");
+                Assert.AreEqual(sector, Get<TeamSignalWheel>(seat, "signalWheel").Selected);
+                Tap(pad, pad.buttonSouth);
+                Set(pad.leftStick,Vector2.zero);
+                InputSystem.Update();
+                Call(app, "UpdateFrame");
+
+                Assert.IsFalse(Get<bool>(seat, "signalWheelOpen"),
+                    "Without allied bots, confirming the kind must send the signal.");
+                yield return Wait(() => Runtime.ParticipantView(ally.OwnerId).TeamSignals.Any(mark =>
+                    mark.Author == initial.Owner && mark.Kind == signal), "human ally receives " + signal);
+                Assert.IsEmpty(Runtime.ParticipantView(initial.OwnerId).AlliedOrders);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator MouseSignalsStayOpenWithoutGamepadAndAllowAlliedOrderEdits()
         {
             yield return StartOrdinary(1, configureRoster: roster =>
             {
-                while (roster.Participants.Count > 3) roster.Participants.RemoveAt(roster.Participants.Count - 1);
                 roster.Participants[0].DeviceId = 0;
                 for (int i = 0; i < roster.Participants.Count; i++)
-                    roster.Participants[i].Team = i <= 1 ? 1 : 2;
+                    roster.Participants[i].Team = i <= 2 ? 1 : 2;
             }, mapName: MossHighlandMap.DisplayName);
             foreach (var pad in pads) InputSystem.RemoveDevice(pad);
             Assert.Zero(Gamepad.all.Count);
@@ -124,7 +165,9 @@ namespace Spacewars.Input.Tests
             var root = Get<VisualElement>(seat, "root");
             var initial = Get<PlayableSnapshot>(seat, "view");
             var humanId = initial.OwnerId;
-            var bot = initial.Participants.Single(p => p.Control == OfflineControl.Ai && p.Team == initial.Team);
+            var bots = initial.Participants.Where(p => p.Control == OfflineControl.Ai && p.Team == initial.Team).ToArray();
+            Assert.AreEqual(2, bots.Length);
+            var bot = bots[0];
             var botView = Runtime.ParticipantView(bot.Id);
             var scout = botView.Entities.First(unit => unit.Owner == botView.Owner);
             var points = new[] { new NavPoint(4,0), new NavPoint(-4,0), new NavPoint(0,4), new NavPoint(0,-4),
@@ -222,9 +265,8 @@ namespace Spacewars.Input.Tests
 
             OpenWheel(first);
             Choose(2, 3); // Защита
-            Choose(1, 3); // Единственный союзный бот
-            Choose(0, 3); // Все войска
-            Choose(0, 4); // Постоянно
+            Assert.AreEqual("Recipient", Stage());
+            Choose(1, 4); // Первый союзный бот
             Assert.False(WheelOpen());
             yield return Wait(() => Runtime.ParticipantView(humanId).AlliedOrders.Count == 1, "mouse allied order accepted");
             var order = Runtime.ParticipantView(humanId).AlliedOrders.Single();

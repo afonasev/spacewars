@@ -29,6 +29,72 @@ namespace Spacewars.Input.Tests
             }
             Assert.IsEmpty(NuclearWarningArtwork.BuildFill(new NavPoint(0,0),4,Array.Empty<VisionSource>()).Indices);
         }
+        [UnityTest, Timeout(120000)]
+        public IEnumerator MatrixReticleHandsOffToPulseOnTheProvingGround()
+        {
+            UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>().MakeCurrent();
+            UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Mouse>().MakeCurrent();
+            host = new GameObject("Proving ground matrix targeting");
+            app = host.AddComponent<PlayableBootstrap>();
+            Put(app, "battleHudUnattended", true);
+            var path = System.IO.Path.Combine(Application.temporaryCachePath, "matrix-range-" + Guid.NewGuid() + ".json");
+            var balance = new NativeBalanceStore(PlayableProfile.Default, path, authoring: false, startOnRelease: true);
+            Put(app, "balanceStore", balance);
+            PlayableSnapshot View() => Get<PlayableSnapshot>(app, "view");
+            NavPoint? Preview() => (NavPoint?)Call(app, "ScanPreviewPoint");
+            IEnumerator Until(Func<bool> ready, string stage)
+            {
+                var deadline = Time.realtimeSinceStartup + 40;
+                while (!ready() && Time.realtimeSinceStartup < deadline) yield return null;
+                Assert.True(ready(), stage + " " + Runtime?.Latest?.Failure);
+            }
+
+            yield return Until(() => Get<bool>(app, "inLobby") && !Get<bool>(app, "initializingMenu"), "main menu");
+            Call(app, "OpenLaboratory");
+            var lab = Get<NativeBalanceView>(app, "laboratoryPage");
+            Get<NativeMenuNavigation>(app, "menuNavigation").ActivateElement(lab.Page.Q<Button>("lab-proving-ground"));
+            yield return Until(() => Get<VisualElement>(app, "provingGroundLayer") != null &&
+                !Get<bool>(app, "provingGroundBusy"), "range prepared");
+            var range = Get<ProvingGroundSetup>(app, "provingGround");
+            var target = new NavPoint(-12, 0);
+            Assert.IsNull(range.PlaceUnit(0, PlayableEntityKind.Tank, target));
+            Call(app, "RebuildProvingGround", false);
+            yield return Until(() => !Get<bool>(app, "provingGroundBusy") &&
+                View().Entities.Any(unit => unit.Owner == View().Owner), "tank prepared");
+            Call(app, "StartProvingGround");
+            yield return Until(() => Get<bool>(app, "provingGroundBattle") && !View().Paused, "battle started");
+            Call(app, "OnApplicationFocus", true);
+
+            var data = range.Profile.CopyData();
+            TestContext.WriteLine($"Range loaded {balance.SelectedId}@{balance.SelectedVersion}; snapshot {View().ProfileId}@{View().ProfileRevision}; radius {data.orbitalNuclearRadius}, delay {data.orbitalMatrixDelay}, shield {data.orbitalMatrixSeconds}");
+            Call(app, "FocusScanPoint", target);
+            Call(app, "BeginOrbitalTarget", true, OrbitalAbilities.ProtectiveMatrix);
+            PadCursor(app, target);
+            Call(app, "UpdateScanPresentation");
+            Assert.True(Get<bool>(app, "abilityTargetValid"));
+            Call(app, "ConfirmScan", target, false);
+            Assert.That(Get<NavLocation?>(app, "confirmedMatrixCenter")?.Position, Is.EqualTo(target));
+            PadCursor(app, new NavPoint(range.Profile.ArenaHalfExtent + 1, 0));
+            Call(app, "UpdateScanPresentation");
+            Assert.That(Preview(), Is.EqualTo(target), "Confirmation locks the reticle to the cast point.");
+            Assert.True(Get<bool>(app, "abilityTargetValid"), "Moving the cursor cannot invalidate the confirmed cast.");
+
+            yield return Until(() => !Get<bool>(app, "scanTargeting") && View().Orbital.MatrixPulses.Count > 0,
+                "cast acknowledged with pulse");
+            Assert.IsNull(Preview(), "The pulse takes over from the targeting reticle.");
+            Assert.IsNull(Get<NavLocation?>(app, "confirmedMatrixCenter"));
+            yield return Until(() => View().Orbital.MatrixUnits.Count > 0, "tank shielded");
+            Assert.IsNull(Preview());
+            yield return Until(() => View().Orbital.MatrixPulses.Count == 0 && View().Orbital.MatrixUnits.Count == 0,
+                "matrix effect expired");
+            Assert.IsNull(Preview(), "No red reticle may remain after the matrix expires.");
+            yield return Capture("range-matrix-expired", captureWidth: 1280, captureHeight: 800, captureChecks: () =>
+            {
+                Assert.IsNull(Preview());
+                Assert.That(Get<VisualElement>(app, "scanLayer").style.display.value, Is.EqualTo(DisplayStyle.None));
+            });
+        }
+
         [UnityTest] public IEnumerator NuclearLaunchShowsSoftWarningContractionAndDescent()
         {
             yield return StartOrdinary(1);var seat=Seats[0];var snapshot=Get<PlayableSnapshot>(seat,"view");
@@ -94,7 +160,8 @@ namespace Spacewars.Input.Tests
             Call(seat,"FocusScanPoint",legal);Aim(legal,true);
             yield return Capture("nuclear-aim-valid",()=>Aim(legal,true),1280,800,captureChecks:()=>Assert.True(Get<bool>(seat,"abilityTargetValid")));
             Call(seat,"FocusScanPoint",unseen);Aim(unseen,false);
-            StringAssert.Contains("обзоре",root.Q<Label>("ability-target-status").text);
+            Assert.IsEmpty(root.Q<Label>("ability-target-status").text);
+            StringAssert.Contains("обзоре",root.Q<Label>("ability-target-reason").text);
             yield return Capture("nuclear-aim-invalid",()=>Aim(unseen,false),1280,800,captureChecks:()=>Assert.False(Get<bool>(seat,"abilityTargetValid")));
             long sequence=Get<long>(seat,"sequence");Call(seat,"ConfirmScan",unseen,false);
             Assert.AreEqual(sequence,Get<long>(seat,"sequence"),"Forbidden targeting must not submit a strike");
@@ -125,11 +192,13 @@ namespace Spacewars.Input.Tests
                 Call(seat,"BeginOrbitalTarget",true,ability);
                 PadCursor(seat,point);
                 Call(seat,"UpdateScanPresentation");
-                var status=root.Q<Label>("ability-target-status");
+                var reason=root.Q<Label>("ability-target-reason");
                 Assert.False(Get<bool>(seat,"abilityTargetValid"),OrbitalAbilities.Name(ability));
                 Assert.True((bool)blocked.GetValue(map),OrbitalAbilities.Name(ability));
-                Assert.That(status.text,Is.Not.Empty);
-                Assert.AreEqual(NuclearTargetArtwork.Style.invalidColor,status.style.color.value);
+                Assert.That(reason.text,Is.Not.Empty);
+                Assert.AreEqual(DisplayStyle.Flex,reason.style.display.value);
+                Assert.AreEqual(NuclearTargetArtwork.Style.invalidColor,reason.style.color.value);
+                Assert.IsEmpty(root.Q<Label>("ability-target-status").text);
                 long sequence=Get<long>(seat,"sequence");
                 Call(seat,"ConfirmScan",point,true);
                 Assert.AreEqual(sequence,Get<long>(seat,"sequence"),"Invalid targets must not submit an order");
@@ -286,30 +355,99 @@ namespace Spacewars.Input.Tests
             yield return Wait(()=>Runtime.Latest.Paused,"pause mine fixture");
             var domain = (PlayableDomain)typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);
             var type = domain.GetType();
-            var point = Enumerable.Range(0,8).Select(i=>new NavPoint(origin.X+3*Math.Cos(i*Math.PI/4),origin.Z+3*Math.Sin(i*Math.PI/4)))
-                .First(p=>profile.AuthoredMap.SupportsFootprint(p,profile.TankCollisionRadius)&&domain.Geometry.IsFree(p,profile.TankCollisionRadius));
+            var positions = Enumerable.Range(0,8).Select(i=>new NavPoint(origin.X+3*Math.Cos(i*Math.PI/4),origin.Z+3*Math.Sin(i*Math.PI/4)))
+                .Where(p=>profile.AuthoredMap.SupportsFootprint(p,profile.TankCollisionRadius)&&domain.Geometry.IsFree(p,profile.TankCollisionRadius)).ToArray();
+            var point = positions.First();
+            var nearby = positions.Skip(1).First(p => OrbitalMinePlacement.Blocks(profile,point,p,null));
             int enemy = (int)type.GetMethod("SpawnUnit",F).Invoke(domain,new object[]{point,opponent,PlayableEntityKind.Tank});
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,opponent,250d});
+            int secondEnemy = (int)type.GetMethod("SpawnUnit",F).Invoke(domain,new object[]{nearby,opponent,PlayableEntityKind.Tank});
+            int aircraft = (int)type.GetMethod("SpawnUnit",F).Invoke(domain,new object[]{point,opponent,PlayableEntityKind.Hawk});
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{
+                (PlayableOwner?)initial.Owner,opponent,profile.CopyData().orbitalThreshold1
+            });
             Assert.AreEqual(PlayableCommandStatus.Applied,type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{initial.Owner,2}));
             Runtime.RequestPause(false);
-            yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Entities.Any(u=>u.Id==enemy)&&
-                Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Any(a=>a.Id==2),"visible enemy and mine ability");
+            yield return Wait(()=>new[]{enemy,secondEnemy,aircraft}.All(id=>Get<PlayableSnapshot>(seat,"view").Entities.Any(u=>u.Id==id))&&
+                Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Any(a=>a.Id==2),"visible enemies and mine ability");
+            Call(seat,"FocusScanPoint",point);
             Call(seat,"BeginOrbitalTarget",true,2);
             var root = Get<VisualElement>(seat,"root");
+            var tacticalMap = Get<PlayableMapSurface>(seat,"tacticalMap");
+            var reason = root.Q<Label>("ability-target-reason");
+            var mapBlockers = typeof(PlayableMapSurface).GetField("scanProximityBlockers",F);
+            var minePreview = typeof(PlayableMapSurface).GetField("scanMinePreview",F);
+            var mapRadius = typeof(PlayableMapSurface).GetField("scanRadius",F);
+            var mineData = profile.CopyData();
+            NavPoint[] MapBlockers(PlayableMapSurface map) => (NavPoint[])mapBlockers.GetValue(map);
+            void CheckRadii()
+            {
+                var preview = ((double Clearance, double Footprint, float Width))minePreview.GetValue(tacticalMap);
+                Assert.AreEqual(profile.MineEnemyClearanceRadius,preview.Clearance);
+                Assert.AreEqual(mineData.orbitalMineBlastRadius,mapRadius.GetValue(tacticalMap));
+                Assert.AreEqual(mineData.orbitalMineModelRadius,preview.Footprint);
+            }
             void Aim()
             {
                 var view = Get<PlayableSnapshot>(seat,"view");
                 PadCursor(seat,view.Entities.Single(u=>u.Id==enemy).Position);
                 Call(seat,"UpdateScanPresentation");
                 Assert.False(Get<bool>(seat,"abilityTargetValid"));
-                Assert.AreEqual("Слишком близко к врагу",root.Q<Label>("ability-target-status").text);
+                Assert.IsEmpty(root.Q<Label>("ability-target-status").text);
+                Assert.AreEqual("Слишком близко к врагу",reason.text);
+                Assert.AreEqual(DisplayStyle.Flex,reason.style.display.value);
+                var blockers = Get<PlayableEntitySnapshot[]>(seat,"proximityBlockers");
+                CollectionAssert.AreEquivalent(new[]{enemy,secondEnemy},blockers.Select(unit=>unit.Id),
+                    "Only the nearby visible hostile ground units block the point.");
+                CollectionAssert.AreEquivalent(blockers.Select(unit=>unit.Position),MapBlockers(tacticalMap));
+                CheckRadii();
             }
             Aim();
             long sequence = Get<long>(seat,"sequence");
             Call(seat,"ConfirmScan",Get<NavPoint>(seat,"padCursorGround"),false);
             Assert.AreEqual(sequence,Get<long>(seat,"sequence"));
             Assert.True(Get<bool>(seat,"scanTargeting"));
-            yield return Capture("mine-too-close",Aim,1600,1000,captureChecks:()=>Inside(root.worldBound,root.Q("ability-target-header").worldBound,"mine warning"));
+            yield return Capture("mine-too-close",Aim,1600,1000,captureChecks:()=>Inside(root.worldBound,reason.worldBound,"mine reason"));
+            var clearPoint = Enumerable.Range(1, (int)Math.Ceiling(profile.MineEnemyClearanceRadius*2))
+                .SelectMany(distance => Enumerable.Range(0,16).Select(angle => new NavPoint(
+                    origin.X + distance*Math.Cos(angle*Math.PI/8),origin.Z + distance*Math.Sin(angle*Math.PI/8))))
+                .First(candidate =>
+                {
+                    var args = new object[]{(NavPoint?)candidate,0,false,null};
+                    Call(seat,"AbilityTargetFeedback",args);
+                    return (bool)args[2];
+                });
+            Call(seat,"FocusScanPoint",clearPoint);
+            void AimClear()
+            {
+                PadCursor(seat,clearPoint);
+                Call(seat,"UpdateScanPresentation");
+                Assert.True(Get<bool>(seat,"abilityTargetValid"));
+                Assert.AreEqual(DisplayStyle.None,reason.style.display.value);
+                StringAssert.Contains("Радиус взрыва",root.Q<Label>("ability-target-status").text);
+                Assert.IsEmpty(MapBlockers(tacticalMap));
+                CheckRadii();
+            }
+            AimClear();
+            yield return Capture("mine-placement-clear",AimClear,1600,1000,captureChecks:AimClear);
+            Call(seat,"ToggleMap");
+            yield return Capture("mine-blockers-tab",Aim,1600,1000,captureChecks:()=>
+            {
+                Assert.AreEqual(2,MapBlockers(tacticalMap).Length);
+                Inside(root.worldBound,reason.worldBound,"tactical mine reason");
+                var anchor=tacticalMap.LocalToWorld(tacticalMap.Point(Get<NavPoint>(seat,"padCursorGround")));
+                Assert.False(reason.worldBound.Contains(anchor),"The reason must leave the aim point visible.");
+            });
+            Aim();
+            Assert.IsEmpty(MapBlockers(Get<PlayableMapSurface>(app,"sharedLocalMap")),
+                "Opposing local seats cannot see an aiming player's blockers on their shared map.");
+            PadCursor(seat,new NavPoint(profile.ArenaHalfExtent+1,0));
+            Call(seat,"UpdateScanPresentation");
+            Assert.IsEmpty(MapBlockers(tacticalMap),"An invalid point outside team vision shows no enemies.");
+            Aim();
+            Call(seat,"CancelScanTarget");
+            Assert.AreEqual(DisplayStyle.None,reason.style.display.value);
+            Assert.IsEmpty(MapBlockers(tacticalMap));
+            Assert.IsNull(minePreview.GetValue(tacticalMap));
             Runtime.RequestStop();
             yield return Wait(()=>Runtime.IsStopped,"mine warning stop");
         }
@@ -450,7 +588,9 @@ namespace Spacewars.Input.Tests
                 type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{
                     (PlayableOwner?)snapshot.Owner,enemy,data.orbitalThreshold1+data.orbitalThreshold2+data.orbitalThreshold3
                 });
-                foreach(int ability in new[]{1,2,repair})
+                var choices = data.orbitalProgressionVersion==OrbitalAbilities.CompactProgressionVersion
+                    ? new[]{1,3,repair} : new[]{1,2,repair};
+                foreach(int ability in choices)
                     Assert.AreEqual(PlayableCommandStatus.Applied,type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{snapshot.Owner,ability}));
                 var unit=snapshot.Entities.First(candidate=>candidate.Owner==snapshot.Owner);
                 type.GetMethod("Damage",F).Invoke(domain,new object[]{unit.Id,20});
@@ -472,7 +612,7 @@ namespace Spacewars.Input.Tests
                 Call(seat,"BeginOrbitalTarget",tactical,repair);
                 if(tactical) Call(seat,"ToggleMap");
                 PadCursor(seat,unit.Position);
-                var feedbackArgs=new object[]{(NavPoint?)unit.Position,0,false};
+                var feedbackArgs=new object[]{(NavPoint?)unit.Position,0,false,null};
                 StringAssert.Contains("В зоне раненых: 1",(string)Call(seat,"AbilityTargetFeedback",feedbackArgs));
                 Assert.True((bool)feedbackArgs[2]);
                 Assert.False(Get<bool>(other,"scanTargeting"));
@@ -480,12 +620,7 @@ namespace Spacewars.Input.Tests
                     (PlayableMapSurface)seat.GetType().GetProperty("CompactInputMap",F).GetValue(seat);
                 Assert.IsNotNull(surface);
                 yield return null;
-                var local=(Vector2)typeof(PlayableMapSurface).GetMethod("Point",F).Invoke(surface,new object[]{unit.Position});
-                var panel=surface.LocalToWorld(local);
-                var zero=RuntimePanelUtils.ScreenToPanel(root.panel,Vector2.zero);
-                var scale=RuntimePanelUtils.ScreenToPanel(root.panel,new Vector2(Screen.width,Screen.height))-zero;
-                var mouse=new Vector2((panel.x-zero.x)*Screen.width/scale.x,
-                    Screen.height-(panel.y-zero.y)*Screen.height/scale.y);
+                var mouse=PadMapScreen(seat,surface,unit.Position);
                 Assert.AreEqual(tactical?2:1,(int)Call(seat,"MapAt",mouse));
                 if(tactical)
                 {

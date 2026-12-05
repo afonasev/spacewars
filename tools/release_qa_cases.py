@@ -57,7 +57,7 @@ AREAS = {
                       TowerDefaultsAndDescriptionsStayIndependentOfMobileUnitTuning=1),
             **methods(EDIT + 'GaussTowerTests',
                       StartingProfileShkvalSeparatesDirectAndGroundSplash=1,
-                      StartingProfileSkatRepairsThreeHpPerSecondAtSixMetres=1,
+                      StartingProfileSkatCosts150AndRepairsFourHpPerSecondAtSixMetres=1,
                       StartingProfileGaussPiercesLightAndHeavyAtItsRangeBoundary=1),
             **methods(EDIT + 'OrbitalEscalationTests', PackagedDefaultUnlocksFourAbilitiesAtItsDamageMilestones=3),
         },

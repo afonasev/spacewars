@@ -38,8 +38,6 @@ namespace Spacewars.Presentation
                 if(entity!=null){yield return entity.Location??new NavLocation(entity.Position,NavLocation.FlatSurface);yield break;}
                 var building=view.Buildings.FirstOrDefault(b=>b.Id==intent.TargetId&&b.Health>0);
                 if(building!=null){yield return new NavLocation(building.Position,NavLocation.FlatSurface);yield break;}
-                var wreck=view.Wrecks.FirstOrDefault(w=>w.Id==intent.TargetId);
-                if(wreck!=null)yield return new NavLocation(wreck.Position,NavLocation.FlatSurface);
                 yield break;
             }
             yield return intent.TargetLocation??new NavLocation(intent.Target,NavLocation.FlatSurface);

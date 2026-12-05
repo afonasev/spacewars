@@ -105,6 +105,10 @@ public sealed class LobbyDeviceNavigationTests : InputTestFixture
         nav.UseGamepad();Call("ShowLobby");yield return null;yield return null;State(primary,new GamepadState());
         var team=lobby.Q<DropdownField>("lobby-team-0");int original=team.index;team.Focus();Tap(primary,GamepadButton.South);
         Assert.NotNull(root.Q("menu-dropdown-overlay"));Tap(primary,GamepadButton.DpadDown);Assert.AreEqual(original,team.index);
+        yield return null;
+        yield return null;
+        var popup=root.Q(className:"menu-dropdown-popup");
+        Assert.Less(popup.worldBound.width,team.worldBound.width,"The list of team numbers fits in less space than the field.");
         yield return Capture("team-dropdown");Tap(primary,GamepadButton.East);Assert.AreEqual(original,team.index);Assert.IsNull(root.Q("menu-dropdown-overlay"));
         Tap(primary,GamepadButton.South);Tap(primary,GamepadButton.DpadDown);Tap(primary,GamepadButton.South);Assert.AreEqual(original+1,team.index);
         team.Focus();Key(KeyCode.Return);Key(KeyCode.DownArrow);Assert.AreEqual(original+1,team.index);Key(KeyCode.Escape);Assert.AreEqual(original+1,team.index);

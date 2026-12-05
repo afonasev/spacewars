@@ -61,6 +61,17 @@ public sealed class PostMatchDetailsUiTests:InputTestFixture
         var previous=RenderTexture.active;RenderTexture.active=target;var image=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);
         try{image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();Assert.Greater(image.GetPixels32().Where((_,i)=>i%173==0).Select(c=>(int)c.r<<16|(int)c.g<<8|c.b).Distinct().Count(),8);File.WriteAllBytes(Path.Combine(output,name),image.EncodeToPNG());}finally{RenderTexture.active=previous;UnityEngine.Object.DestroyImmediate(image);}
     }
+    [UnityTest] public IEnumerator ResultsHeaderShowsOnlyMatchDurationOnTheRight()
+    {
+        for (int i = 0; i < 8; i++) yield return null;
+        var duration = ui.Root.Q<Label>("result-match-duration");
+        Assert.That(duration, Is.Not.Null);
+        Assert.That(duration.text, Is.EqualTo("01:20"));
+        Assert.That(duration.parent.childCount, Is.EqualTo(2), "Only the heading and match duration belong in the header.");
+        Assert.That(duration.worldBound.xMax, Is.EqualTo(ui.Root.worldBound.xMax - ui.Root.resolvedStyle.paddingRight).Within(4));
+        Capture("results-match-duration.png");
+    }
+
     [UnityTest]public IEnumerator FourGraphsStacksFilteringCloudsAndNestedDescriptions()
     {
         ui.Root.RemoveFromHierarchy();ui=new PostMatchResultsView(RichMatch(true),()=>{},()=>{},()=>{});root.Add(ui.Root);navigation.SetScope(ui.Root,null,ui.FirstTab);
@@ -346,6 +357,65 @@ public sealed class PostMatchDetailsUiTests:InputTestFixture
         rightScroll.Clear();for(int i=0;i<60;i++)rightScroll.Add(new Label("Длинная запись "+i));for(int i=0;i<8;i++)yield return null;
         var pad=InputSystem.AddDevice<Gamepad>();try{right.Focus();Poll(pad,new GamepadState(),0);Poll(pad,new GamepadState{rightStick=Vector2.down},.1f);Poll(pad,new GamepadState{rightStick=Vector2.down},.2f);Assert.Greater(rightScroll.scrollOffset.y,0);Assert.AreEqual(0,leftScroll.scrollOffset.y);}finally{InputSystem.RemoveDevice(pad);}
     }
+    [UnityTest]
+    public IEnumerator GamepadBackUsesResultsExitAndShowsStandardButtonBadges()
+    {
+        int exits = 0, overviews = 0;
+        var result = ui.Result;
+        ui.Root.RemoveFromHierarchy();
+        ui = new PostMatchResultsView(result, () => overviews++, () => exits++, () => {});
+        root.Add(ui.Root);
+        navigation.SetScope(ui.Root, () => overviews++, ui.FirstTab);
+        var pad = InputSystem.AddDevice<Gamepad>();
+        try
+        {
+            pad.MakeCurrent();
+            navigation.UseGamepad();
+            for (int i = 0; i < 3; i++) yield return null;
+            var menu = ui.Root.Q<Button>("result-menu");
+            var exitBadge = menu.Q<NativeControllerGlyph>();
+            Assert.AreEqual("B", exitBadge.Q<Label>("controller-glyph-symbol").text);
+            Assert.AreEqual(DisplayStyle.Flex, exitBadge.resolvedStyle.display);
+            Assert.AreEqual(menu.worldBound.center.y, exitBadge.worldBound.center.y, .5f);
+            var actionIcon = menu.Q("result-action-icon");
+            Assert.AreEqual(DisplayStyle.Flex, actionIcon.resolvedStyle.display);
+            Assert.AreEqual(menu.worldBound.center.y, actionIcon.worldBound.center.y, 1f);
+            void AssertCaptionClearance()
+            {
+                float captionStart = menu.worldBound.xMin + menu.resolvedStyle.paddingLeft;
+                float captionEnd = captionStart + menu.MeasureTextSize(menu.text, 0, VisualElement.MeasureMode.Undefined,
+                    0, VisualElement.MeasureMode.Undefined).x;
+                Assert.GreaterOrEqual(captionStart - actionIcon.worldBound.xMax, 4f);
+                Assert.GreaterOrEqual(exitBadge.worldBound.xMin - captionEnd, 6f);
+                float innerRightEdge = menu.worldBound.xMax - menu.resolvedStyle.borderRightWidth;
+                Assert.AreEqual(innerRightEdge - 9, exitBadge.worldBound.xMax, .5f);
+            }
+            AssertCaptionClearance();
+            Assert.AreEqual("LB", ui.FirstTab.Q<NativeControllerGlyph>().Q<Label>("controller-glyph-symbol").text);
+            Assert.AreEqual("RB", ui.Root.Q<Button>("result-tab-2").Q<NativeControllerGlyph>().Q<Label>("controller-glyph-symbol").text);
+            Capture("statistics-gamepad-shortcuts.png");
+
+            menu.text = "К списку матчей";
+            navigation.UpdateHints();
+            for (int i = 0; i < 3; i++) yield return null;
+            AssertCaptionClearance();
+
+            Poll(pad, new GamepadState(), 0);
+            Poll(pad, new GamepadState().WithButton(GamepadButton.East), .1f);
+            Assert.AreEqual(1, exits);
+            Assert.AreEqual(0, overviews);
+
+            navigation.UseKeyboardMouse();
+            yield return null;
+            Assert.AreEqual(DisplayStyle.None, exitBadge.style.display.value);
+            Assert.AreEqual(DisplayStyle.Flex, actionIcon.resolvedStyle.display);
+            navigation.Back();
+            Assert.AreEqual(1, exits);
+            Assert.AreEqual(1, overviews);
+        }
+        finally { InputSystem.RemoveDevice(pad); }
+    }
+
     [UnityTest]public IEnumerator AssignedGamepadTabsGraphInspectionAndPopupReturn()
     {
         for(int i=0;i<5;i++)yield return null;var pad=InputSystem.AddDevice<Gamepad>();int overview=0;navigation.SetScope(ui.Root,()=>overview++,ui.FirstTab);

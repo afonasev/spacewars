@@ -32,9 +32,15 @@ public class ConstructionPreviewTests
         var mine=map.First(s=>s.Kind==PlayableBuildingKind.Mine);
         var sites=new[]{hq,outpost,mine};int tick=0;
         Transform Preview()=>host.GetComponentsInChildren<Transform>().SingleOrDefault(t=>t.name.StartsWith("Construction preview "));
-        PlayableSnapshot Frame(bool ready=false,TeamVisionSnapshot vision=null,double capture=0)=>new PlayableSnapshot(p.ProfileId,p.Revision,1,42,++tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,Array.Empty<PlayableEntitySnapshot>(),
-            ready?new[]{new PlayableBuildingSnapshot(1,PlayableOwner.Player,hq.Kind,hq.Position,100,1,0,0,default,hq.Id,0,phase:ConstructionPhase.Ready)}:Array.Empty<PlayableBuildingSnapshot>(),
-            Array.Empty<PlayableProjectileSnapshot>(),null,null,sites:ready?new[]{new TerritorySiteSnapshot(hq,PlayableOwner.Player,PlayableOwner.Player,1,false,1,true)}:capture>0?new[]{new TerritorySiteSnapshot(mine,null,PlayableOwner.Player,capture,false,0,false)}:null,publicSites:sites,activeProfile:p,vision:vision);
+        var participants = new[]
+        {
+            new OfflineParticipant("player-1",1,1,OfflineControl.Human),
+            new OfflineParticipant("enemy-1",2,2,OfflineControl.Ai),
+            new OfflineParticipant("ally-1",3,1,OfflineControl.Ai)
+        };
+        PlayableSnapshot Frame(bool ready=false,TeamVisionSnapshot vision=null,double capture=0,PlayableOwner baseOwner=PlayableOwner.Player)=>new PlayableSnapshot(p.ProfileId,p.Revision,1,42,++tick,tick,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,Array.Empty<PlayableEntitySnapshot>(),
+            ready?new[]{new PlayableBuildingSnapshot(1,baseOwner,hq.Kind,hq.Position,100,1,0,0,default,hq.Id,0,phase:ConstructionPhase.Ready)}:Array.Empty<PlayableBuildingSnapshot>(),
+            Array.Empty<PlayableProjectileSnapshot>(),null,null,sites:ready?new[]{new TerritorySiteSnapshot(hq,baseOwner,baseOwner,1,false,1,true)}:capture>0?new[]{new TerritorySiteSnapshot(mine,null,PlayableOwner.Player,capture,false,0,false)}:null,publicSites:sites,activeProfile:p,vision:vision,team:1,participants:participants);
         void Aim(NavPoint pos,float size){var focus=world.Point(pos)+Vector3.up*.18f;cam.orthographicSize=size;cam.transform.position=focus+new Vector3(.1f,1.65f,-1)*22;cam.transform.LookAt(focus);}
         void Shot(string file){if(string.IsNullOrEmpty(dir))return;Directory.CreateDirectory(dir);cam.Render();var old=RenderTexture.active;RenderTexture.active=rt;var tex=new Texture2D(rt.width,rt.height,TextureFormat.RGB24,false);tex.ReadPixels(new Rect(0,0,rt.width,rt.height),0,0);tex.Apply();File.WriteAllBytes(Path.Combine(dir,file+".png"),tex.EncodeToPNG());RenderTexture.active=old;Object.DestroyImmediate(tex);}
         try{
@@ -111,6 +117,25 @@ public class ConstructionPreviewTests
             foreach(var kind in new[]{PlayableBuildingKind.Factory,PlayableBuildingKind.Refinery,PlayableBuildingKind.Hangar,PlayableBuildingKind.ScientificCenter,PlayableBuildingKind.RepairTower,PlayableBuildingKind.GaussTower}){
                 var slot=TerritoryRules.Defensive(kind)?defense:ordinary;Aim(slot.Position,slot==ordinary?2.9f:2f);
                 world.HoverConstructionAction(hq.Id,slot.Id,kind,cam);Assert.AreEqual("Construction preview "+kind,Preview().name);Shot(kind+"-menu");
+            }
+            foreach (var slot in new[] { ordinary, defense })
+            {
+                var kind = slot == defense ? PlayableBuildingKind.SentryTurret : PlayableBuildingKind.Refinery;
+                foreach (var foreignOwner in new[] { PlayableOwner.Enemy, PlayableOwner.Third })
+                {
+                    world.RenderSites(Frame(true),cam);
+                    world.HoverConstruction(slot.Position,cam);
+                    Assert.IsNotNull(Preview(),"Own pad allows a preview before ownership changes.");
+
+                    var foreign = Frame(true,baseOwner:foreignOwner);
+                    world.RenderSites(foreign,cam);
+                    var pad = host.GetComponentsInChildren<Transform>().Single(t=>t.name=="Site pad "+hq.Id+":"+slot.Id);
+                    Assert.IsTrue(pad.Find("Technical apron").GetComponent<Renderer>().enabled);
+                    world.HoverConstruction(slot.Position,cam);
+                    Assert.IsNull(Preview(),$"Hovering a pad belonging to {foreignOwner} must clear the silhouette.");
+                    world.HoverConstructionAction(hq.Id,slot.Id,kind,cam);
+                    Assert.IsNull(Preview(),$"A construction menu selection must never preview a pad belonging to {foreignOwner}.");
+                }
             }
         }finally{cam.targetTexture=null;rt.Release();Object.DestroyImmediate(rt);world.Dispose();Object.DestroyImmediate(host);Object.DestroyImmediate(cam.gameObject);Object.DestroyImmediate(lamp.gameObject);}
     }

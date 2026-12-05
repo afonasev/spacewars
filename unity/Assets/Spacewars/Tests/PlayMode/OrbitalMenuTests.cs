@@ -22,7 +22,9 @@ public sealed class OrbitalMenuTests : InputTestFixture
     [TestCase(null,"v1.2.3 · ")]
     [TestCase("bad date","v1.2.3 · ")]
     public void FooterUsesReleaseMetadataAndOmitsUnknownDate(string date,string prefix)
-    {Assert.AreEqual(prefix+OrbitalTheme.Copyright,OrbitalTheme.FormatFooter("1.2.3",date));}
+    {
+        Assert.AreEqual(prefix + "© 2026 Evgeniy Afonasev · afonasev.tech", OrbitalTheme.FormatFooter("1.2.3", date));
+    }
     [TestCase(800,620,1f)]
     [TestCase(1280,800,1f)]
     [TestCase(2560,1600,2f)]
@@ -46,6 +48,9 @@ public sealed class OrbitalMenuTests : InputTestFixture
         try
         {
             panel.targetTexture=small;OrbitalTheme.ConfigurePanel(panel,root);
+            Assert.IsNull(root.Q("device-fps"));
+            Assert.IsNull(root.Q("device-tps"));
+            Assert.IsNull(root.Q("device-ping"));
             var page=OrbitalTheme.Screen(root,"resize-review");var card=OrbitalTheme.Card(page);
             var action=OrbitalTheme.Action("Продолжить",()=>{});card.Add(action);navigation.SetScope(page,()=>{},action);
             yield return null;yield return null;

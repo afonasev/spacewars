@@ -239,9 +239,7 @@ namespace Spacewars.Runtime
             double DamageFor(int id)=>ProjectileDamage(p,id,id==directId?directDamage:p.Damage,splash:id!=directId);
             var observers=Owners.ToArray();
             int visibleMask=0;foreach(PlayableOwner owner in observers)if(Vision(owner).IsVisible(point.Ground))visibleMask|=1<<(int)owner;
-            var wreckVictims=wrecks.Values.Where(w=>w.Damageable(Tick)&&PlayableBallistics.BlastHits(point,radius,new BallisticBody(w.Id,w.Owner,w.Position,default(NavPoint),w.Radius,2*w.Radius,1,false,GroundHeight(w.Position)),solids,profile.BallisticWallHeight,bodies,TerrainHeight)).Select(w=>w.Id).ToArray();
-            // One prospective publication covers every lethal hit and removed
-            // wreck. Refusal precedes all impact facts, so the entire rocket can retry.
+            // Resolve lethal bodies atomically before consuming the impact.
             var prospective=new System.Collections.Generic.Dictionary<int,PlayableWreckSnapshot>();
             var removals=new System.Collections.Generic.List<Building>();
             foreach(var victim in victims){
@@ -250,15 +248,12 @@ namespace Spacewars.Runtime
                 if(buildings.TryGetValue(id,out var building)&&building.Phase!=ConstructionPhase.Pending&&
                     building.Health-DamageFor(id)*(building.Ready?1:profile.ConstructionDamageMultiplier)<=0)removals.Add(building);
             }
-            var removedActors=prospective.Values.Where(w=>w.Kind!=PlayableEntityKind.Hawk).Select(w=>w.Id).ToArray();
-            bool geometryChange=wreckVictims.Length>0||removals.Count>0||prospective.Values.Any(w=>w.Blocks(Tick));
-            SalvoTrace.Record(SalvoPhase.Victims,geometryChange?1:0);
-            if(geometryChange&&!TryRebuildGeometry(removedWrecks:wreckVictims,removals:removals,additionalWrecks:prospective.Values,removedActors:removedActors.Length>0?removedActors:null)){
+            SalvoTrace.Record(SalvoPhase.Victims,removals.Count>0||prospective.Count>0?1:0);
+            if(!TryRemoveCasualties(removals,prospective.Values)){
                 SalvoTrace.Record(SalvoPhase.Refused);
                 return false;
             }
             SalvoTrace.Record(SalvoPhase.Published,prospective.Count);
-            foreach(int id in wreckVictims)wrecks[id]=wrecks[id].Destroy(Tick,p.Kind);
             MarkMinesForAreaDamage(point,radius);
             MarkGround(directId != 0 || buildingHit ? BattleMarkKind.Splash : BattleMarkKind.Shell,
                 point.Ground, radius * (directId != 0 || buildingHit ? .70 : .49),
@@ -282,7 +277,6 @@ namespace Spacewars.Runtime
             if(p.Kind==PlayableEntityKind.Leviathan)Sound(PlayableSoundKind.Impact,point.Ground,p.Kind,altitude:point.Y);
             else ShkvalImpactSound(point.Ground,visibleMask,buildingHit,damagedUnits,visibleDamageCounts);
             SalvoTrace.Record(SalvoPhase.Damage);
-            if(geometryChange){ReconcileWreckRoutes();RetryWreckWaits();}
             SalvoTrace.Record(SalvoPhase.Routes);
             return true;
         }

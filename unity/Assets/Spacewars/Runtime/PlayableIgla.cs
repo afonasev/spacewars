@@ -107,14 +107,11 @@ namespace Spacewars.Runtime
                     structure.Health<=amount*(structure.Ready?1:profile.ConstructionDamageMultiplier))
                     removedBuildings.Add(structure);
             }
-            if((wrecksPrepared.Count>0||removedBuildings.Count>0)&&
-                !TryRebuildGeometry(additionalWrecks:wrecksPrepared.Values,removals:removedBuildings,
-                    removedActors:wrecksPrepared.Keys.ToArray()))return false;
+            if(!TryRemoveCasualties(removedBuildings,wrecksPrepared.Values))return false;
 
             var incoming=new NavPoint(toward.X,toward.Z);
             for(int i=0;i<ordered.Length;i++)
                 TryDamagePrepared(ordered[i].Id,Amount(i),unit.Id,unit.Owner,null,default,null,wrecksPrepared,incoming);
-            if(wrecksPrepared.Count>0){ReconcileWreckRoutes();RetryWreckWaits();}
             return true;
         }
 

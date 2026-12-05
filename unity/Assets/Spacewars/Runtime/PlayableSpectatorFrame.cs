@@ -12,10 +12,20 @@ namespace Spacewars.Runtime
         private readonly long publishedAt=System.Diagnostics.Stopwatch.GetTimestamp();
         public double AgeSeconds=>Math.Max(0,(System.Diagnostics.Stopwatch.GetTimestamp()-publishedAt)/(double)System.Diagnostics.Stopwatch.Frequency);
         public IReadOnlyList<PlayableSnapshot> Players { get; }
-        internal PlayableSpectatorFrame(PlayableSnapshot overview,PlayableSnapshot[] players)
+        internal IReadOnlyList<long> LossCosts { get; }
+
+        public long? LossCost(PlayableOwner owner) => LossCosts?[(int)owner];
+
+        internal PlayableSpectatorFrame(PlayableSnapshot overview, PlayableSnapshot[] players)
+            : this(overview, players, null) { }
+
+        internal PlayableSpectatorFrame(PlayableSnapshot overview, PlayableSnapshot[] players, long[] lossCosts)
         {
             if(players.Length<2||players.Length>8||players.Any(p=>p.Generation!=overview.Generation||p.Sequence!=overview.Sequence||p.Tick!=overview.Tick))throw new ArgumentException("Incoherent spectator frame.");
+            if (lossCosts != null && (lossCosts.Length != players.Length || lossCosts.Any(cost => cost < 0 || cost > long.MaxValue / players.Length)))
+                throw new ArgumentException("Invalid spectator loss costs.", nameof(lossCosts));
             Overview=overview;Players=Array.AsReadOnly((PlayableSnapshot[])players.Clone());
+            LossCosts = lossCosts == null ? null : Array.AsReadOnly((long[])lossCosts.Clone());
         }
         private PlayableSnapshot previousOverview;
         private IReadOnlyList<PlayableSnapshot> previousPlayers;
@@ -23,6 +33,7 @@ namespace Spacewars.Runtime
         internal PlayableSpectatorFrame(PlayableSpectatorFrame current,PlayableSpectatorFrame previous)
         {
             Overview=current.Overview;Players=current.Players;
+            LossCosts = current.LossCosts;
             if(previous!=null&&previous.Overview.Generation==Overview.Generation&&previous.Overview.Tick==Overview.Tick-1){
                 previousOverview=previous.Overview;previousPlayers=previous.Players;
             }else if(previous!=null&&previous.Overview.Generation==Overview.Generation&&previous.Overview.Tick==Overview.Tick){

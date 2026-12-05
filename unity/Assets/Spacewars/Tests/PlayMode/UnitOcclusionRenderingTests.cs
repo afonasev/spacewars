@@ -11,7 +11,7 @@ namespace Spacewars.Tests.PlayMode
     public sealed class UnitOcclusionRenderingTests
     {
         [UnityTest]
-        public IEnumerator OnlyCoveredHullEdgesShowInTheCameraOwnerColor()
+        public IEnumerator OnlyCoveredHullGetsAnOutlineAndTranslucentFill()
         {
             var root = new GameObject("Outline comparison");
             var target = new RenderTexture(256, 192, 24);
@@ -51,6 +51,7 @@ namespace Spacewars.Tests.PlayMode
             try
             {
                 yield return null;
+                var background = ReadFrame();
                 view.Include(hull,0,Color.magenta);
                 var covered = ReadFrame();
                 var dir = System.Environment.GetEnvironmentVariable("SPACEWARS_OUTLINE_EVIDENCE");
@@ -65,7 +66,18 @@ namespace Spacewars.Tests.PlayMode
                     if(Pink(covered[y*256+x])) { if(x<128)left++;else right++; }
                 Assert.Greater(left,20,"Covered edge");
                 Assert.Less(right,5,"Exposed hull");
-                Assert.False(Pink(covered[96*256+104]),"Hollow silhouette");
+                var fill = covered[96 * 256 + 104];
+                var coverColor = background[96 * 256 + 104];
+                Assert.Greater(fill.r,coverColor.r + 10,"Covered interior is tinted");
+                Assert.Greater(fill.b,coverColor.b + 10,"Covered interior uses the owner color");
+                Assert.Greater(fill.g,0,"The underlying cover still contributes to the fill");
+                for (int x = 80; x < 82; x++)
+                {
+                    var edge = covered[96 * 256 + x];
+                    Assert.Greater(edge.r,fill.r + 30,"Both contour pixels stand out from the fill");
+                    Assert.Greater(edge.b,fill.b + 30,"Both contour pixels stand out from the fill");
+                }
+                Assert.AreEqual(background[96 * 256 + 144],covered[96 * 256 + 144],"The exposed model is unchanged");
                 view.Include(new PlayableWorld.Actor { Hull=cover.transform },1,Color.green);
                 Assert.False(System.Array.Exists(ReadFrame(),Pink),"Unit overlap alone");
                 view.Owners = 0;

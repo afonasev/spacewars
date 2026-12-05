@@ -323,6 +323,198 @@ public sealed class MatchMenuLayoutTests
         }
     }
 
+    void CheckLaunchHint(Button launch, Label hint, string message)
+    {
+        Assert.That(hint.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+        Assert.False(launch.enabledInHierarchy);
+        var target = launch.parent;
+        Assert.AreSame(target, target.panel.Pick(launch.worldBound.center), "The disabled button must still have a hover target.");
+        using (var enter = PointerEnterEvent.GetPooled())
+        {
+            enter.target = target;
+            target.SendEvent(enter);
+        }
+        Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        StringAssert.Contains(message, hint.text);
+    }
+
+    [UnityTest]
+    public IEnumerator LocalLaunchShowsBlockerOnlyOnHoverAndRecovers()
+    {
+        Get<NativeMainMenu>("nativeMainMenu").ScreenRoot.style.display = DisplayStyle.None;
+        Call("ShowLobby");
+        var setup = Get<NativeLobbyConfiguration>("lobbySetup");
+        setup.Participants.Clear();
+        Call("RebuildRoster");
+        yield return Capture("local-launch-blocked-idle");
+        var launch = Get<Button>("launchButton");
+        var hint = Get<Label>("lobbyStatus");
+        CheckLaunchHint(launch, hint, "не менее двух участников");
+        Call("LaunchLobbyMatch");
+        Assert.False(Get<bool>("preparing"));
+        yield return Capture("local-launch-blocked-hovered");
+
+        setup.Participants.Add(new NativeLobbyParticipant { Team = 1, Color = 0 });
+        setup.Participants.Add(new NativeLobbyParticipant { Team = 2, Color = 1 });
+        Call("RefreshLobbyValidation");
+        Assert.True(launch.enabledInHierarchy);
+        Assert.That(hint.style.display.value, Is.EqualTo(DisplayStyle.None));
+        Assert.IsEmpty(hint.text);
+    }
+
+    [UnityTest]
+    public IEnumerator GuestRoomActionsFitTheirPanelsAndShowTheHostMode()
+    {
+        Call("ShowLanRoom", "Сетевая комната", false);
+        var room = new LanRoomState {
+            Name = "Сетевая комната", MapKey = "moss", Map = MossHighlandMap.DisplayName, Capacity = 4,
+            Revision = 1, Domination = true,
+            Roster = new[] {
+                new LanLobbySeat { Id = 1, Player = new LanStartSeat { Human = true, Name = "Хост", Team = 1 } },
+                new LanLobbySeat { Id = 2, LocalControl = 0, CanWatch = true,
+                    Player = new LanStartSeat { Human = true, Name = "Гость", Team = 2, Color = 1 } }
+            }
+        };
+        Call("PaintLanRoom", room, false);
+        var screen = Get<VisualElement>("lanScreen");
+        var join = screen.Q<Button>("lan-join-local");
+        var bot = screen.Q<Button>("lan-add-bot");
+        var start = screen.Q<Button>("lan-start");
+        var chat = screen.Q("lan-room-chat");
+        var map = screen.Q(className: "match-menu-sidebar");
+        var mode = screen.Q<Button>("lobby-match-mode");
+        yield return Capture("lan-guest-domination");
+
+        Assert.False(bot.enabledInHierarchy);
+        Assert.False(start.enabledInHierarchy);
+        CheckLaunchHint(start, screen.Q<Label>("lan-status"), "Матч запускает хост.");
+        yield return Capture("lan-guest-launch-hint");
+        using (var leave = PointerLeaveEvent.GetPooled())
+        {
+            leave.target = start.parent;
+            start.parent.SendEvent(leave);
+        }
+        Assert.False(mode.enabledInHierarchy);
+        Assert.IsNull(bot.Q<NativeControllerGlyph>());
+        Assert.IsNull(start.Q<NativeControllerGlyph>());
+        Assert.That(mode.Q<Label>().text, Is.EqualTo("Доминирование"));
+        Assert.True(mode.Q("lobby-mode-switch").ClassListContains("lobby-mode-switch--active"));
+        Assert.That(start.resolvedStyle.backgroundColor, Is.EqualTo(bot.resolvedStyle.backgroundColor));
+        Assert.That(mode.resolvedStyle.color.r, Is.GreaterThan(bot.resolvedStyle.color.r));
+        Assert.That(join.worldBound.xMin, Is.EqualTo(chat.worldBound.xMin).Within(1));
+        Assert.That(mode.worldBound.xMax, Is.EqualTo(chat.worldBound.xMax).Within(1));
+        Assert.That(bot.layout.width, Is.EqualTo(join.layout.width).Within(1));
+        Assert.That(mode.layout.width, Is.EqualTo(join.layout.width).Within(1));
+        Assert.That(start.worldBound.xMin, Is.EqualTo(map.worldBound.xMin).Within(1));
+        Assert.That(start.worldBound.xMax, Is.EqualTo(map.worldBound.xMax).Within(1));
+        Assert.That(screen.Q("lan-team-1").worldBound.xMin, Is.EqualTo(screen.Q("lan-team-2").worldBound.xMin).Within(1));
+
+        room.Domination = false;
+        room.Revision++;
+        Call("PaintLanRoom", room, false);
+        root.style.width = 760;
+        yield return Capture("lan-guest-elimination-stacked");
+        mode = screen.Q<Button>("lobby-match-mode");
+        Assert.False(mode.enabledInHierarchy);
+        Assert.That(mode.Q<Label>().text, Is.EqualTo("Уничтожение"));
+        Assert.False(mode.Q("lobby-mode-switch").ClassListContains("lobby-mode-switch--active"));
+        Assert.That(start.worldBound.xMin, Is.EqualTo(map.worldBound.xMin).Within(1));
+        Assert.That(start.worldBound.xMax, Is.EqualTo(map.worldBound.xMax).Within(1));
+        var hostRemove = screen.Q<Button>("lan-seat-remove-1");
+        var guestRemove = screen.Q<Button>("lan-seat-remove-2");
+        Assert.That(hostRemove.worldBound.xMax, Is.EqualTo(guestRemove.worldBound.xMax).Within(1));
+        Assert.That(hostRemove.worldBound.center.y, Is.EqualTo(screen.Q("lan-pad-rebind--1").worldBound.center.y).Within(1));
+        Assert.That(screen.Q("lan-map-choice").layout.height, Is.LessThan(60));
+
+        root.style.width = 520;
+        yield return Capture("lan-guest-narrow");
+        foreach (var action in new[] { join, bot, mode })
+        {
+            Assert.That(action.worldBound.xMin, Is.EqualTo(chat.worldBound.xMin).Within(1), action.name);
+            Assert.That(action.worldBound.xMax, Is.EqualTo(chat.worldBound.xMax).Within(1), action.name);
+        }
+        Assert.That(mode.worldBound.yMin, Is.GreaterThanOrEqualTo(bot.worldBound.yMax - 1));
+        Assert.That(start.worldBound.yMax, Is.LessThanOrEqualTo(root.worldBound.yMax));
+    }
+
+    [UnityTest]
+    public IEnumerator GuestCanOpenOnlyEditableRoomDropdowns()
+    {
+        Call("ShowLanRoom", "Сетевая комната", false);
+        Set("lanKeyboardControl", 0);
+        var room = new LanRoomState {
+            Name = "Сетевая комната", MapKey = "moss", Map = MossHighlandMap.DisplayName, Capacity = 4,
+            Revision = 1,
+            Roster = new[] {
+                new LanLobbySeat { Id = 1, Player = new LanStartSeat { Human = true, Name = "Хост", Team = 1 } },
+                new LanLobbySeat { Id = 2, LocalControl = 0, CanWatch = true,
+                    Player = new LanStartSeat { Human = true, Name = "Гость", Team = 2, Color = 1 } },
+                new LanLobbySeat { Id = 3, Player = new LanStartSeat { Team = 1, Color = 2, HealthBonusPercent = 25 } },
+                new LanLobbySeat { Id = 4, Player = new LanStartSeat { Human = true, Name = "Зритель", Team = 0 } }
+            }
+        };
+        Call("PaintLanRoom", room, false);
+        yield return Capture("lan-guest-read-only-fields");
+        var screen = Get<VisualElement>("lanScreen");
+        var navigation = Get<NativeMenuNavigation>("menuNavigation");
+        void Press(DropdownField field)
+        {
+            var input = field.Q(className: DropdownField.inputUssClassName);
+            var mouse = new Event { type = EventType.MouseDown, button = 0, mousePosition = input.worldBound.center };
+            using var press = PointerDownEvent.GetPooled(mouse);
+            press.target = input;
+            input.SendEvent(press);
+        }
+
+        foreach (var name in new[] { "lan-map-choice", "lan-team-1", "lan-team-3", "lan-team-4",
+            "lan-health-1", "lan-health-2", "lan-health-3", "lan-difficulty-3", "lan-pad-rebind--1" })
+        {
+            var field = screen.Q<DropdownField>(name);
+            Assert.NotNull(field, name);
+            Assert.False(field.enabledInHierarchy, name);
+            Assert.False(navigation.Controls().Contains(field), name);
+            Assert.That(field.Q(className: "unity-base-popup-field__arrow").resolvedStyle.visibility,
+                Is.EqualTo(Visibility.Hidden), name);
+            Press(field);
+            Assert.IsNull(root.Q("menu-dropdown-overlay"), name);
+            navigation.ActivateElement(field);
+            Assert.IsNull(root.Q("menu-dropdown-overlay"), name);
+        }
+        Assert.That(screen.Q<DropdownField>("lan-map-choice").value, Is.EqualTo(room.Map));
+        Assert.That(screen.Q<DropdownField>("lan-health-3").value, Is.EqualTo("HP +25%"));
+        Assert.False(screen.Q<Button>("lan-color-trigger-1").enabledInHierarchy);
+
+        var team = screen.Q<DropdownField>("lan-team-2");
+        Assert.That(team.Q(className: "unity-base-popup-field__arrow").resolvedStyle.visibility,
+            Is.EqualTo(Visibility.Visible));
+        foreach (var field in new[] { team, screen.Q<DropdownField>("lan-pad-rebind-0") })
+        {
+            Assert.True(navigation.Controls().Contains(field), field.name);
+            Press(field);
+            Assert.NotNull(root.Q("menu-dropdown-overlay"), field.name);
+            yield return null;
+            yield return null;
+            var popup = root.Q(className: "menu-dropdown-popup");
+            if (field == team) Assert.Less(popup.worldBound.width, team.worldBound.width);
+            foreach (var label in popup.Query<Label>(className: "unity-base-dropdown__label").ToList())
+            {
+                float textWidth = label.MeasureTextSize(label.text, 0, VisualElement.MeasureMode.Undefined,
+                    0, VisualElement.MeasureMode.Undefined).x;
+                Assert.That(label.contentRect.width + 0.5f, Is.GreaterThanOrEqualTo(textWidth), label.text);
+            }
+            if (field == team)
+            {
+                Color RowColor(int index) => popup.Q<Button>("menu-dropdown-option-" + index).resolvedStyle.backgroundColor;
+                Assert.That(RowColor(2), Is.EqualTo(RowColor(0)));
+                Assert.That(RowColor(3), Is.Not.EqualTo(RowColor(2)));
+                Assert.That(RowColor(1), Is.Not.EqualTo(RowColor(3)), "The selected team remains highlighted.");
+                yield return Capture("lan-guest-own-team-open");
+            }
+            navigation.Back();
+            Assert.IsNull(root.Q("menu-dropdown-overlay"), field.name);
+        }
+    }
+
     [UnityTest] public IEnumerator MatchScreensShareCompactRowsAndPreserveSelection()
     {
         yield return null;
@@ -460,9 +652,27 @@ public sealed class MatchMenuLayoutTests
         if (string.IsNullOrEmpty(PlayerPrefs.GetString("last-match-map")))
             Assert.That(lanHost.Room.MapKey, Is.EqualTo("crossings"), "First available map on a fresh client");
         Assert.That(lanHost.Room.Map, Does.EndWith("(" + lanHost.Room.Capacity + ")"));
+        var startHint = Get<Label>("lanStatus");
+        var networkStart = Get<Button>("lanStart");
+        yield return Capture("lan-host-missing-participant");
+        CheckLaunchHint(networkStart, startHint, "не менее двух участников");
+        yield return Capture("lan-host-launch-hint");
         Assert.True(lanHost.AddBot());
         Call("PaintLanRoom", lanHost.Room, true);
         yield return Capture("room");
+        Assert.True(networkStart.enabledSelf);
+        Assert.IsEmpty(startHint.text);
+        var botSeat = lanHost.Room.Roster.Single(row => !row.Player.Human);
+        int hostTeam = lanHost.Room.Roster.Single(row => row.LocalControl == 0).Player.Team;
+        root.Q<DropdownField>("lan-team-" + botSeat.Id).index = hostTeam - 1;
+        Call("PaintLanRoom", lanHost.Room, true);
+        Assert.False(networkStart.enabledSelf);
+        Assert.IsNotEmpty(startHint.text);
+        Call("BeginLanHostMatch");
+        Assert.False(lanHost.CountingDown);
+        root.Q<DropdownField>("lan-team-" + botSeat.Id).index = botSeat.Player.Team - 1;
+        Call("PaintLanRoom", lanHost.Room, true);
+        Assert.True(networkStart.enabledSelf);
         int hostId = lanHost.Room.Roster.Single(row => row.LocalControl == 0).Id;
         root.Q<DropdownField>("lan-team-" + hostId).value = "Зритель";
         Call("PaintLanRoom", lanHost.Room, true);

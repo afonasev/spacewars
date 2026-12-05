@@ -103,9 +103,9 @@ func TestPanoramaReleaseHighlightAndProgress(t *testing.T) {
 	}
 }
 
-func TestLauncherHostPersistentAndCloseDuringPlayer(t *testing.T) {
-	for _, closePlaying := range []bool{false, true} {
-		t.Run(map[bool]string{false: "return-and-replay", true: "close-during-player"}[closePlaying], func(t *testing.T) {
+func TestLauncherClosesOnReadinessAndLetsPlayerExitNormally(t *testing.T) {
+	for _, scenario := range []string{"ordinary", "close-during-startup", "retry-before-readiness"} {
+		t.Run(scenario, func(t *testing.T) {
 			oldLauncher, oldDiscover, oldChannel, oldKey := launcherForHost, discoverForHost, channel, publicKey
 			defer func() {
 				launcherForHost = oldLauncher
@@ -116,21 +116,28 @@ func TestLauncherHostPersistentAndCloseDuringPlayer(t *testing.T) {
 			channel = "test"
 			root := t.TempDir()
 			t.Setenv("SPACEWARS_LAUNCHER_FIXTURE", root)
+			t.Setenv("SPACEWARS_LAUNCHER_SCENARIO", scenario)
 			base, _ := os.UserCacheDir()
 			defer os.RemoveAll(filepath.Join(base, "Spacewars", storeNamespace(), digest([]byte(root))))
 			pub, key, _ := ed25519.GenerateKey(rand.Reader)
 			publicKey = base64.StdEncoding.EncodeToString(pub)
 			script := []byte(`#!/usr/bin/env python3
-import os,pathlib,urllib.request,time
+import os,pathlib,sys,urllib.request,time
 p=pathlib.Path(os.environ['SPACEWARS_LAUNCHER_FIXTURE'])
 count=p/'count'; n=int(count.read_text())+1 if count.exists() else 1;count.write_text(str(n))
+if n==1 and os.environ['SPACEWARS_LAUNCHER_SCENARIO']=='retry-before-readiness':sys.exit(1)
+(p/'started').touch()
+def await_file(name):
+ for _ in range(500):
+  if (p/name).exists():return
+  time.sleep(.01)
+ raise RuntimeError('fixture timeout: '+name)
+await_file('allow-ready')
 r=urllib.request.Request(os.environ['SPACEWARS_UPDATE_ENDPOINT']+'/ready',method='POST',headers={'Authorization':'Bearer '+os.environ['SPACEWARS_UPDATE_TOKEN']})
 urllib.request.urlopen(r).read()
-for i in range(500):
- if (p/('exit-'+str(n))).exists():break
- time.sleep(.01)
-else:raise RuntimeError('fixture timeout')
-(p/('exited-'+str(n))).write_text('normal')
+(p/'ready').touch()
+await_file('exit')
+(p/'exited').touch()
 `)
 			m := sample()
 			m.Platform = platformID()
@@ -144,76 +151,98 @@ else:raise RuntimeError('fixture timeout')
 			atomicJSON(filepath.Join(root, "active.json"), Active{ID: m.ID})
 			discoverForHost = func(string) ([]byte, Manifest, error) { return nil, Manifest{}, errors.New("offline fixture") }
 			driver := `import sys,json,pathlib,os
-p=pathlib.Path(os.environ['SPACEWARS_LAUNCHER_FIXTURE']); phase=0; frames=0
-for line in sys.stdin:
- s=json.loads(line); frames+=1
- if phase==0 and frames>=2:
-  assert not (p/'count').exists(), 'Player started without Play'
-  print('play',flush=True);phase=1
- elif phase==1 and s['busy']:
-  print('play',flush=True);print('secondary',flush=True)
-  (p/'exit-1').write_text('exit');phase=2
- elif phase==2 and not s['busy']:
-  assert (p/'exited-1').exists()
-  assert (p/'count').read_text()=='1', 'duplicate Player'
-  print('play',flush=True);phase=3
- elif phase==3 and s['busy']:
-  (p/'exit-2').write_text('exit');phase=4
- elif phase==4 and not s['busy']:
-  assert (p/'exited-2').exists();(p/'view-ok').write_text('ok');break
-`
-			if closePlaying {
-				driver = `import sys,json,pathlib,os
-p=pathlib.Path(os.environ['SPACEWARS_LAUNCHER_FIXTURE']);phase=0
+p=pathlib.Path(os.environ['SPACEWARS_LAUNCHER_FIXTURE']); scenario=os.environ['SPACEWARS_LAUNCHER_SCENARIO']; phase=0
 for line in sys.stdin:
  s=json.loads(line)
- if phase==0: print('play',flush=True);phase=1
- elif s['busy'] and (p/'count').exists():
-  (p/'view-ok').write_text('closed while running');break
+ if phase==0:
+  assert not (p/'count').exists(), 'Player started without Play'
+  print('play',flush=True);phase=1
+ elif phase==1 and scenario=='retry-before-readiness' and not s['busy'] and s['message'].startswith('Игра завершилась с ошибкой'):
+  assert (p/'count').read_text()=='1'
+  (p/'retry-offered').touch();print('play',flush=True);phase=2
+ elif s['busy'] and (p/'started').exists():
+  (p/'view-during-startup').touch()
+  if scenario=='close-during-startup':break
+  if scenario=='ordinary' and phase==1:
+   print('play',flush=True);print('secondary',flush=True);phase=2
+ elif (p/'exited').exists():break
+(p/'view-closed').touch()
 `
-			}
 			launcherForHost = func(string) (*desktopLauncher, error) {
 				return startLauncherCommand(exec.Command("python3", "-u", "-c", driver))
 			}
-			done := make(chan error, 1)
-			go func() { done <- host(root, filepath.Join(release, "UpdateHost")) }()
-			if closePlaying {
-				deadline := time.After(5 * time.Second)
+			done := make(chan struct{})
+			var hostErr error
+			go func() {
+				hostErr = host(root, filepath.Join(release, "UpdateHost"))
+				close(done)
+			}()
+			mark := func(name string) {
+				if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
+					t.Error(err)
+				}
+			}
+			defer func() {
+				mark("allow-ready")
+				mark("exit")
+				select {
+				case <-done:
+				case <-time.After(8 * time.Second):
+					t.Error("host timeout")
+				}
+			}()
+			await := func(name string) {
+				deadline := time.NewTimer(5 * time.Second)
+				defer deadline.Stop()
 				for {
-					if _, err := os.Stat(filepath.Join(root, "view-ok")); err == nil {
-						break
+					if _, err := os.Stat(filepath.Join(root, name)); err == nil {
+						return
 					}
 					select {
-					case err := <-done:
-						t.Fatalf("host exited during Player: %v", err)
-					case <-deadline:
-						t.Fatal("view fixture timed out")
-					default:
-						time.Sleep(10 * time.Millisecond)
+					case <-done:
+						t.Fatalf("host exited before %s: %v", name, hostErr)
+					case <-deadline.C:
+						t.Fatalf("fixture did not reach %s", name)
+					case <-time.After(10 * time.Millisecond):
 					}
 				}
-				select {
-				case err := <-done:
-					t.Fatalf("closing launcher terminated Player: %v", err)
-				case <-time.After(100 * time.Millisecond):
-				}
-				os.WriteFile(filepath.Join(root, "exit-1"), []byte("exit"), 0600)
 			}
+			await("view-during-startup")
+			if scenario == "close-during-startup" {
+				await("view-closed")
+			} else if _, err := os.Stat(filepath.Join(root, "view-closed")); err == nil {
+				t.Fatal("launcher closed before Player readiness")
+			}
+			mark("allow-ready")
+			await("ready")
+			await("view-closed")
 			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
+			case <-done:
+				t.Fatalf("closing the launcher terminated Player: %v", hostErr)
+			default:
+			}
+			mark("exit")
+			select {
+			case <-done:
+				if hostErr != nil {
+					t.Fatal(hostErr)
 				}
 			case <-time.After(8 * time.Second):
-				t.Fatal("host timeout")
+				t.Fatal("normal Player exit did not finish the host")
 			}
-			if _, err := os.Stat(filepath.Join(root, "view-ok")); err != nil {
-				t.Fatal("view assertions failed", err)
+			if _, err := os.Stat(filepath.Join(root, "exited")); err != nil {
+				t.Fatal("Player did not exit normally", err)
 			}
-			if closePlaying {
-				if _, err := os.Stat(filepath.Join(root, "exited-1")); err != nil {
-					t.Fatal("Player did not exit normally")
+			count, err := os.ReadFile(filepath.Join(root, "count"))
+			want := "1"
+			if scenario == "retry-before-readiness" {
+				want = "2"
+				if _, err := os.Stat(filepath.Join(root, "retry-offered")); err != nil {
+					t.Fatal("launch failure did not leave the Play action available", err)
 				}
+			}
+			if err != nil || string(count) != want {
+				t.Fatalf("Player launches: got %q, want %s: %v", count, want, err)
 			}
 		})
 	}

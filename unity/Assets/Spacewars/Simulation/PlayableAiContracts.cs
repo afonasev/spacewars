@@ -68,7 +68,6 @@ namespace Spacewars.Simulation
                 entities.Any(e=>e.Id==s.TargetId&&e.Owner==owner&&e.Health>0)).ToArray();
             ObservedHostileImpacts=Array.AsReadOnly(snapshot.Projectiles.Where(shot=>IsHostile(shot.Faction)&&shot.Kind==PlayableEntityKind.Shkval&&
                 shot.Marker!=null&&Vision?.IsVisible(shot.Marker.Position)==true).Select(shot=>shot.Marker).ToArray());
-            VisibleWrecks=Array.AsReadOnly(snapshot.Wrecks.Where(w=>w.Blocks(snapshot.Tick)&&Vision?.IsVisible(w.Position)==true).ToArray());
             ownCenterDamage=snapshot.OwnCenterDamage.Where(x=>x.Owner==owner&&x.Generation==snapshot.Generation&&x.Tick<=snapshot.Tick&&x.Damage>0&&snapshot.Buildings.Any(b=>b.Id==x.CenterId&&b.Owner==owner&&b.Health>0&&b.Phase!=ConstructionPhase.Pending&&(b.Kind==PlayableBuildingKind.Headquarters||b.Kind==PlayableBuildingKind.Outpost))&&entities.Any(e=>e.Id==x.AttackerId&&snapshot.IsHostile(e.Owner)&&e.Health>0)).Select(x=>x.Copy()).ToArray();
             var territorialPositions=snapshot.RouteProofs.Any(r=>r.Kind==PlayableRouteTargetKind.TerritorialPosition)?
                 PlayableTerritorialPositions.Known(snapshot.ActiveProfile,Vision==null?null:(Func<NavPoint,bool>)Vision.IsDiscovered,
@@ -89,7 +88,6 @@ namespace Spacewars.Simulation
             sites=snapshot.Sites.ToArray(); impacts=snapshot.Impacts.ToArray();researchAvailability=snapshot.ResearchAvailability.ToArray();publicScoutObjectives=snapshot.PublicScoutObjectives.ToArray();
         }
         private static double AiTerritoryDistance(NavPoint a,NavPoint b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));
-        internal IReadOnlyList<PlayableWreckSnapshot> VisibleWrecks{get;}
         internal IReadOnlyList<PlayableImpactMarker> ObservedHostileImpacts{get;}
         public IReadOnlyList<PlayableProjectileSnapshot> ObservedHostileShots=>Array.AsReadOnly(projectiles);
         public Ai.AiDifficulty Difficulty{get;}

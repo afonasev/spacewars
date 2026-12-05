@@ -35,15 +35,17 @@ namespace Spacewars.Presentation
         private PlayableRuntime CreateLobbyRuntime(long nextGeneration)
         {
             EnsureBalanceStore();
+            // The lobby attaches replay capture before releasing match time, including on a restart.
+            bool startPaused = preparing || restarting;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-splitScreenPerformanceEvidence")>=0)
-                return PlayableRuntime.CreateSplitScreenPerformanceMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:balanceStore.ActiveAiProfile,unitsPerSeat:SplitScaleRequested?SplitScaleArgument("-splitScaleUnits",20):50,allowAi:SplitScaleRequested);
+                return PlayableRuntime.CreateSplitScreenPerformanceMatch(profile,nextGeneration,matchSetup,startPaused:startPaused,aiProfile:balanceStore.ActiveAiProfile,unitsPerSeat:SplitScaleRequested?SplitScaleArgument("-splitScaleUnits",20):50,allowAi:SplitScaleRequested);
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-smallFivePerformanceEvidence")>=0)
-                return PlayableRuntime.CreateSmallFivePerformanceMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:balanceStore.ActiveAiProfile);
+                return PlayableRuntime.CreateSmallFivePerformanceMatch(profile,nextGeneration,matchSetup,startPaused:startPaused,aiProfile:balanceStore.ActiveAiProfile);
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-eightPlayerPerformanceEvidence")>=0)
-                return PlayableRuntime.CreateEightPlayerPerformanceMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:balanceStore.ActiveAiProfile);
+                return PlayableRuntime.CreateEightPlayerPerformanceMatch(profile,nextGeneration,matchSetup,startPaused:startPaused,aiProfile:balanceStore.ActiveAiProfile);
 #endif
-            var next=PlayableRuntime.CreateLobbyMatch(profile,nextGeneration,matchSetup,startPaused:preparing,aiProfile:lanHost!=null?balanceStore.ReleasedAiProfile:balanceStore.ActiveAiProfile);
+            var next=PlayableRuntime.CreateLobbyMatch(profile,nextGeneration,matchSetup,startPaused:startPaused,aiProfile:lanHost!=null?balanceStore.ReleasedAiProfile:balanceStore.ActiveAiProfile);
             bool releaseProfile = balanceStore.MatchesPackagedRelease(profile, next.NativeAiProfile);
             string profileLabel = releaseProfile
                 ? $"Релизный профиль {NativeBalanceStore.DefaultId}, версия {profile.Revision}"
@@ -55,11 +57,6 @@ namespace Spacewars.Presentation
                 var loadingProfile = loadingScreen.Q<Label>("loading-profile");
                 loadingProfile.text = profileLabel;
                 loadingProfile.style.display = DisplayStyle.Flex;
-            }
-            if (!preparing)
-            {
-                StartLocalReplayCapture(next);
-                ActivateLobbyTelemetry(next);
             }
             // Restart repeats this match's resolved corner layout; a new lobby launch may draw a new seed.
             if(profile.AuthoredMap is ThreeCrossingsMap || profile.AuthoredMap is ThermalRiftMap || profile.AuthoredMap is NereidaMap)matchSetup=next.LobbyConfiguration;

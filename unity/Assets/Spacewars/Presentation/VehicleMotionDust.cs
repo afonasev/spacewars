@@ -130,7 +130,8 @@ namespace Spacewars.Presentation
                 var contact = rear + side * (radius * lateral);
                 var point = new NavPoint(contact.x, contact.z);
                 var surface = DustSurface(point, unit.Location);
-                if (surface != GroundTrailSurfaceKind.Sand && surface != GroundTrailSurfaceKind.Salt) continue;
+                if (surface != GroundTrailSurfaceKind.Sand && surface != GroundTrailSurfaceKind.Salt &&
+                    surface != GroundTrailSurfaceKind.Slag) continue;
                 if (view.Vision != null && !view.Vision.IsVisible(point)) continue;
                 contact.y = unit.Location.HasValue ? PointOnSurface(new NavLocation(point, unit.Location.Value.SurfaceId)).y : Point(point).y;
                 EmitDust(contact, direction, radius, distance, relativeSpeed, dryness, surface, seed);

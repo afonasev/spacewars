@@ -10,6 +10,8 @@ namespace Spacewars.Runtime
     {
         internal const string AlliedOrderSource = "allied-player-order";
         private const int AlliedOrderMarker = 0x414C4F31;
+        private const int ReinforcingAlliedOrderMarker = 0x414C4F32;
+        private const long AlliedRecruitmentInterval = 30;
         private const long AttackQuietTicks = 30 * 30;
 
         private sealed class AlliedAssignment
@@ -21,7 +23,7 @@ namespace Spacewars.Runtime
             internal AlliedDefenseDuration Duration;
             internal NavPoint Point;
             internal int[] Members;
-            internal bool Arrived;
+            internal bool Arrived, Reinforcing;
             internal long? Deadline;
 
             internal PlayableAlliedOrder View() =>
@@ -81,8 +83,11 @@ namespace Spacewars.Runtime
                 var old = alliedAssignments.Find(a => a.Id == command.ProductionOrderId && !Hostile(author, a.Bot));
                 if (old == null) return PlayableCommandStatus.InvalidTarget;
                 if (command.Kind == PlayableCommandKind.MoveAlliedOrder)
-                    return command.Target.Equals(old.Point) ? PlayableCommandStatus.InvalidTarget :
+                {
+                    if (command.Target.Equals(old.Point)) return PlayableCommandStatus.InvalidTarget;
+                    return old.Reinforcing ? IssueReinforcingAlliedOrder(old.Bot, old.Kind, command.Target, out message) :
                         IssueAlliedOrder(old.Bot, old.Kind, old.Forces, old.Duration, command.Target, old, out message);
+                }
 
                 if (!TryStopAlliedMembers(old, Array.Empty<int>())) return PlayableCommandStatus.Rejected;
                 alliedAssignments.Remove(old);
@@ -100,7 +105,9 @@ namespace Spacewars.Runtime
                 return PlayableCommandStatus.InvalidTarget;
 
             var kind = command.Kind == PlayableCommandKind.AlliedAttack ? TeamSignalKind.Attack : TeamSignalKind.Defend;
-            if (kind == TeamSignalKind.Attack && duration != AlliedDefenseDuration.Permanent)
+            bool reinforcing = command.SlotId == PlayableAlliedOrder.ReinforcingOrder;
+            if (reinforcing ? forces != AlliedOrderForces.MainArmy || duration != AlliedDefenseDuration.FiveMinutes :
+                command.SlotId != 0 || kind == TeamSignalKind.Attack && duration != AlliedDefenseDuration.Permanent)
                 return PlayableCommandStatus.InvalidTarget;
 
             var bots = Owners.Where(bot => bot != author && !Hostile(author, bot) && !eliminated.Contains(bot) &&
@@ -118,6 +125,11 @@ namespace Spacewars.Runtime
             bool accepted = false;
             foreach (var bot in bots)
             {
+                if (reinforcing)
+                {
+                    accepted |= IssueReinforcingAlliedOrder(bot, kind, command.Target, out message) == PlayableCommandStatus.Applied;
+                    continue;
+                }
                 var previous = forces == AlliedOrderForces.FreeGroup ? null :
                     alliedAssignments.Find(a => a.Bot == bot && a.Forces != AlliedOrderForces.FreeGroup);
                 var result = IssueAlliedOrder(bot, kind, forces, duration, command.Target, previous, out message);
@@ -131,6 +143,88 @@ namespace Spacewars.Runtime
         private bool ValidAlliedPoint(NavPoint point) =>
             !double.IsNaN(point.X) && !double.IsNaN(point.Z) &&
             Math.Abs(point.X) <= profile.ArenaHalfExtent && Math.Abs(point.Z) <= profile.ArenaHalfExtent;
+
+        private PlayableCommandStatus IssueReinforcingAlliedOrder(PlayableOwner bot, TeamSignalKind kind,
+            NavPoint point, out string message)
+        {
+            message = null;
+            if (!ValidAlliedPoint(point) || eliminated.Contains(bot)) return PlayableCommandStatus.InvalidTarget;
+
+            var previous = alliedAssignments.Where(order => order.Bot == bot).ToArray();
+            var assignment = new AlliedAssignment
+            {
+                Id = nextAlliedOrderId,
+                Bot = bot,
+                Kind = kind,
+                Forces = AlliedOrderForces.MainArmy,
+                Duration = AlliedDefenseDuration.FiveMinutes,
+                Point = point,
+                Reinforcing = true,
+                Deadline = Tick + PlayableAlliedOrder.Seconds(AlliedDefenseDuration.FiveMinutes) * 30L,
+                Members = Array.Empty<int>()
+            };
+            var outcome = RecruitAlliedMembers(assignment, out message);
+            if (outcome != PlayableCommandStatus.Applied) return outcome;
+
+            nextAlliedOrderId++;
+            foreach (var old in previous)
+            {
+                TryStopAlliedMembers(old, assignment.Members);
+                alliedAssignments.Remove(old);
+            }
+            alliedAssignments.Add(assignment);
+            RefreshAlliedOrderMembers();
+            if (assignment.Members.Length == 0)
+                AlliedOrderMessage(bot, "Приказ принят. Жду свободные войска.", orderId: assignment.Id);
+            else
+                AlliedOrderMessage(bot, "Выдвигаюсь · " + assignment.Members.Length + " ед.", "ally-advance", assignment.Id);
+            return PlayableCommandStatus.Applied;
+        }
+
+        private PlayableCommandStatus RecruitAlliedMembers(AlliedAssignment assignment, out string message)
+        {
+            message = null;
+            var loop = combatExecutionOwners?.Invoke().FirstOrDefault(owner => owner.OwnerId == OwnerName(assignment.Bot));
+            var armies = loop?.ArmyState.Armies ?? Array.Empty<AiArmyState>();
+            var guard = new HashSet<int>(armies.Where(army => army.Role == AiArmyRole.MobileDefense &&
+                army.Phase != AiArmyPhase.Disbanded).SelectMany(army => army.Members));
+            var independent = new HashSet<int>(armies.Where(army => army.Phase != AiArmyPhase.Disbanded &&
+                army.Role is AiArmyRole.Raid or AiArmyRole.Scout or AiArmyRole.Transport or AiArmyRole.Escort)
+                .SelectMany(army => army.Members));
+            var present = new HashSet<int>(assignment.Members);
+            var recruits = units.Values.Where(unit => unit.Owner == assignment.Bot && !present.Contains(unit.Id) &&
+                !guard.Contains(unit.Id) && ReadyForAlliedOrder(unit, independent.Contains(unit.Id)))
+                .Select(unit => unit.Id).OrderBy(id => id).ToArray();
+            if (recruits.Length == 0) return PlayableCommandStatus.Applied;
+
+            long sequence = AllocateAiSequence();
+            var move = new PlayableCommand(navigation.Generation, sequence, OwnerName(assignment.Bot),
+                PlayableCommandKind.AttackMove, recruits, assignment.Point, origin: PlayableOrderOrigin.Ai,
+                source: AlliedOrderSource, jobId: assignment.Id, actionId: assignment.Id);
+            var outcome = ApplyWithStatistics(move, out message, false);
+            if (outcome == PlayableCommandStatus.Applied)
+            {
+                assignment.Sequence = sequence;
+                assignment.Members = assignment.Members.Concat(recruits.Where(id =>
+                    MatchesAlliedOrder(units[id], assignment))).OrderBy(id => id).ToArray();
+                alliedOrderMembers.UnionWith(assignment.Members);
+            }
+            return outcome;
+        }
+
+        private bool ReadyForAlliedOrder(Unit unit, bool independent)
+        {
+            if (unit.Health <= 0 || unit.Kind == PlayableEntityKind.Skat || Materializing(unit) || Frozen(unit) ||
+                nuclearEvacuations.ContainsKey(unit.Id) || !TryActor(unit.Id, out var actor) ||
+                actor.Held && unit.LastOrder?.Origin != PlayableOrderOrigin.Ai)
+                return false;
+
+            bool independentTask = independent || unit.LastOrder?.Source is AiScoutPlanner.Policy or AiExplorerRaid.Policy;
+            return !independentTask || (!actor.Moving && !navigation.IsPending(unit.Id) && unit.Target == 0);
+        }
+
+        private static bool MatchesAlliedOrder(Unit unit, AlliedAssignment assignment) =>
+            unit.LastOrder is { Source: AlliedOrderSource } order && order.JobId == assignment.Id;
 
         private PlayableCommandStatus IssueAlliedOrder(PlayableOwner bot, TeamSignalKind kind, AlliedOrderForces forces,
             AlliedDefenseDuration duration, NavPoint point, AlliedAssignment previous, out string message)
@@ -251,7 +345,8 @@ namespace Spacewars.Runtime
         {
             var members = assignment.Members.Where(id => !keep.Contains(id) &&
                 units.TryGetValue(id, out var unit) && unit.Owner == assignment.Bot &&
-                unit.LastOrder?.Sequence == assignment.Sequence).ToArray();
+                (assignment.Reinforcing ? MatchesAlliedOrder(unit, assignment) :
+                    unit.LastOrder?.Sequence == assignment.Sequence)).ToArray();
             if (members.Length == 0) return true;
             var stop = new PlayableCommand(navigation.Generation, AllocateAiSequence(), OwnerName(assignment.Bot),
                 PlayableCommandKind.Stop, members, origin: PlayableOrderOrigin.Ai,
@@ -272,6 +367,11 @@ namespace Spacewars.Runtime
             for (int index = alliedAssignments.Count - 1; index >= 0; index--)
             {
                 var assignment = alliedAssignments[index];
+                if (assignment.Reinforcing)
+                {
+                    AdvanceReinforcingAlliedOrder(assignment, index);
+                    continue;
+                }
                 var remaining = assignment.Members.Where(id => units.TryGetValue(id, out var u) &&
                     u.Owner == assignment.Bot && u.Health > 0).ToArray();
                 assignment.Members = remaining;
@@ -315,13 +415,35 @@ namespace Spacewars.Runtime
             RefreshAlliedOrderMembers();
         }
 
+        private void AdvanceReinforcingAlliedOrder(AlliedAssignment order, int index)
+        {
+            if (eliminated.Contains(order.Bot) || Outcome != PlayableMatchOutcome.Playing || order.Deadline <= Tick)
+            {
+                if (!eliminated.Contains(order.Bot) && Outcome == PlayableMatchOutcome.Playing)
+                {
+                    TryStopAlliedMembers(order, Array.Empty<int>());
+                    AlliedOrderMessage(order.Bot, "Приказ выполнен.");
+                }
+                alliedAssignments.RemoveAt(index);
+                return;
+            }
+
+            order.Members = order.Members.Where(id => units.TryGetValue(id, out var unit) &&
+                unit.Owner == order.Bot && unit.Health > 0 && MatchesAlliedOrder(unit, order)).ToArray();
+            if (!order.Arrived)
+                order.Arrived = order.Members.Any(id => !navigation.IsPending(id) &&
+                    TryActor(id, out var actor) && actor.Outcome == NavigationOutcome.Arrived);
+            if (Tick % AlliedRecruitmentInterval == 0)
+                RecruitAlliedMembers(order, out _);
+        }
+
         private void AlliedOrderMessage(PlayableOwner bot, string text, string voice = null, long orderId = 0) =>
             alliedOrderLines.Add(new AlliedOrderLine(OwnerName(bot), TeamOf(bot), Tick, text, voice, orderId));
 
         private void WriteAlliedOrders(BinaryWriter writer)
         {
             if (nextAlliedOrderId == 1) return;
-            writer.Write(AlliedOrderMarker);
+            writer.Write(ReinforcingAlliedOrderMarker);
             writer.Write(nextAlliedOrderId);
             writer.Write(alliedAssignments.Count);
             foreach (var order in alliedAssignments)
@@ -334,6 +456,7 @@ namespace Spacewars.Runtime
                 writer.Write((byte)order.Duration);
                 WorldWire.Write(writer, order.Point);
                 writer.Write(order.Arrived);
+                writer.Write(order.Reinforcing);
                 writer.Write(order.Deadline ?? -1);
                 writer.Write(order.Members.Length);
                 foreach (int id in order.Members) writer.Write(id);
@@ -343,10 +466,12 @@ namespace Spacewars.Runtime
         private void ReadAlliedOrders(BinaryReader reader)
         {
             if (reader.BaseStream.Position == reader.BaseStream.Length) return;
-            if (reader.ReadInt32() != AlliedOrderMarker) throw new ArgumentException("Allied order extension.");
+            int marker = reader.ReadInt32();
+            if (marker != AlliedOrderMarker && marker != ReinforcingAlliedOrderMarker)
+                throw new ArgumentException("Allied order extension.");
             nextAlliedOrderId = reader.ReadInt64();
             int count = reader.ReadInt32();
-            if (nextAlliedOrderId < 1 || count < 0 || count > units.Count)
+            if (nextAlliedOrderId < 1 || count < 0 || count > units.Count + (offline?.Roster.Count ?? 0))
                 throw new ArgumentException("Allied order count.");
 
             for (int index = 0; index < count; index++)
@@ -358,17 +483,22 @@ namespace Spacewars.Runtime
                     Duration = (AlliedDefenseDuration)reader.ReadByte(), Point = WorldWire.ReadPoint(reader),
                     Arrived = WorldWire.Boolean(reader)
                 };
+                order.Reinforcing = marker == ReinforcingAlliedOrderMarker && WorldWire.Boolean(reader);
                 long deadline = reader.ReadInt64();
                 if (deadline >= 0) order.Deadline = deadline;
                 int members = reader.ReadInt32();
                 if (offline == null || !HasOwner(order.Bot) || eliminated.Contains(order.Bot) ||
                     offline.Roster[(int)order.Bot].Control != OfflineControl.Ai || order.Id < 1 ||
-                    order.Id >= nextAlliedOrderId || alliedAssignments.Any(a => a.Id == order.Id) || order.Sequence < 1 ||
+                    order.Id >= nextAlliedOrderId || alliedAssignments.Any(a => a.Id == order.Id) || order.Sequence < (order.Reinforcing ? 0 : 1) ||
                     order.Kind is not (TeamSignalKind.Attack or TeamSignalKind.Defend) ||
                     !Enum.IsDefined(typeof(AlliedOrderForces), order.Forces) ||
                     !Enum.IsDefined(typeof(AlliedDefenseDuration), order.Duration) ||
-                    !ValidAlliedPoint(order.Point) || deadline < -1 || !order.Arrived && deadline >= 0 ||
-                    members < 1 || members > units.Count)
+                    !ValidAlliedPoint(order.Point) || deadline < -1 ||
+                    (order.Reinforcing
+                        ? deadline <= Tick || order.Forces != AlliedOrderForces.MainArmy ||
+                            order.Duration != AlliedDefenseDuration.FiveMinutes
+                        : !order.Arrived && deadline >= 0) ||
+                    members < (order.Reinforcing ? 0 : 1) || members > units.Count)
                     throw new ArgumentException("Invalid allied order.");
 
                 order.Members = new int[members];

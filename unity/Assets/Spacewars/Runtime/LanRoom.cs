@@ -1295,7 +1295,7 @@ namespace Spacewars.Runtime
         internal double LostSeconds => LostAt.HasValue ? clock.Elapsed.TotalSeconds - LostAt.Value : 0;
         internal LanPauseState PauseState { get; private set; }
         internal string RoomId => roomId;
-        internal string ReplayAddress => endpoint.Address.ToString();
+        internal string ReplayAddress => InternetMode ? null : endpoint.Address.ToString();
         internal bool CanCommunicateWhileWaiting => LostAt.HasValue && !explicitlyClosed &&
             (internet == null ? direct?.Available == true : InternetCommunicationsReady);
         internal bool CanReconnect => Start != null && link.Closed && !explicitlyClosed;

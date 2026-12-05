@@ -270,6 +270,7 @@ func host(root, exe string) error {
 	}
 	commit := false
 	ready := false
+	playerReady := make(chan struct{})
 	menu := false
 	var downloadCancel context.CancelFunc
 	var downloadDone chan struct{}
@@ -378,7 +379,10 @@ func host(root, exe string) error {
 				http.Error(w, "method", 405)
 				return
 			}
-			ready = true
+			if !ready {
+				ready = true
+				close(playerReady)
+			}
 			menu = true
 			if paused && status.State == "paused" {
 				beginDownload()
@@ -508,6 +512,7 @@ func host(root, exe string) error {
 			mu.Lock()
 			menu = true
 			ready = false
+			playerReady = make(chan struct{})
 			commit = false
 			if paused && status.State == "paused" {
 				beginDownload()
@@ -572,16 +577,27 @@ func host(root, exe string) error {
 		go func() { exit <- game.Wait() }()
 		timer := time.NewTimer(90 * time.Second)
 		var gameErr error
-		select {
-		case gameErr = <-exit:
-		case <-timer.C:
-			mu.Lock()
-			ok := ready
-			mu.Unlock()
-			if !ok {
-				_ = game.Process.Kill()
+		readiness := (<-chan struct{})(playerReady)
+	waitPlayer:
+		for {
+			select {
+			case gameErr = <-exit:
+				break waitPlayer
+			case <-timer.C:
+				mu.Lock()
+				ok := ready
+				mu.Unlock()
+				if !ok {
+					_ = game.Process.Kill()
+				}
+				gameErr = <-exit
+				break waitPlayer
+			case <-readiness:
+				readiness = nil
+				if launcher != nil {
+					launcher.close()
+				}
 			}
-			gameErr = <-exit
 		}
 		timer.Stop()
 		mu.Lock()
@@ -600,9 +616,6 @@ func host(root, exe string) error {
 				}
 				return restartBootstrap(root)
 			}
-			if launcher != nil {
-				return restartBootstrap(root)
-			}
 			return nil
 		}
 		if gameErr != nil && !healthy && hashOK(a.Previous) {
@@ -611,7 +624,7 @@ func host(root, exe string) error {
 			}
 			return restartBootstrap(root)
 		}
-		if launcher == nil {
+		if launcher == nil || healthy {
 			return classifyPlayerExit(healthy, gameErr)
 		}
 		mu.Lock()

@@ -9,7 +9,7 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableWorld
     {
         private readonly HashSet<Vector2> occupiedPadPoints=new();
-        private sealed class PadView { public TerritorySite Site; public int Slot; public MeshRenderer Deck; public GameObject Root,Fill,ReserveBar; public Transform ReserveFill; public Transform[] ReserveDividers; public float ReserveFraction; public Renderer ReserveFillRenderer,ReserveBackground; public Quaternion Facing; public Mesh Mesh; public MeshFilter Surface; public Vector2 Half; public double Progress=double.NaN; public Color Color=Color.clear; }
+        private sealed class PadView { public TerritorySite Site; public int Slot; public PlayableOwner? Owner; public MeshRenderer Deck; public GameObject Root,Fill,ReserveBar; public Transform ReserveFill; public Transform[] ReserveDividers; public float ReserveFraction; public Renderer ReserveFillRenderer,ReserveBackground; public Quaternion Facing; public Mesh Mesh; public MeshFilter Surface; public Vector2 Half; public double Progress=double.NaN; public Color Color=Color.clear; }
         private readonly Dictionary<string,PadView> territoryPads=new Dictionary<string,PadView>();
         private readonly HashSet<int> readyPadSites=new HashSet<int>();
         private readonly Dictionary<string,Vector2> apronModelBounds=new Dictionary<string,Vector2>();
@@ -285,6 +285,7 @@ namespace Spacewars.Presentation
                 var fill=new GameObject("Capture");fill.transform.SetParent(obj.transform,false);var mesh=new Mesh{name="Capture pad fill"};fill.AddComponent<MeshFilter>().sharedMesh=mesh;fill.AddComponent<MeshRenderer>().sharedMaterial=CapturePadMaterial;
                 Layer(obj);pad=new PadView{Site=site,Slot=slot,Deck=surface.GetComponent<MeshRenderer>(),Root=obj,Fill=fill,Facing=facing,Mesh=mesh,Surface=filter,Half=half};territoryPads.Add(key,pad);
             }
+            pad.Owner=owner;
             pad.Facing=facing;pad.Root.transform.rotation=facing;
             if(pad.Half!=half)
             {

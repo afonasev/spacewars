@@ -287,6 +287,8 @@ namespace Spacewars.Presentation
         }
         private bool scanPreviewBlocked;
         private int? scanPreviewCount;
+        private NavPoint[] scanProximityBlockers=Array.Empty<NavPoint>();
+        private (double Clearance, double Footprint, float Width)? scanMinePreview;
         private readonly Label scanCountLabel;
         private NavPoint[] reinforcementPreview;
         private PlayableEntityKind reinforcementKind;
@@ -298,17 +300,21 @@ namespace Spacewars.Presentation
                 reinforcementKind==kind&&reinforcementFootprint==radius&&reinforcementValid==valid)return;
             reinforcementPreview=points;reinforcementKind=kind;reinforcementFootprint=radius;reinforcementValid=valid;MarkDirtyRepaint();
         }
-        private bool nuclearPreview;private string orbitalPreviewReason;
+        private bool nuclearPreview;
         public bool NuclearPreview=>nuclearPreview&&scanPreview.HasValue;
-        public void SetNuclearPreview(bool active,string reason=null)
+        public void SetNuclearPreview(bool active)
         {
-            if(nuclearPreview==active&&orbitalPreviewReason==reason)return;
-            nuclearPreview=active;orbitalPreviewReason=reason;MarkDirtyRepaint();
+            if(nuclearPreview==active)return;
+            nuclearPreview=active;MarkDirtyRepaint();
         }
-        public void SetScanPreview(NavPoint? point,double radius,bool blocked=false,int? count=null)
+        public void SetScanPreview(NavPoint? point,double radius,bool blocked=false,int? count=null,NavPoint[] blockers=null,
+            (double Clearance, double Footprint, float Width)? mine=null)
         {
-            if(scanPreview.Equals(point)&&scanRadius==radius&&scanPreviewBlocked==blocked&&scanPreviewCount==count)return;
-            scanPreview=point;scanRadius=radius;scanPreviewBlocked=blocked;scanPreviewCount=count;
+            blockers??=Array.Empty<NavPoint>();
+            if(scanPreview.Equals(point)&&scanRadius==radius&&scanPreviewBlocked==blocked&&scanPreviewCount==count&&
+                scanMinePreview==mine&&scanProximityBlockers.SequenceEqual(blockers))return;
+            scanPreview=point;scanRadius=radius;scanPreviewBlocked=blocked;scanPreviewCount=count;scanProximityBlockers=blockers;
+            scanMinePreview=mine;
             PositionScanCount();MarkDirtyRepaint();
         }
         private void PositionScanCount()
@@ -541,8 +547,8 @@ namespace Spacewars.Presentation
             float scanWidth=scanLineWidth;
             PlayableBootstrap.DrawScanFaces(ctx,scanTriangles,Point);
             if(scanTriangleLayers!=null)foreach(var layer in scanTriangleLayers)PlayableBootstrap.DrawScanFaces(ctx,layer,Point);
-            foreach(var segment in scanLines)PlayableBootstrap.DrawScanLine(painter,Point(segment.From),Point(segment.To),(float)segment.Opacity,scanWidth);
-            if(scanLineLayers!=null)foreach(var layer in scanLineLayers)foreach(var segment in layer)PlayableBootstrap.DrawScanLine(painter,Point(segment.From),Point(segment.To),(float)segment.Opacity,scanWidth);
+            PlayableBootstrap.DrawScanLines(painter,scanLines,Point,scanWidth);
+            if(scanLineLayers!=null)foreach(var layer in scanLineLayers)PlayableBootstrap.DrawScanLines(painter,layer,Point,scanWidth);
             if(reinforcementPreview!=null)PlayableBootstrap.DrawReinforcementSilhouettes(painter,reinforcementPreview,reinforcementKind,reinforcementFootprint,reinforcementValid,Point,minScreenRadius:3);
             foreach(var target in matrixTargets)
             {
@@ -556,12 +562,20 @@ namespace Spacewars.Presentation
                 painter.strokeColor=PlayableBootstrap.MatrixRingColor(pulse);painter.lineWidth=1.5f;
                 painter.BeginPath();painter.Arc(Point(center),radius,0,360);painter.Stroke();
             }
-            if(scanPreview.HasValue&&(nuclearPreview||scanPreviewBlocked))
-                NuclearTargetArtwork.Draw(ctx,angle=>Point(new NavPoint(scanPreview.Value.X+Math.Cos(angle)*scanRadius,scanPreview.Value.Z+Math.Sin(angle)*scanRadius)),Point(scanPreview.Value),!scanPreviewBlocked,w<NuclearTargetArtwork.Style.mapLabelMinPixels,orbitalPreviewReason,nuclearPreview);
-            if(scanPreview.HasValue&&!nuclearPreview&&!scanPreviewBlocked)for(int i=0;i<128;i++){
+            if(scanPreview.HasValue&&scanMinePreview.HasValue)
+            {
+                var mine=scanMinePreview.Value;
+                PlayableBootstrap.DrawMinePlacementPreview(painter,Point,scanPreview.Value,scanRadius,mine.Clearance,
+                    mine.Footprint,mine.Width,scanPreviewBlocked);
+            }
+            else if(scanPreview.HasValue&&(nuclearPreview||scanPreviewBlocked))
+                NuclearTargetArtwork.Draw(ctx,angle=>Point(new NavPoint(scanPreview.Value.X+Math.Cos(angle)*scanRadius,scanPreview.Value.Z+Math.Sin(angle)*scanRadius)),Point(scanPreview.Value),!scanPreviewBlocked,w<NuclearTargetArtwork.Style.mapLabelMinPixels);
+            else if(scanPreview.HasValue)for(int i=0;i<128;i++){
                 NavPoint At(int step)=>new NavPoint(scanPreview.Value.X+Math.Cos(step*Math.PI/64)*scanRadius,scanPreview.Value.Z+Math.Sin(step*Math.PI/64)*scanRadius);
                 PlayableBootstrap.DrawScanLine(painter,Point(At(i)),Point(At(i+1)),1,scanWidth);
             }
+            foreach(var blocker in scanProximityBlockers)
+                PlayableBootstrap.DrawOrbitalTargetCorners(painter,Point(blocker),RadialCardProfile.Load().labelGap*2,PlayableBootstrap.InvalidOrbitalPreview);
             foreach(var signal in nuclearSignals)
                 if(signal.Center.HasValue)PlayableBootstrap.DrawNuclearGlyph(painter,Point(signal.Center.Value.Position),
                     (float)profile.TeamSignalMapPixels*.55f);

@@ -187,7 +187,7 @@ namespace Spacewars.Tests.EditMode
         }
 
         [Test]
-        public void StartingProfileSkatRepairsThreeHpPerSecondAtSixMetres()
+        public void StartingProfileSkatCosts150AndRepairsFourHpPerSecondAtSixMetres()
         {
             var setup=new ProvingGroundSetup(StartingProfile());
             var d=new PlayableDomain(setup.Profile,813,setup.Configuration());owned.Add(d);
@@ -198,7 +198,8 @@ namespace Spacewars.Tests.EditMode
             Assert.That(d.Apply(new PlayableCommand(813,1,"player-1",PlayableCommandKind.RepairTarget,new[]{drone},
                 targetId:tank),out var message),Is.EqualTo(PlayableCommandStatus.Applied),message);
             Call(d,"AdvanceRepairDrones",1d);
-            Assert.That(Hp(d,tank),Is.EqualTo(93).Within(1e-9));
+            Assert.That(Hp(d,tank),Is.EqualTo(94).Within(1e-9));
+            Assert.That(PlayableUnitRules.Cost(setup.Profile,PlayableEntityKind.Skat),Is.EqualTo(150));
             Assert.That(View(d).Population.Living,Is.EqualTo(setup.Profile.TankPopulationCost+3));
         }
 

@@ -6,6 +6,8 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PlayableWorld
     {
+        private const float SkatVisualModelScale = (float)PlayableUnitRules.SkatModelScale * 1.3f;
+
         // The Skat mesh was authored nose-first along local -Z.
         private static readonly Quaternion SkatModelHalfTurn=Quaternion.AngleAxis(180,Vector3.up);
         private static Quaternion OrientUnitModel(PlayableEntityKind kind,Quaternion pose)=>
@@ -117,7 +119,7 @@ namespace Spacewars.Presentation
             var building = view.Buildings.FirstOrDefault(target => target.Id == drone.TargetId);
             beam.enabled = unit != null || building != null;
             if (!beam.enabled) return;
-            beam.startWidth = beam.endWidth = (float)profile.TurretLaserWidth;
+            beam.startWidth = beam.endWidth = (float)profile.TurretLaserWidth * RepairTowerPresentation.RepairBeamWidthMultiplier;
             float targetHeight = unit != null && PlayableUnitRules.Aircraft(unit.Kind)
                 ? (float)PlayableUnitRules.AircraftBodyHeight(profile, unit.Kind) / 2 : .45f;
             var endpoint = unit != null ? EntityPoint(unit) + Vector3.up * targetHeight :

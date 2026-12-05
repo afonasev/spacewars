@@ -353,6 +353,8 @@ namespace Spacewars.Runtime
             public int Seed;
             [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
             public BotCameraActivity[] CameraActivities;
+            [Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+            public long[] LossCosts;
             public LanOwnerFrame Overview;
             public LanOwnerFrame[] Players;
             public PlayableEntitySnapshot[] Entities;
@@ -461,6 +463,7 @@ namespace Spacewars.Runtime
                 return new MatchReplayFrame
                 {
                     Seed = frame.Overview.Seed, Overview = overview, Players = projected,
+                    LossCosts = frame.LossCosts?.ToArray(),
                     Entities = entityPool.ToArray(), Visions = visionPool.ToArray(), Discovery = discovery,
                     EntityIndices = entityIndices, VisionIndices = visionIndices,
                     GroundTrailRows = compact ? (packer?.Pack(trails) ?? PackTrails(trails)) : null, GroundTrailVisibility = trailVisibility, BattleMarkVisibility=markVisibility,
@@ -737,7 +740,7 @@ namespace Spacewars.Runtime
                 }
                 ReuseSiteLayouts(Overview, previous?.Overview);
                 HydrateRows(Overview, 0);
-                return new PlayableSpectatorFrame(Overview.MaterializeReplay(profile, roster, Seed), players);
+                return new PlayableSpectatorFrame(Overview.MaterializeReplay(profile, roster, Seed), players, LossCosts);
             }
         }
     }

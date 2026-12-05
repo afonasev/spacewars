@@ -46,7 +46,8 @@ namespace Spacewars.Presentation
             if(Navigation==null){Navigation=new NativeMenuNavigation(root);ownsNavigation=true;}
             card=new VisualElement();card.AddToClassList("orbital-main-stack");ScreenRoot.Add(card);
             card.Add(OrbitalTheme.Text("SPACEWARS","orbital-logo"));
-            playButton=OrbitalTheme.Action("В бой!",()=>StartCoroutine(EnterGame()),"main-play",true);card.Add(playButton);
+            playButton = MenuActionIcon.Attach(OrbitalTheme.Action("В бой!", () => StartCoroutine(EnterGame()), "main-play", true), MenuActionIcon.Kind.Sword, TextAnchor.MiddleLeft);
+            card.Add(playButton);
             var campaign=OrbitalTheme.Action("Кампания",OpenCampaign,"main-campaign");
             campaign.style.display=DisplayStyle.None;
             card.Add(campaign);
@@ -56,8 +57,8 @@ namespace Spacewars.Presentation
             if (Replays != null)
                 card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Повторы", Replays, "main-replays"), MenuActionIcon.Kind.Film, TextAnchor.MiddleLeft));
             card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Настройки", OpenSettings, "main-settings"), MenuActionIcon.Kind.Settings, TextAnchor.MiddleLeft));
-            card.Add(OrbitalTheme.Action("Лаборатория геймдизайна",()=>Laboratory?.Invoke(),"main-laboratory"));
-            card.Add(OrbitalTheme.Action("Выйти",()=>Application.Quit(),"main-exit"));
+            card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Лаборатория геймдизайна", () => Laboratory?.Invoke(), "main-laboratory"), MenuActionIcon.Kind.Flask, TextAnchor.MiddleLeft));
+            card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Выйти", () => Application.Quit(), "main-exit"), MenuActionIcon.Kind.Door, TextAnchor.MiddleLeft));
             launchStatus=OrbitalTheme.Text("","orbital-muted");launchStatus.name="main-launch-status";launchStatus.style.whiteSpace=WhiteSpace.Normal;launchStatus.style.display=DisplayStyle.None;card.Add(launchStatus);
             ScreenRoot.RegisterCallback<GeometryChangedEvent>(_=>{
                 bool small=ScreenRoot.resolvedStyle.width<850;card.style.left=Length.Percent(small?8:53);card.style.width=Length.Percent(small?84:40);

@@ -59,7 +59,6 @@ namespace Spacewars.Runtime
                 var point=building.Position;
                 obstacles.Add(new NavObstacle(point.X-radius,point.Z-radius,point.X+radius,point.Z+radius));
             }
-            obstacles.AddRange(o.VisibleWrecks.Select(w=>new NavObstacle(w.Position,w.Radius,w.PhysicalLayer)));
             return new NavGeometry(p.ArenaHalfExtent,obstacles.ToArray(),1);
         }
 

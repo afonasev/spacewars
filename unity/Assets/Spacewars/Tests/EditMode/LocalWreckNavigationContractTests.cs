@@ -39,7 +39,7 @@ namespace Spacewars.Tests.EditMode
             Assert.False(InstalledGeometryCertificateV2.WreckDelta(before,new NavGeometry(16,new[]{a,c},2)),"A removed suffix box is still a static change");
         }
         [TestCase(false), TestCase(true)]
-        public void RemoteWreckLifecycleKeepsRouteIndicesAndCurrentSaveColdContinuation(bool individualRoute)
+        public void RemoteDecorativeWreckKeepsRouteIndicesAndCurrentSaveColdContinuation(bool individualRoute)
         {
             var p=PlayableProfile.Default;var d=new PlayableDomain(p,81,false);var kernel=new CertifiedRouteKernel();PlayableDomain cold=null;
             object Call(string name,params object[] args)=>typeof(PlayableDomain).GetMethod(name,F).Invoke(d,args);
@@ -59,7 +59,6 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreNotEqual(position,actor.Position);
                 position=actor.Position;
                 index=actor.routeIndex;
-                Assert.True((bool)Call("DestroyWreck",dead,PlayableEntityKind.Shkval));
                 Assert.True(d.Geometry.IsFree(default,0),"The wreck must clear immediately.");
                 Assert.True(actor.Moving);
                 Assert.False(d.Navigation.IsPending(mover));
@@ -74,7 +73,7 @@ namespace Spacewars.Tests.EditMode
             }finally{kernel.Clear();d.Navigation.ReleaseCommittedHostRoot();d.DestroyOwnedNavigation();cold?.Navigation.ReleaseCommittedHostRoot();cold?.DestroyOwnedNavigation();Assert.Zero(d.Navigation.PhysicalHostBudget.PhysicalBytes);}
         }
         [TestCase(false), TestCase(true)]
-        public void RemovedBuildingRouteRestoresAndStillChecksNewWreck(bool obstructsRoute)
+        public void RemovedBuildingRouteRestoresAndIgnoresNewDecorativeWreck(bool obstructsRoute)
         {
             const int seed = 7;
             const string binding = "building-removal-contract";
@@ -125,17 +124,9 @@ namespace Spacewars.Tests.EditMode
 
                 kernel.Attach(domain.Navigation.RoutePort);
                 Call("Damage", victim, int.MaxValue);
-                Assert.AreEqual(obstructsRoute, domain.Navigation.IsPending(mover));
-                if (obstructsRoute)
-                {
-                    Assert.False(actor.Moving);
-                    Assert.IsNull(domain.Navigation.InstalledExecutionFor(mover));
-                }
-                else
-                {
-                    Assert.True(actor.Moving);
-                    Assert.AreEqual(request, actor.InstalledRequest);
-                }
+                Assert.False(domain.Navigation.IsPending(mover));
+                Assert.True(actor.Moving);
+                Assert.AreEqual(request, actor.InstalledRequest);
 
                 kernel.Clear();
                 byte[] saved = domain.CaptureWorldBytes(seed, binding);
@@ -195,7 +186,7 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreNotEqual(position,actor.Position,"Existing motion resumes without a route-worker repump.");
             }finally{kernel.Clear();d.Navigation.ReleaseCommittedHostRoot();d.DestroyOwnedNavigation();cold?.Navigation.ReleaseCommittedHostRoot();cold?.DestroyOwnedNavigation();Assert.Zero(d.Navigation.PhysicalHostBudget.PhysicalBytes);}
         }
-        [Test] public void TypedWreckBlocksItsOwnLayerWhileUpperUnitContinuesThroughSameProjection()
+        [Test] public void TypedCircleBlocksItsOwnLayerWhileUpperUnitContinuesThroughSameProjection()
         {
             var map=new StackedRampQualificationMap();var p=NavigationProfile.Default.ForUnit(.42,4,3);
             var g=new NavGeometry(64,new[]{new NavObstacle(new NavPoint(0,4),.72,0)},2);
@@ -209,165 +200,6 @@ namespace Spacewars.Tests.EditMode
             var provider=map.ForGeometry(g,null);
             Assert.True(provider.IsValid(new NavLocation(new NavPoint(0,4),"upper"),new NavClearanceProfile("ground",1,"ground",0,.42)));
             Assert.False(provider.IsValid(new NavLocation(new NavPoint(0,4),"lower"),new NavClearanceProfile("ground",1,"ground",0,.42)));
-        }
-        [Test] public void DeferredGeometrySnapshotOwnsPolygonValuesAndReusesUnchangedStaticShape()
-        {
-            var polygon=new NavPolygon(new[]{new NavPoint(-2,-2),new NavPoint(2,-2),new NavPoint(2,2),new NavPoint(-2,2)});
-            var source=new NavGeometry(16,new[]{new NavObstacle(polygon)},1);
-            var nested=typeof(PlayableDomain).GetNestedType("WreckRouteQueries",BindingFlags.NonPublic);
-            var snapshot=nested.GetMethod("SnapshotPrimitiveGeometry",BindingFlags.NonPublic|BindingFlags.Static);
-            var first=(NavGeometry)snapshot.Invoke(null,new object[]{source,null});
-            Assert.AreNotSame(polygon,first.Obstacles[0].Polygon);Assert.IsNull(first.Obstacles[0].Polygon.StorageRoot);
-            var second=(NavGeometry)snapshot.Invoke(null,new object[]{new NavGeometry(16,source.Obstacles.ToArray(),2),first});
-            Assert.AreSame(first.Obstacles[0].Polygon,second.Obstacles[0].Polygon);Assert.True(first.Obstacles[0].GeometryEquals(source.Obstacles[0]));
-        }
-        [Test] public void LongUnresolvedQueryYieldsToTheNextCurrentOrderAndSurvivesSave()
-        {
-            var data=PlayableProfile.Default.CopyData();data.wreckReconcileCellsPerTick=1;data.wreckResponseTicks=2;var p=PlayableProfile.Create(data);
-            var home=new[]{new NavPoint(-20,-20),new NavPoint(20,-20)};
-            var sites=home.Select((x,i)=>new TerritorySite(i+1,PlayableBuildingKind.Headquarters,x,p)).ToArray();
-            var starts=home.Select((x,i)=>new OfflineStart("fair-start-"+i,i+1,x,new NavPoint(x.X,-10),pin:i+1)).ToArray();
-            var config=new OfflineMatchConfiguration(p,"wreck-fair-fixture","wreck-fair","flat-explicit-walls",7,new[]{new OfflineParticipant("player-1",1,1,OfflineControl.Human),new OfflineParticipant("enemy-1",2,2,OfflineControl.Human)},starts,sites,new[]{new NavObstacle(-2,-p.ArenaHalfExtent,2,p.ArenaHalfExtent)},new double[,]{{0,40},{40,0}});
-            var d=new PlayableDomain(p,81,config);var kernel=new CertifiedRouteKernel();PlayableDomain cold=null;
-            object Call(string name,params object[] args)=>typeof(PlayableDomain).GetMethod(name,F).Invoke(d,args);
-            try{
-                int dead=(int)Call("SpawnUnit",new NavPoint(-14,-8),PlayableOwner.Player,PlayableEntityKind.Tank);Call("Damage",dead,int.MaxValue);
-                int a=(int)Call("SpawnUnit",new NavPoint(-8,0),PlayableOwner.Player,PlayableEntityKind.Tank),b=(int)Call("SpawnUnit",new NavPoint(-12,8),PlayableOwner.Player,PlayableEntityKind.Tank);
-                Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(81,1,"player-1",PlayableCommandKind.Move,new[]{a},new NavPoint(8,0)),out _));
-                Assert.AreEqual(PlayableCommandStatus.Applied,d.Apply(new PlayableCommand(81,2,"player-1",PlayableCommandKind.Move,new[]{b},new NavPoint(12,8)),out _));
-                for(int i=0;i<20000&&d.Navigation.PendingCount>0;i++){kernel.Pump(new PlayableRouteBinding(d.Geometry,p,d.Navigation.Admission,d.Navigation.RoutePort),4);d.Navigation.ApplyResults();}
-                Assert.Zero(d.Navigation.PendingCount);bool secondVisited=false;
-                for(int i=0;i<8;i++){d.Step(1d/30);secondVisited|=(int)typeof(PlayableDomain).GetField("wreckScanCursor",F).GetValue(d)>=3;}
-                Assert.True(secondVisited,"A bounded long query must yield the scan cursor to the second live order.");
-                kernel.Clear();var bytes=d.CaptureWorldBytes(7,"wreck-fair");cold=PlayableDomain.RestoreConfiguredWorldBytes(bytes,p,7,"wreck-fair",config);CollectionAssert.AreEqual(bytes,cold.CaptureWorldBytes(7,"wreck-fair"));
-                foreach(int id in new[]{a,b}){d.Navigation.Crowd.TryGet(id,out var actor);Assert.AreNotEqual(NavigationOutcome.Arrived,actor.Outcome);Assert.NotNull(d.TacticalQueueProjection(id,PlayableOwner.Player));}
-            }finally{kernel.Clear();d.Navigation.ReleaseCommittedHostRoot();d.DestroyOwnedNavigation();cold?.Navigation.ReleaseCommittedHostRoot();cold?.DestroyOwnedNavigation();Assert.Zero(d.Navigation.PhysicalHostBudget.PhysicalBytes);}
-        }
-        [TestCase(true, false, false)]
-        [TestCase(false, false, false)]
-        [TestCase(true, true, false)]
-        [TestCase(true, false, true)]
-        public void WreckScanResumesTwoReadyAttackMovesUnderCompetingSearch(bool clear, bool holdSecond, bool restore)
-        {
-            var data = PlayableProfile.Default.CopyData();
-            data.groundRouteBackend = 1;
-            var profile = PlayableProfile.Create(data, new CrimsonGroveMap());
-            var setup = new NativeLobbyConfiguration { CrimsonGrove = true, HumanPresent = false, HasExplicitSeed = true, ExplicitSeed = 7 };
-            setup.InitializeParticipants();
-            var config = NativeLobbyMatch.Create(profile, setup);
-            var domain = new PlayableDomain(profile, 1, config);
-            var kernel = new CertifiedRouteKernel();
-            var origin = new[] { new NavPoint(15.146020268735851, 25.280605443487858), new NavPoint(11.593266926898465, 22.532503360270994) };
-            var goals = new[] { new NavPoint(40.86294374588255, 46.86666055735599), new NavPoint(39.33968564723362, 45.919818561614115) };
-            const long sequence = 2305843009213695128L;
-            const int removalTick = 115;
-            object Call(string method, params object[] args) => typeof(PlayableDomain).GetMethod(method, F).Invoke(domain, args);
-            int Spawn(NavPoint position, PlayableEntityKind kind) => (int)Call("SpawnUnit", position, PlayableOwner.Player, kind);
-            PlayableRouteBinding Binding() => new PlayableRouteBinding(domain.Geometry, profile, domain.Navigation.Admission, domain.Navigation.RoutePort);
-            PlayableCommand AttackMove(int[] ids, NavPoint target, long seq, int site = 0) =>
-                new PlayableCommand(1, seq, "player-1", PlayableCommandKind.AttackMove, ids, target, siteId:site,
-                    origin:PlayableOrderOrigin.Ai, source:PlayableAiOpeningComposition.SourceIdentity, jobId:1456, actionId:1456);
-            void Deliver()
-            {
-                for (int i = 0; domain.Navigation.PendingCount > 0 && i < 10000; i++)
-                {
-                    kernel.Pump(Binding(), profile.NavigationRequestsPerFrame);
-                    domain.Navigation.ApplyResults();
-                }
-                Assert.Zero(domain.Navigation.PendingCount);
-            }
-            try
-            {
-                var ids = origin.Select(p => Spawn(p, PlayableEntityKind.Tank)).ToArray();
-                var slots = ids.Select((id, i) => new RecordedGroundSlot(0, i, "player-1", 1, id, i + 1, 1, new NavLocation(goals[i], "grove/basin")));
-                // Bind the sampled formation slots, then solve both routes on the real host.
-                using (var assigned = new RecordedGroundReplay(domain, Array.Empty<RecordedGroundRoute>(), slots))
-                {
-                    domain.GroundReplay = assigned;
-                    Assert.AreEqual(PlayableCommandStatus.Applied, domain.Apply(AttackMove(ids, new NavPoint(39.300994898348307, 48.380245968783591), sequence, 29), out _));
-                    domain.GroundReplay = null;
-                }
-                Deliver();
-                NavUnit Actor(int i) => domain.Navigation.Crowd.Units.Single(a => a.Id == ids[i]);
-                var installed = ids.Select((_, i) => Actor(i).InstalledRequest).ToArray();
-                for (int i = 0; i < 2; i++) { Assert.True(Actor(i).Moving); Assert.AreEqual(goals[i], Actor(i).Goal); }
-                int wreck = Spawn(new NavPoint(40.358205287915119, 46.1062196388555), PlayableEntityKind.Explorer);
-                Call("Damage", wreck, int.MaxValue);
-
-                long[] resumed = { -1, -1 };
-                while (domain.Tick <= removalTick + profile.WreckResponseTicks)
-                {
-                    Deliver();
-                    if (domain.Tick == 68)
-                    {
-                        Assert.True(ids.All(id => (bool)Call("WaitingForWreck", id)));
-                        // A distant terminal request leaves an unfulfilled tactical order for the wreck scan.
-                        int rival = Spawn(new NavPoint(118.39670200981472, -53.77638302388348), PlayableEntityKind.Tank);
-                        Assert.AreEqual(PlayableCommandStatus.Applied, domain.Apply(AttackMove(new[] { rival },
-                            new NavPoint(-39.30099489834833, 39.3009948983483), sequence + 1), out _));
-                        var request = domain.Navigation.PendingRequestFor(rival);
-                        var failure = new RecordedGroundRoute(domain.Tick, 0, "player-1", rival, request.Request, request.Order,
-                            NavSolveStatus.UnreachableInGraph, null, Array.Empty<NavPoint>(), null, false, NavigationOutcome.Unreachable);
-                        while (kernel.RetirePhysicalDelivered(Binding())) {}
-                        Assert.True(kernel.TryRegisterPhysicalOrdinary(Binding(), failure));
-                        Assert.True(kernel.FlushPhysicalOrdinary(Binding()));
-                        domain.Navigation.ApplyResults();
-                        Assert.False(domain.TacticalQueueProjection(rival, PlayableOwner.Player).PendingAiRouteViable);
-                    }
-                    if (domain.Tick == 70)
-                    {
-                        int remote = Spawn(new NavPoint(-38.49, -40.58), PlayableEntityKind.Tank);
-                        Call("Damage", remote, int.MaxValue);
-                    }
-                    if (holdSecond && domain.Tick == 110)
-                        Assert.AreEqual(PlayableCommandStatus.Applied, domain.Apply(new PlayableCommand(1, sequence + 2,
-                            "player-1", PlayableCommandKind.Hold, new[] { ids[1] }), out _));
-                    if (domain.Tick == removalTick)
-                    {
-                        Assert.False(domain.Geometry.IsFree(goals[0], Actor(0).Radius));
-                        if (restore)
-                        {
-                            kernel.Clear();
-                            var bytes = domain.CaptureWorldBytes(7, config.SourceIdentity);
-                            var cold = PlayableDomain.RestoreConfiguredWorldBytes(bytes, profile, 7, config.SourceIdentity, config);
-                            domain.Navigation.ReleaseCommittedHostRoot();
-                            domain.DestroyOwnedNavigation();
-                            domain = cold;
-                            kernel = new CertifiedRouteKernel();
-                            CollectionAssert.AreEqual(bytes, domain.CaptureWorldBytes(7, config.SourceIdentity));
-                        }
-                        if (clear) Assert.True((bool)Call("DestroyWreck", wreck, PlayableEntityKind.Tank));
-                    }
-                    for (int i = 0; i < 2; i++)
-                        if (resumed[i] < 0 && domain.Tick > removalTick && Actor(i).Moving) resumed[i] = domain.Tick;
-                    domain.Step(1d / 30);
-                }
-                for (int i = 0; i < 2; i++)
-                {
-                    var actor = Actor(i);
-                    if (clear && !(i == 1 && holdSecond))
-                    {
-                        Assert.That(resumed[i] - removalTick, Is.InRange(1L, (long)profile.WreckResponseTicks));
-                        Assert.Greater(actor.InstalledRequest, installed[i]);
-                        Assert.AreEqual(sequence, domain.TacticalQueueProjection(ids[i], PlayableOwner.Player).Active.CommandSequence);
-                        Assert.AreEqual(goals[i], actor.Goal);
-                        Assert.AreNotEqual(origin[i], actor.Position);
-                    }
-                    else
-                    {
-                        Assert.AreEqual(-1L, resumed[i]);
-                        Assert.AreEqual(origin[i], actor.Position);
-                        if (holdSecond) Assert.True(actor.Held);
-                        else Assert.True((bool)Call("WaitingForWreck", ids[i]));
-                    }
-                }
-            }
-            finally
-            {
-                kernel.Clear();
-                domain.Navigation.ReleaseCommittedHostRoot();
-                domain.DestroyOwnedNavigation();
-            }
         }
         [Test] public void NamedQuotasHaveMetadataAndRejectInvalidValues()
         {

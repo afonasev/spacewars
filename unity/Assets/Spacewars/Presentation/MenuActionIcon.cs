@@ -5,7 +5,7 @@ namespace Spacewars.Presentation
 {
     internal sealed class MenuActionIcon : VisualElement
     {
-        internal enum Kind { Back, Add, Connect, Network, Film, Settings, Play, Save, Rename, Delete }
+        internal enum Kind { Back, Add, Connect, Network, Film, Settings, Play, Save, Rename, Delete, Sword, Flask, Door }
 
         private MenuActionIcon(Kind kind)
         {
@@ -95,6 +95,23 @@ namespace Spacewars.Presentation
                     break;
                 case Kind.Play:
                     Begin(4, 2); End(14, 8); End(4, 14); painter.ClosePath();
+                    break;
+                case Kind.Sword:
+                    Begin(6, 7.5f); End(11, 2.5f); End(14, 2); End(13.5f, 5); End(8.5f, 10); painter.ClosePath();
+                    Line(4, 8, 8, 12);
+                    Line(6, 10, 2.5f, 13.5f);
+                    Line(2, 13, 3, 14);
+                    break;
+                case Kind.Flask:
+                    Line(6, 2, 10, 2);
+                    Begin(6.5f, 2); End(6.5f, 6); End(2.5f, 12.5f); End(3.5f, 14);
+                    End(12.5f, 14); End(13.5f, 12.5f); End(9.5f, 6); End(9.5f, 2);
+                    Line(4.5f, 9.5f, 11.5f, 9.5f);
+                    break;
+                case Kind.Door:
+                    Begin(3, 14); End(3, 2); End(13, 2); End(13, 14); End(9, 14);
+                    Begin(3, 2); End(9, 4); End(9, 14.5f); End(3, 14); painter.ClosePath();
+                    Line(6.7f, 8.5f, 7, 8.5f);
                     break;
                 case Kind.Save:
                     DrawSave(painter);

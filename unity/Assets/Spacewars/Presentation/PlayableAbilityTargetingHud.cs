@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Spacewars.Simulation;
 using UnityEngine;
@@ -11,10 +12,11 @@ namespace Spacewars.Presentation
     {
         private VisualElement abilityTargetHeader,abilityTargetControls;
         private OrbitalPlaceholderImage abilityTargetIcon;
-        private Label abilityTargetTitle,abilityTargetStatus,abilityTargetApply,abilityTargetCancel;
+        private Label abilityTargetTitle,abilityTargetStatus,abilityTargetApply,abilityTargetCancel,abilityTargetReason;
         private NativeControllerGlyph abilityApplyGlyph,abilityCancelGlyph;
         private int abilityHoveredTarget;
         private bool abilityTargetValid;
+        private PlayableEntitySnapshot[] proximityBlockers=Array.Empty<PlayableEntitySnapshot>();
         private string abilityTargetFailure;
         private double abilityCompletionUntil;
         private NavPoint? abilityPreviewPoint, abilityPreviousPoint;
@@ -43,6 +45,14 @@ namespace Spacewars.Presentation
             var body=new VisualElement{pickingMode=PickingMode.Ignore};body.style.flexGrow=1;body.style.flexShrink=1;body.style.minWidth=0;abilityTargetHeader.Add(body);
             abilityTargetTitle=Label("ability-target-title",art.valueSize);abilityTargetTitle.style.unityFontStyleAndWeight=FontStyle.Bold;body.Add(abilityTargetTitle);
             abilityTargetStatus=Label("ability-target-status",art.textSize);body.Add(abilityTargetStatus);
+            abilityTargetReason=Label("ability-target-reason",art.textSize);
+            abilityTargetReason.style.position=Position.Absolute;
+            abilityTargetReason.style.backgroundColor=NuclearTargetArtwork.Style.panelColor;
+            abilityTargetReason.style.color=NuclearTargetArtwork.Style.invalidColor;
+            abilityTargetReason.style.paddingLeft=abilityTargetReason.style.paddingRight=art.statColumnPadding;
+            abilityTargetReason.style.paddingTop=abilityTargetReason.style.paddingBottom=art.labelGap;
+            abilityTargetReason.style.display=DisplayStyle.None;
+            root.Add(abilityTargetReason);
             abilityTargetControls=Panel("ability-target-controls");abilityTargetControls.style.flexWrap=Wrap.Wrap;
             abilityApplyGlyph=new NativeControllerGlyph("A",()=>SeatPad,contextual:false);abilityTargetControls.Add(abilityApplyGlyph);
             abilityTargetApply=Label("ability-target-apply",art.valueSize);abilityTargetApply.style.marginRight=art.padding;abilityTargetControls.Add(abilityTargetApply);
@@ -52,6 +62,7 @@ namespace Spacewars.Presentation
         private NavPoint? AbilityCursorPoint(out int target)
         {
             target=0;if(!scanTargeting)return null;
+            if(confirmedMatrixCenter is NavLocation center)return center.Position;
             if(scanTargetPad){target=mapOpen?0:OrdinaryPadHit();return padCursorGround;}
             var mouse=input?.AssignedMouse??Mouse.current;if(mouse==null)return null;
             var at=mouse.position.ReadValue();int map=MapAt(at);
@@ -81,13 +92,17 @@ namespace Spacewars.Presentation
         private bool MineTooCloseToVisibleEnemy(NavPoint point)
         {
             NavLocation? location=TryRepairTarget(point,out var at)?at:(NavLocation?)null;
-            return view.Entities.Any(unit => unit.Health>0 && !PlayableUnitRules.Aircraft(unit.Kind) &&
-                IsOpponent(unit.Owner) && view.Vision.IsVisible(unit.Position) &&
-                OrbitalMinePlacement.Blocks(profile,point,unit.Position,unit.Location,location));
+            return VisibleMinePlacementBlockers(point,location).Any();
         }
 
-        private string AbilityTargetFeedback(NavPoint? point,int target,out bool valid)
+        private IEnumerable<PlayableEntitySnapshot> VisibleMinePlacementBlockers(NavPoint point,NavLocation? location) =>
+            view.Entities.Where(unit => unit.Health>0 && !PlayableUnitRules.Aircraft(unit.Kind) &&
+                IsOpponent(unit.Owner) && view.Vision.IsVisible(unit.Position) &&
+                OrbitalMinePlacement.Blocks(profile,point,unit.Position,unit.Location,location));
+
+        private string AbilityTargetFeedback(NavPoint? point,int target,out bool valid,out PlayableEntitySnapshot[] blockers)
         {
+            blockers=Array.Empty<PlayableEntitySnapshot>();
             valid=false;
             if(BoostTargeting)return BoostTargetFeedback(target,out valid);
             if(!point.HasValue)return scanTargetAbility==OrbitalAbilities.ControlHack?"Наведитесь на вражеского юнита или шахту":"Наведитесь на точку на поле или карте";
@@ -101,6 +116,7 @@ namespace Spacewars.Presentation
             }
             if(MatrixTargeting)
             {
+                if(confirmedMatrixCenter.HasValue){valid=true;return "Применение…";}
                 if(!TryRepairTarget(point.Value,out var center)||!view.Vision.IsVisible(point.Value))return "Укажите поверхность в командном обзоре";
                 valid=true;
                 return $"Получат щит: {MatrixPreview(center).Count()} · радиус {TargetPreviewRadius:0.#} м";
@@ -148,7 +164,8 @@ namespace Spacewars.Presentation
                 if(view.Buildings.Any(b=>b.Phase!=ConstructionPhase.Pending&&
                     SquaredDistance(b.Position,point.Value)<Math.Pow(TerritoryRules.Radius(profile,b.Kind)+radius,2)))
                     return "Место для мины занято зданием";
-                if(MineTooCloseToVisibleEnemy(point.Value))return MineTooCloseMessage;
+                blockers=VisibleMinePlacementBlockers(point.Value,surface).ToArray();
+                if(blockers.Length>0)return MineTooCloseMessage;
             }
             valid=true;
             return (scanTargetAbility==OrbitalAbilities.SystemFailure?"Два ближайших больших здания и все башни · радиус ":scanTargetAbility==2?"Радиус взрыва: ":"Радиус обзора: ")+TargetPreviewRadius.ToString("0.#")+" м";
@@ -167,19 +184,23 @@ namespace Spacewars.Presentation
             bool show=(scanTargeting||completed)&&CanOrbital&&!orbitalOpen&&!ResultsVisible&&!TacticalRosterOnly;
             abilityTargetHeader.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             abilityTargetControls.style.display=show&&scanTargeting?DisplayStyle.Flex:DisplayStyle.None;
-            if(!show){abilityHoveredTarget=0;abilityPreviewPoint=null;return;}
+            abilityTargetReason.style.display=DisplayStyle.None;
+            if(!show){abilityHoveredTarget=0;abilityPreviewPoint=null;proximityBlockers=Array.Empty<PlayableEntitySnapshot>();return;}
             var point=AbilityCursorPoint(out int target);
             if(target==0&&point.HasValue&&scanTargetAbility==OrbitalAbilities.ControlHack)target=HackTargetAt(point.Value);
             if(target==0&&point.HasValue&&BoostTargeting)target=BoostTargetAt(point.Value);
             if(target!=abilityPreviousTarget||point.HasValue!=abilityPreviousPoint.HasValue||point.HasValue&&abilityPreviousPoint.HasValue&&
                 (Math.Abs(point.Value.X-abilityPreviousPoint.Value.X)>double.Epsilon||Math.Abs(point.Value.Z-abilityPreviousPoint.Value.Z)>double.Epsilon))abilityTargetFailure=null;
             abilityPreviousTarget=target;abilityPreviousPoint=abilityPreviewPoint=point;abilityHoveredTarget=target;
-            string feedback=AbilityTargetFeedback(point,target,out abilityTargetValid);
+            string feedback=AbilityTargetFeedback(point,target,out abilityTargetValid,out proximityBlockers);
+            string reason=!abilityTargetValid?feedback:abilityTargetFailure;
             if(abilityTargetFailure!=null)abilityTargetValid=false;
+            bool showReason=scanTargeting&&point.HasValue&&!abilityTargetValid&&!string.IsNullOrEmpty(reason);
             if(!completed || scanTargetAbility!=OrbitalAbilities.Reinforcement)
                 abilityTargetIcon.SetId(scanTargetAbility,view.Orbital.ReinforcementQuote.Kind);
             abilityTargetTitle.text=OrbitalAbilities.Name(scanTargetAbility)+(completed?" · применено":" · выбор цели");
-            abilityTargetStatus.text=completed?(MatrixTargeting?"Матрица активирована":NuclearTargeting?"Удар подтверждён":BoostTargeting?"Выработка ускорена":RepairNanobotsTargeting?"Зона ремонта активна":scanTargetAbility==OrbitalAbilities.Stasis?"Юниты заморожены":scanTargetAbility==OrbitalAbilities.Reinforcement?"Подкрепление прибывает":scanTargetAbility==OrbitalAbilities.SystemFailure?"Системы отключены":scanTargetAbility==OrbitalAbilities.ControlHack?"Контроль передан вам":scanTargetAbility==2?"Мина установлена":"Область сканируется"):
+            abilityTargetStatus.style.display=showReason?DisplayStyle.None:DisplayStyle.Flex;
+            abilityTargetStatus.text=showReason?"":completed?(MatrixTargeting?"Матрица активирована":NuclearTargeting?"Удар подтверждён":BoostTargeting?"Выработка ускорена":RepairNanobotsTargeting?"Зона ремонта активна":scanTargetAbility==OrbitalAbilities.Stasis?"Юниты заморожены":scanTargetAbility==OrbitalAbilities.Reinforcement?"Подкрепление прибывает":scanTargetAbility==OrbitalAbilities.SystemFailure?"Системы отключены":scanTargetAbility==OrbitalAbilities.ControlHack?"Контроль передан вам":scanTargetAbility==2?"Мина установлена":"Область сканируется"):
                 scanPendingSequence>=0&&abilityTargetValid?"Применение…":abilityTargetFailure??feedback;
             abilityTargetStatus.style.color=completed||abilityTargetValid?OrbitalTheme.Cyan:
                 point.HasValue?NuclearTargetArtwork.Style.invalidColor:OrbitalTheme.Amber;
@@ -214,6 +235,43 @@ namespace Spacewars.Presentation
             abilityTargetControls.style.bottom=bottom;
             // Keep the map usable but layer hints above map artwork, inside this seat root.
             abilityTargetHeader.BringToFront();if(scanTargeting)abilityTargetControls.BringToFront();
+            if(showReason)PositionAbilityTargetReason(point.Value,reason,art);
+        }
+
+        private Vector3 OrbitalPreviewWorldAnchor(NavPoint point,PlayableEntitySnapshot air) =>
+            air!=null?world.EntityPoint(air):TryRepairTarget(point,out var surface)?NuclearGround(surface):world.Point(point);
+
+        private void PositionAbilityTargetReason(NavPoint point,string reason,RadialCardProfile art)
+        {
+            var target=InvalidPreviewCenter(point,out _,out var air);
+            var mouse=input?.AssignedMouse??Mouse.current;
+            var cursor=scanTargetPad?battleCursor:mouse?.position.ReadValue()??SeatScreenCenter;
+            var map=mapOpen?tacticalMap:MapAt(cursor)==1?CompactInputMap:null;
+            var anchor=map!=null?root.WorldToLocal(map.LocalToWorld(map.Point(target))):
+                RepairPixel(OrbitalPreviewWorldAnchor(target,air));
+
+            var label=abilityTargetReason;
+            float margin=art.labelGap;
+            float padding=art.statColumnPadding*2;
+            float maxTextWidth=root.contentRect.width-margin*2-padding;
+            if(maxTextWidth<=0)return;
+            float textWidth=Mathf.Min(maxTextWidth,Mathf.Ceil(label.MeasureTextSize(reason,0,VisualElement.MeasureMode.Undefined,
+                0,VisualElement.MeasureMode.Undefined).x));
+            float width=textWidth+padding;
+            float height=Mathf.Ceil(label.MeasureTextSize(reason,textWidth,VisualElement.MeasureMode.Exactly,
+                0,VisualElement.MeasureMode.Undefined).y)+margin*2;
+            float offset=NuclearTargetArtwork.Style.iconPixels;
+            float left=Mathf.Clamp(anchor.x-width/2,margin,root.contentRect.width-width-margin);
+            float top=anchor.y-offset-height;
+            var header=root.WorldToLocal(abilityTargetHeader.worldBound);
+            if(top<margin||new Rect(left,top,width,height).Overlaps(header))
+                top=Mathf.Max(anchor.y+offset,header.yMax+margin);
+            label.text=reason;
+            label.style.width=width;
+            label.style.left=left;
+            label.style.top=Mathf.Clamp(top,margin,Mathf.Max(margin,root.contentRect.height-height-margin));
+            label.style.display=DisplayStyle.Flex;
+            label.BringToFront();
         }
         private void DrawHackTarget(MeshGenerationContext context)
         {
@@ -223,16 +281,29 @@ namespace Spacewars.Presentation
             if(entity==null&&building==null)return;
             var point=entity!=null?world.EntityPoint(entity):world.Point(building.Position);
             if(!view.Vision.IsVisible(entity!=null?entity.Position:building.Position))return;
-            var projected=cameraView.WorldToViewportPoint(point);if(projected.z<=0)return;
             float radius=(float)(entity!=null?PlayableUnitRules.Radius(profile,entity.Kind):TerritoryRules.Radius(profile,building.Kind));
+            DrawOrbitalWorldTarget(context.painter2D,point,radius,abilityTargetValid?OrbitalTheme.Cyan:OrbitalTheme.Amber);
+        }
+
+        private void DrawOrbitalWorldTarget(Painter2D painter,Vector3 point,float radius,Color color)
+        {
+            var projected=cameraView.WorldToViewportPoint(point);if(projected.z<=0)return;
             var edge=cameraView.WorldToViewportPoint(point+cameraView.transform.right*radius);
             float size=Mathf.Max(RadialCardProfile.Load().utilityIconSize/2,Mathf.Abs(edge.x-projected.x)*root.contentRect.width);
             var center=new Vector2(projected.x*root.contentRect.width,(1-projected.y)*root.contentRect.height);
-            var art=RadialCardProfile.Load();var p=context.painter2D;p.strokeColor=abilityTargetValid?OrbitalTheme.Cyan:OrbitalTheme.Amber;p.lineWidth=art.opticalEdgeInset;
-            foreach(int x in new[]{-1,1})foreach(int y in new[]{-1,1}){
+            DrawOrbitalTargetCorners(painter,center,size,color);
+        }
+
+        internal static void DrawOrbitalTargetCorners(Painter2D painter,Vector2 center,float size,Color color)
+        {
+            var art=RadialCardProfile.Load();
+            float length=Mathf.Min(size/2,art.statColumnPadding);
+            painter.strokeColor=color;painter.lineWidth=art.opticalEdgeInset;painter.BeginPath();
+            for(int x=-1;x<=1;x+=2)for(int y=-1;y<=1;y+=2){
                 var corner=center+new Vector2(x,y)*size;
-                p.BeginPath();p.MoveTo(corner-new Vector2(x*Mathf.Min(size/2,art.statColumnPadding),0));p.LineTo(corner);p.LineTo(corner-new Vector2(0,y*Mathf.Min(size/2,art.statColumnPadding)));p.Stroke();
+                painter.MoveTo(corner-new Vector2(x*length,0));painter.LineTo(corner);painter.LineTo(corner-new Vector2(0,y*length));
             }
+            painter.Stroke();
         }
     }
 }

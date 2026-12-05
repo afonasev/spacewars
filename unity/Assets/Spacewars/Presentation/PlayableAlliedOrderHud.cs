@@ -11,17 +11,13 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PlayableBootstrap
     {
-        private enum SignalStage { Kind, Recipient, Forces, Duration, Orders, Action, Cancel, Transfer }
+        private enum SignalStage { Kind, Recipient, Orders, Action, Cancel, Transfer }
 
-        private static readonly AlliedDefenseDuration[] DefenseChoices = {
-            AlliedDefenseDuration.Permanent, AlliedDefenseDuration.FiveMinutes,
-            AlliedDefenseDuration.ThreeMinutes, AlliedDefenseDuration.OneMinute
-        };
+        private static readonly OrderOption SignalOnlyOption =
+            new OrderOption("Только\nсигнал", OrbitalTheme.Ink, OrderIcon.Pin, "signal-only");
 
         private SignalStage signalStage;
         private TeamSignalKind signalKind;
-        private AlliedOrderForces signalForces;
-        private PlayableOwner? signalBot;
         private PlayableOwner?[] signalRecipients = Array.Empty<PlayableOwner?>();
         private PlayableAlliedOrder[] signalOrderChoices = Array.Empty<PlayableAlliedOrder>();
         private PlayableAlliedOrder signalEditing;
@@ -35,13 +31,6 @@ namespace Spacewars.Presentation
         private string AlliedBotName(PlayableOwner bot) => matchSetup?.ParticipantName((int)bot) ??
             view.Participants.FirstOrDefault(p => p.LogicalPlayer == (int)bot + 1)?.Id ?? bot.ToString();
 
-        private static string AlliedForcesLabel(AlliedOrderForces forces) => forces switch
-        {
-            AlliedOrderForces.All => "Все войска",
-            AlliedOrderForces.MainArmy => "Основная армия",
-            _ => "Свободная группа"
-        };
-
         private void ShowSignalStage(SignalStage stage)
         {
             signalStage = stage;
@@ -54,19 +43,6 @@ namespace Spacewars.Presentation
                     break;
                 case SignalStage.Recipient:
                     ShowSignalRecipients();
-                    break;
-                case SignalStage.Forces:
-                    signalWheel.SetOptions(new[] {
-                        new OrderOption("Все войска", OrbitalTheme.Ink, OrderIcon.All, "all-forces"),
-                        new OrderOption("Основная\nармия", OrbitalTheme.Ink, OrderIcon.Main, "main-army"),
-                        new OrderOption("Свободная\nгруппа", OrbitalTheme.Ink, OrderIcon.Group, "free-group")
-                    }, "Силы");
-                    break;
-                case SignalStage.Duration:
-                    signalWheel.SetOptions(DefenseChoices.Select(duration => new OrderOption(
-                        duration == AlliedDefenseDuration.Permanent ? "Постоянно" : PlayableAlliedOrder.Seconds(duration)/60 + " мин",
-                        OrbitalTheme.Ink, duration == AlliedDefenseDuration.Permanent ? OrderIcon.Permanent : OrderIcon.Timer))
-                        .ToArray(), "Срок");
                     break;
                 case SignalStage.Orders:
                     signalWheel.SetOptions(signalOrderChoices.Select(order =>
@@ -107,7 +83,7 @@ namespace Spacewars.Presentation
                 options.Add(new OrderOption(AlliedBotName(bot), LobbyPaint(bot), OrderIcon.Bot, "bot-" + (int)bot));
                 recipients.Add(bot);
             }
-            options.Add(new OrderOption("Только\nсигнал", OrbitalTheme.Ink, OrderIcon.Pin, "signal-only"));
+            options.Add(SignalOnlyOption);
             signalRecipients = recipients.ToArray();
             signalWheel.SetOptions(options.ToArray(), "Кому");
         }
@@ -120,22 +96,19 @@ namespace Spacewars.Presentation
             {
                 case SignalStage.Kind:
                     signalKind=TeamSignalArtwork.Sectors[picked];
-                    if(signalKind==TeamSignalKind.Recon||AvailableAlliedBots().Length==0)
+                    var bots = AvailableAlliedBots();
+                    if (signalKind == TeamSignalKind.Recon || bots.Length == 0)
                         SendOrdinarySignal(signalKind);
-                    else ShowSignalStage(SignalStage.Recipient);
+                    else if (bots.Length == 1)
+                        SendAlliedSignal(bots[0]);
+                    else
+                        ShowSignalStage(SignalStage.Recipient);
                     break;
                 case SignalStage.Recipient:
-                    if(picked==signalRecipients.Length){SendOrdinarySignal(signalKind);break;}
-                    signalBot=signalRecipients[picked];
-                    ShowSignalStage(SignalStage.Forces);
-                    break;
-                case SignalStage.Forces:
-                    signalForces=(AlliedOrderForces)picked;
-                    if(signalKind==TeamSignalKind.Defend)ShowSignalStage(SignalStage.Duration);
-                    else SendAlliedSignal(AlliedDefenseDuration.Permanent);
-                    break;
-                case SignalStage.Duration:
-                    SendAlliedSignal(DefenseChoices[picked]);
+                    if (picked == signalRecipients.Length)
+                        SendOrdinarySignal(signalKind);
+                    else
+                        SendAlliedSignal(signalRecipients[picked]);
                     break;
                 case SignalStage.Orders:
                     signalEditing=signalOrderChoices[picked];
@@ -167,8 +140,6 @@ namespace Spacewars.Presentation
             switch (signalStage)
             {
                 case SignalStage.Recipient: ShowSignalStage(SignalStage.Kind); break;
-                case SignalStage.Forces: ShowSignalStage(SignalStage.Recipient); break;
-                case SignalStage.Duration: ShowSignalStage(SignalStage.Forces); break;
                 case SignalStage.Action when signalOrderChoices.Length>1: ShowSignalStage(SignalStage.Orders); break;
                 case SignalStage.Cancel:
                 case SignalStage.Transfer: ShowSignalStage(SignalStage.Action); break;
@@ -176,9 +147,9 @@ namespace Spacewars.Presentation
             }
         }
 
-        private void SendAlliedSignal(AlliedDefenseDuration duration)
+        private void SendAlliedSignal(PlayableOwner? bot)
         {
-            QueueHumanIntent(PlayableAlliedOrder.Issue(generation,LocalOwnerId,signalKind,signalBot,signalForces,duration,signalPoint));
+            QueueHumanIntent(PlayableAlliedOrder.Issue(generation,LocalOwnerId,signalKind,bot,signalPoint));
             CancelTeamSignal();
         }
 

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
 namespace Spacewars.Tests.EditMode
@@ -12,7 +14,7 @@ namespace Spacewars.Tests.EditMode
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
         readonly List<PlayableDomain> owned=new List<PlayableDomain>();
         object Call(PlayableDomain d,string name,params object[] args)=>typeof(PlayableDomain).GetMethod(name,F).Invoke(d,args);
-        PlayableDomain New(){var d=new PlayableDomain(PlayableProfile.Default,813,false);owned.Add(d);Call(d,"AddCredits",PlayableOwner.Player,10000d);return d;}
+        PlayableDomain New(PlayableProfile profile=null){var d=new PlayableDomain(profile??PlayableProfile.Default,813,false);owned.Add(d);Call(d,"AddCredits",PlayableOwner.Player,10000d);return d;}
         PlayableSnapshot View(PlayableDomain d)=>d.Snapshot(1,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7);
         PlayableBuildingSnapshot Tower(PlayableDomain d,int id)=>View(d).Buildings.Single(b=>b.Id==id);
         int Build(PlayableDomain d,int slot=1001){Assert.AreEqual(PlayableCommandStatus.Applied,Call(d,"BuildAt",1,slot,PlayableBuildingKind.RepairTower,1,PlayableOwner.Player,null));Call(d,"AdvanceFoundations");Call(d,"AdvanceBuildings",100d);return View(d).Buildings.Single(b=>b.SlotId==slot).Id;}
@@ -48,6 +50,25 @@ namespace Spacewars.Tests.EditMode
             Heal(domain,.25);
             Heal(restored,.25);
             Assert.AreEqual(Hp(domain,target),Hp(restored,target));
+        }
+
+        [Test]
+        public void ReleasedTowerRepairsFiveHpInOneSecond()
+        {
+            var store=new NativeBalanceStore(PlayableProfile.Default,
+                Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".json"),authoring:false,startOnRelease:true);
+            Assert.IsNull(store.ReleaseProblem,store.Problem);
+            var domain=New(store.Active);
+            store.Select(NativeBalanceStore.DefaultId,29);
+            Assert.AreEqual(4,store.Active.RepairTowerHealthPerSecond);
+            Assert.AreEqual(3,store.Active.SkatRepairRate);
+            Assert.AreEqual(200,store.Active.SkatCreditCost);
+            int tower=Build(domain);
+            var position=Tower(domain,tower).Position;
+            int target=Unit(domain,new NavPoint(position.X+3,position.Z),20);
+            double initial=Hp(domain,target);
+            Heal(domain,1);
+            Assert.AreEqual(initial+5,Hp(domain,target),1e-9);
         }
 
         [TestCase(PlayableEntityKind.Tank)][TestCase(PlayableEntityKind.Hawk)]

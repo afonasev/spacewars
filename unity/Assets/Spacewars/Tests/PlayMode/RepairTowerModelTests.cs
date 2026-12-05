@@ -75,6 +75,12 @@ namespace Spacewars.Tests.PlayMode
                 Assert.Greater(applied.r,applied.g);
                 Assert.Greater(applied.g,applied.b);
                 long previous = long.MaxValue;
+                // The hangar generator normalizes only Y. Use the inscribed radius
+                // of the octagonal far-tier mesh as the clearance for every tier.
+                double hangarScale = BuildingCombatGeometry.ModelScale(profile,PlayableBuildingKind.Hangar);
+                double inscribedRadiusFactor = Math.Cos(Math.PI / 8) * hangarScale;
+                double shaft = .94 * inscribedRadiusFactor;
+                double platform = .88 * inscribedRadiusFactor;
                 for (int tier = 0; tier < 3; tier++)
                 {
                     lod.SetDetail(tier);
@@ -85,14 +91,17 @@ namespace Spacewars.Tests.PlayMode
                     Assert.AreEqual(mesh.vertexCount,mesh.uv.Length);
                     Assert.AreEqual(materials.Length,mesh.subMeshCount);
                     CollectionAssert.AreEqual(materials,renderer.sharedMaterials);
+                    // The corners of the enclosing box are not part of the swept wing.
+                    float radius = mesh.vertices.Max(vertex =>
+                    {
+                        Vector3 point = actor.Hull.InverseTransformPoint(renderer.transform.TransformPoint(vertex));
+                        return new Vector2(point.x,point.z).magnitude;
+                    }) * actor.Hull.lossyScale.x;
+                    Assert.Less(radius,shaft,$"Skat detail tier {tier} must fit in the shaft at any heading.");
+                    Assert.Less(radius,platform,$"Skat detail tier {tier} must fit on the platform at any heading.");
                     previous = triangles;
                 }
 
-                var bounds = lod.ReferenceBounds;
-                double radius = Math.Sqrt(Math.Pow(Math.Max(Math.Abs(bounds.min.x),Math.Abs(bounds.max.x)),2) +
-                    Math.Pow(Math.Max(Math.Abs(bounds.min.z),Math.Abs(bounds.max.z)),2))*PlayableUnitRules.SkatModelScale;
-                double shaft = .94 * HawkHangarGeometry.ModelHeight / HawkHangarGeometry.AuthorHeight;
-                Assert.Less(radius, shaft);
                 Assert.NotNull(Resources.Load<Texture2D>("DockPortraits/skat"));
                 var drone = new PlayableEntitySnapshot(101,PlayableOwner.Player,PlayableEntityKind.Skat,
                     default,60,false,102,0,0,altitude:2);
@@ -105,6 +114,13 @@ namespace Spacewars.Tests.PlayMode
                 var beam = actor.Hull.Find("Skat beam").GetComponent<LineRenderer>();
                 Assert.True(beam.enabled);
                 Assert.AreEqual(actor.RepairEmitter.position,beam.GetPosition(0));
+                Assert.That(beam.startWidth,Is.EqualTo(profile.TurretLaserWidth * 1.3).Within(1e-6));
+                Assert.That(actor.Hull.localScale.x,Is.EqualTo(PlayableUnitRules.SkatModelScale * 1.3).Within(1e-6));
+
+                var departing = new PlayableEntitySnapshot(101,PlayableOwner.Player,PlayableEntityKind.Skat,
+                    default,60,false,0,0,0,altitude:HawkHangarGeometry.PlatformHeight(profile),departing:true);
+                world.UpdateAircraft(actor,departing,view);
+                Assert.That(actor.Hull.localScale.x,Is.EqualTo(PlayableUnitRules.SkatModelScale * 1.3).Within(1e-6));
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
@@ -123,6 +139,7 @@ namespace Spacewars.Tests.PlayMode
                 world.UpdateHangar(actor,snapshot,1);
                 var parked=actor.Hull.Find("stagedSkat");
                 Assert.NotNull(parked);
+                Assert.That(parked.lossyScale.x,Is.EqualTo(PlayableUnitRules.SkatModelScale * 1.3).Within(1e-6));
                 var emitter=parked.GetComponentsInChildren<Transform>().Single(t=>t.name=="repairEmitter");
                 var nose=Vector3.ProjectOnPlane(emitter.position-parked.position,Vector3.up).normalized;
                 var exit=new Vector3((float)Math.Cos(heading),0,(float)Math.Sin(heading));
@@ -173,7 +190,7 @@ namespace Spacewars.Tests.PlayMode
                 Assert.AreEqual(emitter.position, beam.GetPosition(0));
                 Assert.AreEqual(aircraft.Root.position + Vector3.up * (float)(PlayableUnitRules.HawkBodyHeight(profile) / 2),
                     beam.GetPosition(1));
-                Assert.GreaterOrEqual(beam.startWidth * camera.scaledPixelHeight / (2 * camera.orthographicSize), 1.99f);
+                Assert.GreaterOrEqual(beam.startWidth * camera.scaledPixelHeight / (2 * camera.orthographicSize), 2.59f);
 
                 tower.Healing.Drive(building, View(), profile, camera, world.Actors);
                 Assert.False(beam.enabled, "The rendered actor alone must not reveal a target absent from the perspective.");
@@ -182,11 +199,11 @@ namespace Spacewars.Tests.PlayMode
                     new NavPoint(4, 5), 50, false, 0, 0, 0);
                 tower.Healing.Drive(building, View(tank), profile, camera, world.Actors);
                 Assert.True(beam.enabled);
-                Assert.AreEqual((float)profile.TurretLaserWidth, beam.startWidth);
+                Assert.That(beam.startWidth, Is.EqualTo(profile.TurretLaserWidth * 1.3).Within(1e-6));
 
                 tower.Healing.Drive(building, View(tank), profile, camera, world.Actors, spectator:true);
                 Assert.True(beam.enabled);
-                Assert.GreaterOrEqual(beam.startWidth * camera.scaledPixelHeight / (2 * camera.orthographicSize), 1.99f);
+                Assert.GreaterOrEqual(beam.startWidth * camera.scaledPixelHeight / (2 * camera.orthographicSize), 2.59f);
                 Assert.AreEqual(new Vector3(4,1,5),beam.GetPosition(1));
             }
             finally

@@ -32,11 +32,14 @@ namespace Spacewars.Presentation
                     var model=Model("relay-tower",root,true);model.name="Relay site "+site.Id;model.localPosition=Point(site.Position);
                     float height=0;
                     foreach(var part in model.GetComponentsInChildren<Renderer>(true))height=Mathf.Max(height,part.bounds.max.y-model.position.y);
+                    // Capture the tower's renderers before adding the independently tinted ring.
+                    var motion = model.GetComponent<RelayTowerPresentation>();
+                    motion.Initialize();
                     var marker=new GameObject("Circular capture progress");marker.transform.SetParent(model,false);
                     var mesh=new Mesh{name="Relay capture progress"};marker.AddComponent<MeshFilter>().sharedMesh=mesh;
                     var renderer=marker.AddComponent<MeshRenderer>();renderer.sharedMaterial=CapturePadMaterial;
                     Layer(model.gameObject);
-                    relay=new RelayView{Root=model.gameObject,Height=height,Motion=model.GetComponent<RelayTowerPresentation>(),Detail=model.GetComponent<ModelDetailLod>(),Progress=mesh,ProgressRenderer=renderer};
+                    relay=new RelayView{Root=model.gameObject,Height=height,Motion=motion,Detail=model.GetComponent<ModelDetailLod>(),Progress=mesh,ProgressRenderer=renderer};
                     relayViews.Add(site.Id,relay);
                 }
                 var state=view.Sites.FirstOrDefault(s=>s.Site.Id==site.Id);
@@ -57,7 +60,20 @@ namespace Spacewars.Presentation
                 {
                     RelayProgressMesh(relay.Progress,(float)progress,relay.Motion.Profile.progressRingWidth);relay.Fraction=progress;
                 }
-                var color=state?.Claimant.HasValue==true?(OwnerPaint!=null?OwnerPaint(state.Claimant):state.Claimant==PlayableOwner.Enemy?Enemy:Ally):Color.gray;
+                var claimant = state?.Claimant;
+                if (claimant is PlayableOwner captureOwner && (uint)captureOwner < view.Participants.Count)
+                {
+                    int team = view.Participants[(int)captureOwner].Team;
+                    for (int slot = 0; slot < (int)captureOwner; slot++)
+                    {
+                        if (view.Participants[slot].Team != team) continue;
+                        claimant = (PlayableOwner)slot;
+                        break;
+                    }
+                }
+                var color = claimant.HasValue
+                    ? OwnerPaint?.Invoke(claimant) ?? (claimant == PlayableOwner.Enemy ? Enemy : Ally)
+                    : Color.gray;
                 if(state?.Contested==true)color*=.65f+.35f*(float)(.5+.5*System.Math.Sin(view.Tick/30d*System.Math.PI*2*profile.CapturePulseHz));
                 color.a=1;var block=new MaterialPropertyBlock();block.SetColor("_BaseColor",color);relay.ProgressRenderer.SetPropertyBlock(block);
             }

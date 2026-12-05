@@ -99,11 +99,60 @@ namespace Spacewars.Presentation
             new NativeControllerGlyph("Start",()=>MenuPad,false).AttachToButton(button);
             return button;
         }
-        private static void AddLobbyFooter(VisualElement page, Label status, Button launch)
+        private static VisualElement AddLobbyFooter(VisualElement page, Label hint, Button launch)
         {
-            var footer=new VisualElement {style={flexDirection=FlexDirection.Row,alignItems=Align.Center}};
-            status.style.flexGrow=1;status.style.flexShrink=1;footer.Add(status);footer.Add(launch);page.Add(footer);
+            var footer = new VisualElement { style = { alignItems = Align.FlexEnd, flexShrink = 0 } };
+            var target = new VisualElement { name = "match-launch-target" };
+            target.style.width = launch.style.width;
+            target.style.maxWidth = Length.Percent(100);
+            launch.style.width = Length.Percent(100);
+            launch.style.marginLeft = launch.style.marginRight = 0;
+            hint.AddToClassList("match-launch-hint");
+            hint.enableRichText = false;
+            hint.pickingMode = PickingMode.Ignore;
+            hint.style.color = Ink;
+            hint.style.marginBottom = 0;
+            hint.style.display = DisplayStyle.None;
+            target.Add(launch);
+            target.Add(hint);
+            target.RegisterCallback<PointerEnterEvent>(evt => {
+                if (evt.target != target) return;
+                target.AddToClassList("match-launch-hovered");
+                if (!string.IsNullOrEmpty(hint.text)) hint.style.display = DisplayStyle.Flex;
+            });
+            target.RegisterCallback<PointerLeaveEvent>(evt => {
+                if (evt.target != target) return;
+                target.RemoveFromClassList("match-launch-hovered");
+                hint.style.display = DisplayStyle.None;
+            });
+            footer.Add(target);
+            page.Add(footer);
+            return target;
         }
+
+        private static void SetLobbyLaunchState(Button launch, Label hint, string blocker, string notice = null)
+        {
+            bool enabled = blocker == null;
+            if (launch.enabledSelf != enabled)
+            {
+                launch.SetEnabled(enabled);
+                launch.pickingMode = enabled ? PickingMode.Position : PickingMode.Ignore;
+                launch.style.backgroundColor = enabled ? new Color(.04f, .35f, .42f) : new Color(.07f, .10f, .12f);
+                launch.style.color = enabled ? Color.white : new Color(.48f, .55f, .60f);
+                var glyph = launch.Q<NativeControllerGlyph>();
+                if (glyph != null) glyph.style.opacity = enabled ? 1 : .45f;
+                var border = enabled ? LobbyCyan : new Color(.24f, .31f, .35f);
+                launch.style.borderLeftColor = launch.style.borderRightColor =
+                    launch.style.borderTopColor = launch.style.borderBottomColor = border;
+            }
+            var message = blocker ?? notice ?? "";
+            if (blocker != null && !string.IsNullOrEmpty(notice) && notice != blocker)
+                message += "\n" + notice;
+            if (hint.text == message) return;
+            hint.text = message;
+            hint.style.display = message.Length > 0 && launch.parent.ClassListContains("match-launch-hovered") ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
         private const string LobbyDominationPreference = "spacewars.lobby.domination";
         private bool LobbyHasRelays => profile.AuthoredMap.Sites(profile).Any(site=>site.Kind==PlayableBuildingKind.RelayTower);
 
@@ -153,11 +202,12 @@ namespace Spacewars.Presentation
                 switchIcon.EnableInClassList("lobby-mode-switch--active",domination);
             }
             RefreshMode();
-            mode.clicked+=()=>{
-                if(!hasRelays)return;
-                write(!read());
-                RefreshMode();
-            };
+            if (write != null)
+                mode.clicked += () => {
+                    if (!hasRelays) return;
+                    write(!read());
+                    RefreshMode();
+                };
             mode.SetEnabled(write!=null);
             modeContainer.Add(mode);
             toolbar.Add(modeContainer);
@@ -197,7 +247,9 @@ namespace Spacewars.Presentation
                 evt.StopImmediatePropagation();
             },TrickleDown.TrickleDown);
 #endif
-            menuScreen=MenuPage();menuScreen.style.paddingBottom=58;OrbitalTheme.Footer(menuScreen);menuScreen.style.justifyContent=Justify.Center;menuScreen.style.alignItems=Align.Center;
+            menuScreen = MenuPage();
+            menuScreen.style.justifyContent = Justify.Center;
+            menuScreen.style.alignItems = Align.Center;
             var main=LobbyPanel();main.style.width=440;main.style.maxWidth=Length.Percent(100);menuScreen.Add(main);
             main.Add(LobbyText("SPACEWARS",32,LobbyCyan));main.Add(LobbyText("ЛОКАЛЬНАЯ ИГРА",12,Muted));
             main.Add(LobbyText("Выберите карту, подготовьте состав и начните бой."));
@@ -603,9 +655,8 @@ namespace Spacewars.Presentation
             if(lobbyStatus==null)return;
             var error=lobbySetup.ValidateLobby(profile,lobbyKeyboard?.added==true,lobbyMouse?.added==true);
             if(error==null&&lobbySetup.Participants.Any(p=>p.Human&&p.DeviceId>0&&!Gamepad.all.Any(pad=>pad.deviceId==p.DeviceId)))error="Ожидание назначенного контроллера.";
-            lobbyStatus.text=error??lobbyActionError??"";
-            lobbyStatus.style.color=error==null?LobbyCyan:devicesReady?Danger:Amber;
-            launchButton.SetEnabled(error==null);
+            SetLobbyLaunchState(launchButton, lobbyStatus,
+                preparing ? "Матч готовится к запуску." : error, lobbyActionError);
             if(humanReady!=null){humanReady.text=devicesReady?"Мышь и клавиатура  ·  Готов":"Мышь и клавиатура  ·  Ожидание устройства";humanReady.style.color=devicesReady?Muted:Amber;}
         }
         private void BindLobbyDevices()
@@ -753,6 +804,7 @@ namespace Spacewars.Presentation
         private void BeginLobbyMatch()
         {
             CloseLobbyColorPicker(false);CloseLobbyScreenPicker(false);
+            lobbyActionError = null;
             if(menuNavigation!=null)menuNavigation.Start=null;menuNavigation?.SetScope(null);matchSetup=lobbySetup.Copy();preparing=preparingPresentation=true;cameraView.enabled=false;loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка матча…";panelRoot.Add(loadingScreen);loadingScreen.style.display=DisplayStyle.Flex;lobbyScreen.style.display=DisplayStyle.None;
             StartCoroutine(LoadingPreparation.Run(PrepareLobbyMatch(),FailLobbyPreparation));
         }
@@ -773,7 +825,7 @@ namespace Spacewars.Presentation
             loadingScreen.Q<Label>("loading-status").text="Подготовка участников…";yield return null;
             while(runtime.Latest==null||!runtime.IsPrepared){
                 if(runtime.IsStopped&&lanHost!=null)throw new InvalidOperationException(runtime.Latest?.Failure??"LAN host preparation stopped.");
-                if(runtime.IsStopped){preparing=preparingPresentation=false;loadingScreen.style.display=DisplayStyle.None;ShowLobby();lobbyStatus.text="Не удалось подготовить матч. Проверьте журнал и повторите запуск.";yield break;}
+                if(runtime.IsStopped){preparing=preparingPresentation=false;loadingScreen.style.display=DisplayStyle.None;ShowLobby();lobbyActionError="Не удалось подготовить матч. Проверьте журнал и повторите запуск.";RefreshLobbyValidation();yield break;}
                 yield return null;
             }
             yield return PrepareLocalPresentations();loadingScreen.BringToFront();
@@ -783,13 +835,18 @@ namespace Spacewars.Presentation
             // Stage exact contact geometry before the first volley, one shared mesh per frame.
             yield return directContactSurface.Prepare(world.Actors.Values.Select(a=>a.Hull));
             yield return null; // First prepared frame; also progresses in autonomous batch Editor QA.
-            if (lanHost == null) StartLocalReplayCapture(runtime);
-            ActivateLobbyTelemetry(runtime);
+            ActivatePreparedLobbyMatch();
             inLobby=false;preparing=preparingPresentation=false;menuNavigation?.SetScope(null);loadingScreen.style.display=DisplayStyle.None;SetMatchUi(true);if(lanHost!=null)lanHost.MarkHostPrepared();else Pause(false);
             if(lanHost==null&&LobbyHasRelays&&((PlayerPrefs.GetInt(LobbyDominationPreference,1)!=0)!=matchSetup.Domination))
                 NativePreferenceWriter.SetInt(LobbyDominationPreference,matchSetup.Domination?1:0);
             Record("lobby launch "+matchSetup.MatchHumanName+" team="+matchSetup.HumanTeam+" vs "+matchSetup.MatchAiName+" team="+matchSetup.AiTeam);
         }
+        private void ActivatePreparedLobbyMatch()
+        {
+            if (lanHost == null) StartLocalReplayCapture(runtime);
+            ActivateLobbyTelemetry(runtime);
+        }
+
         private void FailLobbyPreparation(Exception error)
         {
             Debug.LogException(error);
@@ -798,7 +855,7 @@ namespace Spacewars.Presentation
 #endif
             runtime?.RequestStop();runtime=null;preparing=preparingPresentation=false;
             DisposeLocalChildren();ResetLocalViewport();loadingScreen.style.display=DisplayStyle.None;ShowLobby();
-            lobbyStatus.text="Не удалось подготовить матч. Проверьте журнал и повторите запуск.";lobbyStatus.style.color=Danger;
+            lobbyActionError="Не удалось подготовить матч. Проверьте журнал и повторите запуск.";RefreshLobbyValidation();
         }
         private void ReturnToLobby(){if(provingGround!=null){ExitProvingGround();return;}if(localCoordinator!=null){localCoordinator.ReturnToLobby();return;}if(inLobby||returningToLobby)return;if(RequestLanRoomReturn())return;returningToLobby=true;input.WorldInputEnabled=false;runtime?.RequestStop();}
         private void UpdateLobby()

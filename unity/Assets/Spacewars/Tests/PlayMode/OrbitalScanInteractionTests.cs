@@ -57,6 +57,7 @@ namespace Spacewars.Input.Tests
             yield return Capture("scan-light-sweep",captureWidth:1600,captureHeight:1000,captureChecks:()=>
             {
                 var current=Get<PlayableSnapshot>(seat,"view");Assert.Greater(current.ScanTriangles.Count,0,"light field is visible during active scan");
+                CheckIndexedScan(current.ScanTriangles);
                 var projected=Get<System.Collections.Generic.Dictionary<(double,double),Vector2>>(seat,"scanProjectionCache");
                 Assert.Greater(projected.Count,0);Assert.Less(projected.Count,current.ScanTriangles.Count*3,"shared world points are projected once, without dropping faces");
                 var shared=Get<PlayableMapSurface>(app,"sharedLocalMap");
@@ -71,6 +72,35 @@ namespace Spacewars.Input.Tests
             yield return Wait(()=>!Get<bool>(seat,"scanTargeting"),"minimap command receipt");Assert.AreEqual(beforeMini,camera.transform.position,"minimap confirmation preserves camera");
             Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
+        private static void CheckIndexedScan(System.Collections.Generic.IReadOnlyList<OrbitalScanTriangle> faces)
+        {
+            var mesh = PlayableBootstrap.ScanFaceMesh.For(faces);
+            Assert.AreSame(mesh, PlayableBootstrap.ScanFaceMesh.For(faces));
+            int face = 0, uploaded = 0;
+            for (var batch = mesh; batch != null; batch = batch.Next)
+            {
+                uploaded += batch.Vertices.Length;
+                for (int i = 0; i < batch.Indices.Length; i += 3)
+                {
+                    var original = faces[face++];
+                    Check(i, original.A, original.Opacity, original.Highlight);
+                    Check(i + 1, original.B, original.OpacityB, original.HighlightB);
+                    Check(i + 2, original.C, original.OpacityC, original.HighlightC);
+                }
+                void Check(int index, NavPoint point, double opacity, double highlight)
+                {
+                    var actual = batch.Vertices[batch.Indices[index]];
+                    var tint = Color.Lerp(OrbitalTheme.Cyan, Color.white, (float)highlight);
+                    tint.a = Mathf.Clamp01((float)opacity);
+                    Assert.AreEqual(point, actual.Point);
+                    Assert.AreEqual((Color32)tint, actual.Tint);
+                }
+            }
+            Assert.AreEqual(faces.Count, face);
+            Assert.Less(uploaded, faces.Count * 3 / 2);
+            TestContext.WriteLine($"Scan light mesh: {faces.Count * 3} → {uploaded} uploaded vertices, {faces.Count} triangles.");
+        }
+
         [UnityTest] public IEnumerator ScanGamepadAimUsesCameraAndTabConfirmationIsOwnerBound()
         {
             yield return StartOrdinary(2);var seat=Seats[0];var other=Seats[1];var pad=pads[0];

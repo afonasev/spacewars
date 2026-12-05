@@ -16,6 +16,67 @@ namespace Spacewars.Tests.EditMode
             return wire.Decode(intent.PlayerId).AsHuman();
         }
 
+        [TestCase(TeamSignalKind.Attack)]
+        [TestCase(TeamSignalKind.Defend)]
+        public void FixedOrderWaitsForScoutsAndRecruitsReinforcementsUntilItsDeadline(TeamSignalKind kind)
+        {
+            var config = OfflineParticipantAuthorityTests.Config(count: 6);
+            var human = config.Roster[0].Id;
+            var bot = (PlayableOwner)4;
+            var botId = config.Roster[(int)bot].Id;
+            var authority = new OfflineParticipantAuthority(config, Generation);
+            OfflineParticipantAuthority restored = null;
+            try
+            {
+                var scout = authority.View(botId).Entities.Single(u => u.Owner == bot);
+                var scoutTarget = new NavPoint(scout.Position.X * .25, scout.Position.Z * .25);
+                var scoutOrder = new PlayableCommand(Generation, 1, botId, PlayableCommandKind.Move,
+                    new[] { scout.Id }, scoutTarget, origin: PlayableOrderOrigin.Ai,
+                    source: AiScoutPlanner.Policy, jobId: 1, actionId: 1);
+                Assert.AreEqual(PlayableCommandStatus.Applied, authority.Apply(scoutOrder).Status);
+
+                var point = new NavPoint(scout.Position.X - 1, scout.Position.Z + 2);
+                var issue = PlayableAlliedOrder.Issue(Generation, human, kind, bot, point);
+                var issued = authority.Apply(AtSequence(issue, 1));
+                Assert.AreEqual(PlayableCommandStatus.Applied, issued.Status, issued.Message);
+                var order = authority.View(human).AlliedOrders.Single();
+                Assert.AreEqual(authority.Tick + 9000, order.Deadline);
+                Assert.AreEqual(AiScoutPlanner.Policy, Find(authority, scout.Id).OrderStamp.Source);
+
+                int reinforcement = (int)OfflineParticipantAuthorityTests.Call(authority, "SpawnUnit",
+                    new NavPoint(scout.Position.X - 3, scout.Position.Z + 3), bot, PlayableEntityKind.Tank);
+                OfflineParticipantAuthorityTests.Step(authority, 30);
+                Assert.AreEqual(order.Id, Find(authority, reinforcement).OrderStamp?.JobId);
+                Assert.AreEqual(AiScoutPlanner.Policy, Find(authority, scout.Id).OrderStamp.Source,
+                    "A scout already en route keeps its task.");
+                for (int i = 0; i < 50 && Find(authority, scout.Id).OrderStamp.Source == AiScoutPlanner.Policy; i++)
+                    OfflineParticipantAuthorityTests.Step(authority, 30);
+                Assert.AreEqual(PlayableDomain.AlliedOrderSource, Find(authority, scout.Id).OrderStamp.Source);
+                Assert.AreEqual(order.Id, Find(authority, scout.Id).OrderStamp.JobId);
+
+                var bytes = authority.CaptureBytes();
+                restored = OfflineParticipantAuthority.Restore(bytes, config);
+                CollectionAssert.AreEqual(bytes, restored.CaptureBytes());
+                Assert.AreEqual(order.Deadline, restored.View(human).AlliedOrders.Single().Deadline);
+                Assert.AreEqual(order.Id, Find(restored, reinforcement).OrderStamp.JobId);
+
+                OfflineParticipantAuthorityTests.Step(restored, (int)(order.Deadline.Value - restored.Tick - 1));
+                Assert.AreEqual(order.Id, restored.View(human).AlliedOrders.Single().Id);
+                OfflineParticipantAuthorityTests.Step(restored, 1);
+                Assert.IsEmpty(restored.View(human).AlliedOrders);
+                Assert.AreEqual(PlayableCommandKind.Stop, Find(restored, reinforcement).OrderStamp.Kind);
+                Assert.AreEqual(PlayableCommandKind.Stop, Find(restored, scout.Id).OrderStamp.Kind);
+            }
+            finally
+            {
+                restored?.Domain.DestroyOwnedNavigation();
+                authority.Domain.DestroyOwnedNavigation();
+            }
+
+            PlayableEntitySnapshot Find(OfflineParticipantAuthority match, int unit) =>
+                match.View(botId).Entities.Single(entity => entity.Id == unit);
+        }
+
         [Test]
         public void AlliedOrderIsTeamPrivateAndSurvivesRestoreAndTransfer()
         {

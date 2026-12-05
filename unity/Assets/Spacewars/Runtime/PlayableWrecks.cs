@@ -14,14 +14,9 @@ namespace Spacewars.Runtime
         internal bool TrySetUnitWrecksEnabled(bool enabled)
         {
             if(unitWrecksEnabled==enabled)return true;
-            // Commit obstacle removal before changing lifecycle or target facts. Busy
-            // physical-host boundaries leave the old state intact for the next retry.
-            if(!enabled&&wrecks.Count>0&&!TryRebuildGeometry(wreckState:Array.Empty<PlayableWreckSnapshot>()))return false;
-            if(!enabled){
-                foreach(var u in units.Values)if(wrecks.ContainsKey(u.Target)){InterruptBurst(u);u.Target=0;u.ExplicitTarget=false;}
-                wrecks.Clear();fallingMarkVelocity.Clear();tickWreckQueries=null;
-            }
-            unitWrecksEnabled=enabled;ReconcileWreckRoutes();return true;
+            if(!enabled){wrecks.Clear();fallingMarkVelocity.Clear();}
+            unitWrecksEnabled=enabled;
+            return true;
         }
         private static long WreckTicks(double seconds)=>(long)Math.Ceiling(Math.Round(seconds,6)*30d);
         private static double WreckChoice(int id,long tick,int salt)
@@ -72,7 +67,7 @@ namespace Spacewars.Runtime
                 if(!leavesWreck || !WreckLandingFree(impact,radius,u.Id,out var impactLayer)){
                     land=-1;
                     impact=actor.Position;
-                } else if(u.Kind==PlayableEntityKind.Skat)layer=impactLayer;
+                } else layer=impactLayer;
             }
             long reveal=air?Math.Max(Tick,land):Tick+WreckTicks(profile.ImpactEffectSec);
             long sink=reveal+WreckTicks(profile.UnitWreckLifetimeSeconds),expire=sink+WreckTicks(profile.WreckSinkSeconds);
@@ -81,80 +76,81 @@ namespace Spacewars.Runtime
             int variant=1+(int)(WreckChoice(u.Id,Tick,283^matchSeed)*(u.Kind==PlayableEntityKind.Hawk?4:3));
             return new PlayableWreckSnapshot(u.Id,u.Owner,u.Kind,impact,actor.Heading,radius,u.Air?.Height??GroundHeight(actor),burial,variant,Tick,land,reveal,sink,expire,upgraded:u.Kind==PlayableEntityKind.Hawk?HawkSalvo(u.Owner):UnitUpgraded(u),invulnerableUntilTick:reveal+WreckTicks(profile.WreckSpawnProtectionSeconds),physicalLayer:layer,deathPosition:actor.Position);
         }
-        private bool VisibleWreck(PlayableOwner owner,int id)=>wrecks.TryGetValue(id,out var w)&&w.Blocks(Tick)&&Vision(owner).IsVisible(w.Position);
-        private bool WreckObstaclePublished(PlayableWreckSnapshot w)=>Geometry.Obstacles.Any(o=>o.GeometryEquals(new NavObstacle(w.Position,w.Radius,w.PhysicalLayer)));
-        private IEnumerable<NavObstacle> WreckObstacles(int[] removed=null,bool includePendingRetirement=false)
-        {
-            bool Published(PlayableWreckSnapshot wreck)
-            {
-                if(wreck.Blocks(Tick))return !wreck.IsAirborneKind||WreckObstaclePublished(wreck);
-                // AdvanceWrecks retains the entry and circle when navigation refuses
-                // retirement. A later geometry publication can already omit the circle.
-                return includePendingRetirement&&wreck.HasGround&&wreck.DestroyedTick<0&&
-                    Tick>=wreck.LandTick&&Tick>=wreck.ExpireTick&&WreckObstaclePublished(wreck);
-            }
-            return wrecks.Values.Where(w=>Published(w)&&(removed==null||!removed.Contains(w.Id)))
-                .OrderBy(w=>w.Id).Select(w=>new NavObstacle(w.Position,w.Radius,w.PhysicalLayer));
-        }
         private PlayableWreckSnapshot[] WreckSnapshots(PlayableOwner? owner=null)=>wrecks.Values.Where(w=>!owner.HasValue||Vision(owner.Value).IsVisible(w.PositionAt(Tick))).OrderBy(w=>w.Id).ToArray();
-        private bool DestroyWreck(int id,PlayableEntityKind weapon)
+        private PlayableTargetSpatialIndex wreckContacts;
+        private void CrushContactedWrecks()
         {
-            if(!wrecks.TryGetValue(id,out var w)||!w.Blocks(Tick))return false;
-            // A protected hit is handled, not refused: consume the projectile now.
-            // Returning false would retain its impact and destroy the wreck later.
-            if(!w.Damageable(Tick))return true;
-            return TryDestroyWrecks(new[]{id},weapon);
+            if(wrecks.Count==0)return;
+            var index=wreckContacts??=new PlayableTargetSpatialIndex();
+            index.Clear();
+            double largestWreck=0;
+            foreach(var wreck in wrecks.Values)
+                if(wreck.Blocks(Tick))
+                {
+                    index.Add(wreck.Id,wreck.Position,false);
+                    largestWreck=Math.Max(largestWreck,wreck.Radius);
+                }
+            if(largestWreck==0)return;
+            foreach(var unit in units.Values)
+            {
+                if(unit.Air!=null||!TryActor(unit.Id,out var actor)||actor.Position.Equals(unit.PreviousPosition))continue;
+                double travel=Distance(unit.PreviousPosition,actor.Position);
+                index.Query(actor.Position,travel+actor.Radius+largestWreck,index.Candidates);
+                if(index.Candidates.Count==0)continue;
+                int layer=navigation.Crowd.PhysicalLayer(actor.Location);
+                foreach(var candidate in index.Candidates)
+                {
+                    var wreck=wrecks[candidate.Id];
+                    if(wreck.DestroyedTick>=0)continue;
+                    double reach=actor.Radius+wreck.Radius;
+                    bool contact=unit.PreviousGroundLayer==layer
+                        ? wreck.PhysicalLayer==layer&&SegmentDistance(wreck.Position,unit.PreviousPosition,actor.Position)<=reach
+                        : (wreck.PhysicalLayer==layer&&Distance(wreck.Position,actor.Position)<=reach)||
+                          (wreck.PhysicalLayer==unit.PreviousGroundLayer&&Distance(wreck.Position,unit.PreviousPosition)<=reach);
+                    if(contact)wrecks[wreck.Id]=wreck.Destroy(Tick,unit.Kind);
+                }
+            }
         }
-        private bool TryDestroyWrecks(int[] ids,PlayableEntityKind weapon)
-        {
-            if(ids.Length==0)return true;
-            // Prepare the prospective geometry before changing any hit/lifecycle facts.
-            // A refused direct hit or blast remains available for the projectile to retry.
-            if(!TryRebuildGeometry(removedWrecks:ids))return false;
-            foreach(int id in ids)wrecks[id]=wrecks[id].Destroy(Tick,weapon);
-            ReconcileWreckRoutes();RetryWreckWaits();return true;
-        }
+
+        private readonly List<int> retiredWrecks=new List<int>();
+        private readonly List<PlayableWreckSnapshot> dueWreckLandings=new List<PlayableWreckSnapshot>();
         private void AdvanceWrecks()
         {
-
-            if(!WrecksActive)return;
-            bool changed=false;List<PlayableWreckSnapshot> landings=null;Dictionary<int,PlayableWreckSnapshot> next=null;
-            foreach(var w in wrecks.Values){
-                long end=w.DestroyedTick>=0?w.DestroyedTick+Math.Max(WreckTicks(profile.WreckHitSmokeSeconds),WreckTicks(profile.DirectImpactSeconds)):w.ExpireTick;
-                if(Tick>=end){
-                    changed|=w.HasGround&&w.DestroyedTick<0;
-                    if(next==null)next=new Dictionary<int,PlayableWreckSnapshot>(wrecks);next.Remove(w.Id);
-                }
-                else if(w.HasGround&&w.DestroyedTick<0&&w.IsAirborneKind&&Tick>=w.LandTick&&!WreckObstaclePublished(w)){
-                    // A refused landing must retry after its scheduled tick, and must
-                    // recheck occupancy before publishing its first ground obstacle.
-                    if(next==null)next=new Dictionary<int,PlayableWreckSnapshot>(wrecks);
-                    if(!WreckLandingFree(w.Position,w.Radius,w.Id,out _))next[w.Id]=w.WithoutLanding(Tick+Math.Max(WreckTicks(profile.UnitDeathSmokeSeconds),WreckTicks(profile.HawkDebrisSeconds)),GroundHeight(w.Position)+w.Radius);
-                    else { changed=true; (landings ??= new List<PlayableWreckSnapshot>()).Add(w); }
-                }
+            if(wrecks.Count==0)return;
+            foreach(var wreck in wrecks.Values)
+            {
+                long end=wreck.DestroyedTick>=0
+                    ? wreck.DestroyedTick+Math.Max(WreckTicks(profile.WreckHitSmokeSeconds),WreckTicks(profile.DirectImpactSeconds))
+                    : wreck.ExpireTick;
+                if(Tick>=end)retiredWrecks.Add(wreck.Id);
+                else if(wreck.IsAirborneKind&&wreck.HasGround&&Tick>=wreck.LandTick&&fallingMarkVelocity.ContainsKey(wreck.Id))
+                    dueWreckLandings.Add(wreck);
             }
-            if(next==null)return;
-            // Keep lifecycle entries until the prospective obstacle set commits.
-            // Busy host boundaries and budget refusals are retried on a later tick.
-            if(changed&&!TryRebuildGeometry(wreckState:next.Values))return;
-            if (landings != null)
-                foreach (var landing in landings)
+            foreach(int id in retiredWrecks)
+            {
+                wrecks.Remove(id);
+                fallingMarkVelocity.Remove(id);
+            }
+            retiredWrecks.Clear();
+            foreach(var landing in dueWreckLandings)
+            {
+                var velocity=fallingMarkVelocity[landing.Id];
+                fallingMarkVelocity.Remove(landing.Id);
+                if(!WreckLandingFree(landing.Position,landing.Radius,landing.Id,out _))
                 {
-                    fallingMarkVelocity.TryGetValue(landing.Id,out var velocity);
-                    bool glancing = velocity.X*velocity.X + velocity.Z*velocity.Z > .25;
-                    double heading = glancing ? Math.Atan2(velocity.Z,velocity.X) : landing.Heading;
-                    var kind = landing.Kind == PlayableEntityKind.Skat ? BattleMarkKind.Drone :
-                        glancing ? BattleMarkKind.Helicopter : BattleMarkKind.HelicopterDrop;
-                    double size=landing.Radius*(kind==BattleMarkKind.Helicopter ? 3.2 : 1.6);
-                    var center = glancing ? Offset(landing.Position,heading,-size*.52) : landing.Position;
-                    MarkGround(kind,center,size,heading);
-                    fallingMarkVelocity.Remove(landing.Id);
+                    wrecks[landing.Id]=landing.WithoutLanding(Tick+Math.Max(WreckTicks(profile.UnitDeathSmokeSeconds),
+                        WreckTicks(profile.HawkDebrisSeconds)),GroundHeight(landing.Position)+landing.Radius);
+                    continue;
                 }
-            foreach (var old in wrecks)
-                if (!next.TryGetValue(old.Key,out var replacement) || !replacement.HasGround)
-                    fallingMarkVelocity.Remove(old.Key);
-            wrecks.Clear();foreach(var row in next)wrecks.Add(row.Key,row.Value);
-            if(changed){ReconcileWreckRoutes();RetryWreckWaits();}
+                bool glancing=velocity.X*velocity.X+velocity.Z*velocity.Z>.25;
+                double heading=glancing?Math.Atan2(velocity.Z,velocity.X):landing.Heading;
+                var kind=landing.Kind==PlayableEntityKind.Skat?BattleMarkKind.Drone:
+                    glancing?BattleMarkKind.Helicopter:BattleMarkKind.HelicopterDrop;
+                double size=landing.Radius*(kind==BattleMarkKind.Helicopter?3.2:1.6);
+                var center=glancing?Offset(landing.Position,heading,-size*.52):landing.Position;
+                MarkGround(kind,center,size,heading);
+            }
+            dueWreckLandings.Clear();
         }
         private void WriteWrecks(BinaryWriter writer)
         {

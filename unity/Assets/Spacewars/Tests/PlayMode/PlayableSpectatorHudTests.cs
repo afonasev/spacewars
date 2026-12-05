@@ -21,7 +21,7 @@ public sealed class PlayableSpectatorHudTests
     void Call(string n,params object[] args)=>typeof(PlayableBootstrap).GetMethods(Flags).Single(m=>m.Name==n&&m.GetParameters().Length==args.Length).Invoke(hud,args);
     [SetUp] public void Setup(){host=new GameObject("spectator HUD fixture");hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;Set("profile",PlayableProfile.Default);Call("CreateHud");Call("CreateSpectatorHud");Set("spectatorMode",true);Set("notice","");}
     [TearDown] public void Cleanup(){UnityEngine.Object.DestroyImmediate(host);}
-    PlayableSpectatorFrame Fixture(int count,bool armySystems=false,bool allCompleted=false,bool hawks=false,int eliminatedMask=1<<7,long sequence=1,Func<int,double> income=null,int firstTeam=1,int secondTeam=2,bool crowded=false,PlayableDominationSnapshot? domination=null)
+    PlayableSpectatorFrame Fixture(int count,bool armySystems=false,bool allCompleted=false,bool hawks=false,int eliminatedMask=1<<7,long sequence=1,Func<int,double> income=null,int firstTeam=1,int secondTeam=2,bool crowded=false,PlayableDominationSnapshot? domination=null,long[] lossCosts=null)
     {
         int Team(int index)=>index%2==0?firstTeam:secondTeam;
         Set("matchSetup",new NativeLobbyConfiguration{Participants=Enumerable.Range(0,count).Select(i=>new NativeLobbyParticipant{Name="Игрок "+(i+1),Team=Team(i),Color=i,Human=false}).ToList()});
@@ -52,9 +52,9 @@ public sealed class PlayableSpectatorHudTests
             var vision=new PlayableVision(Team(i),64,64,4,PlayableProfile.Default.FogEdgeFeather);vision.Refresh(new[]{new VisionSource(new NavPoint(i*4,0),12)},Array.Empty<KnownBuilding>());
             return new PlayableSnapshot(PlayableProfile.RequiredProfileId,1,1,7,sequence,15660,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,840+i*100,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,incomePerSecond:income?.Invoke(i)??12,population:new PlayablePopulationSnapshot(3,3,100),ownerResearch:i==1&&!armySystems?Array.Empty<PlayableResearchOrderSnapshot>():research,owner:owner,ownerId:"Игрок "+(i+1),team:Team(i),ownerEliminated:(eliminatedMask & (1<<i))!=0,vision:vision.Snapshot(),activeProfile:PlayableProfile.Default,domination:domination);
         }).ToArray();
-        return (PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null);
+        return (PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players,lossCosts},null);
     }
-    void Show(PlayableSpectatorFrame frame){Set("spectatorFrame",frame);Set("view",frame.Overview);Call("UpdateHud");Call("UpdateSpectatorHud");}
+    void Show(PlayableSpectatorFrame frame){Set("spectatorFrame",frame);Set("view",frame.Overview);Call("UpdateHud");Call("UpdateSpectatorHud");Call("RefreshDeviceDiagnostics");}
     [UnityTest] public IEnumerator SpectatorMinimapClockOpensPauseMenu()
     {
         using var runtime = new PlayableRuntime(PlayableProfile.Default, 91, 7,
@@ -488,8 +488,13 @@ public sealed class PlayableSpectatorHudTests
             Assert.False(group.focusable);
             Assert.False(solo.focusable);
             Assert.AreEqual("КОМАНДА",((Label)header[0]).text);
-            Assert.AreEqual(3,header.Children().Count(cell=>cell.style.display.value!=DisplayStyle.None));
-            Show(Fixture(3,firstTeam:3,secondTeam:7,sequence:2,eliminatedMask:1<<2,income:i=>i==0?7:90));
+            Assert.AreEqual(4,header.Children().Count(cell=>cell.style.display.value!=DisplayStyle.None));
+            Assert.AreEqual("ПОТЕРИ", ((Label)header[3]).text);
+            Assert.AreEqual("—", ((Label)group[3]).text);
+            Show(Fixture(3,firstTeam:3,secondTeam:7,sequence:2,eliminatedMask:1<<2,income:i=>i==0?7:90,
+                lossCosts:new long[]{350, 0, 740}));
+            Assert.AreEqual("1090", ((Label)group[3]).text, "The eliminated player's costs stay in the team total.");
+            Assert.AreEqual("0", ((Label)solo[3]).text);
             Assert.AreEqual("+7/с",((Label)group[1]).text);
             Assert.AreEqual("3/100",((Label)group[2]).text);
             Assert.AreEqual("+90/с",((Label)solo[1]).text);
@@ -505,7 +510,8 @@ public sealed class PlayableSpectatorHudTests
             yield return null;yield return null;
             Capture(target,System.IO.Path.Combine(folder,"table-mode-collapsed.png"));
 
-            Show(Fixture(3,firstTeam:3,secondTeam:7,sequence:3,income:i=>i==1?40:10));
+            Show(Fixture(3,firstTeam:3,secondTeam:7,sequence:3,income:i=>i==1?40:10,
+                lossCosts:new long[]{360, 20, 740}));
             Submit(button);
             Assert.AreEqual("Игроки",button.text);
             AssertActiveDot(0);
@@ -516,6 +522,12 @@ public sealed class PlayableSpectatorHudTests
             Assert.AreEqual(2d,Get<double>("spectatorRate"));
             Submit(group);
             Assert.AreEqual(4,VisibleRows().Length);
+            Assert.AreEqual("360", ((Label)rows.Q("spectator-row-Игрок 1")[3]).text);
+            Assert.AreEqual("1100", ((Label)group[3]).text);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(header[3].worldBound.xMin, group[3].worldBound.xMin, .5f);
+            Capture(target,System.IO.Path.Combine(folder,"table-mode-losses.png"));
         }
         finally
         {
@@ -537,14 +549,14 @@ public sealed class PlayableSpectatorHudTests
         Assert.AreEqual(8.2,players[1].Orbital.Abilities[1].Recovery);
         Assert.AreEqual(4.1,players[1].Orbital.Abilities[1].Remaining);
         var frame=(PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null);Show(frame);
-        var rows=Get<Dictionary<string,VisualElement>>("spectatorRowCache");var a=rows["Игрок 1"][6];var b=rows["Игрок 2"][6];var max=rows["Игрок 8"][6];
+        var rows=Get<Dictionary<string,VisualElement>>("spectatorRowCache");var a=rows["Игрок 1"][7];var b=rows["Игрок 2"][7];var max=rows["Игрок 8"][7];
         Assert.AreEqual("2",a.Q<Label>("spectator-escalation-number").text);Assert.AreEqual(.5f,a.Q<OrbitalProgressRing>().Fraction);
         Assert.That(a.Q("spectator-ability-1").tooltip,Does.Contain("готово"));Assert.IsEmpty(a.Q<Label>("seconds").text);Assert.IsEmpty(a.Query<Button>().ToList(),"Read-only observer abilities must never expose commands");
         Assert.AreEqual("2",b.Q("spectator-ability-1").Q<Label>("seconds").text,"Common cooldown also gates an otherwise ready ability");
         Assert.AreEqual("5",b.Q("spectator-ability-"+secondAbility).Q<Label>("seconds").text,"Use speed-adjusted personal remaining time, rounded upward");
         Assert.True(b.Q<OrbitalProgressRing>().Pending);Assert.That(b[0].tooltip,Does.Contain("Ожидается выбор"));
         Assert.AreEqual("MAX",max.Q<Label>("spectator-escalation-number").text);Assert.AreEqual(1,max.Q<OrbitalProgressRing>().Fraction);Assert.AreEqual(compact?4:5,max[1].childCount,"All selected abilities remain visible even for an eliminated player");
-        Assert.AreEqual(0,rows["Игрок 3"][6][1].childCount);Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateSpectatorHud");
+        Assert.AreEqual(0,rows["Игрок 3"][7][1].childCount);Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateSpectatorHud");
         Assert.AreEqual("2",a.Q<Label>("spectator-escalation-number").text);Assert.AreEqual("5",b.Q("spectator-ability-"+secondAbility).Q<Label>("seconds").text);
         var legacy=new OrbitalEscalationSnapshot(compact?5:6,0,0,0,0,new[]{
             new OrbitalAbilitySnapshot(1,0,30,0),new OrbitalAbilitySnapshot(secondAbility,8.2,30,0)
@@ -558,7 +570,7 @@ public sealed class PlayableSpectatorHudTests
     {
         var root=Get<VisualElement>("root");root.style.width=640;root.style.height=620;Show(Fixture(8));Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateHud");Call("UpdateSpectatorHud");
         yield return null;yield return null;Call("UpdateSpectatorHud");yield return null;yield return null;
-        var panel=Get<VisualElement>("spectatorPanel");var scroll=Get<ScrollView>("spectatorTableScroll");var table=Get<VisualElement>("spectatorTable");var cell=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][6];
+        var panel=Get<VisualElement>("spectatorPanel");var scroll=Get<ScrollView>("spectatorTableScroll");var table=Get<VisualElement>("spectatorTable");var cell=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][7];
         Assert.False(panel.worldBound.Overlaps(Get<VisualElement>("top").worldBound));Assert.Greater(table.worldBound.width,scroll.contentViewport.worldBound.width);
         scroll.ScrollTo(cell);yield return null;yield return null;Assert.LessOrEqual(cell.worldBound.xMax,scroll.contentViewport.worldBound.xMax+1);Assert.GreaterOrEqual(cell.worldBound.xMin,scroll.contentViewport.worldBound.xMin-1);
         var total=table.Q("spectator-team-total-1");
@@ -578,8 +590,8 @@ public sealed class PlayableSpectatorHudTests
         var frame=(PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{players[0],players},null);Show(frame);
         var rows=Get<VisualElement>("spectatorRows");
         for(int i=0;i<2;i++){
-            var icons=rows[i][4].Query<OrbitalGlyph>().ToList();Assert.AreEqual(i==0?"factoryUpgraded":"hangarUpgraded",icons[0].Kind);
-            Assert.False(rows[i][4][0].Query<Label>().ToList().Any(l=>l.text=="∞"));Assert.AreEqual(1,icons.Count,"Queued units wait for the upgrade");
+            var icons=rows[i][5].Query<OrbitalGlyph>().ToList();Assert.AreEqual(i==0?"factoryUpgraded":"hangarUpgraded",icons[0].Kind);
+            Assert.False(rows[i][5][0].Query<Label>().ToList().Any(l=>l.text=="∞"));Assert.AreEqual(1,icons.Count,"Queued units wait for the upgrade");
         }
     }
     [Test] public void HangarQueueAndLivingHawksAppearInSpectatorSummary()
@@ -588,17 +600,17 @@ public sealed class PlayableSpectatorHudTests
         var rows=Get<VisualElement>("spectatorRows");Assert.AreEqual(2,rows.childCount);
         foreach(var row in rows.Children())
         {
-            Assert.AreEqual("hawk",row[3].Q<OrbitalGlyph>().Kind);
-            var queue=row[4].Query<OrbitalGlyph>().ToList();Assert.AreEqual(2,queue.Count);
+            Assert.AreEqual("hawk",row[4].Q<OrbitalGlyph>().Kind);
+            var queue=row[5].Query<OrbitalGlyph>().ToList();Assert.AreEqual(2,queue.Count);
             Assert.AreEqual(1,queue.Count(g=>g.Kind=="hawk"));
-            Assert.That(row[4].Query<Label>().ToList().Select(x=>x.text),Does.Contain("∞"));
+            Assert.That(row[5].Query<Label>().ToList().Select(x=>x.text),Does.Contain("∞"));
         }
     }
     [Test] public void ArmySystemsShowOnlyHighestActiveOrCompletedLevelForEachPlayer()
     {
         Show(Fixture(2,armySystems:true));
         var rows=Get<Dictionary<string,VisualElement>>("spectatorRowCache");
-        var weapons=rows["Игрок 1"][5];var defense=rows["Игрок 2"][5];
+        var weapons=rows["Игрок 1"][6];var defense=rows["Игрок 2"][6];
         Assert.AreEqual(1,weapons.childCount);Assert.AreEqual(1,defense.childCount);
         Assert.AreEqual("weapon-systems-2",weapons.Q<OrbitalGlyph>().Kind);
         Assert.AreEqual("defensive-systems-2",defense.Q<OrbitalGlyph>().Kind);
@@ -608,13 +620,13 @@ public sealed class PlayableSpectatorHudTests
         Assert.False(defense[0].Query<Label>().ToList().Any(l=>l.text=="✓"));
         Assert.AreEqual(20,weapons[0].Children().Last().style.width.value.value,.001,"active level 2 has 9 / 45 progress");
         Call("SetSpectatorPerspective",PlayableOwner.Enemy);Call("UpdateHud");Call("UpdateSpectatorHud");
-        Assert.AreEqual(1,rows["Игрок 1"][5].childCount);Assert.That(rows["Игрок 1"][5][0].tooltip,Does.Contain("оружейные"));
+        Assert.AreEqual(1,rows["Игрок 1"][6].childCount);Assert.That(rows["Игрок 1"][6][0].tooltip,Does.Contain("оружейные"));
     }
     [Test] public void CrowdedRowsShowTopUnitsActiveProductionAndHighestLevels()
     {
         Show(Fixture(2,allCompleted:true,crowded:true));
         var row=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"];
-        var units=row[3];var production=row[4];var upgrades=row[5];
+        var units=row[4];var production=row[5];var upgrades=row[6];
         Assert.AreEqual(3,units.childCount);
         Assert.That(units.Query<OrbitalGlyph>().ToList().Select(g=>g.Kind),Is.EqualTo(new[]{"hawk","tank"}));
         Assert.That(units[2].Q<Label>().text,Is.EqualTo("…"));
@@ -632,7 +644,7 @@ public sealed class PlayableSpectatorHudTests
     [Test] public void CrowdedResearchShowsEveryFamilyWithIndividualIconAndTooltip()
     {
         Show(Fixture(2,allCompleted:true,crowded:true));
-        var upgrades=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][5];
+        var upgrades=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][6];
         Assert.Greater(upgrades.childCount,4);
         var researchIcons=upgrades.Query<OrbitalGlyph>().ToList();
         Assert.AreEqual(upgrades.childCount,researchIcons.Count,"Every displayed upgrade has its own artwork.");
@@ -648,7 +660,7 @@ public sealed class PlayableSpectatorHudTests
         Assert.AreEqual(DisplayStyle.Flex,rockets.Q<PortraitUpgradeMark>().style.display.value);
 
         Show(Fixture(3,sequence:2));
-        var assault=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 3"][5]
+        var assault=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 3"][6]
             .Query<OrbitalGlyph>().ToList().Single(icon=>icon.Kind=="assault");
         Assert.AreEqual(2,assault.Q<PortraitUpgradeMark>().ChevronCount);
         Assert.AreEqual(DisplayStyle.Flex,assault.Q<PortraitUpgradeMark>().style.display.value);
@@ -658,19 +670,19 @@ public sealed class PlayableSpectatorHudTests
     {
         Show(Fixture(2));
         var row=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"];
-        var unit=row[3].Q<OrbitalGlyph>();var queued=row[4][1].Q<OrbitalGlyph>();
+        var unit=row[4].Q<OrbitalGlyph>();var queued=row[5][1].Q<OrbitalGlyph>();
         Show(Fixture(2,hawks:true,sequence:2));
-        Assert.AreSame(unit,row[3].Q<OrbitalGlyph>());Assert.AreEqual("hawk",unit.Kind);
-        Assert.AreSame(queued,row[4][1].Q<OrbitalGlyph>());Assert.AreEqual("hawk",queued.Kind);
-        Assert.AreEqual("1",((Label)row[3][0][1]).text);
+        Assert.AreSame(unit,row[4].Q<OrbitalGlyph>());Assert.AreEqual("hawk",unit.Kind);
+        Assert.AreSame(queued,row[5][1].Q<OrbitalGlyph>());Assert.AreEqual("hawk",queued.Kind);
+        Assert.AreEqual("1",((Label)row[4][0][1]).text);
         Show(Fixture(2,sequence:3));
-        Assert.AreSame(unit,row[3].Q<OrbitalGlyph>());Assert.AreEqual("tank",unit.Kind);
-        Assert.AreSame(queued,row[4][1].Q<OrbitalGlyph>());Assert.AreEqual("tank",queued.Kind);
+        Assert.AreSame(unit,row[4].Q<OrbitalGlyph>());Assert.AreEqual("tank",unit.Kind);
+        Assert.AreSame(queued,row[5][1].Q<OrbitalGlyph>());Assert.AreEqual("tank",queued.Kind);
     }
     [Test] public void ReusedIconRefreshesProgressAndClearsRemovedOverflowTooltip()
     {
         Show(Fixture(2,crowded:true));
-        var production=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][4];
+        var production=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"][5];
         var upgrade=production[1];var glyph=upgrade.Q<OrbitalGlyph>();var bar=upgrade[1];
         Assert.AreEqual(50,bar.style.width.value.value,.001);
         Call("ShowSpectatorTooltip",production[3]);
@@ -798,9 +810,9 @@ public sealed class PlayableSpectatorHudTests
             foreach(int count in new[]{2,8})
             {
                 var raw=Fixture(count);var seeded=raw.Players.Select((player,i)=>player.WithOrbital(new OrbitalEscalationSnapshot(i==0?3:6,i==0?125:0,i==0?250:0,0,0,Enumerable.Range(1,i==0?3:5).Select(id=>new OrbitalAbilitySnapshot(id,id==2?17:id==3?42:0,60,1)).ToArray(),Array.Empty<int>()))).ToArray();var frame=(PlayableSpectatorFrame)Activator.CreateInstance(typeof(PlayableSpectatorFrame),Flags,null,new object[]{seeded[0],seeded},null);Get<System.Collections.Generic.Dictionary<string,VisualElement>>("spectatorRowCache").Clear();Get<VisualElement>("spectatorRows").Clear();Set("spectatorSequence",-1L);Show(frame);Call("SetSpectatorPerspective",PlayableOwner.Player);Set("inspectionEntityId",10);Call("ApplyResponsiveHud",1600/scale);Call("UpdateHud");Call("UpdateSpectatorHud");yield return null;yield return null;
-                Assert.AreEqual(count,Get<Dictionary<string,VisualElement>>("spectatorRowCache").Count);var rows=Get<VisualElement>("spectatorRows");Assert.LessOrEqual(rows.worldBound.xMax,root.worldBound.xMax);var firstPlayer=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"];Assert.AreEqual(7,firstPlayer.childCount);Assert.Less(rows.worldBound.yMax,500);
+                Assert.AreEqual(count,Get<Dictionary<string,VisualElement>>("spectatorRowCache").Count);var rows=Get<VisualElement>("spectatorRows");Assert.LessOrEqual(rows.worldBound.xMax,root.worldBound.xMax);var firstPlayer=Get<Dictionary<string,VisualElement>>("spectatorRowCache")["Игрок 1"];Assert.AreEqual(8,firstPlayer.childCount);Assert.Less(rows.worldBound.yMax,500);
                 Assert.Greater(firstPlayer.resolvedStyle.backgroundColor.a,0,"The player row supplies the background.");
-                foreach(int column in new[]{3,4,5})
+                foreach(int column in new[]{4,5,6})
                 {
                     Assert.Greater(firstPlayer[column].childCount,0);
                     foreach(var tile in firstPlayer[column].Children())
@@ -837,7 +849,7 @@ public sealed class PlayableSpectatorHudTests
                     Assert.AreEqual(PlayableOwner.Player,Get<PlayableOwner?>("spectatorPerspective"));
                     yield return null;yield return null;
                 }
-                var upgrade=firstPlayer[5][0];upgrade.Focus();yield return null;Assert.AreEqual(DisplayStyle.Flex,Get<Label>("spectatorTooltip").style.display.value);StringAssert.Contains("Улучшенное шасси",Get<Label>("spectatorTooltip").text);StringAssert.Contains("Скорость:",Get<Label>("spectatorTooltip").text);StringAssert.Contains(" → ",Get<Label>("spectatorTooltip").text);Capture(texture,System.IO.Path.Combine(folder,"r7-"+count+"-tooltip.png"));root.Focus();
+                var upgrade=firstPlayer[6][0];upgrade.Focus();yield return null;Assert.AreEqual(DisplayStyle.Flex,Get<Label>("spectatorTooltip").style.display.value);StringAssert.Contains("Улучшенное шасси",Get<Label>("spectatorTooltip").text);StringAssert.Contains("Скорость:",Get<Label>("spectatorTooltip").text);StringAssert.Contains(" → ",Get<Label>("spectatorTooltip").text);Capture(texture,System.IO.Path.Combine(folder,"r7-"+count+"-tooltip.png"));root.Focus();
                 Set("inspectionEntityId",70);Call("UpdateHud");Call("UpdateSpectatorHud");yield return null;yield return null;Assert.AreEqual(3,root.Q("research-slots").Children().Count(e=>e.tooltip!="Свободный слот"));Capture(texture,System.IO.Path.Combine(folder,"r7-"+count+"-research.png"));
                 Call("SetSpectatorTableMode",TableMode.Collapsed);yield return null;Capture(texture,System.IO.Path.Combine(folder,"r7-"+count+"-collapsed.png"));Call("SetSpectatorTableMode",TableMode.Players);Set("spectatorPerspective",null);
                 if(count==8)
@@ -846,7 +858,7 @@ public sealed class PlayableSpectatorHudTests
                     yield return null;yield return null;
                     Capture(texture,System.IO.Path.Combine(folder,"compact-columns.png"));
                     foreach(var (column,tile,file) in new[]{
-                        (3,2,"units-overflow.png"),(4,3,"production-overflow.png"),(5,3,"upgrade-icon-tooltip.png")})
+                        (4,2,"units-overflow.png"),(5,3,"production-overflow.png"),(6,3,"upgrade-icon-tooltip.png")})
                     {
                         firstPlayer[column][tile].Focus();
                         yield return null;yield return null;
@@ -860,6 +872,50 @@ public sealed class PlayableSpectatorHudTests
         }
         finally{panel.targetTexture=null;camera.targetTexture=null;texture.Release();backdrop.Release();UnityEngine.Object.DestroyImmediate(texture);UnityEngine.Object.DestroyImmediate(backdrop);UnityEngine.Object.DestroyImmediate(camera.gameObject);Set("cameraView",null);foreach(var light in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Where(x=>!priorLights.Contains(x.GetInstanceID())))UnityEngine.Object.DestroyImmediate(light.gameObject);}
     }
+    [Test]
+    public void MatchDiagnosticsHideTogetherWhenMenusOrStatisticsCoverTheField()
+    {
+        bool fpsEnabled = NativeDevicePreferences.ShowFps;
+        bool tpsEnabled = NativeDevicePreferences.ShowTps;
+        bool pingEnabled = NativeDevicePreferences.ShowPing;
+        try
+        {
+            NativeDevicePreferences.ShowFps = NativeDevicePreferences.ShowTps = NativeDevicePreferences.ShowPing = true;
+            var panel = Get<VisualElement>("panelRoot");
+            var counters = new[] { panel.Q<Label>("device-fps"), panel.Q<Label>("device-tps"), panel.Q<Label>("device-ping") };
+            void AssertDisplay(DisplayStyle expected)
+            {
+                foreach (var counter in counters)
+                    Assert.AreEqual(expected, counter.style.display.value, counter.name);
+            }
+
+            AssertDisplay(DisplayStyle.None);
+            Show(Fixture(2));
+            counters[1].text = "30 TPS";
+            counters[2].text = "42 PING";
+            OrbitalTheme.LayoutDeviceDiagnostics(panel);
+            AssertDisplay(DisplayStyle.Flex);
+
+            foreach (string screen in new[] { "inLobby", "preparing", "menuPaused", "resultOverview" })
+            {
+                Set(screen, true);
+                Call("RefreshDeviceDiagnostics");
+                OrbitalTheme.LayoutDeviceDiagnostics(panel);
+                AssertDisplay(DisplayStyle.None);
+
+                Set(screen, false);
+                Call("RefreshDeviceDiagnostics");
+                AssertDisplay(DisplayStyle.Flex);
+            }
+        }
+        finally
+        {
+            NativeDevicePreferences.ShowFps = fpsEnabled;
+            NativeDevicePreferences.ShowTps = tpsEnabled;
+            NativeDevicePreferences.ShowPing = pingEnabled;
+        }
+    }
+
     [UnityTest] public IEnumerator FpsPlacementInSpectatorOverviewAndPerspective()
     {
         bool saved=NativeDevicePreferences.ShowFps;NativeDevicePreferences.ShowFps=true;

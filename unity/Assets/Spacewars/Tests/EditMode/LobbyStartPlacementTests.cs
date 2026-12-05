@@ -1,8 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using Spacewars.Presentation;
 using Spacewars.Runtime;
 using Spacewars.Simulation;
 
@@ -33,6 +35,60 @@ namespace Spacewars.Tests.EditMode
             int transitions=Enumerable.Range(0,ring.Length).Count(i=>ring[i]!=ring[(i+1)%ring.Length]);
             Assert.LessOrEqual(transitions,ring.Distinct().Count(),"Each team must occupy one contiguous arc, including across the wraparound.");
         }
+        private static readonly Type Lobby=typeof(NativeBalanceStore).Assembly.GetType("Spacewars.Presentation.PlayableBootstrap");
+        private static IEnumerable<TestCaseData> LobbyMaps()
+        {
+            const BindingFlags flags=BindingFlags.Static|BindingFlags.NonPublic;
+            var choices=(IEnumerable)Lobby.GetField("LanMaps",flags).GetValue(null);
+            foreach(var choice in choices)
+            {
+                string key=(string)choice.GetType().GetField("Key",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(choice);
+                yield return new TestCaseData(choice).SetName("StartingScoutInFront_" + key);
+            }
+            yield return new TestCaseData((object)null).SetName("StartingScoutInFront_proving-map");
+        }
+
+        [TestCaseSource(nameof(LobbyMaps))]
+        public void StartingScoutUsesTheHeadquartersFrontAndLeavesThePlotsClear(object choice)
+        {
+            var setup=new NativeLobbyConfiguration{HasExplicitSeed=true,ExplicitSeed=7};
+            if(choice==null)setup.AiTestMap=true;
+            else Lobby.GetMethod("ConfigureLanMap",BindingFlags.Static|BindingFlags.NonPublic)
+                .Invoke(null,new[]{setup,choice});
+            setup.InitializeParticipants();
+            string balance=System.IO.Path.Combine(System.IO.Path.GetTempPath(),Guid.NewGuid()+".json");
+            var released=NativeBalanceStore.ForApplication(PlayableProfile.ThreeCrossingsDefault,balance).ReleasedProfile;
+            var compose=Lobby.GetMethod("ComposeLobbyProfile",BindingFlags.Static|BindingFlags.NonPublic);
+            var profile=(PlayableProfile)compose.Invoke(null,new object[]{released,setup});
+            if(profile.AuthoredMap is ThreeCrossingsMap)
+            {
+                setup.Participants.Add(new NativeLobbyParticipant{Name="Third",Team=1,Color=2});
+                setup.Participants.Add(new NativeLobbyParticipant{Name="Fourth",Team=2,Color=3});
+            }
+            var config=Config(profile,setup);
+            var repeat=Config(profile,setup);
+            CollectionAssert.AreEqual(config.Starts.Select(s=>s.ExplorerAnchor),repeat.Starts.Select(s=>s.ExplorerAnchor));
+            double radius=PlayableUnitRules.Radius(profile,PlayableEntityKind.Explorer);
+            double maximumFootprint=Math.Max(profile.HangarFootprintRadius,Math.Max(profile.ScienceFootprintRadius,
+                Math.Max(profile.FactoryFootprintRadius,profile.RefineryFootprintRadius)));
+            foreach(int index in config.Assignments)
+            {
+                var start=config.Starts[index];
+                var point=start.ExplorerAnchor;
+                double lateral=Math.Abs(point.X-start.Position.X), depth=start.Position.Z-point.Z;
+                Assert.Greater(depth,profile.HeadquartersFootprintRadius,$"{start.SiteId}: in front of the visible HQ face");
+                Assert.LessOrEqual(lateral,depth*Math.Tan(Math.PI/3)+1e-8,$"{start.SiteId}: in the front sector");
+                Assert.True(profile.AuthoredMap.TryLocate(point,radius,out _),$"{start.SiteId}: supported footprint");
+                foreach(var site in config.Sites)
+                foreach(var slot in site.ConstructionSlots(profile))
+                {
+                    double footprint=TerritoryRules.DefenseSlot(slot.Id)?profile.TurretFootprintRadius:maximumFootprint;
+                    Assert.False(TerritoryRules.InFootprint(slot.Position,footprint,point,radius),
+                        $"{start.SiteId} scout must not occupy site {site.Id} slot {slot.Id}.");
+                }
+            }
+        }
+
         [TestCase(0)][TestCase(1)][TestCase(2)][TestCase(3)][TestCase(4)][TestCase(5)]
         public void EveryLobbyMapBindsSeededGroupsWithoutChangingRosterOrGeometry(int map)
         {

@@ -54,6 +54,7 @@ namespace Spacewars.Presentation
 
         private static void ActionFocus(Button button,bool active)
         {
+            if (!button.enabledInHierarchy) return;
             var color=active?Cyan:Line;
             button.style.borderLeftColor=color;button.style.borderRightColor=color;
             button.style.borderTopColor=color;button.style.borderBottomColor=color;

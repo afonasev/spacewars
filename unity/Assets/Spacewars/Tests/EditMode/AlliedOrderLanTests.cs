@@ -72,8 +72,7 @@ namespace Spacewars.Tests.EditMode
             var bot = runtime.MatchConfiguration.Roster.Single(p => p.Control == OfflineControl.Ai);
             var botView = runtime.ParticipantView(bot.Id);
             var point = botView.Entities.First(unit => unit.Owner == botView.Owner).Position;
-            var intent = PlayableAlliedOrder.Issue(31, guest.Frame.OwnerId, TeamSignalKind.Defend, botView.Owner,
-                AlliedOrderForces.All, AlliedDefenseDuration.Permanent, point);
+            var intent = PlayableAlliedOrder.Issue(31, guest.Frame.OwnerId, TeamSignalKind.Defend, botView.Owner, point);
             var wire = LanCommand.From(intent, guest.Start.Seats[0]);
             wire.Sequence = 1;
             Assert.True(guest.Submit(wire.Decode(intent.PlayerId)).Accepted);
@@ -81,6 +80,8 @@ namespace Spacewars.Tests.EditMode
             var order = guest.Frame.AlliedOrders.Single();
             Assert.AreEqual(botView.Owner, order.Bot);
             Assert.AreEqual(point, order.Point);
+            Assert.AreEqual(AlliedDefenseDuration.FiveMinutes, order.Duration);
+            Assert.That(order.Deadline, Is.GreaterThan(guest.Frame.Tick));
             Assert.IsEmpty(runtime.ParticipantView(runtime.MatchConfiguration.Roster[0].Id).AlliedOrders);
 
             AiCommunication confirmation = null;

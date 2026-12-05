@@ -79,7 +79,6 @@ namespace Spacewars.Runtime
             Sound(PlayableSoundKind.ConstructionCancelled,b.Position,PlayableEntityKind.Tank,owner,true);
             AddCredits(owner,b.PaidCost*profile.BuildingCancellationRefundRatio);
             RemoveBuilding(b,true);
-            if(solid)ReconcileWreckRoutes();
             message="Construction cancelled.";return PlayableCommandStatus.Applied;
         }
         private void RemoveBuilding(Building b,bool cancellation)=>RemoveBuildingWithAttacker(b,cancellation,null);
@@ -93,8 +92,10 @@ namespace Spacewars.Runtime
             if(!cancellation&&b.Sale==null&&b.Phase!=ConstructionPhase.Pending)AddLingeringVision(b.Owner,b.Position,PlayableVision.BuildingRadius(profile,b.Kind,b.Phase));
             if(b.Ready)RecordBuildingCount(b.Owner,b.Kind);
             if(!cancellation&&b.Sale==null&&b.Phase!=ConstructionPhase.Pending)BeginBuildingDestruction(b);
-            if(!cancellation&&b.Sale==null)Fact(b.Owner,MatchFactKind.BuildingLost,0,(int)b.Kind);
-            RecordKill(attacker,b.Owner,b.Id,true,(int)b.Kind,TerritoryRules.Cost(profile,b.Kind));
+            int lossCost = TerritoryRules.Cost(profile, b.Kind);
+            if (!cancellation && (b.Sale == null || destroyed))
+                Fact(b.Owner, MatchFactKind.BuildingLost, b.Phase == ConstructionPhase.Pending ? 0 : lossCost, (int)b.Kind);
+            RecordKill(attacker,b.Owner,b.Id,true,(int)b.Kind,lossCost);
             if(destroyed)
             {
                 if(b.Kind==PlayableBuildingKind.ScientificCenter)RefundDestroyedResearchQueue(b);

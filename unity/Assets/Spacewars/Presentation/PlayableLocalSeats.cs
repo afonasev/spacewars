@@ -115,8 +115,7 @@ namespace Spacewars.Presentation
                 sharedLocalMap.SetScanPreview(null,0);
                 sharedLocalMap.SetMatrixOverlay(Array.Empty<NavPoint>(),Array.Empty<MatrixPulseView>(),0);
             }
-            else scanning.SetOrbitalMapPreview(sharedLocalMap,scanning.ScanPreviewPoint());
-            UpdateLocalDividers();
+            else scanning.SetOrbitalMapPreview(sharedLocalMap,scanning.ScanPreviewPoint(),showProximityBlockers:!sharedMapHasOpposingTeams);
         }
         private void UpdateLocalDividers()
         {
@@ -274,6 +273,7 @@ namespace Spacewars.Presentation
                 seat.RebindPresentation();seat.Render();seat.UpdateHud();seat.UpdateMaps();seat.UpdateTeamSignalPresentation();seat.UpdateScanPresentation();seat.ObserveScanReceipts(receipts);seat.UpdateMatchNotifications();seat.UpdateLifecycleMarkers();seat.UpdateIncomeMarkers();seat.PollBattleController();seat.UpdateKeyboardPresentation();seat.UpdateBotCamera();seat.UpdateOrderMarkers(receipts.Where(r=>r.OwnerId==seat.LocalOwnerId).ToArray());if(seat.orbitalOpen)seat.orbitalModal.BringToFront();
             }
             UpdateSharedLocalMap(frame);
+            UpdateLocalDividers();
         }
 
 #if DEVELOPMENT_BUILD || UNITY_EDITOR

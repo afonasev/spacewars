@@ -167,7 +167,34 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(PlayableCommandStatus.Applied,Send(PlayableCommandKind.SellBuilding,new[]{factory}));
             Assert.AreEqual(PlayableCommandStatus.Rejected,Send(PlayableCommandKind.SellBuilding,new[]{factory}));
             Call("AdvanceBuildingLifecycle",(double)profile.BuildingSaleDemolitionSec+1);
-            Call("DamageWithOwner",1,100000,0,(PlayableOwner?)PlayableOwner.Enemy);Finish();
+            var metrics = new PlayableRuntimeMetrics(0,0,0,0,0);
+            PlayableSpectatorFrame Frame() => (PlayableSpectatorFrame)Call("SpectatorSnapshot",1L,RuntimeStatus.Running,false,metrics,null,7);
+            var historyComplete = Domain.GetField("matchLossHistoryComplete", F);
+            historyComplete.SetValue(domain, false);
+            var priorFormat = (byte[])Call("CaptureWorldBytes",7,"loss-totals");
+            historyComplete.SetValue(domain, true);
+            var restore = Domain.GetMethod("RestoreWorldBytes",BindingFlags.NonPublic|BindingFlags.Static);
+            var restoredPriorFormat = restore.Invoke(null,new object[]{priorFormat,profile,7,"loss-totals"});
+            try
+            {
+                Assert.IsNull(Domain.GetMethod("CaptureMatchLossCosts", F).Invoke(restoredPriorFormat,new object[]{2}));
+                Assert.AreEqual(priorFormat, Domain.GetMethod("CaptureWorldBytes",F).Invoke(restoredPriorFormat,new object[]{7,"loss-totals"}));
+            }
+            finally { Domain.GetMethod("DestroyOwnedNavigation", F).Invoke(restoredPriorFormat, null); }
+            var before = Frame();
+            var unit = before.Overview.Entities.First(entity => entity.Owner == PlayableOwner.Player);
+            Call("Damage", unit.Id, 100000);
+            Call("DamageWithOwner",1,100000,0,(PlayableOwner?)PlayableOwner.Enemy);
+            var after = Frame();
+            long expected = PlayableUnitRules.Cost(profile, unit.Kind) + TerritoryRules.Cost(profile, PlayableBuildingKind.Headquarters);
+            Assert.That(before.LossCost(PlayableOwner.Player), Is.Zero, "A sale leaves the subtotal at zero.");
+            Assert.That(after.LossCost(PlayableOwner.Player), Is.EqualTo(expected));
+            Assert.That(after.LossCost(PlayableOwner.Enemy), Is.Zero);
+            var bytes = (byte[])Call("CaptureWorldBytes",7,"loss-totals");
+            Domain.GetMethod("DestroyOwnedNavigation", F).Invoke(domain, null);
+            domain = restore.Invoke(null,new object[]{bytes,profile,7,"loss-totals"});
+            Assert.That(Frame().LossCost(PlayableOwner.Player), Is.EqualTo(expected));
+            Finish();
             Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.BuildingSold&&f.Owner==PlayableOwner.Player&&f.EntityKind==(int)PlayableBuildingKind.Factory));
             Assert.AreEqual(1,Result.Facts.Count(f=>f.Kind==MatchFactKind.BuildingLost&&f.Owner==PlayableOwner.Player&&f.EntityKind==(int)PlayableBuildingKind.Headquarters));
             Assert.AreEqual(1,Result.Players[0].BuildingsBuilt);Assert.AreEqual(1,Result.Players[1].BuildingsDestroyed);

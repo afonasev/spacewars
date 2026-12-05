@@ -99,7 +99,7 @@ namespace Spacewars.Presentation
             if(!ownsDirection&&axis!=Vector2.zero&&(axis!=held||now>=repeatAt))
             {Move(axis);repeatAt=now+(axis!=held?.35f:.10f);}
             held=axis;
-            if(pad.buttonEast.wasPressedThisFrame){Back();return;}
+            if(pad.buttonEast.wasPressedThisFrame){HandleBack(gamepadBack:true);return;}
             if(pad.startButton.wasPressedThisFrame)
             {
                 if(Start?.Invoke(pad)!=true)Back();
@@ -148,7 +148,18 @@ namespace Spacewars.Presentation
             try{using(var evt=NavigationSubmitEvent.GetPooled()){evt.target=element;ownedSubmits.Add(evt);element.SendEvent(evt);}}
             finally{dispatching=false;}
         }
-        public void Back(){armed=false;if(ScopeNavigation?.Cancel()==true){UpdateHints();return;}back?.Invoke();}
+        public void Back() => HandleBack(gamepadBack: false);
+
+        private void HandleBack(bool gamepadBack)
+        {
+            armed = false;
+            if (ScopeNavigation?.Cancel(gamepadBack) == true)
+            {
+                UpdateHints();
+                return;
+            }
+            back?.Invoke();
+        }
         internal bool Adjust(VisualElement element,int step)
         {
             if(element?.userData is Action<int> custom){custom(step);return true;}
@@ -258,7 +269,7 @@ namespace Spacewars.Presentation
 
         private void OpenDropdown(DropdownField field)
         {
-            if(dropdownAnchor==field||field.choices.Count==0)return;
+            if(!field.enabledInHierarchy||dropdownAnchor==field||field.choices.Count==0)return;
             var oldScope=scope;var oldBack=back;var oldHints=hints;
             if(dropdownOverlay!=null)CloseDropdown(false);
             var overlay=new VisualElement{name="menu-dropdown-overlay"};
@@ -266,22 +277,18 @@ namespace Spacewars.Presentation
             root.Add(overlay);
             var popup=new VisualElement();popup.AddToClassList("unity-base-dropdown");popup.AddToClassList("menu-dropdown-popup");popup.style.position=Position.Absolute;
             float availableWidth=root.resolvedStyle.width,availableHeight=root.resolvedStyle.height;
-            bool compact = field.ClassListContains(CompactDropdownClass);
-            var anchorElement = compact && !string.IsNullOrEmpty(field.label)
-                ? field.Q(className: DropdownField.inputUssClassName) ?? field
-                : field;
+            bool alignToInput = field.ClassListContains(CompactDropdownClass) && !string.IsNullOrEmpty(field.label);
+            var anchorElement = alignToInput ? field.Q(className: DropdownField.inputUssClassName) ?? field : field;
             var anchor = root.WorldToLocal(anchorElement.worldBound);
-            float minimumWidth = compact ? 120 : 240;
-            float width = Mathf.Min(Mathf.Max(anchor.width, minimumWidth), availableWidth);
             float height=Mathf.Min(field.choices.Count*38,availableHeight-16);
-            popup.style.left=Mathf.Clamp(anchor.xMin,0,Mathf.Max(0,availableWidth-width));
             popup.style.top=Mathf.Clamp(anchor.yMax+height<=availableHeight?anchor.yMax:anchor.yMin-height,0,Mathf.Max(0,availableHeight-height));
-            popup.style.width=width;popup.style.height=height;overlay.Add(popup);
+            popup.style.width=availableWidth;popup.style.height=height;popup.style.opacity=0;overlay.Add(popup);
             var scroll=OrbitalTheme.Scroll();scroll.style.flexGrow=1;scroll.style.minHeight=0;popup.Add(scroll);
             Button selected=null;
             for(int i=0;i<field.choices.Count;i++)
             {
                 int index=i;var option=new Button(){name="menu-dropdown-option-"+i};option.AddToClassList("unity-base-dropdown__item");
+                option.EnableInClassList("menu-dropdown-alternate", i % 2 != 0);
                 option.style.height=38;option.style.flexShrink=0;option.style.marginLeft=option.style.marginRight=option.style.marginTop=option.style.marginBottom=0;
                 var label=new Label(field.choices[i]){pickingMode=PickingMode.Ignore};label.AddToClassList("unity-base-dropdown__label");label.style.whiteSpace=WhiteSpace.Normal;option.Add(label);
                 void Apply(){if(dropdownOverlay!=overlay)return;CloseDropdown(true);field.index=index;}
@@ -293,11 +300,33 @@ namespace Spacewars.Presentation
                 }
                 scroll.Add(option);
             }
+            // Measure once the option labels have their panel font and spacing.
+            void FitPopup(GeometryChangedEvent evt)
+            {
+                popup.UnregisterCallback<GeometryChangedEvent>(FitPopup);
+                const float minimumOptionWidth = 44;
+                float width = Mathf.Max(minimumOptionWidth, alignToInput ? anchor.width : 0);
+                foreach (var label in scroll.Query<Label>(className: "unity-base-dropdown__label").ToList())
+                {
+                    float textWidth = label.MeasureTextSize(label.text, 0, VisualElement.MeasureMode.Undefined,
+                        0, VisualElement.MeasureMode.Undefined).x;
+                    width = Mathf.Max(width, Mathf.Ceil(textWidth + HorizontalSpace(label.resolvedStyle) +
+                        HorizontalSpace(label.parent.resolvedStyle)));
+                }
+                width = Mathf.Min(width, availableWidth);
+                popup.style.left = Mathf.Clamp(anchor.xMin, 0, availableWidth - width);
+                popup.style.width = width;
+                popup.style.opacity = 1;
+            }
+            popup.RegisterCallback<GeometryChangedEvent>(FitPopup);
             dropdownRestore=()=>SetScope(oldScope,oldBack,field,oldHints);
             DismissPopupOnOutsidePress(overlay,field,()=>CloseDropdown(true));
             // SetScope cancels an older popup, so establish this popup's identity afterwards.
             SetScope(overlay,()=>CloseDropdown(true),selected);dropdownOverlay=overlay;dropdownAnchor=field;
         }
+        private static float HorizontalSpace(IResolvedStyle style) =>
+            style.marginLeft + style.marginRight + style.paddingLeft + style.paddingRight +
+            style.borderLeftWidth + style.borderRightWidth;
         internal static void DismissPopupOnOutsidePress(VisualElement overlay,VisualElement anchor,Action close)
         {
             overlay.RegisterCallback<PointerDownEvent>(evt=>

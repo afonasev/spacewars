@@ -113,6 +113,7 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(setup.Participants.Count, guest.ObserverFrame.Players.Length);
             var frame = guest.ObserverFrame.Materialize(profile, match.MatchConfiguration.Roster.ToArray());
             Assert.AreEqual(frame.Overview.Tick, frame.Players[0].Tick);
+            Assert.That(frame.Players.Select(player => frame.LossCost(player.Owner)), Is.All.EqualTo(0));
             guest.Ready();
             Assert.True(guest.Pause(null, true));
             Wait(() => { Advance(); return guest.PauseState?.Author == "Observer"; });

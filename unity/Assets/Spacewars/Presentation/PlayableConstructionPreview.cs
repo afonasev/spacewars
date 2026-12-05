@@ -40,7 +40,7 @@ namespace Spacewars.Presentation
         {
             if(double.IsNaN(point.X)||double.IsNaN(point.Z)){HidePadPreview();return;}
             foreach(var pad in territoryPads.Values){
-                if(!pad.Deck.enabled)continue;
+                if(!CanPreviewPad(pad))continue;
                 var local=Quaternion.Inverse(pad.Facing)*(new Vector3((float)point.X,0,(float)point.Z)-pad.Root.transform.localPosition);
                 float x=Mathf.Abs(local.x)/pad.Half.x,z=Mathf.Abs(local.z)/pad.Half.y;
                 if(x>1||z>1)continue;
@@ -53,9 +53,12 @@ namespace Spacewars.Presentation
 
         public void HoverConstructionAction(int site,int slot,PlayableBuildingKind kind,Camera camera)
         {
-            if(territoryPads.TryGetValue(site+":"+slot,out var pad)&&pad.Deck.enabled)ShowPadPreview(pad,kind,camera);
+            if(territoryPads.TryGetValue(site+":"+slot,out var pad)&&CanPreviewPad(pad))ShowPadPreview(pad,kind,camera);
             else HidePadPreview();
         }
+
+        private bool CanPreviewPad(PadView pad) =>
+            pad.Deck.enabled && (pad.Slot == 0 || pad.Owner == padView.Owner);
 
         private void ShowPadPreview(PadView pad,PlayableBuildingKind kind,Camera camera)
         {

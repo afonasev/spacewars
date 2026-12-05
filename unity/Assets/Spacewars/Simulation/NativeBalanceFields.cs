@@ -71,7 +71,7 @@ namespace Spacewars.Simulation
             if(path.StartsWith("presentation.",StringComparison.Ordinal))
                 return path=="presentation.unitWreck.lifetimeSeconds" || path.StartsWith("presentation.aiChat.",StringComparison.Ordinal);
             if(path.StartsWith("wrecks.",StringComparison.Ordinal))
-                return path is "wrecks.spawnProtectionSeconds" or "wrecks.wreckSinkSeconds" or "wrecks.hawkWreckChancePercent" or "wrecks.skatWreckChancePercent" or "wrecks.hawkWreckFallSeconds";
+                return path is "wrecks.wreckSinkSeconds" or "wrecks.hawkWreckChancePercent" or "wrecks.skatWreckChancePercent" or "wrecks.hawkWreckFallSeconds";
             if(path.StartsWith("crowdMotion.",StringComparison.Ordinal)||path.StartsWith("navigation.",StringComparison.Ordinal)||
                 path.StartsWith("combatRounding.",StringComparison.Ordinal)||path.StartsWith("unitUpgrades.",StringComparison.Ordinal))
                 return false;

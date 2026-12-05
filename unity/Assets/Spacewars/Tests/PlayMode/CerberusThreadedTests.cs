@@ -116,6 +116,64 @@ public sealed class CerberusThreadedTests
         Assert.Fail("The group did not arrive before the deadline.");
     }
 
+    [UnityTest]
+    public IEnumerator ProvingGroundCerberusFiresWithoutCrawlingThroughTheLastMetre()
+    {
+        var setup = new ProvingGroundSetup(ReleaseProfile(), ProvingGroundLandscape.Medium);
+        var leadStart = new NavPoint(-9.35905647277832, -.07088032364845276);
+        foreach (var point in new[]
+        {
+            new NavPoint(4.507138252258301, 8.226637840270996),
+            new NavPoint(4.405679702758789, 5.991384029388428),
+            new NavPoint(4.405679702758789, 3.9325754642486572),
+            new NavPoint(4.2027587890625, 2.3149466514587402),
+            new NavPoint(4.2027587890625, .4031996726989746),
+            new NavPoint(4.2027587890625, -1.567372441291809)
+        })
+            Assert.IsNull(setup.PlaceUnit(1, PlayableEntityKind.Explorer, point));
+        Assert.IsNull(setup.PlaceUnit(0, PlayableEntityKind.Cerberus, leadStart));
+        Assert.IsNull(setup.PlaceUnit(0, PlayableEntityKind.Cerberus, new NavPoint(-8.479737281799316, 8.605515480041504)));
+        Assert.IsNull(setup.PlaceUnit(1, PlayableEntityKind.Explorer, new NavPoint(4.862248420715332, 9.987852096557617)));
+        Assert.IsNull(setup.PlaceUnit(1, PlayableEntityKind.Explorer, new NavPoint(4.5747785568237305, -3.6002562046051025)));
+
+        using var routes = new UnityHostRouteService();
+        using var runtime = new PlayableRuntime(setup.Configuration(), 24, startPaused: true);
+        float deadline = Time.realtimeSinceStartup + 60;
+        while (!runtime.IsPrepared && Time.realtimeSinceStartup < deadline)
+        {
+            routes.Service(runtime, setup.Profile.NavigationRequestsPerFrame);
+            Assert.False(runtime.IsStopped, runtime.Latest?.Failure);
+            yield return null;
+        }
+        Assert.True(runtime.IsPrepared, runtime.Latest?.Failure);
+        int lead = runtime.Latest.Entities.Single(e => e.Kind == PlayableEntityKind.Cerberus && e.Position.Equals(leadStart)).Id;
+        Assert.True(runtime.StartProvingGroundBattle());
+
+        long firstMove = -1;
+        const int fireBudgetTicks = 180;
+        while (Time.realtimeSinceStartup < deadline)
+        {
+            routes.Service(runtime, setup.Profile.NavigationRequestsPerFrame);
+            var view = runtime.Latest;
+            Assert.False(runtime.IsStopped, view.Failure);
+            var actor = view.Entities.FirstOrDefault(e => e.Id == lead);
+            Assert.NotNull(actor, "The leading Cerberus was destroyed before firing.");
+            if (firstMove < 0 && !actor.Position.Equals(leadStart)) firstMove = view.Tick;
+            if (firstMove >= 0)
+            {
+                Assert.LessOrEqual(view.Tick - firstMove, fireBudgetTicks,
+                    $"Lead Cerberus still had not fired at ({actor.Position.X:F2}, {actor.Position.Z:F2}), hull {actor.HullHeading:F2}, tick {view.Tick}.");
+                if (actor.Flames?.LeftLength > 0 && actor.Flames?.RightLength > 0)
+                {
+                    TestContext.WriteLine($"Lead Cerberus fired both mounts {view.Tick - firstMove} ticks after moving.");
+                    yield break;
+                }
+            }
+            yield return null;
+        }
+        Assert.Fail("The leading Cerberus never completed the threaded approach and fired both mounts.");
+    }
+
     [UnityTest] public IEnumerator HumanAttackMovesIntoDualStreamRange()
     {
         return RunOrder(PlayableCommandKind.Attack);
@@ -273,21 +331,36 @@ public sealed class CerberusThreadedTests
             var actor=runtime.Latest.Entities.Single(e=>e.Owner==PlayableOwner.Player);
             var victim=runtime.Latest.Entities.Single(e=>e.Owner==PlayableOwner.Enemy);
             Assert.True(runtime.TrySubmit(new PlayableCommand(90,1,"player-1",order,new[]{actor.Id},new NavPoint(7,-9),targetId:order==PlayableCommandKind.Attack?victim.Id:0)).Accepted);
-            bool moved=false,dual=false;
-            while(Time.realtimeSinceStartup<end&&!dual)
+            bool dual = false;
+            long firstMoveTick = -1;
+            long firstDualTick = -1;
+            // Eight simulated seconds allow the approach and hull alignment on this open lane.
+            const int fireBudgetTicks = 240;
+            while (Time.realtimeSinceStartup < end && !dual)
             {
-                routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);
-                Assert.False(runtime.IsStopped,runtime.Latest.Failure);
-                var u=runtime.Latest.Entities.FirstOrDefault(e=>e.Id==actor.Id);
-                if(u!=null){moved|=u.Position.X>actor.Position.X+.2;dual=u.Flames?.LeftLength>0&&u.Flames?.RightLength>0;}
+                routes.Service(runtime, setup.Profile.NavigationRequestsPerFrame);
+                var view = runtime.Latest;
+                Assert.False(runtime.IsStopped, view.Failure);
+                var unit = view.Entities.FirstOrDefault(e => e.Id == actor.Id);
+                if (unit != null)
+                {
+                    if (firstMoveTick < 0 && unit.Position.X > actor.Position.X + .2) firstMoveTick = view.Tick;
+                    dual = unit.Flames?.LeftLength > 0 && unit.Flames?.RightLength > 0;
+                    if (dual) firstDualTick = view.Tick;
+                }
+                if (firstMoveTick >= 0)
+                    Assert.LessOrEqual(view.Tick - firstMoveTick, fireBudgetTicks,
+                        $"The Cerberus must reach dual-stream fire from the first observed movement. Tick {view.Tick}, " +
+                        $"position ({unit?.Position.X}, {unit?.Position.Z}), heading {unit?.HullHeading}.");
                 yield return null;
             }
-            Assert.True(moved,"The human attack order must move through the threaded navigation host.");
+            Assert.GreaterOrEqual(firstMoveTick, 0, "The human attack order must move through the threaded navigation host.");
             var terminal=runtime.Latest.Entities.FirstOrDefault(e=>e.Id==actor.Id);
             Assert.True(dual,$"Both plasma streams must acquire the target. Tick {runtime.Latest.Tick}, "+
                 $"position ({terminal?.Position.X}, {terminal?.Position.Z}), heading {terminal?.HullHeading}, "+
                 $"target {terminal?.TargetId}, movement {terminal?.NavigationOutcome}, "+
                 $"streams {terminal?.Flames?.LeftLength}/{terminal?.Flames?.RightLength}.");
+            TestContext.WriteLine($"{order}: both mounts fired {firstDualTick - firstMoveTick} ticks after moving.");
             runtime.RequestPause(true);
             while(!runtime.Latest.Paused && Time.realtimeSinceStartup<end)yield return null;
             Assert.True(runtime.Latest.Paused);

@@ -39,6 +39,10 @@ static NSColor *Color(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    NSURL *iconURL = [NSBundle.mainBundle URLForResource:@"Spacewars" withExtension:@"icns"];
+    NSImage *icon = iconURL ? [[NSImage alloc] initWithContentsOfURL:iconURL] : nil;
+    if (icon) NSApp.applicationIconImage = icon;
+
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 720, 420)
                                               styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
                                                 backing:NSBackingStoreBuffered defer:NO];

@@ -153,9 +153,6 @@ namespace Spacewars.Runtime
                         PublishPreparedStop(candidate,scope,metadataContext,allowHostAdvance:publishTransfer);return true;
                     }catch(Exception error)when(NavigationCommandRefused.IsExpected(error,scope)){
                         if(candidate?.Published==true)throw;
-                        // Remove has no refusal return path: preserve its public failure
-                        // contract, while ordinary Stop may retry a private refusal.
-                        if(remove)throw new InvalidOperationException("Owned actor removal preparation refused.",error);
                         return false;
                     }
                     finally{if(!staged)candidate?.ReleaseStorage();ng?.ReleaseStorage();nm?.ReleaseStorage();no?.ReleaseStorage();np?.ReleaseStorage();na?.ReleaseStorage();nr?.ReleaseStorage();goal?.ReleaseStorage();ni?.ReleaseStorage();nf?.ReleaseStorage();nl?.ReleaseStorage();}
