@@ -89,6 +89,17 @@ namespace Spacewars.Runtime
             return state.Snapshot(OrbitalData,ReinforcementQuote(owner),VisibleRepairRims(vision),VisibleRepairedUnits(vision),ProjectNuclearStrikes(owner,vision),VisibleMatrixPulses(vision),VisibleMatrixUnits(vision));
         }
         private PlayableCommandStatus ChooseOrbital(PlayableOwner owner,int id)=>!eliminated.Contains(owner)&&Orbital(owner).Choose(id)?PlayableCommandStatus.Applied:PlayableCommandStatus.Rejected;
+        private PlayableCommandStatus ReplaceOrbital(PlayableOwner owner,PlayableCommand command)
+        {
+            bool human=offline==null?owner==PlayableOwner.Player:offline.Roster[(int)owner].Control==OfflineControl.Human;
+            if(!human||eliminated.Contains(owner)||command.Origin==PlayableOrderOrigin.Ai||command.EntityIds.Count!=0||
+                !Orbital(owner).Replace(command.SlotId,command.ParentId,command.TargetId,OrbitalData))
+                return PlayableCommandStatus.Rejected;
+
+            if(command.ParentId==OrbitalAbilities.Reinforcement) CancelReinforcement(owner);
+            return PlayableCommandStatus.Applied;
+        }
+
         private PlayableCommandStatus UseOrbital(PlayableOwner owner,int id,NavPoint target) => UseOrbitalAt(owner,id,target,null);
         private PlayableCommandStatus UseOrbitalAt(PlayableOwner owner,int id,NavPoint target,NavLocation? location)
         {

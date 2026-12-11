@@ -199,9 +199,9 @@ namespace Spacewars.Tests.EditMode
             Assert.Less(BuildingHealth(),before);Assert.AreEqual(400,Health(target));
         }
 
-        [TestCase(Cerberus, PlayableBuildingKind.Factory)]
-        [TestCase(PlayableEntityKind.Leviathan, PlayableBuildingKind.Hangar)]
-        public void LosingUpgradedCenterRetainsPaidOrderAndRejectsNewOrders(PlayableEntityKind kind, PlayableBuildingKind producerKind)
+        [TestCase(Cerberus)]
+        [TestCase(PlayableEntityKind.Leviathan)]
+        public void LosingUpgradedCenterRetainsPaidOrderAndRejectsNewOrders(PlayableEntityKind kind)
         {
             var player=PlayableOwner.Player;
             long seq=0;
@@ -214,27 +214,108 @@ namespace Spacewars.Tests.EditMode
             }
             PlayableCommandStatus Queue(int id)=>domain.Apply(new PlayableCommand(71,++seq,"player-1",PlayableUnitRules.ProductionCommand(kind),new[]{id}),out _);
             Call("AddCredits",player,10000d);
-            int factory=Build(producerKind,1),center=Build(PlayableBuildingKind.ScientificCenter,2);
-            Assert.AreEqual(PlayableCommandStatus.Rejected,Queue(factory));
+            int oldProducer=Build(PlayableUnitRules.Aircraft(kind)?PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory,1);
+            int center=Build(PlayableBuildingKind.ScientificCenter,2);
+            var rejected=new object[]{1,3,PlayableBuildingKind.ExperimentalWorkshop,1,player,null};
+            Assert.AreEqual(PlayableCommandStatus.Rejected,Call("BuildAt",rejected));
+            Assert.AreEqual(PlayableUnitRules.WorkshopRequirement,rejected[5]);
+            Assert.AreEqual(PlayableCommandStatus.InvalidEntity,Queue(oldProducer));
             Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(new PlayableCommand(71,++seq,"player-1",PlayableCommandKind.QueueResearch,new[]{center},researchKind:PlayableResearchKind.ScientificCenterUpgrade),out _));
             Call("AdvanceResearch",PlayableProfile.Default.ScientificCenterUpgradeSeconds);
+            int factory=Build(PlayableBuildingKind.ExperimentalWorkshop,3);
             Assert.AreEqual(PlayableCommandStatus.Applied,Queue(factory));
-            var paid=View().Buildings.Single(b=>b.Id==factory).PrivateState.Orders.Single();
-            Assert.AreEqual(400,paid.PaidCost);
-            Call("RemoveBuilding",Row("buildings",center),false);
+            Assert.AreEqual(PlayableCommandStatus.Applied,Queue(factory));
+            var paid=View().Buildings.Single(b=>b.Id==factory).PrivateState.Orders.ToArray();
+            Assert.That(paid.Select(o=>o.PaidCost),Is.All.EqualTo(400));
+            Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(new PlayableCommand(71,++seq,"player-1",
+                PlayableCommandKind.ToggleRepeatProduction,new[]{factory},unitKind:kind),out _));
+            Call("Damage",center,100000);
+            Assert.False(View().Buildings.Any(b=>b.Id==center));
             Assert.AreEqual(PlayableCommandStatus.Rejected,Queue(factory));
             Call("AdvanceProduction",.1d);
-            var retained=View().Buildings.Single(b=>b.Id==factory).PrivateState.Orders.Single();
-            Assert.AreEqual(paid.Id,retained.Id);Assert.True(retained.Active);Assert.AreEqual(PlayableUnitRules.Duration(PlayableProfile.Default,kind),retained.Duration);
+            var paidState=domain.CaptureWorldBytes(19,"workshop-paid-queue");
+            var restored=PlayableDomain.RestoreWorldBytes(paidState,PlayableProfile.Default,19,"workshop-paid-queue");
+            Release();domain=restored;
+            var retainedOrders=View().Buildings.Single(b=>b.Id==factory).PrivateState.Orders;
+            CollectionAssert.AreEqual(paid.Select(o=>o.Id),retainedOrders.Select(o=>o.Id));
+            var retained=retainedOrders[0];
+            Assert.True(retained.Active);
+            Assert.False(retainedOrders[1].Active);
+            Assert.AreEqual(PlayableUnitRules.Duration(PlayableProfile.Default,kind),retained.Duration);
             var producer = View().Buildings.Single(b => b.Id == factory);
-            var exit = FactoryReleaseRules.Exit(PlayableProfile.Default, producer.Position, producer.Heading, Cerberus);
-            // Reproduce the stopped tank on the previous apron grid inside the new release corridor.
-            if(kind==Cerberus) Spawn(player, PlayableEntityKind.Tank, exit.X + 2.12, exit.Z);
+            if(kind==Cerberus)
+            {
+                var spawnArgs=new object[]{Row("buildings",producer.Id),kind,null};
+                Assert.True((bool)Call("TryFactoryExit",spawnArgs),"The shop needs a legal release point before the obstruction.");
+                var exit=(NavPoint)spawnArgs[2];
+                Spawn(player,PlayableEntityKind.Tank,exit.X,exit.Z);
+                Assert.True((bool)Call("TryFactoryExit",spawnArgs),"The shop needs an alternative release point.");
+                Assert.AreNotEqual(exit,(NavPoint)spawnArgs[2],"The live tank reserves the original release point.");
+            }
             Call("AdvanceProduction",retained.Duration);
-            for(int i=0;i<(kind==Cerberus?180:600) && !View().Entities.Any(u=>u.Kind==kind);i++)
+            for(int i=0;i<(kind==Cerberus?180:600)&&!View().Entities.Any(u=>u.Kind==kind);i++)
                 domain.Step(1d/30);
-            var released=View().Entities.Single(u=>u.Kind==kind);
-            Assert.AreEqual(player,released.Owner);Assert.AreEqual(PlayableUnitRules.Health(PlayableProfile.Default,kind),released.Health);
+            Assert.AreEqual(player,View().Entities.Single(u=>u.Kind==kind).Owner);
+            Call("AdvanceProduction",retained.Duration);
+            for(int i=0;i<(kind==Cerberus?180:600)&&View().Entities.Count(u=>u.Kind==kind)<2;i++)
+                domain.Step(1d/30);
+            Call("AdvanceProduction",retained.Duration);
+            var after=View();
+            var released=after.Entities.Where(u=>u.Kind==kind).ToArray();
+            Assert.AreEqual(2,released.Length);
+            Assert.That(released.Select(u=>u.Health),Is.All.EqualTo(PlayableUnitRules.Health(PlayableProfile.Default,kind)));
+            var finalQueue=after.Buildings.Single(b=>b.Id==factory).PrivateState;
+            Assert.IsEmpty(finalQueue.Orders);
+            Assert.True(finalQueue.Repeat,"Repeat waits for the next eligible payment.");
+
+        }
+
+        [Test] public void MixedWorkshopLimitCountsLivingAndPaidUnitsAcrossBothWorkshops()
+        {
+            const PlayableOwner owner=PlayableOwner.Player;
+            long sequence=0;
+            var profile=PlayableProfile.Default;
+            PlayableSnapshot View()=>domain.PlayerSnapshot(1,RuntimeStatus.Running,false,
+                new PlayableRuntimeMetrics(0,0,0,0,0),null,19,owner);
+            int Build(PlayableBuildingKind kind,int slot)
+            {
+                Assert.AreEqual(PlayableCommandStatus.Applied,Call("BuildAt",1,slot,kind,1,owner,null));
+                Call("AdvanceFoundations");Call("AdvanceBuildings",100d);
+                return View().Buildings.Single(b=>b.SiteId==1&&b.SlotId==slot).Id;
+            }
+            PlayableCommandStatus Order(int workshop,PlayableEntityKind kind,out string message)=>
+                domain.Apply(new PlayableCommand(71,++sequence,"player-1",PlayableUnitRules.ProductionCommand(kind),
+                    new[]{workshop}),out message);
+
+            Call("AddCredits",owner,10000d);
+            Build(PlayableBuildingKind.Factory,1);
+            int science=Build(PlayableBuildingKind.ScientificCenter,2);
+            Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(new PlayableCommand(71,++sequence,"player-1",
+                PlayableCommandKind.QueueResearch,new[]{science},researchKind:PlayableResearchKind.ScientificCenterUpgrade),out _));
+            Call("AdvanceResearch",profile.ScientificCenterUpgradeSeconds);
+            int first=Build(PlayableBuildingKind.ExperimentalWorkshop,3),second=Build(PlayableBuildingKind.ExperimentalWorkshop,4);
+            Spawn(owner,Cerberus,-10,-20);
+            var cruiser=PlayableEntityKind.Leviathan;
+            Assert.AreEqual(PlayableCommandStatus.Applied,Order(second,Cerberus,out _));
+            Assert.AreEqual(PlayableCommandStatus.Applied,Order(second,cruiser,out _));
+            Assert.AreEqual(PlayableCommandStatus.Applied,Order(second,cruiser,out _));
+            var full=View();
+            Assert.AreEqual(4,PlayableUnitRules.WorkshopSlotsUsed(full.Entities,full.Buildings,owner));
+            Assert.AreEqual(PlayableCommandStatus.Rejected,Order(first,cruiser,out string reason));
+            Assert.AreEqual(PlayableUnitRules.WorkshopUnitLimitMessage,reason);
+
+            Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(new PlayableCommand(71,++sequence,"player-1",
+                PlayableCommandKind.ToggleRepeatProduction,new[]{first},unitKind:cruiser),out _));
+            Call("AdvanceProduction",.1d);
+            Assert.AreEqual(full.ExactCredits,View().ExactCredits);
+            Assert.IsEmpty(View().Buildings.Single(b=>b.Id==first).PrivateState.Orders);
+
+            var order=View().Buildings.Single(b=>b.Id==second).PrivateState.Orders.Last();
+            Assert.AreEqual(PlayableCommandStatus.Applied,domain.Apply(new PlayableCommand(71,++sequence,"player-1",
+                PlayableCommandKind.CancelProductionOrder,new[]{second},productionOrderId:order.Id),out _));
+            Call("AdvanceProduction",.1d);
+            Assert.AreEqual(cruiser,View().Buildings.Single(b=>b.Id==first).PrivateState.Orders.Single().Kind);
+            Assert.AreEqual(PlayableCommandStatus.Rejected,Order(second,Cerberus,out _));
         }
 
         [Test] public void OneMountKeepsFiringAlongTheEdgeOfARealWall()
@@ -361,7 +442,13 @@ namespace Spacewars.Tests.EditMode
             CheckHeavyAdmission(PlayableEntityKind.Leviathan, upgradedCenter, preference, alive, queued, reason?.Replace("Cerberus","Leviathan"));
         }
 
-        private void CheckHeavyAdmission(PlayableEntityKind kind, bool upgradedCenter, int preference, int alive, int queued, string reason)
+        [Test] public void AiCannotOrderAnAdditionalPrototypeWhenTheMixedLimitIsFull()
+        {
+            CheckHeavyAdmission(Cerberus,true,4,2,0,PlayableUnitRules.WorkshopUnitLimitMessage,2);
+            CheckHeavyAdmission(PlayableEntityKind.Leviathan,true,4,2,0,PlayableUnitRules.WorkshopUnitLimitMessage,2);
+        }
+
+        private void CheckHeavyAdmission(PlayableEntityKind kind, bool upgradedCenter, int preference, int alive, int queued, string reason,int otherAlive=0)
         {
             var profile = PlayableProfile.Default;
             var owner = PlayableOwner.Player;
@@ -370,6 +457,9 @@ namespace Spacewars.Tests.EditMode
             int tanks = (support + tankCost - 1) / tankCost;
             var entities = Enumerable.Range(10, alive).Select(id =>
                 new PlayableEntitySnapshot(id, owner, kind, default, 400, false, 0, 0, 0))
+                .Concat(Enumerable.Range(50,otherAlive).Select(id=>
+                    new PlayableEntitySnapshot(id,owner,kind==Cerberus?PlayableEntityKind.Leviathan:Cerberus,
+                        default,400,false,0,0,0)))
                 .Concat(Enumerable.Range(100, tanks).Select(id =>
                     new PlayableEntitySnapshot(id, owner, PlayableEntityKind.Tank, default, 100, false, 0, 0, 0)))
                 .ToArray();

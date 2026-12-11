@@ -62,7 +62,9 @@ namespace Spacewars.Input
             var occupied=groups.Where(g=>Own(g.Value,units).Length>0).Select(g=>g.Key).OrderBy(index=>index).ToArray();if(occupied.Length==0)return null;
             var selected=Own(selection,units);bool Match(int index)=>new HashSet<int>(groups[index]).SetEquals(selected);
             int current=remembered.HasValue?Array.FindIndex(occupied,index=>index==remembered.Value&&Match(index)):-1;
-            if(current<0)current=Array.FindIndex(occupied,Match);return Recall(occupied[(current+1)%occupied.Length],units);
+            if(current<0)current=Array.FindIndex(occupied,Match);
+            int next=occupied[(current+1)%occupied.Length];
+            return Recall(next,units);
         }
         public static OfflinePadBase? Focus(IEnumerable<int> selection,IReadOnlyList<OfflinePadSelectable> units,double cameraX,double cameraZ,double radius)
         {

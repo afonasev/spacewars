@@ -10,8 +10,10 @@ static NSColor *Color(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
 
 @interface Launcher : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property NSWindow *window;
-@property NSTextField *version, *message, *heading, *releaseLabel, *highlight;
-@property NSButton *play, *secondary;
+@property NSTextField *wordmark, *status;
+@property NSButton *version, *play, *secondary;
+@property NSDictionary *state;
+@property NSPopover *details;
 @property NSProgressIndicator *progress;
 @property BOOL busy;
 @end
@@ -29,11 +31,11 @@ static NSColor *Color(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
 
 - (NSButton *)action:(NSString *)title selector:(SEL)selector x:(CGFloat)x width:(CGFloat)width {
     NSButton *button = [NSButton buttonWithTitle:title target:self action:selector];
-    button.frame = NSMakeRect(x, 30, width, 44);
+    button.frame = NSMakeRect(x, 20, width, 40);
     button.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
     button.bordered = NO;
     button.wantsLayer = YES;
-    button.layer.cornerRadius = 6;
+    button.layer.cornerRadius = 4;
     [self.window.contentView addSubview:button];
     return button;
 }
@@ -50,72 +52,55 @@ static NSColor *Color(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
     self.window.delegate = self;
     self.window.releasedWhenClosed = NO;
     self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    self.window.backgroundColor = Color(.055, .09, .14, 1);
+    self.window.backgroundColor = Color(.09, .11, .125, 1);
     NSView *content = self.window.contentView;
-    NSColor *ink = Color(.94, .97, 1, 1);
-    NSColor *muted = Color(.76, .84, .91, 1);
-    NSColor *accent = Color(.49, .89, .93, 1);
-
-    NSView *cover = [[NSView alloc] initWithFrame:NSMakeRect(24, 122, 672, 278)];
+    NSView *cover = [[NSView alloc] initWithFrame:NSMakeRect(0, 80, 720, 340)];
     cover.wantsLayer = YES;
-    cover.layer.backgroundColor = Color(.032, .061, .10, 1).CGColor;
-    cover.layer.cornerRadius = 10;
     cover.layer.masksToBounds = YES;
-    NSString *coverPath = [[NSBundle mainBundle] pathForResource:@"LauncherCover" ofType:@"png"];
-    NSImage *coverImage = coverPath ? [[NSImage alloc] initWithContentsOfFile:coverPath] : nil;
-    if (coverImage) {
-        cover.layer.contents = (__bridge id)[coverImage CGImageForProposedRect:NULL context:nil hints:nil];
+    NSURL *art = [NSBundle.mainBundle URLForResource:@"LauncherCover" withExtension:@"png"];
+    NSImage *image = art ? [[NSImage alloc] initWithContentsOfURL:art] : nil;
+    if (image) {
+        cover.layer.contents = (__bridge id)[image CGImageForProposedRect:NULL context:nil hints:nil];
         cover.layer.contentsGravity = kCAGravityResizeAspectFill;
     }
     CAGradientLayer *shade = [CAGradientLayer layer];
     shade.frame = cover.bounds;
-    shade.startPoint = CGPointMake(0, .5);
-    shade.endPoint = CGPointMake(1, .5);
-    shade.colors = @[(__bridge id)Color(.028, .054, .09, .98).CGColor,
-                     (__bridge id)Color(.028, .054, .09, .85).CGColor,
-                     (__bridge id)Color(.028, .054, .09, .0).CGColor];
-    shade.locations = @[@0, @.46, @.86];
+    shade.startPoint = CGPointMake(.5, 0);
+    shade.endPoint = CGPointMake(.5, .4);
+    shade.colors = @[(__bridge id)Color(.03,.05,.06,.46).CGColor,
+                     (__bridge id)Color(.03,.05,.06,0).CGColor];
     [cover.layer addSublayer:shade];
     [content addSubview:cover];
-
-    [self label:@"SPACEWARS" frame:NSMakeRect(22, 228, 300, 28) size:23 weight:NSFontWeightBold color:ink parent:cover];
-    self.heading = [self label:@"" frame:NSMakeRect(22, 152, 396, 28) size:17 weight:NSFontWeightSemibold color:accent parent:cover];
-    self.releaseLabel = [self label:@"" frame:NSMakeRect(20, 93, 395, 62) size:51 weight:NSFontWeightBold color:ink parent:cover];
-    self.highlight = [self label:@"" frame:NSMakeRect(22, 46, 342, 46) size:15 weight:NSFontWeightMedium color:ink parent:cover];
-    self.highlight.maximumNumberOfLines = 2;
-    self.highlight.cell.usesSingleLineMode = NO;
-    self.highlight.cell.wraps = YES;
-    self.highlight.cell.truncatesLastVisibleLine = YES;
-    self.highlight.lineBreakMode = NSLineBreakByWordWrapping;
-    self.message = [self label:@"" frame:NSMakeRect(22, 10, 370, 38) size:13 weight:NSFontWeightRegular color:muted parent:cover];
-    self.message.maximumNumberOfLines = 2;
-    self.message.cell.usesSingleLineMode = NO;
-    self.message.cell.wraps = YES;
-    self.message.cell.truncatesLastVisibleLine = YES;
-    self.message.lineBreakMode = NSLineBreakByWordWrapping;
-
-    self.version = [self label:@"" frame:NSMakeRect(24, 68, 330, 24) size:12 weight:NSFontWeightMedium color:muted parent:content];
-    self.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24, 104, 672, 7)];
+    self.wordmark = [self label:@"SPACEWARS" frame:NSMakeRect(26, 19, 655, 65)
+                           size:52 weight:NSFontWeightHeavy color:Color(.95,.94,.91,1) parent:cover];
+    self.wordmark.font = [NSFont fontWithName:@"AvenirNextCondensed-HeavyItalic" size:53] ?: self.wordmark.font;
+    self.status = [self label:@"" frame:NSMakeRect(28, 12, 660, 45)
+                         size:15 weight:NSFontWeightMedium color:NSColor.whiteColor parent:cover];
+    self.status.maximumNumberOfLines = 2;
+    self.status.lineBreakMode = NSLineBreakByWordWrapping;
+    self.status.drawsBackground = YES;
+    self.status.backgroundColor = Color(.09,.11,.125,.96);
+    self.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(0, 0, 720, 5)];
     self.progress.style = NSProgressIndicatorStyleBar;
     self.progress.minValue = 0;
     self.progress.maxValue = 100;
     self.progress.hidden = YES;
-    [content addSubview:self.progress];
+    [cover addSubview:self.progress];
+    NSBox *divider = [[NSBox alloc] initWithFrame:NSMakeRect(0, 79, 720, 1)];
+    divider.boxType = NSBoxSeparator;
+    [content addSubview:divider];
 
-    NSButton *history = [self action:@"История обновлений ↗" selector:@selector(historyClicked:) x:24 width:220];
-    history.alignment = NSTextAlignmentLeft;
-    history.attributedTitle = [[NSAttributedString alloc] initWithString:history.title attributes:@{
-        NSFontAttributeName: history.font,
-        NSForegroundColorAttributeName: accent,
-        NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle)
-    }];
-    history.toolTip = @"Открыть все выпуски Spacewars на GitHub";
-
-    self.play = [self action:@"Играть сейчас" selector:@selector(playClicked:) x:522 width:174];
+    self.version = [self action:@"Версия" selector:@selector(versionClicked:) x:26 width:290];
+    self.version.alignment = NSTextAlignmentLeft;
+    self.version.font = [NSFont systemFontOfSize:14];
+    self.version.toolTip = @"Сведения о версии и история обновлений";
+    self.play = [self action:@"Играть" selector:@selector(playClicked:) x:578 width:116];
     self.play.keyEquivalent = @"\r";
-    self.secondary = [self action:@"" selector:@selector(secondaryClicked:) x:538 width:158];
-    self.secondary.hidden = YES;
-    [self render:@{@"title": @"Проверяем обновления", @"message": @"Проверка обновлений…"}];
+    self.play.layer.backgroundColor = Color(.90,.90,.865,1).CGColor;
+    self.secondary = [self action:@"" selector:@selector(secondaryClicked:) x:378 width:190];
+    self.secondary.layer.borderColor = Color(.35,.39,.42,1).CGColor;
+    self.secondary.layer.borderWidth = 1;
+    [self render:@{@"message": @"Проверка обновлений…"}];
     [self.window center];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -139,37 +124,39 @@ static NSColor *Color(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
 }
 
 - (void)render:(NSDictionary *)state {
-    self.heading.stringValue = state[@"title"] ?: @"Игра готова к запуску";
-    self.version.stringValue = state[@"version"] ?: @"";
-    self.releaseLabel.stringValue = state[@"release"] ?: @"";
-    self.highlight.stringValue = state[@"highlight"] ?: @"";
+    if ([self.state isEqualToDictionary:state]) return;
+    self.state = state;
+    NSString *installed = state[@"version"] ?: @"";
+    NSString *caption = installed;
+    NSString *prefix = @"Текущая версия ";
+    if ([installed hasPrefix:prefix]) {
+        NSString *number = [[[installed substringFromIndex:prefix.length] componentsSeparatedByString:@" "] firstObject];
+        caption = [NSString stringWithFormat:@"Версия %@%@", number, [installed hasSuffix:@" · test"] ? @" · test" : @""];
+    }
+    [self setTitle:[(caption.length ? caption : @"Версия") stringByAppendingString:@"  ⌄"]
+         forButton:self.version color:Color(.76,.79,.80,1)];
     NSString *message = state[@"message"] ?: @"";
-    BOOL hasRelease = self.releaseLabel.stringValue.length > 0;
-    BOOL hasHighlight = self.highlight.stringValue.length > 0;
-    self.message.stringValue = state[@"detail"] ?: message;
-    self.heading.font = [NSFont systemFontOfSize:hasRelease ? 17 : 29 weight:NSFontWeightSemibold];
-    self.heading.frame = hasRelease ? NSMakeRect(22, 157, 380, 28) : NSMakeRect(22, 77, 415, 72);
-    self.releaseLabel.hidden = !hasRelease;
-    self.highlight.hidden = !hasHighlight;
-    self.message.frame = hasHighlight ? NSMakeRect(22, 14, 370, 27) :
-                         hasRelease ? NSMakeRect(22, 42, 342, 45) : NSMakeRect(22, 29, 380, 48);
-
+    BOOL quiet = [message isEqualToString:@"Последняя версия — проверено"] ||
+                 [message hasPrefix:@"Доступна новая версия "] || [message hasPrefix:@"Готова к установке версия "];
+    self.status.stringValue = quiet ? @"" : message;
+    self.status.hidden = self.status.stringValue.length == 0;
+    NSSize statusSize = [self.status.cell cellSizeForBounds:NSMakeRect(0, 0, 664, 60)];
+    self.status.frame = NSMakeRect(28, 12, MIN(664, ceil(statusSize.width) + 6), MIN(56, ceil(statusSize.height) + 2));
+    [self.wordmark setFrameOrigin:NSMakePoint(26, self.status.hidden ? 19 : NSMaxY(self.status.frame) + 1)];
     self.busy = [state[@"busy"] boolValue];
-    self.play.title = state[@"primary"] ?: @"Играть сейчас";
+    NSString *primary = state[@"primary"];
+    if (!primary.length || [primary isEqualToString:@"Играть сейчас"]) primary = @"Играть";
+    [self setTitle:primary forButton:self.play color:Color(.125,.145,.15,1)];
     self.play.enabled = !self.busy;
-    NSString *secondary = state[@"secondary"] ?: @"";
-    self.secondary.title = secondary;
-    self.secondary.hidden = secondary.length == 0;
+    NSString *action = state[@"secondary"] ?: @"";
+    NSString *target = state[@"release"] ?: @"";
+    NSString *secondary = action;
+    if ([action isEqualToString:@"Обновить"] && target.length) {
+        secondary = [@"Обновить до " stringByAppendingString:[target hasPrefix:@"v"] ? [target substringFromIndex:1] : target];
+    }
+    [self setTitle:secondary forButton:self.secondary color:Color(.86,.89,.90,1)];
+    self.secondary.hidden = action.length == 0;
     self.secondary.enabled = !self.busy;
-    self.play.frame = NSMakeRect(self.secondary.hidden ? 522 : 352, 30, 174, 44);
-    BOOL updateAccent = !self.secondary.hidden && ![secondary isEqualToString:@"Отменить"];
-    NSColor *accent = Color(.49, .89, .93, 1);
-    NSColor *neutral = Color(.14, .21, .29, 1);
-    NSColor *ink = Color(.035, .14, .15, 1);
-    self.play.layer.backgroundColor = (updateAccent ? neutral : accent).CGColor;
-    self.play.contentTintColor = updateAccent ? NSColor.whiteColor : ink;
-    self.secondary.layer.backgroundColor = (updateAccent ? accent : neutral).CGColor;
-    self.secondary.contentTintColor = updateAccent ? ink : NSColor.whiteColor;
 
     // A previously installed helper may still send the old presentation payload.
     NSNumber *loadingFlag = state[@"show_progress"];
@@ -185,8 +172,50 @@ static NSColor *Color(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha) {
         [self.progress stopAnimation:nil];
         self.progress.doubleValue = progress;
     }
+    if (self.details.shown) [self refreshDetails];
 }
 
+- (void)setTitle:(NSString *)title forButton:(NSButton *)button color:(NSColor *)color {
+    button.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
+        NSFontAttributeName: button.font, NSForegroundColorAttributeName: color
+    }];
+    [button setAccessibilityLabel:title];
+}
+
+- (void)refreshDetails {
+    const CGFloat width = 350, inset = 16;
+    NSView *body = [NSView new];
+    NSButton *history = [NSButton buttonWithTitle:@"История обновлений ↗" target:self action:@selector(historyClicked:)];
+    history.bezelStyle = NSBezelStyleInline;
+    history.bordered = NO;
+    history.frame = NSMakeRect(inset, 12, 208, 26);
+    history.alignment = NSTextAlignmentLeft;
+    [body addSubview:history];
+    CGFloat y = NSMaxY(history.frame) + 10;
+    for (NSString *key in @[@"highlight", @"message", @"version"]) {
+        NSString *text = self.state[key];
+        if (!text.length) continue;
+        NSTextField *label = [NSTextField wrappingLabelWithString:text];
+        label.font = [NSFont systemFontOfSize:14];
+        label.textColor = NSColor.labelColor;
+        NSSize size = [label.cell cellSizeForBounds:NSMakeRect(0, 0, width - 2*inset, CGFLOAT_MAX)];
+        label.frame = NSMakeRect(inset, y, width - 2*inset, ceil(size.height));
+        [body addSubview:label];
+        y = NSMaxY(label.frame) + 7;
+    }
+    body.frame = NSMakeRect(0, 0, width, y + 9);
+    self.details.contentViewController.view = body;
+    self.details.contentSize = body.frame.size;
+}
+
+- (void)versionClicked:(NSButton *)sender {
+    if (self.details.shown) { [self.details close]; return; }
+    self.details = [NSPopover new];
+    self.details.behavior = NSPopoverBehaviorTransient;
+    self.details.contentViewController = [NSViewController new];
+    [self refreshDetails];
+    [self.details showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSMaxYEdge];
+}
 - (void)historyClicked:(id)sender { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:ReleaseHistoryURL]]; }
 - (void)playClicked:(id)sender { if (!self.busy) { puts("play"); fflush(stdout); } }
 - (void)secondaryClicked:(id)sender { if (!self.busy) { puts("secondary"); fflush(stdout); } }

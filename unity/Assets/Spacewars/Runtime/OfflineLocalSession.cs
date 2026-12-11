@@ -83,7 +83,7 @@ namespace Spacewars.Runtime
             if(!started||Paused||!seat.Connected||!seat.Neutral)return new PlayableCommandSubmitResult(PlayableCommandStatus.Rejected);
             var view=Frame.Views[seat.OwnerId];
             if((entities??Array.Empty<int>()).Any(id=>!view.Entities.Any(e=>e.Id==id&&e.Owner==view.Owner)&&!view.Buildings.Any(b=>b.Id==id&&b.Owner==view.Owner)))return new PlayableCommandSubmitResult(PlayableCommandStatus.InvalidEntity);
-            var command=new PlayableCommand(Frame.Generation,++seat.Sequence,seat.OwnerId,kind,entities,point,targetId:targetId,siteId:siteId,slotId:slotId,parentId:parentId,buildingKind:buildingKind,unitKind:unitKind,researchKind:researchKind,productionOrderId:productionOrderId,mode:seat.DeviceId.StartsWith("gamepad:",StringComparison.Ordinal)?PlayableOrderMode.Replace:mode);
+            var command=new PlayableCommand(Frame.Generation,++seat.Sequence,seat.OwnerId,kind,entities,point,targetId:targetId,siteId:siteId,slotId:slotId,parentId:parentId,buildingKind:buildingKind,unitKind:unitKind,researchKind:researchKind,productionOrderId:productionOrderId,mode:mode);
             var result=runtime.TrySubmit(command);CommandAttempted?.Invoke(command,result);if(result.Accepted)CommandSubmitted?.Invoke(command);return result;
         }
         public void Dispose()=>runtime.RequestStop();

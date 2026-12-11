@@ -54,7 +54,7 @@ namespace Spacewars.Tests.PlayMode
                     var view=new PlayableSnapshot(p.ProfileId,p.Revision,1,7,1,100,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,Array.Empty<PlayableEntitySnapshot>(),buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:sites,activeProfile:p);
                     Set("view",view);Set("selectedSite",state==0?site.Id:0);Set("selectedSlot",state==0?pad.Id:0);
                     var selection=Get<HashSet<int>>("selection");selection.Clear();if(state!=0)selection.Add(10);
-                    Call("UpdateHud");yield return null;yield return null;Call("UpdateHud");yield return null;
+                    Set("battleController",true);Call("UpdateHud");yield return null;yield return null;Call("UpdateHud");yield return null;
                     var actions=Get<OfflinePadAction[]>("battleActions");Assert.AreEqual(2,actions.Length);
                     if(state==0)CollectionAssert.AreEqual(new[]{PlayableBuildingKind.SentryTurret,PlayableBuildingKind.RepairTower},actions.Select(a=>a.Command.Building).ToArray());
                     else

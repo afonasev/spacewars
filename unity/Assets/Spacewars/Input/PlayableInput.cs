@@ -6,6 +6,8 @@ using UnityEngine.InputSystem.LowLevel;
 
 namespace Spacewars.Input
 {
+    public enum DesktopOrderTarget { None, Move, Follow }
+
     // Physical devices map to game actions here; simulation never polls devices.
     public sealed class PlayableInput : MonoBehaviour
     {
@@ -38,6 +40,15 @@ namespace Spacewars.Input
         }
         public float DoubleClickMilliseconds = 450, SelectionDragPixels = 5;
         public bool AttackMode => attackMode;
+        private DesktopOrderTarget desktopTarget;
+        public Func<DesktopOrderTarget,int,Vector2,bool,bool> PlaceDesktopOrder;
+        public void BeginDesktopTarget(DesktopOrderTarget target, bool attack = false)
+        {
+            ResetMode();
+            desktopTarget = target;
+            attackMode = attack;
+            AttackModeChanged?.Invoke(attack);
+        }
         public bool SelectionAppendHeld => SeatKeyboard?.shiftKey.isPressed==true;
         public Action<Vector2, bool, bool> Order;
         public Func<bool> FrozenFieldInput;
@@ -185,7 +196,7 @@ namespace Spacewars.Input
                 pointerEdges.Enqueue(new PointerEdge { Position = position, Left = false, Down = right > 0, Shift = shift, Append = append, Alt = alt });
         }
         public void ClearMode() { pointerEdges.Clear(); lastClickTime = double.NegativeInfinity; ResetMode(); }
-        private void ResetMode() { attackMode = false; dragging = false; orbiting = false; mapDrag = 0; AttackModeChanged?.Invoke(false); Drag?.Invoke(origin, origin, false); }
+        private void ResetMode() { desktopTarget = DesktopOrderTarget.None; attackMode = false; dragging = false; orbiting = false; mapDrag = 0; AttackModeChanged?.Invoke(false); Drag?.Invoke(origin, origin, false); }
         private void Update() { Poll(); }
         private void OnApplicationFocus(bool focused) { SetFocus(focused); }
         public void SetFocus(bool focused)
@@ -241,7 +252,7 @@ namespace Spacewars.Input
                     bool observerShortcut = InspectionInputEnabled && (edge.Command == Key.Escape || edge.Command == Key.Tab || edge.Command == Key.Space)
                         && (IsKeyboardBlockingCamera ?? IsKeyboardInUi)?.Invoke() != true;
                     if (uiFocus && !observerShortcut) continue;
-                    if(edge.Command==Key.Escape){if(attackMode||dragging||mapDrag>0)ResetMode();else if(CancelContext?.Invoke()!=true)TogglePause?.Invoke();}
+                    if(edge.Command==Key.Escape){if(attackMode||desktopTarget!=DesktopOrderTarget.None||dragging||mapDrag>0)ResetMode();else if(CancelContext?.Invoke()!=true)TogglePause?.Invoke();}
                     else if(edge.Command==Key.F12)Capture?.Invoke();
                     else if(WorldAllowed)
                     {
@@ -316,7 +327,7 @@ namespace Spacewars.Input
             if(SignalModal?.Invoke()==true)return;
             if (edge.AttackAction&&CommandAllowed)
             {
-                if (IsKeyboardInUi?.Invoke() != true) { attackMode = true; AttackModeChanged?.Invoke(attackMode); }
+                if (IsKeyboardInUi?.Invoke() != true) { BeginDesktopTarget(DesktopOrderTarget.None, true); }
                 return;
             }
             if ((edge.SelectionAction&&CommandAllowed) || edge.Home)
@@ -325,7 +336,7 @@ namespace Spacewars.Input
                 if (blocksKeyboard?.Invoke() != true)
                 {
                     if (edge.Home) ResetCamera?.Invoke();
-                    else SelectionKey?.Invoke(edge.Group, edge.Assign, edge.Time);
+                    else { desktopTarget = DesktopOrderTarget.None; SelectionKey?.Invoke(edge.Group, edge.Assign, edge.Time); }
                 }
                 return;
             }
@@ -339,7 +350,7 @@ namespace Spacewars.Input
                 if (!edge.Down) return;
                 lastClickTime=double.NegativeInfinity;
                 if (map == 0 && overUi) return;
-                bool cancel = attackMode;
+                bool cancel = attackMode || desktopTarget != DesktopOrderTarget.None;
                 ResetMode();
                 if (map >= 3 || !CommandAllowed) return;
                 if (edge.Alt && TrySharedRally?.Invoke(map, position) == true) return;
@@ -350,6 +361,13 @@ namespace Spacewars.Input
             }
             if (edge.Down)
             {
+                if (desktopTarget != DesktopOrderTarget.None)
+                {
+                    if (CommandAllowed && (map == 1 || map == 2 || map == 0 && !overUi) &&
+                        PlaceDesktopOrder?.Invoke(desktopTarget,map,position,edge.Append) == true)
+                        ResetMode();
+                    return;
+                }
                 if (map > 0)
                 {
                     if (map < 3)

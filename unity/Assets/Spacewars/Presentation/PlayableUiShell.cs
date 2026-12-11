@@ -55,6 +55,16 @@ namespace Spacewars.Presentation
         private static void ActionFocus(Button button,bool active)
         {
             if (!button.enabledInHierarchy) return;
+            if (button.ClassListContains("orbital-command-post-action"))
+            {
+                Color fill = active ? new Color(.015f,.29f,.27f,.92f) : Color.clear;
+                Color edge = active ? Cyan : Color.clear;
+                button.style.backgroundColor = fill;
+                button.style.color = active ? Color.white : Ink;
+                button.style.borderLeftColor = edge;
+                button.style.borderRightColor = button.style.borderTopColor = button.style.borderBottomColor = Color.clear;
+                return;
+            }
             var color=active?Cyan:Line;
             button.style.borderLeftColor=color;button.style.borderRightColor=color;
             button.style.borderTopColor=color;button.style.borderBottomColor=color;
@@ -173,7 +183,8 @@ namespace Spacewars.Presentation
             armyRegion.style.minWidth=0;armyRegion.style.width=Mathf.Max(160,Mathf.Min(local?270:340,panelWidth-(local?20:(float)profile.MinimapCompactSize+40)));
             armyRegion.style.marginLeft=local?0:8;armyRegion.style.marginRight=0;armyRegion.style.marginTop=0;
             armyRegion.style.paddingLeft=armyRegion.style.paddingRight=4;armyRegion.style.paddingTop=armyRegion.style.paddingBottom=3;
-            foreach(var label in armyRegion.Query<Label>().ToList())label.style.fontSize=12;
+            foreach(var label in armyRegion.Query<Label>().ToList())
+                if(label.GetFirstAncestorOfType<DesktopCommandGrid>()==null)label.style.fontSize=12;
             selectionLabel.style.fontSize=14;selectionLabel.style.marginBottom=0;noticeLabel.style.fontSize=12;noticeLabel.style.marginRight=0;
             noticeLabel.style.alignSelf=left?Align.FlexStart:Align.FlexEnd;
             buildRegion.style.display=commandRegion.style.display=DisplayStyle.None;
@@ -185,7 +196,7 @@ namespace Spacewars.Presentation
         {
             if(view==null||hudRow==null)return;
             buildRegion.style.display=commandRegion.style.display=DisplayStyle.None;
-            armyRegion.style.display=selection.Count>0||inspectionEntityId!=0?DisplayStyle.Flex:DisplayStyle.None;
+            armyRegion.style.display=DesktopConsoleVisible||selection.Count>0||inspectionEntityId!=0?DisplayStyle.Flex:DisplayStyle.None;
             armyRegion.style.flexGrow=0;
             if(armyRegion.parent!=hudRow)hudRow.Add(armyRegion);
         }

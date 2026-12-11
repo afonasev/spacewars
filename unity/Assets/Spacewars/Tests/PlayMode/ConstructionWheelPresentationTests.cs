@@ -83,13 +83,16 @@ public sealed class ConstructionWheelPresentationTests
             Assert.That(Get("runtime"), Is.Null, "the guest has no local authority");
             TestContext.WriteLine($"LAN construction profile {profile.ProfileId}@{profile.Revision}");
 
-            var ring = (OrbitalBattleRing)Get("battleRing");
-            var actions = (OfflinePadAction[])Call("CurrentBattleActions");
-            ring.ConfigureInput(false);
-            ring.Set(actions, "Строительство");
+            Call("UpdateHud");
+            var actions = (OfflinePadAction[])Get("battleActions");
             var factory = actions.Single(a => a.Command?.Building == PlayableBuildingKind.Factory);
-            Assert.That(ring.Q<Button>("radial-" + factory.Sector.Id).enabledSelf, Is.True);
-            ring.InvokeAction(factory.Sector.Id, false);
+            var button = ((VisualElement)Get("root")).Q<Button>("desktop-" + factory.Sector.Id);
+            Assert.That(button, Is.Not.Null);
+            using (var submit = NavigationSubmitEvent.GetPooled())
+            {
+                submit.target = button;
+                button.SendEvent(submit);
+            }
             Assert.That(Get("sequence"), Is.EqualTo(1L), "the card submitted one guest command");
 
             PlayableCommandReceipt receipt = null;

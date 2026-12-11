@@ -9,23 +9,38 @@ namespace Spacewars.Presentation
     public sealed partial class PlayableWorld
     {
         GameObject mirrorRuins;
+        int vacantMirrorMask;
         void ClearVacantMirrorSites(){
             if(mirrorRuins)ReleaseWorldObject(mirrorRuins);
             mirrorRuins=null;
+            vacantMirrorMask=0;
             if(mirrorRuinMeshes==null)return;
             foreach(var mesh in mirrorRuinMeshes)ReleaseWorldObject(mesh);
             mirrorRuinMeshes=null;
         }
         void CreateVacantMirrorSites(DeafMirrorMap map,PlayableSnapshot view){
-            if(view.Participants.Count<2||view.PublicSites.Count==0)return;
-            var occupied=view.PublicSites.Where(s=>s.Kind==PlayableBuildingKind.Headquarters).Select(s=>s.Position).ToArray();
-            if(occupied.Length==8)return;
-            mirrorRuins=new GameObject("Abandoned observatory stations");
-            mirrorRuins.transform.SetParent(root,false);
-            var meshes=mirrorRuinMeshes??(mirrorRuinMeshes=Enumerable.Range(0,3).Select(RuinMesh).ToArray());
-            for(int i=0;i<8;i++){
-                var position=map.Headquarters((PlayableOwner)i);
-                if(occupied.Contains(position))continue;
+            if (view.Participants.Count < 2 || view.Participants.Count == 8) return;
+            var knownHomes = view.PublicSites.Where(site => site.Kind == PlayableBuildingKind.Headquarters).ToArray();
+            // The local view carries all assigned starts. A guest must check current sight
+            // because the host withholds undiscovered headquarters from its public map.
+            bool allHomesKnown = knownHomes.Length == view.Participants.Count;
+            for (int i = 0; i < 8; i++)
+            {
+                int bit = 1 << i;
+                if ((vacantMirrorMask & bit) != 0) continue;
+                var position = map.Headquarters((PlayableOwner)i);
+                if (knownHomes.Any(site => site.Position.Equals(position))) continue;
+                if (!allHomesKnown && (view.Vision?.IsVisible(position) != true ||
+                    view.Sites.Any(state => state.Site.Kind == PlayableBuildingKind.Headquarters &&
+                        state.Site.Position.Equals(position)))) continue;
+
+                vacantMirrorMask |= bit;
+                if (!mirrorRuins)
+                {
+                    mirrorRuins = new GameObject("Abandoned observatory stations");
+                    mirrorRuins.transform.SetParent(root, false);
+                }
+                var meshes = mirrorRuinMeshes ??= Enumerable.Range(0, 3).Select(RuinMesh).ToArray();
                 var station=new GameObject("Ruined station "+(i+1)).transform;
                 station.SetParent(mirrorRuins.transform,false);station.localPosition=Point(position);
                 station.localRotation=Quaternion.Euler(0,i*73,0);

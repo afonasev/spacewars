@@ -571,11 +571,13 @@ namespace Spacewars.Simulation
                                 if(recovering&&(!unit.GoalLocation.HasValue||!NavRecastIntervals.TryContinuationRejoin(typed,preparedStep.RecastStates[i],unit.Location,Array.Empty<NavPoint>(),0,unit.route,candidate,unit.GoalLocation.Value,preparedStep.Reservation,out int same,this,unit.Id,true)||same!=candidate))continue;
                                 selected=candidate;break;
                             }
-                            // Use the short approach only when the installed path has
-                            // no usable next waypoint. On a curved route the straight
-                            // endpoint can be blocked even while the next corner is clear.
+                            // A carried route can still approach an obstruction along a
+                            // certified prefix. Do not turn back toward an already passed
+                            // corner once the short continuation has taken us beyond it.
                             if (approachGuide.HasValue && (selected<0 ||
-                                selected+1<unit.route.Length && Distance(unit.Position,unit.route[selected])<=profile.ArrivalTolerance))
+                                selected+1<unit.route.Length && (Distance(unit.Position,unit.route[selected])<=profile.ArrivalTolerance ||
+                                    (unit.route[selected].X-unit.Position.X)*(approachGuide.Value.X-unit.Position.X)+
+                                    (unit.route[selected].Z-unit.Position.Z)*(approachGuide.Value.Z-unit.Position.Z)<0)))
                                 selected=unit.route.Length-1;
                             else
                                 approachGuide=null;

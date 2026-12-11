@@ -514,7 +514,7 @@ namespace Spacewars.Presentation
             Check(runtime.ProvingGroundCosts(1).Army==armyBefore,"loss retains total investment");
             provingUnit=null;selection.Clear();yield return Frame("04-live-cost-comparison");
             Pause(true);yield return null;
-            Check(provingStartButton.ClassListContains("orbital-primary")&&provingStartButton.resolvedStyle.unityFontStyleAndWeight==FontStyle.Bold,"bold primary Start");
+            Check(!provingStartButton.ClassListContains("orbital-primary")&&provingStartButton.ClassListContains("orbital-command-post-action")&&provingStartButton.resolvedStyle.unityFontStyleAndWeight==FontStyle.Bold,"bold Start without permanent highlight");
             yield return Frame("05-before-start-menu");Click(provingStartButton);
             yield return Until(()=>provingGroundBattle&&!paused&&view.Tick>0,"opening attack from live sandbox");
             Check(provingGroundLayer.Q<Label>("proving-cost-0")!=null&&provingGroundLayer.Q<Label>("proving-cost-1")!=null,"both costs remain in battle");

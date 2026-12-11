@@ -18,7 +18,7 @@ namespace Spacewars.Presentation
         readonly RadialCardProfile profile=RadialCardProfile.Load();
         public static bool IsUtilityArtwork(string key)=>key=="repair"||key=="sale"||key=="rally";
         public string Kind { get => kind; set => SetArtwork(value,squarePortrait); }
-        internal void SetArtwork(string key,bool fitSquarePortrait,bool markResearchUpgrade=false)
+        internal void SetArtwork(string key,bool fitSquarePortrait,bool markResearchUpgrade=false,bool compact=false)
         {
             if(kind==key&&squarePortrait==fitSquarePortrait&&researchUpgrade==markResearchUpgrade)return;
             kind=key;squarePortrait=fitSquarePortrait;researchUpgrade=markResearchUpgrade;
@@ -75,7 +75,7 @@ namespace Spacewars.Presentation
             else if (artwork.image!=null) SetFallbackFrame(PortraitFraming.SquareUvFor(kind));
         }
         internal void SetFallbackFrame(Rect uv) => artwork.uv=uv;
-        public void Set(string kind,Color tint,double progress=-1,bool markResearchUpgrade=false){SetArtwork(kind,squarePortrait,markResearchUpgrade);Tint=tint;Progress=progress;MarkDirtyRepaint();}
+        public void Set(string kind,Color tint,double progress=-1,bool markResearchUpgrade=false,bool compact=false){SetArtwork(kind,squarePortrait,markResearchUpgrade);Tint=tint;Progress=progress;MarkDirtyRepaint();}
         void Draw(MeshGenerationContext ctx)
         {
             float w=contentRect.width,h=contentRect.height;
@@ -98,6 +98,7 @@ namespace Spacewars.Presentation
             Spacewars.Simulation.PlayableBuildingKind.RelayTower=>"relay-tower",
             Spacewars.Simulation.PlayableBuildingKind.Mine=>"mine",
             Spacewars.Simulation.PlayableBuildingKind.Hangar=>"hangar",
+            Spacewars.Simulation.PlayableBuildingKind.ExperimentalWorkshop=>"experimentalWorkshop",
             Spacewars.Simulation.PlayableBuildingKind.Factory=>"factory",
             Spacewars.Simulation.PlayableBuildingKind.Refinery=>"refinery",
             Spacewars.Simulation.PlayableBuildingKind.ScientificCenter=>"science",
@@ -161,28 +162,30 @@ namespace Spacewars.Presentation
                 p.strokeColor=outline??OrbitalTheme.Cyan;p.BeginPath();p.MoveTo(new Vector2(flush?0:9,0));p.LineTo(new Vector2(Mathf.Min(w-9,58),0));p.Stroke();
             };
         }
-        public static void QueueCard(Button button,string glyph,double progress,bool filled,bool repeat=false,string title=null,string status=null,bool markResearchUpgrade=false)
+        public static void QueueCard(Button button,string glyph,double progress,bool filled,bool repeat=false,string title=null,string status=null,bool markResearchUpgrade=false,bool compact=false)
         {
-            bool active=filled&&progress>=0;
+            bool current=filled&&progress>=0;
+            bool active=current&&!compact;
             button.AddToClassList("dock-order");button.EnableInClassList("dock-spare",!filled);
             var p=queueProfile??=RadialCardProfile.Load();
             const float titleTop=2,titleHeight=14,statusHeight=14;
             const float railBottom=4,railHeight=3,railGap=2,borderWidth=1;
             const float statusTop=titleTop+titleHeight,contentBottom=railBottom+railHeight+railGap;
-            float width=active?p.dockActiveWidth:p.dockOrderHeight;
+            float iconSize=compact?28:p.dockOrderHeight;
+            float width=active?p.dockActiveWidth:iconSize;
             // Reserve a full-height portrait or the two text lines, then place the rail below both.
-            float contentHeight=Mathf.Max(p.dockOrderHeight,statusTop+statusHeight);
-            float height=active?contentHeight+contentBottom+2*borderWidth:p.dockOrderHeight;
+            float contentHeight=Mathf.Max(iconSize,statusTop+statusHeight);
+            float height=active?contentHeight+contentBottom+2*borderWidth:iconSize;
             button.style.width=width;button.style.minWidth=width;button.style.maxWidth=width;
             button.style.height=height;button.style.minHeight=height;button.style.maxHeight=height;
             button.style.alignSelf=Align.Center;button.style.flexGrow=0;button.style.flexShrink=0;button.style.flexBasis=StyleKeyword.Auto;
             button.style.color=Color.clear;button.style.fontSize=active?11:9;button.style.unityTextAlign=active?TextAnchor.MiddleRight:TextAnchor.LowerCenter;
             button.style.paddingBottom=filled?5:0;button.style.paddingTop=active?14:0;
             button.style.paddingLeft=active?36:1;button.style.paddingRight=active?8:1;
-            button.style.marginLeft=0;button.style.marginRight=4;button.style.marginTop=button.style.marginBottom=0;
+            button.style.marginLeft=0;button.style.marginRight=compact?2:4;button.style.marginTop=button.style.marginBottom=0;
             button.style.backgroundColor=active?new Color(.14f,.27f,.31f,.55f):new Color(.2f,.3f,.35f,filled?.10f:0);
             button.style.borderTopLeftRadius=button.style.borderTopRightRadius=button.style.borderBottomLeftRadius=button.style.borderBottomRightRadius=3;
-            var edge=active?new Color(.4f,.78f,.85f,.45f):new Color(.5f,.65f,.7f,filled?.16f:.10f);
+            var edge=current?new Color(.4f,.78f,.85f,.45f):new Color(.5f,.65f,.7f,filled?.16f:.10f);
             button.style.borderTopColor=button.style.borderBottomColor=button.style.borderLeftColor=button.style.borderRightColor=edge;
             button.style.borderTopWidth=button.style.borderBottomWidth=button.style.borderLeftWidth=button.style.borderRightWidth=borderWidth;
             var icon=button.Q<OrbitalGlyph>();if(icon==null){icon=new OrbitalGlyph(glyph);icon.style.position=Position.Absolute;button.Add(icon);}
@@ -192,12 +195,12 @@ namespace Spacewars.Presentation
             icon.style.display=filled&&texture==null?DisplayStyle.Flex:DisplayStyle.None;icon.Set(glyph,OrbitalTheme.Ink,progress);icon.Q("glyph-progress").style.display=DisplayStyle.None;
             foreach(var art in new VisualElement[]{icon,portrait})
             {
-                float size=p.dockOrderHeight;
+                float size=iconSize;
                 art.style.left=active?new StyleLength(0f):new StyleLength(Length.Percent(50));
                 art.style.marginLeft=active?0:-size/2;art.style.top=0;art.style.width=size;art.style.height=size;
             }
             var titleRow=button.Q("order-title-row");if(titleRow==null){titleRow=new VisualElement{name="order-title-row",pickingMode=PickingMode.Ignore};titleRow.style.position=Position.Absolute;titleRow.style.flexDirection=FlexDirection.Row;titleRow.style.alignItems=Align.Center;titleRow.style.height=18;button.Add(titleRow);}
-            titleRow.style.left=active?p.dockOrderHeight:4;titleRow.style.right=4;titleRow.style.top=active?titleTop:p.dockOrderHeight-18;titleRow.style.height=active?titleHeight:18;titleRow.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
+            titleRow.style.left=active?iconSize:4;titleRow.style.right=4;titleRow.style.top=active?titleTop:iconSize-18;titleRow.style.height=active?titleHeight:18;titleRow.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
             var caption=button.Q<Label>("order-name");if(caption==null){caption=new Label{name="order-name",pickingMode=PickingMode.Ignore};caption.style.flexShrink=1;caption.style.flexGrow=0;caption.style.minWidth=0;caption.style.marginLeft=caption.style.marginRight=caption.style.marginTop=caption.style.marginBottom=0;caption.style.paddingLeft=caption.style.paddingRight=0;caption.style.unityTextAlign=TextAnchor.MiddleLeft;caption.style.fontSize=10;caption.style.color=OrbitalTheme.Ink;caption.style.whiteSpace=WhiteSpace.NoWrap;caption.style.overflow=Overflow.Hidden;caption.style.textOverflow=TextOverflow.Ellipsis;titleRow.Add(caption);}
             caption.text=title??glyph;
             var state=button.Q<Label>("order-status");if(state==null){state=new Label{name="order-status",pickingMode=PickingMode.Ignore};state.style.position=Position.Absolute;state.style.whiteSpace=WhiteSpace.NoWrap;button.Add(state);}
@@ -205,7 +208,7 @@ namespace Spacewars.Presentation
             state.style.fontSize=active?11:9;state.style.unityTextAlign=active?TextAnchor.MiddleLeft:TextAnchor.MiddleCenter;
             state.style.marginLeft=state.style.marginRight=state.style.marginTop=state.style.marginBottom=0;
             state.style.paddingLeft=state.style.paddingRight=state.style.paddingTop=state.style.paddingBottom=0;
-            state.style.left=active?p.dockOrderHeight:0;state.style.right=4;state.style.top=active?statusTop:5;
+            state.style.left=active?iconSize:0;state.style.right=4;state.style.top=active?statusTop:5;
             state.style.bottom=active?new StyleLength(contentBottom):new StyleLength(StyleKeyword.Auto);
             var rail=button.Q("order-progress-rail");if(rail==null){rail=new VisualElement{name="order-progress-rail",pickingMode=PickingMode.Ignore};rail.style.position=Position.Absolute;rail.style.left=8;rail.style.right=8;rail.style.bottom=railBottom;rail.style.overflow=Overflow.Hidden;rail.style.borderTopLeftRadius=rail.style.borderTopRightRadius=rail.style.borderBottomLeftRadius=rail.style.borderBottomRightRadius=2;rail.style.height=railHeight;rail.style.backgroundColor=OrbitalTheme.Line;var fill=new VisualElement{name="order-progress",pickingMode=PickingMode.Ignore};fill.style.height=railHeight;fill.style.backgroundColor=OrbitalTheme.Cyan;rail.Add(fill);button.Add(rail);}
             rail.style.display=active?DisplayStyle.Flex:DisplayStyle.None;rail[0].style.width=Length.Percent((float)(Math.Max(0,Math.Min(1,progress))*100));
@@ -225,8 +228,8 @@ namespace Spacewars.Presentation
             badge.style.left=icon.style.left;
             badge.style.marginLeft=icon.style.marginLeft;
             badge.style.top=icon.style.top;
-            badge.style.width=badge.style.height=p.dockOrderHeight;
-            badge.style.fontSize=p.dockOrderHeight*.55f;
+            badge.style.width=badge.style.height=iconSize;
+            badge.style.fontSize=iconSize*.55f;
             badge.style.display=repeat?DisplayStyle.Flex:DisplayStyle.None;
 
         }

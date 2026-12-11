@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Spacewars.Runtime;
 using Spacewars.Simulation;
 using Spacewars.Simulation.Ai;
 using UnityEngine;
@@ -29,6 +30,7 @@ namespace Spacewars.Presentation
         private Button launchButton, hudLobbyButton, modalLobbyButton;
         private Texture2D lobbyTerrain;
         private PlayableProfile lobbyPreviewProfile;
+        private int? thermalPreviewSeed;
         private VisualElement lobbyPreviewFrame;
         private PlayableMapSurface lobbyPreview;
         private bool inLobby, returningToLobby, preparing, nativeMainMenuEnabled;
@@ -63,16 +65,11 @@ namespace Spacewars.Presentation
             page.style.paddingLeft=28;page.style.paddingRight=28;page.style.paddingTop=24;page.style.paddingBottom=24;
             root.Add(page); return page;
         }
-        private VisualElement LobbyPage(string name)
+        private VisualElement LobbyPage(string name, bool artwork = true)
         {
             var page=MenuPage();
             page.name=name;
-            var shade=new VisualElement{pickingMode=PickingMode.Ignore};
-            shade.style.position=Position.Absolute;
-            shade.style.left=shade.style.right=shade.style.top=shade.style.bottom=0;
-            shade.style.backgroundColor=new Color(0,.02f,.03f,.55f);
-            page.Insert(0,shade);
-            page.style.backgroundImage=Resources.Load<Texture2D>("OrbitalBackdrop");
+            if (artwork) CommandPostBackdrop.Apply(page);
             page.style.paddingLeft=page.style.paddingRight=38;
             page.AddToClassList("lobby-spatial-navigation");
             return page;
@@ -254,6 +251,7 @@ namespace Spacewars.Presentation
             main.Add(LobbyText("SPACEWARS",32,LobbyCyan));main.Add(LobbyText("ЛОКАЛЬНАЯ ИГРА",12,Muted));
             main.Add(LobbyText("Выберите карту, подготовьте состав и начните бой."));
             main.Add(LobbyAction("Локальная игра",ShowLobby));
+            var loadMatch=LobbyAction("Загрузка",ShowLoadMatchSlots);loadMatch.name="main-load-match";main.Add(loadMatch);
             main.Add(LobbyAction("Выйти из приложения",()=>Application.Quit()));
             lobbyScreen=LobbyPage("premium-lobby");
             var header=new VisualElement();header.style.flexDirection=FlexDirection.Row;header.style.alignItems=Align.Center;
@@ -261,7 +259,7 @@ namespace Spacewars.Presentation
             lobbyColumns=new VisualElement();lobbyColumns.style.flexGrow=1;lobbyColumns.style.flexDirection=FlexDirection.Row;
             lobbyColumns.style.marginTop=18;lobbyColumns.style.marginBottom=18;lobbyScreen.Add(lobbyColumns);
             rosterPanel=LobbyPanel();rosterPanel.style.flexGrow=3;rosterPanel.style.flexBasis=0;rosterPanel.style.marginRight=18;lobbyColumns.Add(rosterPanel);
-            mapPanel=MatchSidebar();lobbyColumns.Add(mapPanel);
+            mapPanel=MatchSidebar();SizeMatchSidebar(mapPanel,false,lobbyLayout:true);lobbyColumns.Add(mapPanel);
             mapInfo=new VisualElement();mapInfo.style.flexShrink=0;mapPanel.Add(mapInfo);
             var mapControls=new VisualElement { name="lobby-map-controls" };mapInfo.Add(mapControls);
             var maps=LobbyMapField("lobby-map-choice",new List<string>{CrossingsLobbyName,NullDockMap.DisplayName,BasaltLobbyName,MossLobbyName,MeridianLobbyName,NereidaLobbyName,ThermalRiftMap.DisplayName,FoundryLobbyName,AntennaCityMap.DisplayName,DeafMirrorMap.DisplayName,GroveLobbyName,AiTestLobbyName});mapControls.Add(maps);
@@ -288,8 +286,43 @@ namespace Spacewars.Presentation
         internal static PlayableProfile ComposeLobbyProfile(PlayableProfile balance,NativeLobbyConfiguration lobbySetup)
             => PlayableProfile.Create(balance.CopyData(), CreateLobbyTerrain(lobbySetup), balance.DisplayName);
 
-        private static IPlayableTerrain CreateLobbyTerrain(NativeLobbyConfiguration lobbySetup)
-            => lobbySetup.ThermalRift ? new ThermalRiftMap() : lobbySetup.Nereida?new NereidaMap(NereidaPreview.LoadProfile()):lobbySetup.DeafMirror?new DeafMirrorMap():lobbySetup.AntennaCity?new AntennaCityMap(JsonUtility.FromJson<AntennaCityProfileData>(Resources.Load<TextAsset>("AntennaCityProfile").text)):lobbySetup.NullDock?new NullDockMap(JsonUtility.FromJson<NullDockProfileData>(Resources.Load<TextAsset>("NullDockProfile").text)):lobbySetup.CrimsonGrove?new CrimsonGroveMap(JsonUtility.FromJson<CrimsonGroveProfileData>(Resources.Load<TextAsset>("CrimsonGroveProfile").text)):lobbySetup.WhiteMeridian?new WhiteMeridianMap(JsonUtility.FromJson<WhiteMeridianProfileData>(Resources.Load<TextAsset>("WhiteMeridianProfile").text)):lobbySetup.MossHighland?new MossHighlandMap(JsonUtility.FromJson<MossHighlandProfileData>(Resources.Load<TextAsset>("MossHighlandProfile").text)):lobbySetup.BasaltCrown?new BasaltCrownMap():lobbySetup.AiTestMap?new AiTestMap():lobbySetup.Foundry?new FoundryMap(JsonUtility.FromJson<FoundryProfileData>(Resources.Load<TextAsset>("FoundryProfile").text)):(IPlayableTerrain)new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text));
+        private static PlayableProfile WithRiftYards(PlayableProfile original,ThermalRearYards yards)
+        {
+            if(original.AuthoredMap is not ThermalRiftMap rift || rift.RearYards==yards)return original;
+            return PlayableProfile.Create(original.CopyData(),rift.WithRearYards(yards),original.DisplayName);
+        }
+
+        private static ThermalRearYards RiftLobbyYards(NativeLobbyConfiguration setup,int seed)=>
+            setup.Participants==null ? ThermalRearYards.Both :
+                ThermalRiftMap.RearYardsForTeams(setup.Participants.Select(p=>p.Team),seed);
+
+        internal static IPlayableTerrain CreateLobbyTerrain(NativeLobbyConfiguration lobbySetup,string savedRevision=null)
+        {
+            bool Previous(int revision) => savedRevision == revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            T Load<T>(string name) => JsonUtility.FromJson<T>(Resources.Load<TextAsset>(name).text);
+            if(lobbySetup.ThermalRift)return new ThermalRiftMap(Previous(ThermalRiftMap.PreviousHeadquartersRevision));
+            if(lobbySetup.Nereida)return new NereidaMap(NereidaPreview.LoadProfile());
+            if(lobbySetup.DeafMirror)return new DeafMirrorMap(Previous(DeafMirrorMap.PreviousHeadquartersRevision));
+            if(lobbySetup.AntennaCity)
+            {
+                var data=Load<AntennaCityProfileData>("AntennaCityProfile");
+                if(Previous(AntennaCityMap.PreviousHeadquartersRevision))data.revision=AntennaCityMap.PreviousHeadquartersRevision;
+                return new AntennaCityMap(data);
+            }
+            if(lobbySetup.NullDock)return new NullDockMap(Load<NullDockProfileData>("NullDockProfile"));
+            if(lobbySetup.CrimsonGrove)return new CrimsonGroveMap(Load<CrimsonGroveProfileData>("CrimsonGroveProfile"));
+            if(lobbySetup.WhiteMeridian)return new WhiteMeridianMap(Load<WhiteMeridianProfileData>("WhiteMeridianProfile"));
+            if(lobbySetup.MossHighland)return new MossHighlandMap(Load<MossHighlandProfileData>("MossHighlandProfile"));
+            if(lobbySetup.BasaltCrown)return new BasaltCrownMap();
+            if(lobbySetup.AiTestMap)return new AiTestMap(Previous(AiTestMap.PreviousHeadquartersRevision));
+            if(lobbySetup.Foundry)
+            {
+                var data=Load<FoundryProfileData>("FoundryProfile");
+                if(Previous(FoundryMap.PreviousHeadquartersRevision))data.revision=FoundryMap.PreviousHeadquartersRevision;
+                return new FoundryMap(data);
+            }
+            return new ThreeCrossingsMap(Load<ThreeCrossingsProfileData>("ThreeCrossingsProfile"));
+        }
         private void SelectLobbyMap(bool foundry,bool aiTest=false,bool basalt=false,bool moss=false,bool meridian=false,bool grove=false,bool dock=false,bool city=false,bool mirror=false,bool nereida=false,bool thermalRift=false)
         {
             bool defaults=!lobbyRosterEdited;
@@ -382,7 +415,7 @@ namespace Spacewars.Presentation
         private static VisualElement LobbyPreviewFrame(PlayableMapSurface preview)
         {
             var frame=new VisualElement();
-            frame.style.flexGrow=1;frame.style.flexBasis=0;frame.style.minHeight=130;frame.style.maxHeight=360;
+            frame.style.flexGrow=1;frame.style.flexBasis=0;frame.style.minHeight=130;frame.style.maxHeight=LobbyPreviewMaximum;
             frame.style.marginTop=frame.style.marginBottom=14;
             frame.style.alignItems=Align.Center;
             frame.style.justifyContent=Justify.Center;
@@ -396,11 +429,24 @@ namespace Spacewars.Presentation
 
         private void RefreshLobbyPreview()
         {
+            if(lobbyPreviewProfile.AuthoredMap is ThermalRiftMap rift && lobbySetup.ThermalRift)
+            {
+                int seed=lobbySetup.HasExplicitSeed ? lobbySetup.ExplicitSeed : (thermalPreviewSeed??=lobbySetup.ResolveSeed());
+                var yards=RiftLobbyYards(lobbySetup,seed);
+                if(rift.RearYards!=yards)
+                {
+                    if(lobbyTerrain)Destroy(lobbyTerrain);
+                    lobbyPreviewProfile=WithRiftYards(lobbyPreviewProfile,yards);
+                    lobbyTerrain=PlayableTacticalMapTerrain.LoadPackagedTexture(lobbyPreviewProfile);
+                    lobbyPreview.Rebind(lobbyPreviewProfile,lobbyTerrain);
+                }
+            }
             SetLobbyMapMarks(lobbyPreview,lobbyPreviewProfile);
         }
         private static void SetLobbyMapMarks(PlayableMapSurface preview, PlayableProfile previewProfile)
         {
-            preview.SetPublic(previewProfile.AuthoredMap.Sites(previewProfile).Select(s=>new PlayableMapMark(s.Id,s.Position,s.Kind,
+            var sites=previewProfile.AuthoredMap is ThermalRiftMap rift ? rift.PavedSites(previewProfile) : previewProfile.AuthoredMap.Sites(previewProfile);
+            preview.SetPublic(sites.Select(s=>new PlayableMapMark(s.Id,s.Position,s.Kind,
                 MapMarkState.Ready,null)).ToArray(),previewProfile.ArenaHalfExtent);
         }
         private Color LobbyPaint(PlayableOwner? owner)
@@ -458,7 +504,7 @@ namespace Spacewars.Presentation
             }
             var color=new LobbyColorField(participant.Color){name="lobby-color-"+index};StyleLobbyField(color);color.style.width=64;row.Add(color);color.Trigger.name="lobby-color-trigger-"+index;color.Open=()=>OpenLobbyColorPicker(color, i => lobbySetup.Participants.Any(p => p != participant && p.Color == i), lobbyScreen, ShowMainMenu);
             color.RegisterValueChangedCallback(evt=>{lobbyRosterEdited=true;participant.Color=evt.newValue;ColorUtility.TryParseHtmlString(NativeLobbyConfiguration.ColorHex[participant.Color],out var c);row.style.borderLeftColor=c;RefreshLobbyPreview();RefreshLobbyValidation();});
-            var team=LobbyTeamField("lobby-team-"+index,participant.Team,lobbySetup.DeafMirror?2:8);row.Add(team);team.RegisterValueChangedCallback(evt=>{lobbyRosterEdited=true;participant.Team=team.index+1;RefreshLobbyValidation();});
+            var team=LobbyTeamField("lobby-team-"+index,participant.Team,lobbySetup.DeafMirror?2:8);row.Add(team);team.RegisterValueChangedCallback(evt=>{lobbyRosterEdited=true;participant.Team=team.index+1;RefreshLobbyPreview();RefreshLobbyValidation();});
             if(participant.Human)
             {
                 var pads=Gamepad.all.ToArray();var choices=new List<string>{"Клавиатура + мышь"};choices.AddRange(pads.Select((pad,i)=>"Геймпад "+(i+1)+" · "+pad.displayName));
@@ -584,17 +630,18 @@ namespace Spacewars.Presentation
             if(lobbyScreen==null||rosterPanel==null)return;
             float width=lobbyScreen.resolvedStyle.width,height=lobbyScreen.resolvedStyle.height;
             bool narrow=FitMatchSidebar(mapPanel,width);bool compact=height>0&&height<740;
-            lobbyScreen.style.paddingTop=compact?16:24;
-            lobbyColumns.style.marginTop=lobbyColumns.style.marginBottom=compact?8:18;
+            lobbyScreen.style.paddingTop=16;
+            lobbyColumns.style.marginTop=lobbyColumns.style.marginBottom=narrow?8:5;
             if(narrow&&compact){mapPanel.style.paddingTop=mapPanel.style.paddingBottom=8;}
             lobbyColumns.style.flexDirection=narrow?FlexDirection.Column:FlexDirection.Row;
             rosterPanel.style.marginRight=narrow?0:18;rosterPanel.style.marginBottom=narrow?12:0;
             mapPanel.style.flexDirection=narrow?FlexDirection.Row:FlexDirection.Column;
+            SizeMatchSidebar(mapPanel,narrow,lobbyLayout:true);
             bool polygon=lobbySetup.AiTestMap;
             bool showCompactStory=narrow&&!polygon;
             int previewSize=compact?(showCompactStory?136:100):150;
             int cardHeight=compact?(showCompactStory?188:116):(showCompactStory?212:174);
-            lobbyScreen.style.paddingBottom=compact?16:24;
+            lobbyScreen.style.paddingBottom=16;
             if(showCompactStory&&compact)
             {
                 lobbyScreen.style.paddingTop=8;
@@ -603,14 +650,14 @@ namespace Spacewars.Presentation
             }
             mapPanel.style.paddingLeft=mapPanel.style.paddingRight=showCompactStory?12:20;
             mapPanel.style.height=narrow?new StyleLength(cardHeight):new StyleLength(StyleKeyword.Auto);
-            mapPanel.style.paddingTop=mapPanel.style.paddingBottom=narrow?(compact?(showCompactStory?5:8):12):(polygon?18:12);
+            mapPanel.style.paddingTop=mapPanel.style.paddingBottom=narrow?(compact?(showCompactStory?5:8):12):(polygon?12:6);
 
             lobbyPreviewFrame.style.width=lobbyPreviewFrame.style.height=narrow?new StyleLength(previewSize):new StyleLength(StyleKeyword.Auto);
             lobbyPreviewFrame.style.flexBasis=narrow?new StyleLength(StyleKeyword.Auto):new StyleLength(0f);
             lobbyPreviewFrame.style.minHeight=narrow?previewSize:(polygon?130:170);
-            lobbyPreviewFrame.style.maxHeight=narrow?previewSize:360;
+            lobbyPreviewFrame.style.maxHeight=narrow?previewSize:LobbyPreviewMaximum;
             lobbyPreviewFrame.style.flexGrow=narrow?0:1;
-            lobbyPreviewFrame.style.flexShrink=0;
+            lobbyPreviewFrame.style.flexShrink=narrow?0:1;
             lobbyPreviewFrame.style.alignSelf=showCompactStory?Align.Center:Align.Stretch;
             lobbyPreviewFrame.style.marginTop=lobbyPreviewFrame.style.marginBottom=narrow?0:(polygon?14:6);
 
@@ -624,13 +671,13 @@ namespace Spacewars.Presentation
             var selector=controls.Q<DropdownField>("lobby-map-choice");
             selector.style.flexGrow=showCompactStory?1:0;
             selector.style.marginRight=0;
-            selector.style.marginBottom=showCompactStory?4:8;
+            selector.style.marginBottom=4;
 
             var story=mapPanel.Q<Label>("lobby-map-description");
             var storyParent=showCompactStory?mapInfo:mapPanel;
             if(story.parent!=storyParent)storyParent.Add(story);
             story.style.display=narrow&&polygon?DisplayStyle.None:DisplayStyle.Flex;
-            story.style.marginBottom=showCompactStory?0:8;
+            story.style.marginBottom=showCompactStory?0:4;
             story.style.fontSize=showCompactStory&&compact?13:14;
             lobbyColumns.style.minHeight=0;rosterPanel.style.minHeight=120;rosterPanel.style.flexShrink=1;
             SizeLobbyRows(rosterPanel, width);
@@ -742,7 +789,7 @@ namespace Spacewars.Presentation
             if(nativeMainMenuEnabled&&nativeMainMenu==null)
             {
                 nativeMainMenu=new GameObject("Spacewars main menu").AddComponent<NativeMainMenu>();
-                nativeMainMenu.HostRoot=root;nativeMainMenu.LocalControls=LocalControlSettings;nativeMainMenu.Navigation=menuNavigation;nativeMainMenu.Play=ShowLobby;nativeMainMenu.Network=OpenLanGames;nativeMainMenu.Replays=ShowReplayLibrary;nativeMainMenu.Campaign=LaunchCampaign;nativeMainMenu.Laboratory=OpenLaboratory;
+                nativeMainMenu.HostRoot=root;nativeMainMenu.LocalControls=LocalControlSettings;nativeMainMenu.Navigation=menuNavigation;nativeMainMenu.Play=ShowLobby;nativeMainMenu.Network=OpenLanGames;nativeMainMenu.Replays=ShowReplayLibrary;nativeMainMenu.LoadMatch=ShowLoadMatchSlots;nativeMainMenu.Campaign=LaunchCampaign;nativeMainMenu.Laboratory=OpenLaboratory;
             }
         }
         private Gamepad MenuPad
@@ -750,7 +797,8 @@ namespace Spacewars.Presentation
             get
             {
                 var coordinator=localCoordinator??this;
-                if(coordinator.inLobby && coordinator.lanScreen?.panel!=null)return Gamepad.current;
+                if(coordinator.inLobby&&(coordinator.lanScreen?.panel!=null||coordinator.saveSlotsPage?.panel!=null))
+                    return Gamepad.current;
                 var setup=coordinator.matchSetup??coordinator.lobbySetup;
                 bool mainMenuVisible=coordinator.menuScreen?.style.display.value==DisplayStyle.Flex||
                     coordinator.nativeMainMenu!=null&&coordinator.lobbyScreen?.style.display.value==DisplayStyle.None;
@@ -766,7 +814,7 @@ namespace Spacewars.Presentation
         {
             get
             {
-                bool matchMenu = replayScreen?.panel != null || inLobby &&
+                bool matchMenu = replayScreen?.panel != null || saveSlotsPage?.panel != null || inLobby &&
                     (lanScreen?.panel != null || lobbyScreen?.style.display.value == DisplayStyle.Flex);
                 if (matchMenu) return menuNavigation?.UsingGamepad == true;
                 return lobbyEntryBound || matchSetup != null ? MenuPad != null : menuNavigation?.UsingGamepad == true;
@@ -805,19 +853,37 @@ namespace Spacewars.Presentation
         {
             CloseLobbyColorPicker(false);CloseLobbyScreenPicker(false);
             lobbyActionError = null;
+            OrbitalLoadingView.SetTitle(loadingScreen, ReplayMapName(lobbySetup));
             if(menuNavigation!=null)menuNavigation.Start=null;menuNavigation?.SetScope(null);matchSetup=lobbySetup.Copy();preparing=preparingPresentation=true;cameraView.enabled=false;loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка матча…";panelRoot.Add(loadingScreen);loadingScreen.style.display=DisplayStyle.Flex;lobbyScreen.style.display=DisplayStyle.None;
             StartCoroutine(LoadingPreparation.Run(PrepareLobbyMatch(),FailLobbyPreparation));
         }
-        private IEnumerator PrepareLobbyMatch()
+        private IEnumerator PrepareLobbyMatch(LocalMatchSaveLibrary.LoadedSave saved=null)
         {
             yield return null; // Present actual preparation state before creating authority.
             EnsureBalanceStore();
-            profile=ComposeLobbyProfile(lanBalance??balanceStore.Active, matchSetup);
+            profile=saved==null?ComposeLobbyProfile(lanBalance??balanceStore.Active, matchSetup)
+                :PlayableProfile.Create(saved.Metadata.Profile,CreateLobbyTerrain(matchSetup,saved.Metadata.MapRevision),saved.Metadata.ProfileLabel);
+            if(matchSetup.ThermalRift)
+            {
+                if(!matchSetup.HasExplicitSeed)
+                {
+                    matchSetup.HasExplicitSeed=true;
+                    matchSetup.ExplicitSeed=thermalPreviewSeed??AiMatchSeed.Resolve(null);
+                }
+                profile=WithRiftYards(profile,RiftLobbyYards(matchSetup,matchSetup.ExplicitSeed));
+                thermalPreviewSeed=null;
+            }
+            if(saved!=null&&(profile.AuthoredMap.Id!=saved.Metadata.MapId||profile.AuthoredMap.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)!=saved.Metadata.MapRevision))
+                throw new InvalidDataException("Saved map revision differs.");
+
             NativeGameplayAudioProfile.UseSession(lanHost!=null?balanceStore.ReleasedAudio:balanceStore.ActiveAudio);
             ModelDetailProfile.UseSession(lanHost!=null?balanceStore.ReleasedModelDetail:balanceStore.ActiveModelDetail);
             // Authority prepares on its existing worker while the main thread builds terrain.
             // It is born paused; neither match time nor gameplay input starts here.
-            StartSessionCore(false);paused=true;
+            if(saved==null)StartSessionCore(false);
+            else StartSessionCore(false,()=>PlayableRuntime.RestoreLobbyBytes(saved.World,profile,matchSetup,
+                new AiProfile(saved.Metadata.Ai)));
+            paused=true;
             if (lanHost != null) StartLocalReplayCapture(runtime);
             lanHost?.Begin(runtime, profile);
             loadingScreen.Q<Label>("loading-status").text="Подготовка поверхности…";yield return null;
@@ -825,6 +891,7 @@ namespace Spacewars.Presentation
             loadingScreen.Q<Label>("loading-status").text="Подготовка участников…";yield return null;
             while(runtime.Latest==null||!runtime.IsPrepared){
                 if(runtime.IsStopped&&lanHost!=null)throw new InvalidOperationException(runtime.Latest?.Failure??"LAN host preparation stopped.");
+                if(runtime.IsStopped&&saved!=null)throw new InvalidOperationException(runtime.Latest?.Failure??"Saved match preparation stopped.");
                 if(runtime.IsStopped){preparing=preparingPresentation=false;loadingScreen.style.display=DisplayStyle.None;ShowLobby();lobbyActionError="Не удалось подготовить матч. Проверьте журнал и повторите запуск.";RefreshLobbyValidation();yield break;}
                 yield return null;
             }
@@ -835,15 +902,15 @@ namespace Spacewars.Presentation
             // Stage exact contact geometry before the first volley, one shared mesh per frame.
             yield return directContactSurface.Prepare(world.Actors.Values.Select(a=>a.Hull));
             yield return null; // First prepared frame; also progresses in autonomous batch Editor QA.
-            ActivatePreparedLobbyMatch();
+            ActivatePreparedLobbyMatch(saved?.TakeReplayPrefix());
             inLobby=false;preparing=preparingPresentation=false;menuNavigation?.SetScope(null);loadingScreen.style.display=DisplayStyle.None;SetMatchUi(true);if(lanHost!=null)lanHost.MarkHostPrepared();else Pause(false);
-            if(lanHost==null&&LobbyHasRelays&&((PlayerPrefs.GetInt(LobbyDominationPreference,1)!=0)!=matchSetup.Domination))
+            if(saved==null&&lanHost==null&&LobbyHasRelays&&((PlayerPrefs.GetInt(LobbyDominationPreference,1)!=0)!=matchSetup.Domination))
                 NativePreferenceWriter.SetInt(LobbyDominationPreference,matchSetup.Domination?1:0);
             Record("lobby launch "+matchSetup.MatchHumanName+" team="+matchSetup.HumanTeam+" vs "+matchSetup.MatchAiName+" team="+matchSetup.AiTeam);
         }
-        private void ActivatePreparedLobbyMatch()
+        private void ActivatePreparedLobbyMatch(FileStream replayPrefix=null)
         {
-            if (lanHost == null) StartLocalReplayCapture(runtime);
+            if (lanHost == null) StartLocalReplayCapture(runtime,replayPrefix);
             ActivateLobbyTelemetry(runtime);
         }
 

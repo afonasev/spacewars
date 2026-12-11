@@ -96,7 +96,7 @@ namespace Spacewars.Simulation
             EnsureFoundation(terrain,geometry,profile,r,cancelled);
             using var pin=Acquire(terrain,publicGeometry,profile,null,r,cancelled);
         }
-        private static bool SameMapGeometry(NavGeometry left, NavGeometry right)
+        internal static bool SameMapGeometry(NavGeometry left, NavGeometry right)
         {
             if (ReferenceEquals(left, right)) return true;
             if (left.Revision != right.Revision || !SameBits(left.HalfExtent, right.HalfExtent) ||
@@ -129,7 +129,9 @@ namespace Spacewars.Simulation
 
         private bool PublicEquivalent(NavGeometry geometry){
             if(ReferenceEquals(geometry,publicGeometry))return true;
-            if(geometry.Revision!=publicGeometry.Revision||geometry.HalfExtent!=publicGeometry.HalfExtent||geometry.Obstacles.Count!=publicGeometry.Obstacles.Count)return false;
+            // Observer views compute their own revision even when their ordered solids
+            // match the authored public map. The derivative depends on the solids.
+            if(geometry.HalfExtent!=publicGeometry.HalfExtent||geometry.Obstacles.Count!=publicGeometry.Obstacles.Count)return false;
             for(int i=0;i<geometry.Obstacles.Count;i++)if(!geometry.Obstacles[i].GeometryEquals(publicGeometry.Obstacles[i]))return false;
             return true;
         }

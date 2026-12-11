@@ -26,6 +26,38 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(target,destinations.Single().Target);
             }finally{queue.Cancel();}
         }
+        [Test, Timeout(30000)]
+        public void AuthoredTerrainProjectsAnUnreachableClickThroughTheBackgroundQueue()
+        {
+            var map = new DeafMirrorMap();
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), map);
+            var geometry = new NavGeometry(map.HalfExtent, PlayableMap.StaticObstacles(profile), 1);
+            var home = map.Headquarters(PlayableOwner.Player);
+            var origin = new NavPoint(home.X + 16, home.Z);
+            var requested = new NavPoint(-map.HalfExtent - 1, home.Z);
+            var view = View(profile, geometry, Unit(1, origin));
+            int[] recipients = { 1 };
+            var move = new PlayableCommand(1, 0, "player-1", PlayableCommandKind.Move, recipients, requested);
+            Assert.True(HumanMoveDestination.CanPrepareInBackground(profile));
+            var expected = HumanMoveDestination.Resolve(profile, view, recipients, requested).Single();
+            Assert.AreNotEqual(requested, expected.Target);
+
+            var queue = new HumanMoveOrderQueue();
+            try
+            {
+                Assert.True(queue.Enqueue(profile, view, move));
+                PlayableCommand taken = null;
+                HumanMoveDestination.Group[] actual = null;
+                Assert.True(SpinWait.SpinUntil(() => queue.TryTake(out taken, out actual), 10000));
+                Assert.AreSame(move, taken);
+                Assert.AreEqual(expected.Target, actual.Single().Target);
+                CollectionAssert.AreEqual(expected.Entities, actual.Single().Entities);
+            }
+            finally
+            {
+                queue.Cancel();
+            }
+        }
         [Test,Timeout(30000)] public void BackgroundProjectionKeepsExactGroupsAndFifoWithAppendAndStop()
         {
             var p=PlayableProfile.Default;var geometry=new NavGeometry(p.ArenaHalfExtent,PlayableMap.StaticObstacles(p),1);

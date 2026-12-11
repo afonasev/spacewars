@@ -28,6 +28,8 @@ namespace Spacewars.Presentation
             public Transform RepairEmitter;
             public ActorMaterialProfile MaterialFinish;
             public FactoryModelPresentation Factory;
+            public Transform WorkshopUnit;
+            public PlayableEntityKind? WorkshopUnitKind;
             public double FactoryHeading=TerritoryRules.BuildingHeading;
             public ArmoredMinePresentation Mine;
             public BuildingFloodlights Floodlights;
@@ -197,15 +199,20 @@ namespace Spacewars.Presentation
         {
             this.profile=profile;WreckProfile.lifetimeSeconds=(float)profile.UnitWreckLifetimeSeconds;double extent=profile.ArenaHalfExtent;
             root = new GameObject("Battlefield").transform; root.SetParent(parent,false);
-            ApplyReflectionPreference();
             var shader=Resources.Load<Shader>("TerritoryFog");
             if(!shader)throw new System.InvalidOperationException("Missing territory fog shader");
             material=new Material(shader);IndustrialLightingProfile.Load(profile.AuthoredMap?.Id).ApplyMaterial(material);Fog=new PlayableFogMask(profile);
             material.SetColor("_FogColor",new Color((float)profile.FogTintR,(float)profile.FogTintG,(float)profile.FogTintB));material.SetTexture("_FogMask",Fog.Texture);material.SetVector("_FogBounds",new Vector4((float)extent,(float)extent,0,0));
-            Preparation=PrepareTerrainAndDetail(mossArt,dockArt);
+            Preparation=PrepareBattlefield(mossArt,dockArt);
             if(!staged){try{LoadingPreparation.Drain(Preparation);}catch{Dispose();throw;}}
         }
         public System.Collections.IEnumerator Preparation{get;}
+        private System.Collections.IEnumerator PrepareBattlefield(MossHighlandArtProfile art, NullDockArtProfile dockArt)
+        {
+            yield return PrepareTerrainAndDetail(art, dockArt);
+            // The probe belongs to the current graphics settings, outside the prepared terrain.
+            ApplyReflectionPreference();
+        }
         private System.Collections.IEnumerator PrepareTerrain(MossHighlandArtProfile mossArt,NullDockArtProfile dockArt)
         {
             double extent=profile.ArenaHalfExtent;
@@ -442,11 +449,35 @@ namespace Spacewars.Presentation
             }
             if(actor.Mine)actor.Mine.Drive(building,snapshot.Tick,building.Id,actor.MaterialFinish,
                 snapshot.Sites.Any(s=>s.CenterId==building.Id&&s.MineDepleted),AnimationSeconds(snapshot));
+            if(building.Kind==PlayableBuildingKind.ExperimentalWorkshop){actor.FactoryHeading=building.Heading;UpdateWorkshop(actor,building);}
             if(actor.Factory){actor.FactoryHeading=building.LaunchPhase>FactoryReleaseRules.Closed?building.Heading:TerritoryRules.BuildingHeading;actor.Factory.Drive(building,snapshot.Tick,profile,AnimationSeconds(snapshot));UpdateFactoryVehicle(actor,building,snapshot);}
         }
+        private void UpdateWorkshop(Actor actor,PlayableBuildingSnapshot building)
+        {
+            var printer=actor.Hull.GetComponent<ExperimentalPrinterPresentation>();
+            if(actor.WorkshopUnitKind!=building.LaunchKind)
+            {
+                if(actor.WorkshopUnit)ReleaseWorldObject(actor.WorkshopUnit.gameObject);
+                actor.WorkshopUnitKind=building.LaunchKind;
+                if(building.LaunchKind is PlayableEntityKind kind)
+                {
+                    actor.WorkshopUnit=Model(UnitModelKey(kind),printer.transform,building.Owner==PlayableOwner.Player);
+                    actor.WorkshopUnit.localScale=Vector3.one*UnitModelScale(kind);
+                    printer.LoadUnit(actor.WorkshopUnit,kind);
+                    Layer(printer.gameObject);
+                    if(actor.PresentationPaint is Color paint)printer.PaintOwner(paint);
+                }
+                else printer.ClearDisplay();
+            }
+            if(!actor.WorkshopUnit)return;
+            if(building.LaunchPhase>0)printer.Release((float)(building.LaunchTime/PlayableUnitRules.WorkshopReleaseSeconds),stayOverPad:true);
+            else printer.Print((float)building.LaunchTime);
+        }
+
         public void FaceBuilding(Actor actor,Camera camera=null)
         {
-            if(actor.Factory)actor.Hull.rotation=Quaternion.Euler(0,90-(float)actor.FactoryHeading*Mathf.Rad2Deg,0);else actor.Hull.rotation=SiteFacing(actor.Root.position,camera,actor.Mine!=null);
+            if(actor.Hull.GetComponent<ExperimentalPrinterPresentation>())actor.Hull.rotation=Quaternion.Euler(0,90-(float)actor.FactoryHeading*Mathf.Rad2Deg,0);
+            else if(actor.Factory)actor.Hull.rotation=Quaternion.Euler(0,90-(float)actor.FactoryHeading*Mathf.Rad2Deg,0);else actor.Hull.rotation=SiteFacing(actor.Root.position,camera,actor.Mine!=null);
             var p=actor.Root.position;actor.Root.position=Point(new NavPoint(p.x,p.z))+Vector3.up*ApronArt.apronHeight;
         }
         private Quaternion SiteFacing(Vector3 position,Camera camera,bool mine)
@@ -486,6 +517,8 @@ namespace Spacewars.Presentation
         {
             if(actor.PresentationPaint.HasValue&&actor.PresentationPaint.Value==owner)return;actor.PresentationPaint=owner;
             if(actor.Factory)actor.Factory.SetOwnerColor(owner);
+            var printer=actor.Hull?actor.Hull.GetComponent<ExperimentalPrinterPresentation>():null;
+            if(printer)printer.PaintOwner(owner);
             foreach(var target in actor.UnitSelection?new[]{actor.Health.gameObject}:new[]{actor.Health.gameObject,actor.Selection}){var renderer=target.GetComponent<Renderer>();var block=new MaterialPropertyBlock();renderer.GetPropertyBlock(block);block.SetColor("_BaseColor",owner);renderer.SetPropertyBlock(block);}
             foreach(var renderer in ActorModelRenderers(actor))for(int slot=0;slot<renderer.sharedMaterials.Length;slot++)
             {
@@ -526,6 +559,12 @@ namespace Spacewars.Presentation
 
         private Transform Model(string key,Transform parent,bool friendly)
         {
+            if(key=="experimentalworkshop")
+            {
+                var printer=ExperimentalPrinterPresentation.Create(parent,friendly?Ally:Enemy);
+                Layer(printer.gameObject);
+                return printer.transform;
+            }
             var prefab=key=="skat"?Resources.Load<GameObject>("StyleA/Skat/close"):ModelPrefab(key);
             if(!prefab)throw new System.InvalidOperationException("Missing approved Style A model: "+key);
             var model=key==BreacherPresentation.Asset?BreacherPresentation.Create(prefab,parent):key=="Leviathan/close"?LeviathanPresentation.Create(parent):key=="Igla/close"?IglaPresentation.Create(parent):key=="Cerberus/cerberus0"?CerberusPresentation.Create(parent,false):Object.Instantiate(prefab,parent,false);Layer(model);var owner=friendly?Ally:Enemy;

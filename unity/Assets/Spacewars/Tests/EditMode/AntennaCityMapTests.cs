@@ -33,7 +33,10 @@ namespace Spacewars.Tests.EditMode
                 Assert.AreEqual(expected.X,site.Position.X,1e-8);Assert.AreEqual(expected.Z,site.Position.Z,1e-8);
                 Assert.AreEqual(site.Position.X,v.Average(a=>a.X),1e-8);Assert.AreEqual(site.Position.Z,v.Average(a=>a.Z),1e-8);
                 double angle=map.SiteHeading(id);var a=v[0];var b=v[1];Assert.AreEqual(0,(b.X-a.X)*Math.Sin(angle)-(b.Z-a.Z)*Math.Cos(angle),1e-7,"yard axis "+id);
-                var original=new TerritorySite(id,site.Kind,site.Position,p);CollectionAssert.AreEqual(original.Slots.Select(slot=>slot.Position.X),site.Slots.Select(slot=>slot.Position.X));CollectionAssert.AreEqual(original.Slots.Select(slot=>slot.Position.Z),site.Slots.Select(slot=>slot.Position.Z));
+                double padAngle = kind == 0 ? new[] {13.5, 22.5, 36, -22.5, -13.5, 0}[sector] * Math.PI / 180 : 0;
+                var expectedPads = new TerritorySite(id,site.Kind,site.Position,p,padAngle);
+                CollectionAssert.AreEqual(expectedPads.Slots.Select(slot=>slot.Position.X),site.Slots.Select(slot=>slot.Position.X));
+                CollectionAssert.AreEqual(expectedPads.Slots.Select(slot=>slot.Position.Z),site.Slots.Select(slot=>slot.Position.Z));
             }
         }
         [TestCase(1d,4d)][TestCase(1.25d,5d)]

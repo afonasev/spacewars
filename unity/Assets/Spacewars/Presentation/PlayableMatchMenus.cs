@@ -10,6 +10,8 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PlayableBootstrap
     {
+        private const float LobbyMapSidebarWidth = 431;
+        private const float LobbyPreviewMaximum = 389;
         private const string LastMatchMap = "last-match-map";
         private void RememberMatchMap(string key)
         {
@@ -189,7 +191,13 @@ namespace Spacewars.Presentation
             return stacked;
         }
 
-        private static void FitMatchMenuColumns(VisualElement page, VisualElement columns, VisualElement list, VisualElement details)
+        private static void SizeMatchSidebar(VisualElement panel, bool narrow, bool lobbyLayout = false)
+        {
+            panel.style.width = narrow ? Length.Percent(100) : lobbyLayout ? LobbyMapSidebarWidth : 340;
+            panel.style.maxWidth = narrow ? Length.Percent(100) : Length.Percent(38);
+        }
+
+        private static void FitMatchMenuColumns(VisualElement page, VisualElement columns, VisualElement list, VisualElement details, bool lobbyLayout = false)
         {
             page.RegisterCallback<GeometryChangedEvent>(evt => {
                 bool narrow = FitMatchSidebar(details, evt.newRect.width);
@@ -197,6 +205,7 @@ namespace Spacewars.Presentation
                 list.style.marginRight = narrow ? 0 : 14;
                 list.style.marginBottom = narrow ? 6 : 0;
                 details.style.flexGrow = narrow ? 2 : 0;
+                SizeMatchSidebar(details, narrow, lobbyLayout);
                 list.style.flexGrow = 3;
                 details.style.minHeight = list.style.minHeight = 0;
             });
@@ -235,6 +244,8 @@ namespace Spacewars.Presentation
             lanRooms.style.flexGrow = 1;
             list.Add(lanRooms);
             var details = MatchSidebar();
+            SizeMatchSidebar(details, false, lobbyLayout: true);
+            details.style.paddingTop = details.style.paddingBottom = 12;
             columns.Add(details);
             details.Add(LobbyText("Миникарта", 18, LobbyCyan));
             catalogPreview = new VisualElement { name = "lan-catalog-preview" };
@@ -242,7 +253,7 @@ namespace Spacewars.Presentation
             details.Add(catalogPreview);
             catalogMode = LobbyText("", 14, Muted);
             details.Add(catalogMode);
-            FitMatchMenuColumns(lanScreen, columns, list, details);
+            FitMatchMenuColumns(lanScreen, columns, list, details, lobbyLayout: true);
             catalogPreviewMap = null;
             catalogPreview.RegisterCallback<DetachFromPanelEvent>(_ => {
                 if (catalogTexture) Destroy(catalogTexture);
@@ -286,7 +297,10 @@ namespace Spacewars.Presentation
             catalogTexture = PlayableTacticalMapTerrain.LoadPackagedTexture(mapProfile);
             var preview = new PlayableMapSurface(mapProfile, catalogTexture);
             SetLobbyMapMarks(preview, mapProfile);
-            catalogPreview.Add(LobbyPreviewFrame(preview));
+            var frame = LobbyPreviewFrame(preview);
+            frame.AddToClassList("lan-catalog-preview-frame");
+            frame.style.marginTop = frame.style.marginBottom = 10;
+            catalogPreview.Add(frame);
         }
 
         private void JoinSelectedRoom()

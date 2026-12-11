@@ -13,6 +13,30 @@ namespace Spacewars.Tests.EditMode
     public sealed class NativeBalanceAiProfileTests
     {
         [Test]
+        public void WorkshopFieldsAreEditableAndSurviveProfileReload()
+        {
+            Directory.CreateDirectory(directory);
+            string path=Path.Combine(directory,"workshop.json");
+            var store=MakeStore(path);
+            var active=store.Selected;
+            Assert.AreEqual(400,active.WorkshopCreditCost);
+            Assert.AreEqual(30,active.WorkshopBuildSeconds);
+            Assert.AreEqual(400,active.WorkshopHealth);
+            Assert.AreEqual(12,active.WorkshopVisionRange);
+            var fields=PlayableProfileMetadata.Fields.Where(f=>f.Path.StartsWith("workshop.",StringComparison.Ordinal)).ToArray();
+            Assert.AreEqual(4,fields.Length);
+            var draft=active.CopyData();
+            foreach(var field in fields)
+            {
+                Assert.True(NativeBalanceFields.LabEditable(field),field.Path);
+                NativeBalanceFields.Write(field,draft,field.Read(draft)+field.Step);
+            }
+            store.Save(draft,store.SelectedAudio);
+            var reloaded=MakeStore(path).Selected.CopyData();
+            foreach(var field in fields)Assert.AreEqual(field.Read(draft),field.Read(reloaded),field.Path);
+        }
+
+        [Test]
         public void BalanceOnlyAndAiOnlySavesShareIdentityAndPreserveBothParts()
         {
             Directory.CreateDirectory(directory);var path=Path.Combine(directory,"unified.json");var store=MakeStore(path);
@@ -194,12 +218,12 @@ namespace Spacewars.Tests.EditMode
             var extraPaths=new[]{"economy.continuityEnabled","scouting.maximumCombatHealthLossShare","difficulty.expert.incomeBonusPercent","economy.earlyMinePaybackSeconds","economy.openingLocalMinePercent","economy.minimumIncomeToSpendRatio","economy.surplusIncomeToSpendRatio",
                 "technology.minimumIncomeBuildings","technology.mixedBaseIncomeBuildings",
                 "technology.rocketExplorers","technology.massAirPercent","technology.massAirMinimum","technology.massAirPerOpponent",
-                "plans.version","plans.fastTechWeight","plans.hangarShare","plans.techCover","plans.fightersPerScout","plans.fightersPerSkat",
+                "plans.version","plans.fastTechWeight","plans.hawkAllInFirstWave","plans.hangarShare","plans.techCover","plans.fightersPerScout","plans.fightersPerSkat",
                 "plans.scout.recruitMin","plans.scout.recruitMax","plans.scout.fighterMin","plans.scout.fighterMax",
                 "plans.scout.veteranMin","plans.scout.veteranMax","plans.scout.expertMin","plans.scout.expertMax"};
             var planControls=NativeBalanceFields.AiLabFields.Where(f=>f.Path.StartsWith("plans.",StringComparison.Ordinal)).Select(f=>f.Path);
             CollectionAssert.AreEquivalent(extraPaths.Where(path=>path.StartsWith("plans.",StringComparison.Ordinal)&&
-                path!="plans.version"&&path!="plans.fastTechWeight"),planControls);
+                path is not ("plans.version" or "plans.fastTechWeight" or "plans.hawkAllInFirstWave")),planControls);
             Assert.IsNotEmpty(fields);
             Assert.IsTrue(fields.All(f=>extraPaths.Contains(f.Path)||f.Path.StartsWith("openingsMidgame.",StringComparison.Ordinal)||(f.Path.StartsWith("positionDevelopment.",StringComparison.Ordinal)||f.Path.StartsWith("activeStrategy.",StringComparison.Ordinal))||f.Path.StartsWith("safeReinforcements.",StringComparison.Ordinal)||f.Path.StartsWith("victoryConversion.",StringComparison.Ordinal)||f.Path.StartsWith("turretBypass.",StringComparison.Ordinal)||f.Path.StartsWith("difficulty.",StringComparison.Ordinal)));
             foreach(var difficulty in new[]{AiDifficulty.Recruit,AiDifficulty.Fighter,AiDifficulty.Veteran})

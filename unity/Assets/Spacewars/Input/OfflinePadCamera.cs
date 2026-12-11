@@ -3,6 +3,42 @@ using UnityEngine;
 
 namespace Spacewars.Input
 {
+    public sealed class PadGroupCameraPan
+    {
+        private const float SnapDistanceInScreens = 2f;
+        private const float PanSeconds = .18f;
+        private Vector3 displacement, applied;
+        private float duration, elapsed;
+
+        public void Start(Camera camera, Vector3 center, Vector3 offset)
+        {
+            var projected = camera.transform.InverseTransformDirection(offset);
+            float halfHeight = camera.orthographic ? camera.orthographicSize
+                : camera.transform.InverseTransformPoint(center).z * Mathf.Tan(camera.fieldOfView * .5f * Mathf.Deg2Rad);
+            float distanceInScreens = Mathf.Max(Mathf.Abs(projected.x) / (2 * halfHeight * camera.aspect),
+                Mathf.Abs(projected.y) / (2 * halfHeight));
+            duration = distanceInScreens > SnapDistanceInScreens &&
+                !Mathf.Approximately(distanceInScreens, SnapDistanceInScreens) ? 0 : PanSeconds;
+            displacement = offset;
+            applied = Vector3.zero;
+            elapsed = 0;
+        }
+
+        public Vector3 Advance(float deltaTime)
+        {
+            if (applied.Equals(displacement)) return Vector3.zero;
+            // A frame hitch before the press must not consume the visible start of the pan.
+            elapsed += elapsed == 0 ? Mathf.Min(deltaTime, 1f / 60) : deltaTime;
+            float remaining = duration > 0 ? 1 - Mathf.Clamp01(elapsed / duration) : 0;
+            var next = displacement * (1 - remaining * remaining * remaining);
+            var step = next - applied;
+            applied = next;
+            return step;
+        }
+
+        public void Cancel() => applied = displacement;
+    }
+
     // Projection geometry is frozen from BattleRenderer.makeCamera, not a new
     // gameplay tuning profile. Zoom/clamp/home values use source Balance Lab metadata.
     public sealed class OfflinePadCamera

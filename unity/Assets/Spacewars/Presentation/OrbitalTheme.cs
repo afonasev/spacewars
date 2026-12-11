@@ -234,7 +234,7 @@ namespace Spacewars.Presentation
         public static VisualElement Screen(VisualElement root,string name,bool artwork=false)
         {
             Install(root);var screen=new VisualElement{name=name};screen.AddToClassList("orbital-screen");
-            if(artwork){screen.style.backgroundImage=Resources.Load<Texture2D>("OrbitalBackdrop");screen.AddToClassList("orbital-art");}
+            if(artwork) CommandPostBackdrop.Apply(screen);
             root.Add(screen);return screen;
         }
         public const string Copyright = "© 2026 Evgeniy Afonasev · afonasev.tech";

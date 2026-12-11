@@ -32,6 +32,7 @@ namespace Spacewars.Presentation
         public static string Stamp=>EditorStamp!=null?EditorStamp():Resources.Load<TextAsset>("PreparedMaps/stamp")?.text??("unprepared-"+FormatVersion+"-"+Application.buildGUID);
         public static string MapKey(IPlayableTerrain map) => map switch
         {
+            ThermalRiftMap rift when rift.RearYards!=ThermalRearYards.Both => "ThermalRift-"+rift.RearYards,
             CampaignOpeningMap _ => "Campaign",
             ProvingGroundMap proving when proving.Landscape != ProvingGroundLandscape.OpenField => "ProvingGround" + proving.Landscape,
             null => "Diagnostic",
@@ -49,7 +50,7 @@ namespace Spacewars.Presentation
             FoundryMap => "|standard-mine-aprons-v1",
             NereidaMap => "|site-yards-v1",
             DeafMirrorMap => "|lunar-hq-entrance-v2",
-            ThermalRiftMap => "|polar-yards-and-road-v1",
+            ThermalRiftMap => "|polar-yards-and-road-v2|east-collector-v1|service-bays-v1",
             AntennaCityMap or WhiteMeridianMap or CrimsonGroveMap or NullDockMap => "|construction-underlay-v1",
             _ => ""
         };

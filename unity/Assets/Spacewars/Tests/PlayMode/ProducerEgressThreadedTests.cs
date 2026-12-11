@@ -13,7 +13,7 @@ namespace Spacewars.Tests.PlayMode
     {
         const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
         [Test, Timeout(120000)]
-        public void FullyBuiltMossBaseReleasesCerberusAndTankDetoursAroundBlockedPassage()
+        public void FullyBuiltMossBaseReleasesCerberusAndTankCrossesCrushableWreck()
         {
             const long generation = 85;
             const int seed = 7;
@@ -35,7 +35,6 @@ namespace Spacewars.Tests.PlayMode
                 var sciencePad = home.Slots.Last(slot => slot.Id != top.Id);
                 NavPoint At(double x, double z) => new NavPoint(home.Position.X + x, home.Position.Z + z);
                 BuildingSetup();
-                var factory = View().Buildings.Single(b => b.SiteId == 1 && b.SlotId == top.Id);
                 var science = View().Buildings.Single(b => b.SiteId == 1 && b.SlotId == sciencePad.Id);
                 var authority = new PlayableAuthorityTick(domain,
                     new AiAuthorityScheduler(Array.Empty<PlayableAiOwnerLoop>()), seed);
@@ -48,17 +47,23 @@ namespace Spacewars.Tests.PlayMode
                 Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.QueueResearch, science.Id,
                     research: PlayableResearchKind.ScientificCenterUpgrade));
                 Call("AdvanceResearch", 100d);
+                Assert.AreEqual(PlayableCommandStatus.Applied, Call("BuildAt", 1, top.Id,
+                    PlayableBuildingKind.ExperimentalWorkshop, 1, PlayableOwner.Player, null));
+                Call("AdvanceFoundations");
+                Call("AdvanceBuildings", 100d);
+                var factory = View().Buildings.Single(b => b.SiteId == 1 && b.SlotId == top.Id);
                 Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.QueueCerberus, factory.Id));
-                var inward = FactoryReleaseRules.Exit(p, factory.Position, factory.Heading, PlayableEntityKind.Cerberus);
+                var inward = FactoryReleaseRules.Exit(p, factory.Position, TerritoryRules.BuildingHeading, PlayableEntityKind.Cerberus);
                 double cerberusRadius = PlayableUnitRules.Radius(p, PlayableEntityKind.Cerberus);
                 Assert.False(domain.Geometry.IsFree(inward, cerberusRadius),
                     "The release hull must actually be obstructed in the old south-facing exit.");
 
-                // The wreck closes the east end of the passage, just outside
-                // the only position where the full Cerberus can clear the gate.
+                // A wreck lies across the tank's route through the free strip.
+                // Ground units can crush it without routing around it.
                 var start = At(5.8, 3.3);
                 var wreckPoint = At(4.07, 3.3);
-                var goal = At(0, 3.4);
+                // Keep the crossing in the free strip between the workshop envelope and HQ.
+                var goal = At(0, 3.2);
                 int wreck = (int)Call("SpawnUnit", wreckPoint, PlayableOwner.Player, PlayableEntityKind.Tank);
                 Call("Damage", wreck, 100000);
                 int tank = (int)Call("SpawnUnit", start, PlayableOwner.Player, PlayableEntityKind.Tank);
@@ -73,12 +78,17 @@ namespace Spacewars.Tests.PlayMode
                 Assert.Greater(domain.Tick, 0);
                 bool installed = false;
                 domain.Navigation.RouteActivated += request => installed |= request.Entity == tank;
-                Assert.False(domain.Geometry.SegmentFree(start, goal, p.TankCollisionRadius),
-                    "An actual wreck must obstruct the direct passage.");
-                Assert.AreEqual(PlayableCommandStatus.Applied, Send(PlayableCommandKind.Move, tank, goal));
+                Assert.True(View().Wrecks.Single(w=>w.Id==wreck).Blocks(domain.Tick),"The wreck must exist before issuing the order.");
+                Assert.True(domain.Geometry.SegmentFree(start, goal, p.TankCollisionRadius),
+                    "The wreck must not enter the hard navigation geometry.");
+                Assert.True(domain.Geometry.IsFree(goal, p.TankCollisionRadius),
+                    "The new workshop footprint must leave a reachable target on the far side of the wreck.");
+                var receipt = authority.Apply(new PlayableCommand(generation, ++sequence, "player-1",
+                    PlayableCommandKind.Move, new[] { tank }, goal));
+                Assert.AreEqual(PlayableCommandStatus.Applied, receipt.Status, receipt.Message);
                 Call("AdvanceProduction", 100d);
                 NavPoint previous = start;
-                bool moved = false, arrived = false, released = false;
+                bool moved = false, arrived = false, released = false, crushed = false;
                 while (domain.Tick < 900 && clock.Elapsed.TotalSeconds < 90)
                 {
                     if (!authority.TryAdvance()) { Thread.Sleep(1); continue; }
@@ -86,7 +96,8 @@ namespace Spacewars.Tests.PlayMode
                     var view = authority.Latest;
                     var actor = view.Entities.Single(e => e.Id == tank);
                     Assert.True(domain.Geometry.SegmentFree(previous, actor.Position, p.TankCollisionRadius),
-                        "Detour must use collision-checked movement.");
+                        "The route must use collision-checked movement.");
+                    crushed |= view.Wrecks.Any(w=>w.Id==wreck&&w.DestroyedTick>=0&&w.ImpactKind==PlayableEntityKind.Tank);
                     previous = actor.Position;
                     moved |= Distance(actor.Position, start) > p.TankCollisionRadius;
                     arrived = actor.NavigationOutcome == NavigationOutcome.Arrived &&
@@ -96,30 +107,29 @@ namespace Spacewars.Tests.PlayMode
                     if (cerberus != null && !released)
                     {
                         var producer = view.Buildings.Single(b => b.Id == factory.Id);
-                        Assert.AreEqual(FactoryReleaseRules.Closing, producer.LaunchPhase);
-                        Assert.AreEqual(TerritoryRules.BuildingHeading, producer.Heading);
-                        Assert.AreEqual(producer.Position.X, cerberus.Position.X, 1e-9);
-                        Assert.GreaterOrEqual(producer.Position.Z - cerberus.Position.Z + 1e-9,
-                            FactoryReleaseRules.GatePlane(p) + FactoryReleaseRules.ModelRadius(p, PlayableEntityKind.Cerberus));
-                        Assert.Greater(cerberus.Position.Z, inward.Z, "The hull clears the gate before the obstructed point.");
+                        Assert.AreEqual(0, producer.LaunchPhase);
+                        Assert.AreEqual(top.Heading, producer.Heading);
+                        Assert.GreaterOrEqual(Distance(producer.Position,cerberus.Position)+1e-9,
+                            TerritoryRules.Radius(p,producer.Kind)+cerberusRadius);
+                        Assert.AreNotEqual(inward,cerberus.Position,"The workshop cannot release into the obstructed point.");
                         Assert.True(domain.Geometry.IsFree(cerberus.Position, cerberusRadius));
                         Assert.IsEmpty(producer.PrivateState.Orders);
                         released = true;
                     }
-                    if (released && arrived) break;
+                    if (released && arrived && crushed) break;
                     Thread.Sleep(1);
                 }
                 TestContext.WriteLine($"DENSE_BASE tick={domain.Tick} released={released} moved={moved} " +
                     $"arrived={arrived} installed={installed} position={previous.X:R},{previous.Z:R} pumps={worker.Publication.Pumps}");
-                Assert.True(released && installed && moved && arrived,
-                    $"Expected Cerberus release and tank detour; released={released}, installed={installed}, moved={moved}, arrived={arrived}");
+                Assert.True(released && installed && moved && arrived && crushed,
+                    $"Expected Cerberus release and tank crossing; released={released}, installed={installed}, moved={moved}, arrived={arrived}, crushed={crushed}");
                 Assert.Greater(worker.Publication.Pumps, 0);
                 Assert.True(domain.Navigation.HasCertifiedHost);
 
                 void BuildingSetup()
                 {
                     Call("AddCredits", PlayableOwner.Player, 100000d);
-                    foreach (var slot in home.Slots.Concat(home.DefenseSlots(p)))
+                    foreach (var slot in home.Slots.Where(slot=>slot.Id!=top.Id).Concat(home.DefenseSlots(p)).OrderBy(slot=>slot.Id==sciencePad.Id))
                     {
                         var kind = TerritoryRules.DefenseSlot(slot.Id) ? PlayableBuildingKind.SentryTurret :
                             slot.Id == sciencePad.Id ? PlayableBuildingKind.ScientificCenter : PlayableBuildingKind.Factory;
@@ -128,7 +138,7 @@ namespace Spacewars.Tests.PlayMode
                         Call("AdvanceFoundations");
                         Call("AdvanceBuildings", 100d);
                     }
-                    Assert.AreEqual(1 + home.Slots.Count + home.DefenseSlots(p).Count,
+                    Assert.AreEqual(home.Slots.Count + home.DefenseSlots(p).Count,
                         View().Buildings.Count(b => b.SiteId == 1 && b.Phase == ConstructionPhase.Ready));
                 }
             }

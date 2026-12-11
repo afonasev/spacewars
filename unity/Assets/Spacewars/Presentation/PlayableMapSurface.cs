@@ -331,10 +331,10 @@ namespace Spacewars.Presentation
         private PlayableBuildingSnapshot[] rallyBuildings=Array.Empty<PlayableBuildingSnapshot>();
         public int RallyFlagCount=>rallyBuildings.Length;
         private PlayableMapTransform transform;
-        public PlayableMapSurface(PlayableProfile profile,Texture terrain)
+        public PlayableMapSurface(PlayableProfile profile,Texture terrain, bool tactical=false)
         {
             this.profile=profile;scanLineWidth=(float)profile.CopyData().orbitalScanLineWidth;this.terrain=terrain;pickingMode=PickingMode.Ignore;style.overflow=Overflow.Hidden;
-            generateVisualContent+=Draw;orderMarkers=new PlayableOrderMarkerLayer(location=>Point(location.Position),true);Add(orderMarkers);
+            generateVisualContent+=Draw;orderMarkers=new PlayableOrderMarkerLayer(location=>Point(location.Position),compact:!tactical,tactical:tactical);Add(orderMarkers);
             scanCountLabel=new Label{name="orbital-preview-count",pickingMode=PickingMode.Ignore};
             scanCountLabel.style.position=Position.Absolute;scanCountLabel.style.backgroundColor=OrbitalTheme.Panel;
             scanCountLabel.style.paddingLeft=scanCountLabel.style.paddingRight=4;scanCountLabel.style.fontSize=12;

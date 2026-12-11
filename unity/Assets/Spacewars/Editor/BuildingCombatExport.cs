@@ -13,12 +13,18 @@ namespace Spacewars.Editor
  // never scene objects, renderer visibility, Unity colliders or navigation footprints.
  public static class BuildingCombatExport
  {
-  static readonly string[] Keys={"headquarters-a","factory-armored","mine-armored","outpost-b","research-scanner","research-scanner-upgraded","refinery","refineryUpgraded","hangar"};
+  static readonly string[] Keys={"headquarters-a","factory-armored","mine-armored","outpost-b","research-scanner","research-scanner-upgraded","refinery","refineryUpgraded","hangar","experimentalWorkshop"};
   [Serializable] sealed class Row {public string key,prefabHash,surfaceHash;public int parts,triangles;}
   [Serializable] sealed class Manifest {public string version;public float doorTravel;public Row[] models;}
   static string Hash(byte[] b){using var sha=SHA256.Create();return BitConverter.ToString(sha.ComputeHash(b)).Replace("-","").ToLowerInvariant();}
   public static void Export(){Generate(true);}
   public static void Validate(){Generate(false);}
+  static bool HasTravelAncestor(Transform part)
+  {
+   for(var node=part;node;node=node.parent)
+    if(node.name=="Travel")return true;
+   return false;
+  }
   static void Generate(bool write)
   {
    var rows=new List<Row>();var constants=new StringBuilder();var all=new MemoryStream();
@@ -27,9 +33,12 @@ namespace Spacewars.Editor
    using(var w=new BinaryWriter(all,Encoding.UTF8,true)){w.Write(factory.doorTravel);w.Write(apron.apronHeight);}
    foreach(string key in Keys)
    {
-    string path="Assets/Spacewars/Content/Resources/StyleA/"+key+".prefab";
+    bool workshop=key=="experimentalWorkshop";
+    string path=workshop?"Assets/Spacewars/Content/Resources/ExperimentalPrinter/far.glb":
+        "Assets/Spacewars/Content/Resources/StyleA/"+key+".prefab";
     var prefab=AssetDatabase.LoadAssetAtPath<GameObject>(path);if(!prefab)throw new Exception("Missing combat source "+key);
-    var filters=prefab.GetComponentsInChildren<MeshFilter>(true).Where(f=>f.sharedMesh&&f.GetComponent<MeshRenderer>()).ToArray();
+    var filters=prefab.GetComponentsInChildren<MeshFilter>(true).Where(f=>f.sharedMesh&&f.GetComponent<MeshRenderer>()&&
+        (!workshop||!HasTravelAncestor(f.transform))).ToArray();
     // Bake the authored mine-only world yaw into the immutable surface, matching PlayableWorld.Facing.
     var modelYaw=key=="mine-armored"?Quaternion.Euler(0,Spacewars.Presentation.ArmoredMineProfile.Load().facingYawDegrees,0):Quaternion.identity;
     float roller=prefab.GetComponentsInChildren<Transform>(true).FirstOrDefault(t=>t.name=="gateRollerStore")?.localPosition.y??0;

@@ -59,21 +59,53 @@ namespace Spacewars.Input.Tests
                 Assert.IsTrue(view.Geometry.IsFree(target,PlayableUnitRules.Radius(profile,kind)),"Rally input fixture requires a free target footprint for "+kind);
             return target;
         }
-        [UnityTest] public IEnumerator MouseKeepsProducerSelectionHidesDistantMenuAndKeepsUnitCircles()
+        [UnityTest] public IEnumerator MouseKeepsDockedCommandsAtAnyDistanceAndKeepsUnitCircles()
         {
-            yield return StartOrdinary(1);Put(app,"battleController",false);
+            yield return StartOrdinary(1,configureRoster:r=>r.Participants[0].DeviceId=0);Put(app,"battleController",false);
             var view=Get<PlayableSnapshot>(app,"view");var building=view.Buildings.First(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
             Selection(app).Clear();Selection(app).Add(building.Id);Put(app,"battleRally",false);
             var camera=Get<Camera>(app,"cameraView");var world=Get<PlayableWorld>(app,"world");var screen=(Vector2)camera.WorldToScreenPoint(world.Point(building.Position));
             Set(Mouse.current.position,screen);InputSystem.Update();Call(app,"UpdateHud");yield return null;Call(app,"UpdateHud");
-            Assert.AreEqual(DisplayStyle.Flex,Get<OrbitalBattleRing>(app,"battleRing").style.display.value);
+            Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(app,"root").Q("desktop-command-grid").resolvedStyle.display);
             Set(Mouse.current.position,new Vector2(Screen.width-2,Screen.height-2));InputSystem.Update();Call(app,"UpdateHud");
-            Assert.AreEqual(DisplayStyle.None,Get<OrbitalBattleRing>(app,"battleRing").style.display.value);CollectionAssert.AreEqual(new[]{building.Id},Selection(app));
+            Assert.AreEqual(DisplayStyle.None,Get<OrbitalBattleRing>(app,"battleRing").style.display.value);Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(app,"root").Q("desktop-command-grid").resolvedStyle.display);CollectionAssert.AreEqual(new[]{building.Id},Selection(app));
             yield return Capture("mouse-distant-building",()=>{Put(app,"battleController",false);Set(Mouse.current.position,new Vector2(Screen.width-2,Screen.height-2));Call(app,"UpdateHud");});
-            Set(Mouse.current.position,screen);InputSystem.Update();Call(app,"UpdateHud");Assert.AreEqual(DisplayStyle.Flex,Get<OrbitalBattleRing>(app,"battleRing").style.display.value);
+            Set(Mouse.current.position,screen);InputSystem.Update();Call(app,"UpdateHud");Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(app,"root").Q("desktop-command-grid").resolvedStyle.display);
             var unit=view.Entities.First(e=>e.Owner==view.Owner);Selection(app).Clear();Selection(app).Add(unit.Id);Call(app,"Render");
             Assert.IsTrue(world.Actors[unit.Id].Selection.activeSelf,"GAME_SPEC 2026-10-10: ground selection rings stay visible for mouse and gamepad.");CollectionAssert.AreEqual(new[]{unit.Id},Selection(app));
             Put(app,"battleController",true);Call(app,"Render");Assert.IsTrue(world.Actors[unit.Id].Selection.activeSelf);
+            Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
+        }
+        [UnityTest] public IEnumerator MixedSeatsKeepKeyboardConsoleAndGamepadWheel()
+        {
+            yield return StartOrdinary(2,configureRoster:r=>r.Participants[0].DeviceId=0);
+            var keyboard=Seats[0];
+            var pad=Seats[1];
+            void SelectBase(PlayableBootstrap seat)
+            {
+                var view=Get<PlayableSnapshot>(seat,"view");
+                var building=view.Buildings.First(b=>b.Owner==view.Owner&&b.Kind==PlayableBuildingKind.Headquarters);
+                Selection(seat).Clear();
+                Selection(seat).Add(building.Id);
+                Call(seat,"UpdateHud");
+            }
+            SelectBase(keyboard);SelectBase(pad);
+            yield return null;
+            void CheckMenus()
+            {
+                var left=Get<VisualElement>(keyboard,"root");
+                var grid=left.Q("desktop-command-grid");
+                Assert.NotNull(grid);
+                Inside(left.worldBound,grid.worldBound,"keyboard commands");
+                Assert.AreEqual(DisplayStyle.None,Get<OrbitalBattleRing>(keyboard,"battleRing").resolvedStyle.display);
+                var right=Get<VisualElement>(pad,"root");
+                Assert.IsNull(right.Q("desktop-command-grid"));
+                var ring=Get<OrbitalBattleRing>(pad,"battleRing");
+                Assert.AreEqual(DisplayStyle.Flex,ring.resolvedStyle.display);
+                Inside(right.worldBound,ring.worldBound,"controller wheel");
+            }
+            CheckMenus();
+            yield return Capture("mixed-command-console",()=>{SelectBase(keyboard);SelectBase(pad);},captureChecks:CheckMenus);
             Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
         [UnityTest] public IEnumerator MouseRallyUsesFieldCompactAndTacticalMapForProducerKinds()
@@ -171,10 +203,10 @@ namespace Spacewars.Input.Tests
                 Math.Abs(producer.Rally.X - point.X) < .02 && Math.Abs(producer.Rally.Z - point.Z) < .02;
             bool Received(long order, PlayableCommandStatus status) => Runtime.OfflineFrame.Receipts.Any(r =>
                 r.Receipt.Sequence == order && r.Receipt.OwnerId == padView.OwnerId && r.Receipt.Status == status);
-            void SelectFactory(PlayableBootstrap seat, int id)
+            void Select(PlayableBootstrap seat, int id)
             {
                 Selection(seat).Clear();
-                Selection(seat).Add(id);
+                if (id != 0) Selection(seat).Add(id);
                 Call(app, "UpdateFrame");
             }
             void CheckPadHints()
@@ -194,7 +226,7 @@ namespace Spacewars.Input.Tests
                 Assert.IsNull(Get<VisualElement>(keyboardSeat, "root").Q("rally-placement-hints"));
             }
 
-            SelectFactory(padSeat, factory.Id);
+            Select(padSeat, factory.Id);
             Call(padSeat, "ExecuteBattleAction", "rally", false, true);
             var accepted = RallyTestTarget(padSeat, factory);
             Call(padSeat, "FocusPadPoint", accepted);
@@ -239,7 +271,41 @@ namespace Spacewars.Input.Tests
             Call(app, "UpdateFrame");
             Assert.AreEqual("", Get<string>(padSeat, "notice"));
 
-            SelectFactory(keyboardSeat, keyboardFactory.Id);
+            var padRoot = Get<VisualElement>(padSeat, "root");
+            var pad = pads[1];
+            Selection(padSeat).Clear();
+            before = Get<long>(padSeat, "sequence");
+            Tap(pad, pad.dpad.up);
+            Assert.AreEqual(before, Get<long>(padSeat, "sequence"), "Field D-pad up must not set rally.");
+            Tap(pad, pad.selectButton);
+            Assert.True(Get<bool>(padSeat, "mapOpen"));
+            PadCursor(padSeat, blocked);
+            var padUnit = PadView().Entities.First(e => e.Owner == padView.Owner && e.Health > 0);
+            foreach (var selectionId in new[] { 0, factory.Id, padUnit.Id })
+            {
+                Select(padSeat, selectionId);
+                before = Get<long>(padSeat, "sequence");
+                Tap(pad, pad.dpad.up);
+                Assert.AreEqual(before + 2, Get<long>(padSeat, "sequence"),
+                    "D-pad up must only submit one rally per producer, regardless of selection.");
+                CollectionAssert.AreEquivalent(selectionId == 0 ? Array.Empty<int>() : new[] { selectionId }, Selection(padSeat));
+                Assert.True(Get<bool>(padSeat, "mapOpen"));
+            }
+            Assert.False(KeyboardFactory().PrivateState.HasRally);
+            Tap(pad, pad.rightTrigger);
+            Assert.True(Get<bool>(padSeat, "splitTacticalTeamExpanded"));
+            before = Get<long>(padSeat, "sequence");
+            Tap(pad, pad.dpad.up);
+            Assert.AreEqual(before, Get<long>(padSeat, "sequence"), "The roster owns D-pad up while it covers the map.");
+            Assert.AreEqual(DisplayStyle.None, padRoot.Q<Label>("pad-tactical-rally-hint").style.display.value);
+            Tap(pad, pad.rightTrigger);
+            Tap(pad, pad.dpad.down);
+            Assert.True(Get<bool>(padSeat, "signalWheelOpen"), "D-pad down still opens the signal wheel.");
+            Tap(pad, pad.dpad.up);
+            Assert.AreEqual(before, Get<long>(padSeat, "sequence"), "The open wheel owns input.");
+            Tap(pad, pad.buttonEast);
+
+            Select(keyboardSeat, keyboardFactory.Id);
             yield return null;
             var keyboardRoot = Get<VisualElement>(keyboardSeat, "root");
             var mouseHint = keyboardRoot.Q<Label>("mouse-rally-hints");
@@ -272,13 +338,42 @@ namespace Spacewars.Input.Tests
             AltClick(2);
             Assert.False(Get<bool>(keyboardSeat, "signalWheelOpen"));
             Assert.AreEqual(beforeMouse, Get<long>(keyboardSeat, "sequence"));
+            Selection(keyboardSeat).Clear();
+            Call(app, "UpdateFrame");
+            Assert.AreEqual(DisplayStyle.Flex, mouseHint.style.display.value);
+            StringAssert.DoesNotContain("выбранного", mouseHint.text);
             AltClick(2);
+            Assert.AreEqual(beforeMouse + 1, Get<long>(keyboardSeat, "sequence"));
+            Assert.IsEmpty(Selection(keyboardSeat));
             yield return Wait(() => At(KeyboardFactory(), keyboardPoint), "mouse shared tactical rally");
+            var keyboardUnit = keyboardView.Entities.First(e => e.Owner == keyboardView.Owner && e.Health > 0);
+            foreach (var selectionId in new[] { keyboardFactory.Id, keyboardUnit.Id })
+            {
+                Select(keyboardSeat, selectionId);
+                beforeMouse = Get<long>(keyboardSeat, "sequence");
+                AltClick(2);
+                Assert.AreEqual(beforeMouse + 1, Get<long>(keyboardSeat, "sequence"));
+                CollectionAssert.AreEqual(new[] { selectionId }, Selection(keyboardSeat));
+            }
             Assert.True(At(Building(factory.Id), accepted));
             Assert.True(At(Building(hangar.Id), blocked));
 
             yield return Capture("shared-rally-mouse-tactical", captureChecks: () =>
                 Inside(keyboardRoot.worldBound, mouseHint.worldBound, mouseHint.text));
+            void CheckTacticalHint(PlayableBootstrap seat, VisualElement root, Label hint)
+            {
+                Assert.AreEqual(DisplayStyle.Flex, hint.style.display.value);
+                Inside(root.worldBound, hint.worldBound, hint.text);
+                Assert.False(hint.worldBound.Overlaps(Get<PlayableMapSurface>(seat, "tacticalMap").parent.worldBound));
+                Assert.False(hint.worldBound.Overlaps(Get<VisualElement>(seat, "tacticalTeam").worldBound));
+            }
+            yield return Capture("tactical-shared-rally-controls", captureWidth: 1280, captureHeight: 720,
+                captureChecks: () =>
+                {
+                    CheckTacticalHint(keyboardSeat, keyboardRoot, mouseHint);
+                    CheckTacticalHint(padSeat, padRoot, padRoot.Q<Label>("pad-tactical-rally-hint"));
+                });
+            Select(keyboardSeat, keyboardFactory.Id);
             Call(keyboardSeat, "CloseMap");
             Call(keyboardSeat, "FocusPadPoint", keyboardFactory.Position);
             Call(app, "UpdateFrame");

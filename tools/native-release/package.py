@@ -104,7 +104,8 @@ def build_launcher_view(payload, platform):
  source=ROOT/'tools/native-release/launcher'
  cover=ROOT/'landing/hero.png'
  if platform=='windows-x64':
-  shutil.copy2(source/'LauncherView.ps1',payload/'LauncherView.ps1')
+  for filename in ('LauncherView.ps1','LauncherView.xaml'):
+   shutil.copy2(source/filename,payload/filename)
   shutil.copy2(ROOT/'tools/native-release/icons/Spacewars.ico',payload/'Spacewars.ico')
   shutil.copy2(cover,payload/'LauncherCover.png')
  else:

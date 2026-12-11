@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Spacewars.Input;
 using Spacewars.Simulation;
@@ -12,6 +13,13 @@ namespace Spacewars.Presentation
         private VisualElement orbitalPanel,orbitalSlots,orbitalLevelRow,orbitalModal,orbitalCards,orbitalControls;
         private ScrollView orbitalChoiceDetails;
         private int orbitalDetailId=-1;
+        private Label orbitalReplacementReady;
+        private int orbitalReplacementLevel, orbitalPreviousAbility, orbitalIncomingAbility;
+        private long orbitalReplacementSequence=-1;
+        private double? orbitalXPressedAt;
+        private int orbitalXFocus;
+        private bool orbitalKeepWheelFocus;
+        private bool ReplacingOrbital=>orbitalReplacementLevel>0;
         private Label orbitalLevel,orbitalLtHint,orbitalXpTooltip,orbitalMenuTitle,orbitalHint;
         private VisualElement orbitalAbilityTooltip;
         private PlayableProfile orbitalChoiceProfile;
@@ -46,7 +54,7 @@ namespace Spacewars.Presentation
             orbitalXpTooltip=new Label{name="orbital-xp-tooltip",pickingMode=PickingMode.Ignore};orbitalXpTooltip.style.position=Position.Absolute;orbitalXpTooltip.style.fontSize=orbitalArt.textSize;orbitalXpTooltip.style.color=Ink;orbitalXpTooltip.style.backgroundColor=OrbitalTheme.Panel;orbitalXpTooltip.style.paddingLeft=orbitalXpTooltip.style.paddingRight=8;orbitalXpTooltip.style.paddingTop=orbitalXpTooltip.style.paddingBottom=5;orbitalXpTooltip.style.whiteSpace=WhiteSpace.Normal;orbitalXpTooltip.style.display=DisplayStyle.None;root.Add(orbitalXpTooltip);
             CreateOrbitalAbilityTooltip();
             orbitalModal=new VisualElement{name="orbital-modal"};orbitalModal.style.position=Position.Absolute;orbitalModal.style.left=orbitalModal.style.right=orbitalModal.style.top=orbitalModal.style.bottom=0;orbitalModal.style.backgroundColor=new Color(.01f,.025f,.04f,.87f);orbitalModal.style.display=DisplayStyle.None;
-            orbitalModal.RegisterCallback<PointerDownEvent>(e=>e.StopPropagation());orbitalModal.RegisterCallback<PointerUpEvent>(e=>e.StopPropagation());orbitalModal.RegisterCallback<KeyDownEvent>(e=>{if(e.keyCode==KeyCode.Escape){CloseOrbital();e.StopImmediatePropagation();}});
+            orbitalModal.RegisterCallback<PointerDownEvent>(e=>e.StopPropagation());orbitalModal.RegisterCallback<PointerUpEvent>(e=>e.StopPropagation());orbitalModal.RegisterCallback<KeyDownEvent>(e=>{if(e.keyCode==KeyCode.Escape){ExitOrbitalPage();e.StopImmediatePropagation();}});
             orbitalMenuTitle=new Label();orbitalMenuTitle.style.position=Position.Absolute;orbitalMenuTitle.style.top=24;orbitalMenuTitle.style.width=Length.Percent(100);orbitalMenuTitle.style.unityTextAlign=TextAnchor.MiddleCenter;orbitalMenuTitle.style.fontSize=20;orbitalModal.Add(orbitalMenuTitle);
             orbitalCards=new VisualElement{name="orbital-cards"};orbitalCards.style.position=Position.Absolute;orbitalCards.style.flexDirection=FlexDirection.Row;orbitalCards.style.justifyContent=Justify.Center;orbitalModal.Add(orbitalCards);
             orbitalChoiceDetails=new ScrollView(ScrollViewMode.Vertical){name="orbital-choice-details",pickingMode=PickingMode.Ignore};
@@ -60,19 +68,135 @@ namespace Spacewars.Presentation
             orbitalRing=new OrbitalBattleRing{name="orbital-ring"};orbitalRing.InvokeAction=(id,hold)=>{if(orbitalMenuPad&&int.TryParse(id,out var value))SubmitOrbital(false,value);};orbitalModal.Add(orbitalRing);
             orbitalHint=new Label();orbitalHint.style.position=Position.Absolute;orbitalHint.style.bottom=44;orbitalHint.style.width=Length.Percent(100);orbitalHint.style.unityTextAlign=TextAnchor.MiddleCenter;orbitalHint.style.fontSize=12;orbitalModal.Add(orbitalHint);
             orbitalControls=new VisualElement{name="orbital-controls"};orbitalControls.style.position=Position.Absolute;orbitalControls.style.bottom=10;orbitalControls.style.left=orbitalControls.style.right=12;orbitalControls.style.flexDirection=FlexDirection.Row;orbitalControls.style.flexWrap=Wrap.Wrap;orbitalControls.style.justifyContent=Justify.Center;orbitalModal.Add(orbitalControls);
-            orbitalClose=new Button(CloseOrbital);
+            orbitalClose=new Button(ExitOrbitalPage);
             orbitalSwitch=new Button(()=>{if(!orbitalMenuPad)return;orbitalShowChoices=!orbitalShowChoices;orbitalFocus=0;orbitalSignature=null;RefreshOrbitalMenu();}){name="orbital-switch"};root.Add(orbitalModal);
         }
         private bool OpenOrbital()=>OpenOrbital(battleController);
-        private bool OpenOrbital(bool controller)
+        private bool OpenOrbital(bool controller)=>OpenOrbitalMenu(controller);
+        private bool OpenOrbitalMenu(bool controller,int replacementId=0)
         {
-            if(!CanOrbital||signalWheelOpen||!controller&&(!SeatUsesKeyboard||view.Orbital.PendingLevel==0))return false;
+            if(!CanOrbital||signalWheelOpen||!controller&&(!SeatUsesKeyboard||replacementId==0&&view.Orbital.PendingLevel==0))return false;
             if(!ReinforcementTargeting)CancelScanTarget();EnsureOrbitalUi();orbitalReleaseGate=false;orbitalOpen=true;orbitalMenuPad=controller;orbitalShowChoices=view.Orbital.PendingLevel>0;orbitalFocus=0;orbitalStickReady=false;orbitalSignature=null;orbitalLevelHovered=false;EndSelectionRosterFocus();
             battleGestures.Cancel();battleRing.style.display=DisplayStyle.None;if(padAuxiliaryRing!=null)padAuxiliaryRing.style.display=DisplayStyle.None;
-            HideOrbitalAbilityTooltip();orbitalXpTooltip.style.display=DisplayStyle.None;orbitalModal.style.display=DisplayStyle.Flex;orbitalModal.BringToFront();orbitalModal.focusable=true;orbitalModal.Focus();RefreshOrbitalMenu();return true;
+            HideOrbitalAbilityTooltip();orbitalXpTooltip.style.display=DisplayStyle.None;orbitalModal.style.display=DisplayStyle.Flex;orbitalModal.BringToFront();orbitalModal.focusable=true;orbitalModal.Focus();if(replacementId==0)RefreshOrbitalMenu();return true;
         }
         private void CloseOrbital()
-        {if(!orbitalOpen)return;orbitalOpen=false;orbitalReleaseGate=true;orbitalModal.style.display=DisplayStyle.None;battleGestures.Cancel();root.Focus();}
+        {
+            if(!orbitalOpen)return;
+            orbitalOpen=false;
+            ClearOrbitalReplacement();
+            orbitalXPressedAt=null;
+            orbitalKeepWheelFocus=false;
+            orbitalReleaseGate=true;
+            orbitalModal.style.display=DisplayStyle.None;
+            battleGestures.Cancel();
+            root.Focus();
+        }
+
+        private int[] OrbitalReplacementOptions(int id)
+        {
+            if(provingGround!=null||view==null) return Array.Empty<int>();
+            var abilities=view.Orbital.Abilities;
+            return OrbitalAbilities.AvailableAtTier(OrbitalAbilities.Tier(id), candidate=>abilities.Any(a=>a.Id==candidate)).ToArray();
+        }
+
+        private bool OrbitalReplacementPointer(Vector2 position,bool left,bool down)
+        {
+            if(left||!down||orbitalOpen||orbitalReleaseGate||!SeatUsesKeyboard||!CanOrbital||mapOpen||
+                orbitalSlots?.panel==null||orbitalPanel.resolvedStyle.display==DisplayStyle.None||
+                cameraView!=null&&!cameraView.pixelRect.Contains(position))return false;
+            var point=RuntimePanelUtils.ScreenToPanel(root.panel,new Vector2(position.x,Screen.height-position.y));
+            foreach(var ability in view.Orbital.Abilities)
+            {
+                var slot=orbitalSlots.Q<Button>("orbital-slot-"+ability.Id);
+                if(slot!=null&&slot.worldBound.Contains(point))
+                    return OpenOrbitalReplacement(ability.Id,false);
+            }
+            return false;
+        }
+
+        private bool OpenOrbitalReplacement(int id,bool pad)
+        {
+            var abilities=view.Orbital.Abilities;
+            int index=0;
+            while(index<abilities.Count&&abilities[index].Id!=id) index++;
+            if(index==abilities.Count||OrbitalReplacementOptions(id).Length==0||
+                !pad&&!OpenOrbitalMenu(false,id))return false;
+
+            orbitalReplacementLevel=index+1;
+            orbitalPreviousAbility=id;
+            orbitalFocus=0;
+            orbitalStickReady=false;
+            orbitalXPressedAt=null;
+            orbitalSignature=null;
+            RefreshOrbitalMenu();
+            return true;
+        }
+
+        private void ClearOrbitalReplacement()
+        {
+            orbitalReplacementLevel=orbitalPreviousAbility=orbitalIncomingAbility=0;
+            orbitalReplacementSequence=-1;
+        }
+
+        private void ExitOrbitalPage()
+        {
+            if(orbitalIncomingAbility!=0)return;
+            if(ReplacingOrbital)ReturnFromOrbitalReplacement();
+            else CloseOrbital();
+        }
+
+        private void ReturnFromOrbitalReplacement()
+        {
+            int index=orbitalReplacementLevel-1;
+            ClearOrbitalReplacement();
+            if(!orbitalMenuPad){CloseOrbital();return;}
+            orbitalShowChoices=false;
+            orbitalFocus=index;
+            orbitalKeepWheelFocus=true;
+            orbitalStickReady=false;
+            orbitalSignature=null;
+            RefreshOrbitalMenu();
+        }
+
+        private void SubmitOrbitalReplacement(int id)
+        {
+            if(!CanOrbital||!orbitalOpen||!ReplacingOrbital||orbitalIncomingAbility!=0||
+                !OrbitalReplacementOptions(orbitalPreviousAbility).Contains(id))return;
+            orbitalIncomingAbility=id;
+            var intent=new PlayableCommand(generation,0,LocalOwnerId,PlayableCommandKind.ReplaceOrbital,null,
+                slotId:orbitalReplacementLevel,parentId:orbitalPreviousAbility,targetId:id);
+            QueueHumanIntent(intent,(sent,result)=>
+            {
+                if(!ReplacingOrbital||orbitalIncomingAbility!=id||sent.Generation!=generation)return;
+                noticeSequence=sent.Sequence;
+                if(result.Accepted)orbitalReplacementSequence=sent.Sequence;
+                else
+                {
+                    notice=Friendly(result.Status);
+                    orbitalIncomingAbility=0;
+                }
+            });
+        }
+
+        private void ObserveOrbitalReplacementReceipts(IEnumerable<PlayableCommandReceipt> receipts)
+        {
+            if(orbitalReplacementSequence<0)return;
+            var receipt=receipts.FirstOrDefault(r=>r.Sequence==orbitalReplacementSequence&&r.OwnerId==LocalOwnerId);
+            if(receipt==null||receipt.Status==PlayableCommandStatus.Applied)return;
+            notice=receipt.Message??Friendly(receipt.Status);
+            orbitalReplacementSequence=-1;
+            orbitalIncomingAbility=0;
+        }
+
+        private void CompleteOrbitalReplacement()
+        {
+            if(orbitalIncomingAbility==0||orbitalReplacementLevel>view.Orbital.Abilities.Count||
+                view.Orbital.Abilities[orbitalReplacementLevel-1].Id!=orbitalIncomingAbility)return;
+            if(ReinforcementTargeting&&orbitalPreviousAbility==OrbitalAbilities.Reinforcement)
+                ClearScanTarget();
+            ReturnFromOrbitalReplacement();
+        }
         private void SubmitOrbital(bool choose,int id)=>SubmitOrbitalCommand(choose,id,false);
         private void ApplyOrbitalFromHud(int id)=>SubmitOrbitalCommand(false,id,true);
         private void SubmitOrbitalCommand(bool choose,int id,bool fromHud)
@@ -107,6 +231,7 @@ namespace Spacewars.Presentation
             bool visible=OrbitalPhaseAllowsUse&&!inLobby&&!preparing&&!returningToLobby&&!ResultsVisible&&!spectatorMode&&!view.OwnerEliminated&&view.Outcome==PlayableMatchOutcome.Playing;
             orbitalPanel.style.display=visible&&!TacticalTeamActive?DisplayStyle.Flex:DisplayStyle.None;
             if(!CanOrbital){CloseOrbital();orbitalReleaseGate=false;}
+            else if(ReplacingOrbital)CompleteOrbitalReplacement();
             if(SeatUsesKeyboard&&orbitalReleaseGate){var mouse=input?.AssignedMouse??Mouse.current;if(mouse==null||!mouse.leftButton.isPressed&&!mouse.rightButton.isPressed)orbitalReleaseGate=false;}
             if(!visible){HideOrbitalAbilityTooltip();orbitalXpTooltip.style.display=DisplayStyle.None;return;}
             var state=view.Orbital;var data=OrbitalDisplayData();var art=orbitalArt;float h=root.contentRect.height,w=root.contentRect.width;bool local=localHumanCount>1;bool right=local&&cameraView!=null&&cameraView.rect.center.x>.5f;
@@ -275,23 +400,27 @@ namespace Spacewars.Presentation
         {
             if(!orbitalOpen)return;var state=view.Orbital;
             if(state.PendingLevel==0)orbitalShowChoices=false;
+            bool cards=ReplacingOrbital||orbitalShowChoices;
             float w=root.contentRect.width,h=root.contentRect.height;
-            orbitalMenuTitle.text=orbitalShowChoices?"Уровень "+state.PendingLevel+" · выберите поддержку":"Орбитальная поддержка";
+            orbitalMenuTitle.text=ReplacingOrbital?"Уровень "+orbitalReplacementLevel+" · замените умение":
+                cards?"Уровень "+state.PendingLevel+" · выберите поддержку":"Орбитальная поддержка";
             orbitalHint.text="";
-            bool two=orbitalMenuPad&&state.PendingLevel>0&&state.Abilities.Count>0;
-            string controlsKey=orbitalMenuPad+":"+orbitalShowChoices+":"+two+":"+SeatPad?.deviceId;
+            bool two=orbitalMenuPad&&!ReplacingOrbital&&state.PendingLevel>0&&state.Abilities.Count>0;
+            bool replaceHint=orbitalMenuPad&&!cards&&provingGround==null&&state.Abilities.Count>0;
+            string controlsKey=orbitalMenuPad+":"+cards+":"+two+":"+ReplacingOrbital+":"+replaceHint+":"+SeatPad?.deviceId;
             if(orbitalControlsSignature!=controlsKey){
                 orbitalControlsSignature=controlsKey;orbitalControls.Clear();
                 void Hint(string key,string caption){var hint=new RadialControlHint(key,caption,orbitalMenuPad,SeatPad);hint.style.marginLeft=hint.style.marginRight=10;orbitalControls.Add(hint);}
                 void Action(Button button,string key,string caption){button.text="";button.Clear();button.style.backgroundColor=Color.clear;button.style.backgroundImage=StyleKeyword.None;button.style.borderLeftWidth=button.style.borderRightWidth=button.style.borderTopWidth=button.style.borderBottomWidth=0;button.style.marginLeft=button.style.marginRight=10;button.style.paddingLeft=button.style.paddingRight=button.style.paddingTop=button.style.paddingBottom=0;button.Add(new RadialControlHint(key,caption,orbitalMenuPad,SeatPad));orbitalControls.Add(button);}
-                Hint(orbitalMenuPad?"LS":"Мышь","Выбор");Hint(orbitalMenuPad?"A":"ЛКМ",orbitalShowChoices?"Подтвердить":"Применить");
+                Hint(orbitalMenuPad?"LS":"Мышь","Выбор");Hint(orbitalMenuPad?"A":"ЛКМ",cards?"Подтвердить":"Применить");
                 if(two)Action(orbitalSwitch,"X",orbitalShowChoices?"Способности":"Новый выбор");
-                Action(orbitalClose,orbitalMenuPad?"B":"Esc","Закрыть");
+                if(replaceHint)Hint("X","Удерживать — заменить");
+                Action(orbitalClose,orbitalMenuPad?"B":"Esc",ReplacingOrbital?"Отмена":"Закрыть");
             }
-            orbitalCards.style.display=orbitalShowChoices?DisplayStyle.Flex:DisplayStyle.None;orbitalRing.style.display=orbitalShowChoices||!orbitalMenuPad?DisplayStyle.None:DisplayStyle.Flex;
-            orbitalChoiceDetails.style.display=orbitalShowChoices?DisplayStyle.Flex:DisplayStyle.None;
+            orbitalCards.style.display=cards?DisplayStyle.Flex:DisplayStyle.None;orbitalRing.style.display=cards||!orbitalMenuPad?DisplayStyle.None:DisplayStyle.Flex;
+            orbitalChoiceDetails.style.display=cards?DisplayStyle.Flex:DisplayStyle.None;
             var data=OrbitalDisplayData();
-            if(orbitalShowChoices)
+            if(cards)
                 RefreshOrbitalChoices(state,data,w,h);
             else if(orbitalMenuPad){
                 orbitalControls.style.left=orbitalControls.style.right=12;
@@ -323,20 +452,25 @@ namespace Spacewars.Presentation
         }
         private void RefreshOrbitalChoices(OrbitalEscalationSnapshot state,PlayableProfileData data,float width,float height)
         {
-            int count=state.Options.Count;
-            if(count==0)return;
+            IReadOnlyList<int> options=ReplacingOrbital?OrbitalReplacementOptions(orbitalPreviousAbility):state.Options;
+            int count=options.Count;
+            if(count==0){orbitalCards.Clear();orbitalSignature=null;orbitalChoiceDetails.contentContainer.Clear();return;}
 
             var art=orbitalArt;
-            string signature=string.Join(",",state.Options);
+            string signature=orbitalReplacementLevel+":"+string.Join(",",options);
             bool profileChanged=!ReferenceEquals(profile,orbitalChoiceProfile);
             if(orbitalSignature!=signature)
             {
                 orbitalSignature=signature;
                 orbitalCards.Clear();
-                foreach(int id in state.Options)
+                foreach(int id in options)
                 {
                     int index=orbitalCards.childCount;
-                    var column=OrbitalChoiceCard.Create(id,()=>SubmitOrbital(true,id));
+                    var column=OrbitalChoiceCard.Create(id,()=>
+                    {
+                        if(ReplacingOrbital)SubmitOrbitalReplacement(id);
+                        else SubmitOrbital(true,id);
+                    });
                     void Focus()
                     {
                         orbitalFocus=index;
@@ -375,19 +509,36 @@ namespace Spacewars.Presentation
                 tile.Q("orbital-choice-accent").style.display=DisplayStyle.None;
                 tile.Q<OrbitalCardFinish>().Focused=index==orbitalFocus;
                 var icon=tile.Q<OrbitalPlaceholderImage>();
-                icon.SetId(state.Options[index],state.ReinforcementQuote.Kind);
+                icon.SetId(options[index],state.ReinforcementQuote.Kind);
                 icon.style.width=icon.style.height=iconSize;
                 tile.Q<Label>("orbital-choice-title").style.fontSize=
                     Mathf.Clamp(cardWidth*.095f,textSize-1,art.titleSize);
             }
 
-            int selected=state.Options[orbitalFocus];
-            if(orbitalDetailId!=selected||profileChanged)
+            int selected=options[orbitalFocus];
+            if(orbitalDetailId!=selected||profileChanged||(orbitalReplacementReady!=null)!=ReplacingOrbital)
             {
                 orbitalDetailId=selected;
                 orbitalChoiceProfile=profile;
                 OrbitalChoiceCard.PopulateDetails(orbitalChoiceDetails.contentContainer,selected,data);
+                orbitalReplacementReady=null;
+                if(ReplacingOrbital)
+                {
+                    var stats=orbitalChoiceDetails.Q("orbital-choice-stats");
+                    orbitalReplacementReady=new Label{name="orbital-replacement-ready",pickingMode=PickingMode.Ignore};
+                    orbitalReplacementReady.style.color=OrbitalTheme.Cyan;
+                    orbitalReplacementReady.style.whiteSpace=WhiteSpace.Normal;
+                    stats.Add(orbitalReplacementReady);
+                }
                 orbitalChoiceDetails.scrollOffset=Vector2.zero;
+            }
+            if(orbitalReplacementReady!=null)
+            {
+                var previous=state.Abilities.FirstOrDefault(a=>a.Id==orbitalPreviousAbility);
+                double speed=state.IsMax?data.orbitalFinalSpeed:1;
+                double personal=((previous?.Recovery??0)+OrbitalAbilities.Duration(selected,data))/speed;
+                double wait=Math.Max(personal,state.CommonRemaining);
+                orbitalReplacementReady.text="Готовность через "+Math.Ceiling(wait)+" с";
             }
             float detailInset=12, controlsLeft=12, controlsRight=12;
             var sharedMap=(localCoordinator??this).sharedMapFrame;
@@ -421,19 +572,73 @@ namespace Spacewars.Presentation
         {
             if(!CanOrbital){CloseOrbital();return false;}
             if(orbitalReleaseGate){if(!pad.buttonSouth.isPressed&&!pad.buttonEast.isPressed&&!pad.buttonWest.isPressed&&!pad.leftTrigger.isPressed&&pad.leftStick.ReadValue().magnitude<NativeDevicePreferences.Deadzone)orbitalReleaseGate=false;return true;}
-            if(pad.leftTrigger.wasPressedThisFrame){if(orbitalOpen)CloseOrbital();else{battleController=true;OpenOrbital(true);}return true;}
+            if(pad.leftTrigger.wasPressedThisFrame){if(orbitalOpen)ExitOrbitalPage();else{battleController=true;OpenOrbital(true);}return true;}
             if(!orbitalOpen)return false;
             if(pad.startButton.wasPressedThisFrame){CloseOrbital();(localCoordinator??this).PauseFrom(this,true);return true;}
-            if(pad.buttonEast.wasPressedThisFrame){CloseOrbital();return true;}
-            if(pad.buttonWest.wasPressedThisFrame&&view.Orbital.PendingLevel>0&&view.Orbital.Abilities.Count>0){orbitalShowChoices=!orbitalShowChoices;orbitalFocus=0;orbitalSignature=null;}
-            var ls=pad.leftStick.ReadValue();if(ls.magnitude<NativeDevicePreferences.Deadzone)orbitalStickReady=true;
-            int count=orbitalShowChoices?view.Orbital.Options.Count:view.Orbital.Abilities.Count;
-            if(count>0){
-                if(orbitalShowChoices){if(pad.dpad.left.wasPressedThisFrame||orbitalStickReady&&ls.x<-.5f){orbitalFocus=(orbitalFocus+count-1)%count;orbitalStickReady=false;}if(pad.dpad.right.wasPressedThisFrame||orbitalStickReady&&ls.x>.5f){orbitalFocus=(orbitalFocus+1)%count;orbitalStickReady=false;}}
-                else {int? slot=OfflinePadGestures.RingSector(ls.x,-ls.y,count,battleInputProfile.radialDeadzone);orbitalFocus=slot??-1;}
-                if(pad.buttonSouth.wasPressedThisFrame&&orbitalFocus>=0){int id=orbitalShowChoices?view.Orbital.Options[orbitalFocus]:view.Orbital.Abilities[orbitalFocus].Id;SubmitOrbital(orbitalShowChoices,id);}
+            if(pad.buttonEast.wasPressedThisFrame){ExitOrbitalPage();return true;}
+
+            var state=view.Orbital;
+            var stick=pad.leftStick.ReadValue();
+            if(stick.magnitude<NativeDevicePreferences.Deadzone)orbitalStickReady=true;
+            if(ReplacingOrbital||orbitalShowChoices)
+            {
+                IReadOnlyList<int> options=ReplacingOrbital?OrbitalReplacementOptions(orbitalPreviousAbility):state.Options;
+                if(options.Count>0)
+                {
+                    int delta=0;
+                    if(pad.dpad.left.wasPressedThisFrame||orbitalStickReady&&stick.x<-.5f)delta=-1;
+                    if(pad.dpad.right.wasPressedThisFrame||orbitalStickReady&&stick.x>.5f)delta=1;
+                    if(delta!=0){orbitalFocus=(orbitalFocus+options.Count+delta)%options.Count;orbitalStickReady=false;}
+                    if(pad.buttonSouth.wasPressedThisFrame&&orbitalFocus>=0&&orbitalFocus<options.Count)
+                    {
+                        if(ReplacingOrbital)SubmitOrbitalReplacement(options[orbitalFocus]);
+                        else SubmitOrbital(true,options[orbitalFocus]);
+                    }
+                }
             }
-            RefreshOrbitalMenu();return true;
+            else
+            {
+                int? slot=OfflinePadGestures.RingSector(stick.x,-stick.y,state.Abilities.Count,battleInputProfile.radialDeadzone);
+                if(!orbitalKeepWheelFocus||slot.HasValue&&orbitalStickReady)
+                {
+                    orbitalKeepWheelFocus=false;
+                    orbitalFocus=slot??-1;
+                }
+                if(pad.buttonSouth.wasPressedThisFrame&&!pad.buttonWest.isPressed&&orbitalFocus>=0&&orbitalFocus<state.Abilities.Count)
+                    SubmitOrbital(false,state.Abilities[orbitalFocus].Id);
+            }
+            if(orbitalOpen&&!ReplacingOrbital)PollOrbitalX(pad,state);
+            RefreshOrbitalMenu();
+            return true;
+        }
+
+        private void PollOrbitalX(Gamepad pad,OrbitalEscalationSnapshot state)
+        {
+            double now=Time.unscaledTimeAsDouble;
+            if(pad.buttonWest.wasPressedThisFrame)
+            {
+                orbitalXPressedAt=now;
+                orbitalXFocus=!orbitalShowChoices&&orbitalFocus>=0&&orbitalFocus<state.Abilities.Count?
+                    state.Abilities[orbitalFocus].Id:0;
+            }
+            if(!orbitalXPressedAt.HasValue)return;
+
+            if((now-orbitalXPressedAt.Value)*1000>=battleInputProfile.holdMs)
+            {
+                if(orbitalXFocus!=0)OpenOrbitalReplacement(orbitalXFocus,true);
+                orbitalXPressedAt=null;
+            }
+            else if(pad.buttonWest.wasReleasedThisFrame)
+            {
+                orbitalXPressedAt=null;
+                if(state.PendingLevel>0&&state.Abilities.Count>0)
+                {
+                    orbitalShowChoices=!orbitalShowChoices;
+                    orbitalFocus=0;
+                    orbitalKeepWheelFocus=false;
+                    orbitalSignature=null;
+                }
+            }
         }
     }
     internal sealed class OrbitalPlaceholderImage:VisualElement

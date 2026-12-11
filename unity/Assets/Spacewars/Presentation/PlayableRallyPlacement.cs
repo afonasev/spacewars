@@ -10,7 +10,9 @@ namespace Spacewars.Presentation
     {
         private int rallyPlacementBuilding;
         private VisualElement rallyHints;
-        private Label mouseRallyHints;
+        private Label mouseRallyHints, padTacticalRallyHint;
+        private const float TacticalRallyFooterHeight = 44;
+        private const string SharedRallyCaption = "Точка сбора для всех";
         private (long Generation, long Sequence) sharedRallyNotice;
 
         private bool IsRallyProducer(PlayableBuildingSnapshot building)
@@ -22,17 +24,27 @@ namespace Spacewars.Presentation
             => view == null || selection.Count != 1 ? null :
                 view.Buildings.FirstOrDefault(b => selection.Contains(b.Id) && IsRallyProducer(b));
 
+        private bool TacticalSharedRallyAvailable => mapOpen && !TacticalRosterOnly &&
+            !scanTargeting && !signalWheelOpen && !orbitalOpen && !orbitalReleaseGate &&
+            !PadAuxiliaryWheel && !selectionRosterPadFocus && !selectionRosterReleaseGate &&
+            localInputFocused && !chatOpen && !MenuOwnsInput && CanSubmitHumanCommand() &&
+            input?.CommandInputEnabled == true && view?.Outcome == PlayableMatchOutcome.Playing;
+
+        private void SubmitSharedRallyFromMap(NavPoint point)
+            => SubmitSharedRally(point, BattlefieldSurface.Overhead(profile.AuthoredMap, point));
+
         private bool TryMouseSharedRally(int map, Vector2 screen)
         {
             if (scanTargeting || !CanSubmitHumanCommand()) return false;
             var producer = SelectedRallyProducer();
-            if (producer == null) return false;
+            if (map == 2)
+            {
+                if (!TacticalSharedRallyAvailable) return true;
+            }
+            else if (producer == null) return false;
             battleController = false;
             if (map > 0)
-            {
-                var point=MapGround(map,screen);
-                SubmitSharedRally(point,BattlefieldSurface.Overhead(profile.AuthoredMap,point));
-            }
+                SubmitSharedRallyFromMap(MapGround(map, screen));
             else
                 SubmitSharedRallyOnField(screen);
             if (battleRally) EndRallyPlacement(producer, false);
@@ -114,40 +126,66 @@ namespace Spacewars.Presentation
             // Reuse the authored radial interaction radius; rendered controls/details stay reachable.
             return Vector2.Distance(pointer,building)<=battleInputProfile.radialRadius||menu.Contains(pointer)||battleRing.ContainsPanelPoint(pointer+root.worldBound.position);
         }
-        private void UpdateMouseRallyHints()
+        private void UpdateRallyCommandHints()
         {
-            bool visible = SeatUsesKeyboard && !battleController && !inLobby && !preparing &&
-                !scanTargeting && !signalWheelOpen && !TacticalRosterOnly && CanSubmitHumanCommand() &&
-                input?.CommandInputEnabled == true &&
-                view?.Outcome == PlayableMatchOutcome.Playing && SelectedRallyProducer() != null;
-            if (!visible)
+            bool tactical = TacticalSharedRallyAvailable;
+            bool padHint = tactical && battleController && SeatPad?.added == true && !battleRally;
+            if (padHint && padTacticalRallyHint == null)
+            {
+                padTacticalRallyHint = CreateRallyCommandLabel("pad-tactical-rally-hint");
+                padTacticalRallyHint.text = "↑  " + SharedRallyCaption;
+                PlaceTacticalRallyHint(padTacticalRallyHint);
+            }
+            if (padTacticalRallyHint != null)
+                padTacticalRallyHint.style.display = padHint ? DisplayStyle.Flex : DisplayStyle.None;
+
+            bool mouse = SeatUsesKeyboard && !battleController && !inLobby && !preparing &&
+                !scanTargeting && !signalWheelOpen && CanSubmitHumanCommand() &&
+                input?.CommandInputEnabled == true && view?.Outcome == PlayableMatchOutcome.Playing;
+            bool selected = mouse && SelectedRallyProducer() != null;
+            if (!mouse || !(mapOpen ? tactical : selected))
             {
                 if (mouseRallyHints != null) mouseRallyHints.style.display = DisplayStyle.None;
                 return;
             }
 
-            if (mouseRallyHints == null)
-            {
-                mouseRallyHints = new Label("ПКМ — точка сбора выбранного здания\nAlt + ПКМ — точка сбора для всех")
-                {
-                    name = "mouse-rally-hints",
-                    pickingMode = PickingMode.Ignore
-                };
-                mouseRallyHints.style.fontSize = 12;
-                mouseRallyHints.style.whiteSpace = WhiteSpace.Normal;
-                mouseRallyHints.style.color = OrbitalTheme.Ink;
-            }
-
+            mouseRallyHints ??= CreateRallyCommandLabel("mouse-rally-hints");
+            string shared = "Alt + ПКМ  " + SharedRallyCaption;
+            mouseRallyHints.text = selected ? "ПКМ  Точка сбора выбранного здания\n" + shared : shared;
             var parent = mapOpen ? tacticalOverlay : armyRegion;
             if (mouseRallyHints.parent != parent)
             {
-                mouseRallyHints.style.position = mapOpen ? Position.Absolute : Position.Relative;
-                mouseRallyHints.style.left = mapOpen ? new StyleLength(8) : new StyleLength(StyleKeyword.Auto);
-                mouseRallyHints.style.bottom = mapOpen ? new StyleLength(24) : new StyleLength(StyleKeyword.Auto);
-                if (mapOpen) parent.Add(mouseRallyHints);
-                else parent.Insert(parent.IndexOf(selectionLabel) + 1, mouseRallyHints);
+                if (mapOpen) PlaceTacticalRallyHint(mouseRallyHints);
+                else
+                {
+                    mouseRallyHints.style.position = Position.Relative;
+                    mouseRallyHints.style.right = StyleKeyword.Auto;
+                    mouseRallyHints.style.bottom = StyleKeyword.Auto;
+                    mouseRallyHints.style.maxWidth = StyleKeyword.None;
+                    mouseRallyHints.style.backgroundColor = StyleKeyword.Null;
+                    parent.Insert(parent.IndexOf(selectionLabel) + 1, mouseRallyHints);
+                }
             }
             mouseRallyHints.style.display = DisplayStyle.Flex;
+        }
+
+        private static Label CreateRallyCommandLabel(string name)
+        {
+            var label = new Label { name = name, pickingMode = PickingMode.Ignore };
+            label.style.fontSize = 12;
+            label.style.whiteSpace = WhiteSpace.Normal;
+            label.style.color = OrbitalTheme.Ink;
+            return label;
+        }
+
+        private void PlaceTacticalRallyHint(Label hint)
+        {
+            hint.style.position = Position.Absolute;
+            hint.style.right = 8;
+            hint.style.bottom = 8;
+            hint.style.maxWidth = Length.Percent(95);
+            hint.style.backgroundColor = new Color(.043f, .09f, .125f, .96f);
+            tacticalOverlay.Add(hint);
         }
 
         private VisualElement CreatePadRallyHints()

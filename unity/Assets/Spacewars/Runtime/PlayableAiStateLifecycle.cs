@@ -152,6 +152,15 @@ namespace Spacewars.Runtime
         }
         public static PlayableRuntime RestoreBytes(byte[] bytes,OfflineMatchConfiguration config,AiProfile aiProfile=null)
         {var ai=aiProfile??AiProfile.Initial;return new PlayableRuntime(PlayableAuthorityTick.RestoreBytes(bytes,config,ai),bytes,ai,config);}
+        internal static PlayableRuntime RestoreLobbyBytes(byte[] bytes, PlayableProfile profile,
+            NativeLobbyConfiguration lobby, AiProfile ai)
+        {
+            var error = lobby.Validate(profile, true, true);
+            if(error!=null)throw new ArgumentException(error,nameof(lobby));
+            var configuration = NativeLobbyMatch.Create(profile, lobby);
+            return new PlayableRuntime(PlayableAuthorityTick.RestoreBytes(bytes,configuration,ai),
+                bytes,ai,configuration,lobby:lobby);
+        }
 #if UNITY_INCLUDE_TESTS
         // Install a per-domain rendezvous before the real authority can deliver a saved action.
         // A synthetic paused envelope would instead legitimately cancel that action.
@@ -171,10 +180,12 @@ namespace Spacewars.Runtime
 #if UNITY_INCLUDE_TESTS
             ,Action<PlayableDomain> beforeStart=null,Action<PlayableRuntime> beforeRuntimeStart=null
 #endif
+            ,NativeLobbyConfiguration lobby=null
         )
         {
             var state=PlayableWorldState.Decode(bytes);AiStateWire.Require(state.RuntimeTransport.Length>0,"missing runtime transport state");
             domain=restored.Domain;aiScheduler=restored.Scheduler;authorityTick=restored;offlineConfiguration=config;
+            lobbyConfiguration=lobby?.Copy();
             if(domain.ProvingOpeningPending){provingGroundStart=2;provingResetSetup=domain.CaptureProvingSetup();}
             if(config?.CampaignOpening==true&&domain.CampaignNeedsCheckpoint){campaignCheckpoint=(byte[])bytes.Clone();campaignCheckpointStage=domain.CampaignCheckpointStage;}
             seed=state.Seed;Generation=state.Generation;snapshotSequence=restored.PublicationSequence;NativeAiProfile=ai;NativeAiCatalog=AiRosterCatalog.Initial;

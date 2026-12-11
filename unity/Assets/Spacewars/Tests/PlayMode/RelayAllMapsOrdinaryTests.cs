@@ -92,7 +92,7 @@ namespace Spacewars.Tests.PlayMode
             using var log=new StreamWriter(Path.Combine(output,"basalt-human.txt")){AutoFlush=true};
             var author=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("Spacewars.Editor.PreparedMapsAuthoring")).First(t=>t!=null);
             var p=(PlayableProfile)author.GetMethod("Profile").Invoke(null,new object[]{"BasaltCrown"});
-            Assert.AreEqual(31,p.Revision);
+            Assert.AreEqual(33,p.Revision);
             Assert.AreEqual(15,p.RelayCaptureSeconds);
             log.WriteLine("Default @"+p.Revision+" relay.captureSeconds="+p.RelayCaptureSeconds);
             var setup=new NativeLobbyConfiguration{BasaltCrown=true,HasExplicitSeed=true,ExplicitSeed=3112026,Participants=new List<NativeLobbyParticipant>{
@@ -167,6 +167,8 @@ namespace Spacewars.Tests.PlayMode
                             long initial=frame.Tick,departure=-1,contestStart=-1;
                             bool captured=false,contested=false;
                             double contestProgress=0,deadline=Time.realtimeSinceStartupAsDouble+150;
+                            var relayTrace=new List<string>();
+                            long lastTrace=-1;
                             runtime.RequestPause(false);
                             while(runtime.Latest.Tick-initial<1800&&Time.realtimeSinceStartupAsDouble<deadline){
                                 var v=runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Overview;Assert.IsNull(runtime.Latest.Failure);
@@ -174,6 +176,13 @@ namespace Spacewars.Tests.PlayMode
                                 captured|=v.Sites.Any(s=>s.Site.Kind==PlayableBuildingKind.RelayTower&&s.Owner.HasValue);
                                 if(basalt){
                                     var relay=v.Sites.Single(s=>s.Site.Kind==PlayableBuildingKind.RelayTower);
+                                    long interval=(v.Tick-initial)/90;
+                                    if(interval!=lastTrace)
+                                    {
+                                        lastTrace=interval;
+                                        relayTrace.Add($"tick={v.Tick-initial} owner={relay.Owner} claimant={relay.Claimant} progress={relay.Progress:F3} "+
+                                            string.Join(";",v.Entities.Select(u=>$"{u.Id}:{u.Owner}:{u.Position.X:F2}/{u.Position.Z:F2}/{u.NavigationOutcome}/{u.Queue?.Active?.Kind}/{u.Queue?.Active?.PublicObjectiveId}")));
+                                    }
                                     var enemiesInZone=v.Entities
                                         .Where(u=>u.Health>0&&Math.Pow(u.Position.X-relay.Site.Position.X,2)+Math.Pow(u.Position.Z-relay.Site.Position.Z,2)<=radius*radius)
                                         .Select(u=>u.Owner).Distinct().Count();
@@ -189,6 +198,7 @@ namespace Spacewars.Tests.PlayMode
                             log.WriteLine("END_UNITS "+string.Join(";",runtime.SpectatorFrame(PlayableRuntime.LocalSpectatorId).Overview.Entities.Select(u=>u.Id+":"+u.Position.X+","+u.Position.Z+":"+u.NavigationOutcome)));
                             log.WriteLine("AI map="+Names[i]+" departure="+departure+" captured="+captured+" contested="+contested+" contestStart="+contestStart+" contestProgress="+contestProgress+" ticks="+(runtime.Latest.Tick-initial));
                             if(basalt&&!contested){
+                                foreach(var row in relayTrace)log.WriteLine(row);
                                 log.WriteLine("RECEIPTS "+string.Join(";",runtime.ReceiptsAfter(0).Select(x=>x.Sequence+":"+x.Status+":"+x.Message)));
                                 var saved=runtime.RequestCaptureBytes();while(!saved.IsCompleted&&Time.realtimeSinceStartupAsDouble<deadline)yield return null;
                                 if(saved.IsCompletedSuccessfully)File.WriteAllBytes(Path.Combine(output,"basalt-ai.world"),saved.Result);

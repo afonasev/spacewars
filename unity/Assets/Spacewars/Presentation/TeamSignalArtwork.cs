@@ -212,7 +212,7 @@ namespace Spacewars.Presentation
                 { p.BeginPath(); p.Arc(at, radius, start, start + 84); p.Stroke(); }
         }
 
-        private static void DrawOrderIcon(Painter2D p, Vector2 at, Icon icon, float size, Color paint)
+        internal static void DrawOrderIcon(Painter2D p, Vector2 at, Icon icon, float size, Color paint)
         {
             p.strokeColor = paint;
             p.lineWidth = Mathf.Max(1, size * .09f);

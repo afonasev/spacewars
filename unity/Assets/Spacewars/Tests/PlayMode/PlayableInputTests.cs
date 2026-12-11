@@ -311,6 +311,31 @@ namespace Spacewars.Input.Tests
             Assert.Zero(orders);
         }
 
+        [TestCase(DesktopOrderTarget.Move)]
+        [TestCase(DesktopOrderTarget.Follow)]
+        public void DesktopTargetWaitsForAValidWorldClickAndEscapeCancels(DesktopOrderTarget mode)
+        {
+            int submitted=0,selected=0;
+            input.IsPointerOverUi=point=>point.x<100;
+            input.PlaceDesktopOrder=(target,map,point,append)=>{
+                Assert.AreEqual(mode,target);
+                if(point.x<200)return false;
+                submitted++;
+                return true;
+            };
+            input.Select=(a,b,add)=>selected++;
+            void Click(int x){MouseState(new Vector2(x,80),1);MouseState(new Vector2(x,80),0);}
+            input.BeginDesktopTarget(mode);
+            Click(60);Click(150);Click(250);
+            Assert.AreEqual(1,submitted);
+            Assert.Zero(selected);
+            input.BeginDesktopTarget(mode);
+            KeyboardState(Key.Escape);KeyboardState();
+            Click(250);
+            Assert.AreEqual(1,submitted);
+            Assert.AreEqual(1,selected);
+        }
+
         [Test] public void MixedButtonBatchPreservesPositionsAndDispatchOrder()
         {
             var calls = new System.Collections.Generic.List<string>();

@@ -140,7 +140,12 @@ namespace Spacewars.Tests.PlayMode
                         foreach(var peer in frame.Bodies.Where(b=>b.Id<body.Id)){var oldPeer=previous.Bodies.Single(b=>b.Id==peer.Id);double sx=old.Position.X-oldPeer.Position.X,sz=old.Position.Z-oldPeer.Position.Z,vx=dx-(peer.Position.X-oldPeer.Position.X),vz=dz-(peer.Position.Z-oldPeer.Position.Z),q=vx*vx+vz*vz,t=q==0?0:Math.Max(0,Math.Min(1,-(sx*vx+sz*vz)/q)),x=sx+vx*t,z=sz+vz*t;if(x*x+z*z<Math.Pow(body.Radius+peer.Radius,2)-1e-8)failures.Add("continuous peer sweep "+body.Id+"/"+peer.Id);}
                     }
                 }previous=frame;}
-                foreach(var frame in observed.Where(f=>f.Tick>=holdStart&&f.Tick<=holdEnd)){var body=frame.Bodies.Single(b=>b.Id==ids[0]);Assert.True(body.Held);Assert.AreEqual(heldPosition,body.Position);Assert.AreEqual(heldLocation,body.Location);}
+                // The observer's frame for holdStart can precede command application at that tick.
+                // The paused authority was already checked directly; check every full tick after it.
+                var heldFrames=observed.Where(f=>f.Tick>holdStart&&f.Tick<=holdEnd).ToArray();
+                CollectionAssert.AreEqual(Enumerable.Range(1,(int)(holdEnd-holdStart)).Select(offset=>holdStart+offset),heldFrames.Select(f=>f.Tick));
+                Assert.GreaterOrEqual(heldFrames.Length,RecastLayerInputs.GuardHoldTicks);
+                foreach(var frame in heldFrames){var body=frame.Bodies.Single(b=>b.Id==ids[0]);Assert.True(body.Held);Assert.AreEqual(heldPosition,body.Position);Assert.AreEqual(heldLocation,body.Location);}
                 Assert.IsEmpty(observerErrors);Assert.IsEmpty(failures);Assert.True(arrived,"both typed actors naturally Arrived by1800 ticks");Assert.GreaterOrEqual(firstMotion,issued);
                 foreach(int id in ids){var trail=observed.SelectMany(f=>f.Bodies.Where(b=>b.Id==id)).ToArray();Assert.True(trail.Any(b=>b.Location.SurfaceId=="ramp-support"),"actual ramp "+id);if(id==ids[1])Assert.True(trail.Any(b=>b.Location.SurfaceId=="upper"),"remaining original elevated intent "+id);else Assert.AreEqual(RecastLayerInputs.GuardGoal,trail.Last().Location,"new subset exact semantic endpoint");var final=trail.Last();double x=final.Position.X-final.Goal.X,z=final.Position.Z-final.Goal.Z;Assert.LessOrEqual(Math.Sqrt(x*x+z*z),profile.Navigation.ArrivalTolerance,"own assigned slot "+id);}
                 lastHost=host.CertifiedPublication;Assert.Zero(lastHost.RecastLongQueries,"saved ready routes remain installed");complete=true;phase="complete";

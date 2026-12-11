@@ -18,7 +18,9 @@ class AffectedSelectionTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()):
                 selector.main()
             git.assert_called_once_with(['git', 'diff', '--name-only', '-z', 'base-sha', 'HEAD', '--'], cwd=ROOT)
-            self.assertEqual('modules=tools.test_route_performance_qa\ndecision_lab=false\nrecast_native=false\n', output.read_text())
+            self.assertEqual(
+                'modules=tools.test_route_performance_qa\ndecision_lab=false\nrecast_native=false\n'
+                'internet_service=false\ntelemetry_service=false\n', output.read_text())
 
     def test_release_helpers_select_their_actual_regressions(self):
         for name,expected in [('publish.py',selector.RELEASE_TESTS),('publish_state.py',selector.RELEASE_TESTS),('build.py',selector.BUILD_TESTS),('build_state.py',selector.BUILD_TESTS)]:
@@ -39,8 +41,29 @@ class AffectedSelectionTests(unittest.TestCase):
 
     def test_scale_report_only_selects_video_identity_contracts(self):
         self.assertEqual(
-            {'modules': ['tools.test_split_scale_report'], 'decision_lab': False, 'recast_native': False},
+            {'modules': ['tools.test_split_scale_report'], 'decision_lab': False, 'recast_native': False,
+             'internet_service': False, 'telemetry_service': False},
             select(['tools/qa/split_scale_report.py']))
+
+    def test_split_screen_report_only_selects_route_performance_contracts(self):
+        self.assertEqual(
+            {'modules': ['tools.test_route_performance_qa'], 'decision_lab': False, 'recast_native': False,
+             'internet_service': False, 'telemetry_service': False},
+            select(['tools/qa/split_screen_report.py']))
+
+    def test_service_changes_select_only_their_consumers(self):
+        for path, internet, telemetry in [
+                ('services/native-internet/server.py', True, False),
+                ('services/native-internet/communication.py', True, False),
+                ('services/native-internet/test_server.py', True, False),
+                ('services/native-internet/replay_archive.py', True, True),
+                ('tools/telemetry/server.py', False, True),
+                ('tools/telemetry/test_server.py', False, True)]:
+            with self.subTest(path=path):
+                self.assertEqual(
+                    {'modules': [], 'decision_lab': False, 'recast_native': False,
+                     'internet_service': internet, 'telemetry_service': telemetry},
+                    select([path]))
 
     def test_lab_and_its_production_dependencies_require_the_explicit_lab_route(self):
         for path in ['tools/ai-decision-lab/test_runner.py', 'tools/ai-decision-lab/Program.cs',
@@ -52,7 +75,8 @@ class AffectedSelectionTests(unittest.TestCase):
                 self.assertEqual([], result['modules'])
 
     def test_docs_assets_and_unknown_filenames_never_expand_to_full_discovery(self):
-        self.assertEqual({'modules': [], 'decision_lab': False, 'recast_native': False}, select([
+        self.assertEqual({'modules': [], 'decision_lab': False, 'recast_native': False,
+                          'internet_service': False, 'telemetry_service': False}, select([
             'docs/README.md', 'unity/Assets/Spacewars/Content/model.prefab',
             'tools/unknown.py', 'tools/test_missing.py', 'tools/test_x.py\nmodules=unsafe']))
 
@@ -60,6 +84,8 @@ class AffectedSelectionTests(unittest.TestCase):
         result = select(['.github/workflows/tooling.yml', 'tools/check_qa.py'])
         self.assertTrue(result['decision_lab'])
         self.assertTrue(result['recast_native'])
+        self.assertTrue(result['internet_service'])
+        self.assertTrue(result['telemetry_service'])
         self.assertEqual(5, len(result['modules']))
         for module in result['modules']:
             self.assertTrue((ROOT / Path(module.replace('.', '/') + '.py')).is_file())
@@ -90,7 +116,21 @@ class AffectedSelectionTests(unittest.TestCase):
                     patch.object(selector.subprocess, 'check_output', return_value=b'tools/test_recast_native.py\0'), \
                     redirect_stdout(io.StringIO()):
                 selector.main()
-            self.assertEqual(output.read_text(), 'modules=\ndecision_lab=false\nrecast_native=true\n')
+            self.assertEqual(
+                output.read_text(), 'modules=\ndecision_lab=false\nrecast_native=true\n'
+                'internet_service=false\ntelemetry_service=false\n')
+
+    def test_shared_archive_change_enables_both_service_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'outputs'
+            with patch('sys.argv', ['select_tooling_tests.py', '--base', 'base', '--github-output', str(output)]), \
+                    patch.object(selector.subprocess, 'check_output',
+                                 return_value=b'services/native-internet/replay_archive.py\0'), \
+                    redirect_stdout(io.StringIO()):
+                selector.main()
+            self.assertEqual(
+                'modules=\ndecision_lab=false\nrecast_native=false\n'
+                'internet_service=true\ntelemetry_service=true\n', output.read_text())
 
     def test_existing_tooling_tests_are_selected_directly_and_deduplicated(self):
         result = select(['tools/test_route_performance_qa.py', 'tools/route_performance_qa.py'])

@@ -74,7 +74,8 @@ namespace Spacewars.Input
             Prune(entities);var occupied=groups.Where(g=>g.Value.Length>0).Select(g=>g.Key).OrderBy(i=>i).ToArray();if(occupied.Length==0)return null;
             var selected=new HashSet<int>(Normalize(selection,entities));bool Match(int index)=>selected.SetEquals(groups[index]);
             int current=Active.HasValue?Array.FindIndex(occupied,i=>i==Active.Value&&Match(i)):-1;if(current<0)current=Array.FindIndex(occupied,Match);
-            return RecallPad(occupied[(current+1)%occupied.Length],entities);
+            int next=occupied[(current+1)%occupied.Length];
+            return RecallPad(next,entities);
         }
         public bool Add(int slot,IEnumerable<int> selection,IReadOnlyList<KeyboardSelectable> entities,bool activateIfSelected=false)
         {

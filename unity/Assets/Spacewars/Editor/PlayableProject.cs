@@ -149,7 +149,42 @@ namespace Spacewars.Editor
                 }
             }
             if(report.summary.result!=BuildResult.Succeeded)throw new BuildFailedException(report.summary.result.ToString());
+            if (target == BuildTarget.StandaloneOSX && Application.platform == RuntimePlatform.OSXEditor)
+                SignLocalMacTestPlayer(Path.GetFullPath(report.summary.outputPath));
             Debug.Log("PLAYABLE_BUILD_PASS bytes="+report.summary.totalSize);
+        }
+
+        private static void SignLocalMacTestPlayer(string appPath)
+        {
+            var identityFile = Path.Combine(
+                System.Environment.GetFolderPath(System.Environment.SpecialFolder.UserProfile),
+                "Library", "Application Support", "Spacewars", "test-signing-identity");
+            if (!File.Exists(identityFile)) return;
+
+            var identity = File.ReadAllText(identityFile).Trim();
+            if (identity.Length != 40 || !System.Linq.Enumerable.All(identity, System.Uri.IsHexDigit))
+                throw new BuildFailedException($"Expected a code signing certificate fingerprint in {identityFile}");
+
+            RunCodesign("--force", "--sign", identity, "--timestamp=none",
+                "--preserve-metadata=identifier,entitlements,flags,runtime", appPath);
+            RunCodesign("--verify", "--deep", "--strict", appPath);
+            Debug.Log("MAC_TEST_PLAYER_SIGNATURE_VERIFIED " + appPath);
+        }
+
+        private static void RunCodesign(params string[] arguments)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/codesign")
+            {
+                UseShellExecute = false,
+                RedirectStandardError = true
+            };
+            foreach (var argument in arguments) start.ArgumentList.Add(argument);
+
+            using var process = System.Diagnostics.Process.Start(start);
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if (process.ExitCode != 0)
+                throw new BuildFailedException($"macOS test player signing failed ({process.ExitCode}): {error.Trim()}");
         }
     }
 }

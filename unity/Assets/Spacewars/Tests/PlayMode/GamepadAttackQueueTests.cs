@@ -79,7 +79,7 @@ namespace Spacewars.Input.Tests
             for(int i=0;i<2;i++){draft.Participants[i].Human=true;draft.Participants[i].DeviceId=i==0?0:pads[i].deviceId;draft.Participants[i].Team=i+1;}
             Call(app,"RebuildRoster");Call(app,"LaunchLobbyMatch");float until=Time.realtimeSinceStartup+15;
             while((Get<PlayableRuntime>(app,"runtime")==null||Get<bool>(app,"preparing"))&&Time.realtimeSinceStartup<until){Call(app,"UpdateFrame");yield return null;}
-            Assert.NotNull(Get<PlayableRuntime>(app,"runtime"));Assert.IsFalse(Get<bool>(app,"preparing"));Call(app,"OnApplicationFocus",true);Call(app,"UpdateFrame");yield return null;
+            Assert.NotNull(Get<PlayableRuntime>(app,"runtime"));Assert.IsFalse(Get<bool>(app,"preparing"),"Lobby preparation exceeded 15 seconds at "+Get<VisualElement>(app,"loadingScreen").Q<Label>("loading-status").text);Call(app,"OnApplicationFocus",true);Call(app,"UpdateFrame");yield return null;
         }
         void Button(PlayableBootstrap seat,UnityEngine.InputSystem.Controls.ButtonControl button,bool down)
         {if(down)Press(button);else Release(button);InputSystem.Update();Call(seat,"PollOrdinaryPad");}

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using Spacewars.Runtime;
@@ -79,6 +81,12 @@ namespace Spacewars.Tests.EditMode
             Assert.That(teams.All(t=>t.Select(s=>System.Math.Sign(s.Position.X)).Distinct().Count()==1));
             Assert.That(teams[0].First().Position.X*teams[1].First().Position.X,Is.Negative);
             Assert.That(match.Sites.Count(s=>s.Kind==PlayableBuildingKind.Headquarters),Is.EqualTo(firstTeamSize+secondTeamSize));
+            var layout=map.WithRearYards(ThermalRiftMap.RearYardsForTeams(match.Roster.Select(p=>p.Team),seed));
+            var paved=layout.PavedSites(profile).ToArray();
+            Assert.That(paved.Where(s=>s.Kind==PlayableBuildingKind.Headquarters).Select(s=>s.Position),
+                Is.EquivalentTo(teams.SelectMany(team=>team.Select(player=>player.Position))));
+            Assert.That(paved.Where(s=>s.Kind!=PlayableBuildingKind.Headquarters).Select(s=>s.Id),
+                Is.EquivalentTo(match.Sites.Where(s=>s.Kind!=PlayableBuildingKind.Headquarters).Select(s=>s.Id)));
             foreach(var team in teams)
             {
                 var expectedRows=team.Count()==1 ? new[]{62d} : new[]{62d,83d};
@@ -93,20 +101,22 @@ namespace Spacewars.Tests.EditMode
             var profile=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
             var sites=map.Sites(profile);
             Assert.That(sites.Count(s=>s.Kind==PlayableBuildingKind.Mine),Is.EqualTo(5));
-            Assert.That(sites.Count(s=>s.Kind==PlayableBuildingKind.Outpost),Is.EqualTo(2));
+            Assert.That(sites.Count(s=>s.Kind==PlayableBuildingKind.Outpost),Is.EqualTo(4));
             Assert.That(sites.Count(s=>s.Kind==PlayableBuildingKind.RelayTower),Is.EqualTo(2));
             foreach(int side in new[]{-1,1})
             {
                 var mines=sites.Where(s=>s.Kind==PlayableBuildingKind.Mine && s.Position.X*side>0).ToArray();
                 var homeMine=mines.Single(s=>s.Position.Z>ThermalRiftMap.PlateauEdge);
                 var flankMine=mines.Single(s=>s.Position.Z>0 && s.Position.Z<ThermalRiftMap.ValleyEdge);
-                var outpost=sites.Single(s=>s.Kind==PlayableBuildingKind.Outpost && s.Position.X*side>0);
+                var outpost=sites.Single(s=>s.Kind==PlayableBuildingKind.Outpost && s.Position.X*side>0 && s.Position.Z<0);
                 Assert.That(map.SupportsFootprint(homeMine.Position,2),Is.True);
                 Assert.That(flankMine.Position,Is.EqualTo(new NavPoint(side*75,5)));
                 double mineClearance=profile.MineCaptureRadius+profile.TankCollisionRadius;
                 Assert.That(map.SupportsFootprint(flankMine.Position,mineClearance),Is.True);
-                // Even at the crossing's southern road edge, a passing tank stays outside capture range.
-                Assert.That(13-2.3-flankMine.Position.Z,Is.GreaterThan(mineClearance));
+                // A column coming off the slope can turn into the pass without capturing the mine.
+                var fork=new NavPoint(side*61,18);
+                Assert.That(map.SupportsSweep(new NavPoint(side*65,23),fork,profile.TankCollisionRadius),Is.True);
+                Assert.That(Math.Abs(fork.Z-flankMine.Position.Z)-2.3,Is.GreaterThan(mineClearance));
                 Assert.That(map.SupportsSweep(new NavPoint(side*65,45),flankMine.Position,1),Is.True);
                 Assert.That(outpost.Position.X,Is.EqualTo(side*54));
                 Assert.That(outpost.Position.Z,Is.EqualTo(-47));
@@ -136,12 +146,12 @@ namespace Spacewars.Tests.EditMode
         }
 
         [Test]
-        public void RelayHollowHasAWideFloorAndTwoGentleApproaches()
+        public void RelayPocketHasTwoNarrowThroatsAndGentleApproaches()
         {
             var map=new ThermalRiftMap();
             var pass=map.Supports.Single(s=>s.Id=="pass");
-            Assert.That(pass.Bounds.MaxZ-pass.Bounds.MinZ,Is.EqualTo(25));
-            Assert.That(pass.Bounds.MaxX-pass.Bounds.MinX,Is.EqualTo(32));
+            Assert.That(pass.Bounds.MaxZ-pass.Bounds.MinZ,Is.EqualTo(16));
+            Assert.That(pass.Bounds.MaxX-pass.Bounds.MinX,Is.EqualTo(16));
             Assert.That(map.SupportAt(new NavPoint(0,30)),Is.Null);
             Assert.That(map.SupportAt(new NavPoint(0,4)),Is.Null);
             Assert.That(map.SurfaceHeight(new NavPoint(0,17)),Is.EqualTo(-1.5));
@@ -157,9 +167,91 @@ namespace Spacewars.Tests.EditMode
                 Assert.That(previous,Is.EqualTo(0).Within(1e-8));
                 Assert.That(map.SurfaceHeight(new NavPoint(side*24.5,17)),Is.EqualTo(-.75).Within(1e-8));
             }
-            foreach(double z in new[]{6d,11d,17d,22d,28d})
+            foreach(int side in new[]{-1,1})
+                foreach(var (x,half) in new[]{(0d,8d),(20,4),(25,4),(33,6)})
+                    foreach(int edge in new[]{-1,1})
+                    {
+                        double probe=side*(x==33 ? 32.99 : x);
+                        Assert.That(map.SupportsFootprint(new NavPoint(probe,17+edge*(half-.1)),.03),Is.True);
+                        Assert.That(map.SupportAt(new NavPoint(probe,17+edge*(half+.1))),Is.Null);
+                    }
+            foreach(double z in new[]{14.1,17,19.9})
                 Assert.That(map.SupportsSweep(new NavPoint(-33,z),new NavPoint(33,z),1),Is.True);
-            Assert.That(map.SupportsSweep(new NavPoint(-50,22),new NavPoint(50,22),1),Is.True);
+            Assert.That(map.SupportsSweep(new NavPoint(-50,22),new NavPoint(50,22),1),Is.False);
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void NorthernYardKeepsTheStockRingAndCoversItsExitWhenBuilt(int side)
+        {
+            var map=new ThermalRiftMap();
+            var defaults=PlayableProfile.Create(PlayableProfile.Default.CopyData(),map);
+            var store=new Spacewars.Presentation.NativeBalanceStore(defaults,
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(),"thermal-yard-"+Guid.NewGuid()+".json"),
+                authoring:false,startOnRelease:true);
+            var p=PlayableProfile.Create(store.Active.CopyData(),map);
+            TestContext.WriteLine("Map "+map.Id+" rev "+map.Revision+", profile "+store.ActiveIdentity);
+            var outposts=map.Sites(p).Where(s=>s.Kind==PlayableBuildingKind.Outpost && s.Position.X*side>0).ToArray();
+            var yard=outposts.Single(s=>s.Position.Z>0);
+            var stock=outposts.Single(s=>s.Position.Z<0);
+            var slots=yard.ConstructionSlots(p).ToArray();
+            Assert.That(slots.Length,Is.EqualTo(6));
+            double angle=yard.Slots[0].Heading;
+            foreach(var original in stock.ConstructionSlots(p))
+            {
+                var slot=slots.Single(s=>s.Id==original.Id);
+                double x=original.Position.X-stock.Position.X,z=original.Position.Z-stock.Position.Z;
+                Assert.That(slot.Position.X-yard.Position.X,Is.EqualTo(Math.Cos(angle)*x-Math.Sin(angle)*z).Within(.00001));
+                Assert.That(slot.Position.Z-yard.Position.Z,Is.EqualTo(Math.Sin(angle)*x+Math.Cos(angle)*z).Within(.00001));
+            }
+
+            NavObstacle Square(NavPoint pos,double r)=>new NavObstacle(pos.X-r,pos.Z-r,pos.X+r,pos.Z+r);
+            double ordinary=Math.Max(p.HangarFootprintRadius,Math.Max(p.FactoryFootprintRadius,
+                Math.Max(p.ScienceFootprintRadius,p.RefineryFootprintRadius)));
+            var buildings=new List<NavObstacle>{Square(yard.Position,p.OutpostFootprintRadius)};
+            buildings.AddRange(yard.Slots.Select(s=>Square(s.Position,ordinary)));
+            var target=new NavPoint(side*34,16);
+            var sight=new NavGeometry(map.HalfExtent,map.Solids.Concat(buildings).ToArray(),map.Revision);
+            var turrets=yard.DefenseSlots(p);
+            int guns=turrets.Count(s=>Math.Pow(s.Position.X-target.X,2)+Math.Pow(s.Position.Z-target.Z,2)<=p.TurretRange*p.TurretRange
+                && sight.SegmentFree(s.Position,target,0));
+            Assert.That(guns,Is.EqualTo(2),"Two ordinary turrets cover the same point at the exit");
+            buildings.AddRange(turrets.Select(s=>Square(s.Position,p.TurretFootprintRadius)));
+            foreach(var building in buildings)
+                foreach(double x in new[]{building.MinX,building.MaxX})
+                    foreach(double z in new[]{building.MinZ,building.MaxZ})
+                        Assert.That(map.SupportAt(new NavPoint(x,z))?.HeightAt(new NavPoint(x,z)),Is.EqualTo(0));
+
+            var ground=new NavGeometry(map.HalfExtent,map.MovementBlockers.Concat(buildings).ToArray(),map.Revision);
+            bool Drive(NavPoint a,NavPoint b)=>ground.SegmentFree(a,b,p.TankCollisionRadius)
+                && map.SupportsSweep(a,b,p.TankCollisionRadius);
+            var staging=new NavPoint(side*57,3);
+            Assert.That(ground.IsFree(staging,4),Is.True,"Open gathering space behind the yard");
+            var approach=new NavPoint(side*53,21.5);
+            Assert.That(Drive(staging,approach) && Drive(approach,new NavPoint(side*34,21.5))
+                && Drive(new NavPoint(side*34,21.5),new NavPoint(side*23,17)),Is.True,"Clear lane past the yard");
+            // Reach each factory exit from the gathering area with all six slots occupied.
+            var seen=new HashSet<(int x,int z)>{((int)staging.X,(int)staging.Z)};
+            var queue=new Queue<(int x,int z)>(seen);
+            var neighbours=new[]{(1,0),(-1,0),(0,1),(0,-1)};
+            while(queue.Count>0)
+            {
+                var (x,z)=queue.Dequeue();
+                foreach(var (dx,dz) in neighbours)
+                {
+                    var next=(x+dx,z+dz);
+                    if(next.Item1*side<30 || next.Item1*side>60 || next.Item2< -7 || next.Item2>22 ||
+                        seen.Contains(next) || !Drive(new NavPoint(x,z),new NavPoint(next.Item1,next.Item2)))continue;
+                    seen.Add(next);
+                    queue.Enqueue(next);
+                }
+            }
+            foreach(var slot in yard.Slots)
+            {
+                var exit=new NavPoint(slot.Position.X,slot.Position.Z-p.FactoryExitDistance);
+                Assert.That(seen.Any(cell=>Math.Abs(cell.x-exit.X)<=1 && Math.Abs(cell.z-exit.Z)<=1
+                    && Drive(exit,new NavPoint(cell.x,cell.z))),Is.True,"Factory exit "+slot.Id);
+            }
         }
 
         [TestCase(-1)]
@@ -204,7 +296,9 @@ namespace Spacewars.Tests.EditMode
             }
             Assert.That(Spacewars.Presentation.GroundTrailSurface.At(map,new NavPoint(side*65,crest+2.5)),
                 Is.EqualTo(Spacewars.Presentation.GroundTrailSurfaceKind.Hard));
-            foreach(var x in new[]{55d,65d,75d})
+            Assert.That(Spacewars.Presentation.GroundTrailSurface.At(map,new NavPoint(side*65,foot+10)),
+                Is.EqualTo(Spacewars.Presentation.GroundTrailSurfaceKind.Hard));
+            foreach(var x in new[]{55d,75d})
                 Assert.That(Spacewars.Presentation.GroundTrailSurface.At(map,new NavPoint(side*x,foot+10)),
                     Is.EqualTo(Spacewars.Presentation.GroundTrailSurfaceKind.Snow));
         }
@@ -267,7 +361,9 @@ namespace Spacewars.Tests.EditMode
                 Assert.That(map.SurfaceHeight(low),Is.Zero);
                 Assert.That(map.SupportsSweep(high,low,1),Is.True);
             }
-            Assert.That(map.SupportsSweep(new NavPoint(-64,20),new NavPoint(64,20),1),Is.True);
+            // The broad terrace remains available to a ground formation bypassing the northern yards.
+            Assert.That(map.SupportsSweep(new NavPoint(-52,-41),new NavPoint(52,-41),5),Is.True);
+            Assert.That(map.SupportsSweep(new NavPoint(-64,17),new NavPoint(64,17),1),Is.True);
         }
     }
 }

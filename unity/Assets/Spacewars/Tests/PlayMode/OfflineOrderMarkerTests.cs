@@ -50,17 +50,88 @@ namespace Spacewars.Input.Tests
                 }
                 void Render(){session.ReadFrame();Call("Render",session.Frame);}
                 void Resume(){foreach(var seat in session.Seats){session.SampleDevice(seat.Id,true,true);session.Ready(seat.Id);}Assert.True(session.Resume());}
-                var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/order-marker-captures"));Directory.CreateDirectory(folder);var captures=new List<CaptureStage>();var pixelSites=new Vector2[2];
-                IEnumerator Frame(string name,int expected){Render();if(expected>0)for(int seat=0;seat<2;seat++){var v=viewports[seat];var marker=V<PlayableOrderMarkers>(v,"Orders").Visible(V<PlayableSnapshot>(v,"View"),V<HashSet<int>>(v,"Selection"),Time.unscaledTimeAsDouble).Single();Call("Focus",seat,marker.Location.Value.Position);}foreach(var v in viewports){Assert.AreEqual(expected,V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount);Assert.AreEqual(expected,V<PlayableMapSurface>(v,"Map").Q<PlayableOrderMarkerLayer>().VisibleCount);}Assert.Zero(shared.Q<PlayableOrderMarkerLayer>().VisibleCount,"public union map must not reveal private orders");yield return null;yield return null;var previous=RenderTexture.active;RenderTexture.active=target;var pixels=new Texture2D(1600,620,TextureFormat.RGBA32,false);pixels.ReadPixels(new Rect(0,0,1600,620),0,0);pixels.Apply();RenderTexture.active=previous;for(int seat=0;seat<2;seat++){if(expected>0){var v=viewports[seat];var marker=V<PlayableOrderMarkers>(v,"Orders").Visible(V<PlayableSnapshot>(v,"View"),V<HashSet<int>>(v,"Selection"),Time.unscaledTimeAsDouble).Single();pixelSites[seat]=PlayableOrderMarkerLayer.WorldPoint(root,cameras[seat],profile,marker.Location.Value,true).Value;}int green=0;var point=pixelSites[seat];for(int y=-15;y<=15;y++)for(int x=-15;x<=15;x++){int px=Mathf.RoundToInt(point.x)+x,py=619-Mathf.RoundToInt(point.y)+y;if(px>=0&&px<1600&&py>=0&&py<620){var color=pixels.GetPixel(px,py);if(color.g>.8f&&color.r<.2f&&color.b<.2f)green++;}}if(expected==0)Assert.Zero(green,"expired world marker pixels must disappear for seat"+seat);else Assert.Greater(green,20,"actual world marker must be drawn for seat"+seat);}File.WriteAllBytes(Path.Combine(folder,name+".png"),pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);captures.Add(new CaptureStage{stage=name,seed=7,tick=session.Frame.Tick,time=Time.unscaledTimeAsDouble,views=viewports.Select(v=>new CaptureView{owner=V<PlayableSnapshot>(v,"View").OwnerId,selected=V<HashSet<int>>(v,"Selection").ToArray(),markers=V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount}).ToArray()});}
+                var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/order-marker-captures"));Directory.CreateDirectory(folder);var captures=new List<CaptureStage>();var pixelSites=new Vector2[2];var acceptedPixels=new bool[2];
+                Texture2D ReadPanel()
+                {
+                    var previous=RenderTexture.active;
+                    RenderTexture.active=target;
+                    var image=new Texture2D(target.width,target.height,TextureFormat.RGBA32,false);
+                    image.ReadPixels(new Rect(0,0,target.width,target.height),0,0);image.Apply();
+                    RenderTexture.active=previous;
+                    return image;
+                }
+                IEnumerator Frame(string name,int expected)
+                {
+                    Render();
+                    for(int seat=0;seat<2;seat++)
+                    {
+                        var v=viewports[seat];
+                        Assert.AreEqual(expected,V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount);
+                        Assert.AreEqual(expected,V<PlayableMapSurface>(v,"Map").Q<PlayableOrderMarkerLayer>().VisibleCount);
+                        if(expected==0)continue;
+                        var mark=V<PlayableOrderMarkers>(v,"Orders").Visible(V<PlayableSnapshot>(v,"View"),
+                            V<HashSet<int>>(v,"Selection"),Time.unscaledTimeAsDouble).Single();
+                        Call("Focus",seat,mark.Location.Value.Position);
+                        acceptedPixels[seat]=mark.ConfirmationElapsed>=0;
+                        pixelSites[seat]=PlayableOrderMarkerLayer.WorldPoint(root,cameras[seat],profile,mark.Location.Value,true).Value;
+                    }
+                    Assert.Zero(shared.Q<PlayableOrderMarkerLayer>().VisibleCount,"public union map must not reveal private orders");
+                    yield return null;yield return null;
+                    var pixels=ReadPanel();
+                    Texture2D background=null;
+                    // Compare the same camera texture without the UI layer. Unit paint and
+                    // health bars can contain mint pixels at a previously marked destination.
+                    var enabled=cameras.Select(camera=>camera.enabled).ToArray();
+                    try
+                    {
+                        foreach(var camera in cameras)camera.enabled=false;
+                        foreach(var v in viewports)V<PlayableOrderMarkerLayer>(v,"OrderLayer").style.visibility=Visibility.Hidden;
+                        yield return null;yield return null;
+                        background=ReadPanel();
+                        for(int seat=0;seat<2;seat++)
+                        {
+                            int green=0;var point=pixelSites[seat];
+                            for(int y=-15;y<=15;y++)for(int x=-15;x<=15;x++)
+                            {
+                                int px=Mathf.RoundToInt(point.x)+x,py=619-Mathf.RoundToInt(point.y)+y;
+                                if(px<0||px>=1600||py<0||py>=620)continue;
+                                var c=pixels.GetPixel(px,py);
+                                bool matches=acceptedPixels[seat] ? c.g>.7f && c.g-c.r>.11f && c.g-c.b>.055f
+                                    : c.g>.8f && c.r<.2f && c.b<.2f;
+                                if(matches && c.g-background.GetPixel(px,py).g>.08f)green++;
+                            }
+                            if(expected==0)Assert.Zero(green,"expired marker pixels at "+name+" seat "+seat);
+                            else Assert.Greater(green,20,"actual marker pixels at "+name+" seat "+seat);
+                        }
+                        File.WriteAllBytes(Path.Combine(folder,name+".png"),pixels.EncodeToPNG());
+                        captures.Add(new CaptureStage{stage=name,seed=7,tick=session.Frame.Tick,time=Time.unscaledTimeAsDouble,
+                            views=viewports.Select(v=>new CaptureView{owner=V<PlayableSnapshot>(v,"View").OwnerId,
+                                selected=V<HashSet<int>>(v,"Selection").ToArray(),markers=V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount}).ToArray()});
+                    }
+                    finally
+                    {
+                        foreach(var v in viewports)V<PlayableOrderMarkerLayer>(v,"OrderLayer").style.visibility=Visibility.Visible;
+                        for(int i=0;i<cameras.Length;i++)cameras[i].enabled=enabled[i];
+                        UnityEngine.Object.DestroyImmediate(pixels);
+                        if(background!=null)UnityEngine.Object.DestroyImmediate(background);
+                    }
+                }
                 try
                 {
-                    Resume();Render();for(int i=0;i<2;i++){var v=viewports[i];var own=V<PlayableSnapshot>(v,"View").Entities.Single(e=>e.Owner==V<PlayableSnapshot>(v,"View").Owner);V<HashSet<int>>(v,"Selection").Add(own.Id);Call("Submit",i,PlayableCommandKind.Move,new NavPoint(own.Position.X+2,own.Position.Z-6),0,PlayableOrderMode.Replace);}
+                    Resume();Render();yield return null;yield return null;Render();for(int i=0;i<2;i++){var v=viewports[i];var own=V<PlayableSnapshot>(v,"View").Entities.Single(e=>e.Owner==V<PlayableSnapshot>(v,"View").Owner);V<HashSet<int>>(v,"Selection").Add(own.Id);Call("Submit",i,PlayableCommandKind.Move,new NavPoint(own.Position.X+2,own.Position.Z-6),0,PlayableOrderMode.Replace);}
                     if(pendingOnly)
                     {
                         // Receipt + typed pending issuance is sufficient confirmation. This UI
                         // scenario does not require navigation to activate the accepted order.
                         double receiptDeadline=Time.realtimeSinceStartupAsDouble+3;
-                        while(viewports.Any(v=>V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount!=1)&&Time.realtimeSinceStartupAsDouble<receiptDeadline){Call("Route");Render();yield return null;}
+                        while(Time.realtimeSinceStartupAsDouble<receiptDeadline)
+                        {
+                            Call("Route");Render();
+                            if(viewports.All(v=>V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount==1))break;
+                            yield return null;
+                        }
+                        Assert.IsTrue(viewports.All(v=>V<PlayableOrderMarkerLayer>(v,"OrderLayer").VisibleCount==1),
+                            "Applied before capture: "+string.Join(" / ",viewports.Select(v=>V<Label>(v,"Notice").text))+" tick="+session.Frame.Tick);
                         foreach(var v in viewports){var marker=V<PlayableOrderMarkers>(v,"Orders").Visible(V<PlayableSnapshot>(v,"View"),Array.Empty<int>(),Time.unscaledTimeAsDouble).Single();Assert.GreaterOrEqual(marker.ConfirmationElapsed,0);}
                         yield return new WaitForSecondsRealtime(.12f);yield return Frame("11-vector-accepted-two-owners",1);
                         yield return new WaitForSecondsRealtime(1.08f);yield return Frame("12-vector-expired-two-owners",0);

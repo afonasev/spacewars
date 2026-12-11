@@ -32,6 +32,15 @@ namespace Spacewars.Runtime
             public int SpeedRevision;
         }
         private bool UpgradeCenterReady(PlayableOwner owner)=>buildings.Values.Any(b=>b.Owner==owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Ready&&b.Health>0&&b.Sale==null);
+        private bool WorkshopLimitReached(PlayableOwner owner,PlayableEntityKind kind)
+        {
+            if(!PlayableUnitRules.IsWorkshopUnit(kind))return false;
+            int living=units.Values.Count(unit=>unit.Owner==owner&&unit.Health>0&&PlayableUnitRules.IsWorkshopUnit(unit.Kind));
+            if(living>=PlayableUnitRules.WorkshopUnitLimit)return true;
+            return living+buildings.Values.Where(b=>b.Owner==owner).Sum(b=>
+                b.Orders.Count(order=>!order.IsUpgrade&&PlayableUnitRules.IsWorkshopUnit(order.Kind)))>=PlayableUnitRules.WorkshopUnitLimit;
+        }
+
         private bool UnitPrerequisite(PlayableOwner owner,PlayableEntityKind kind)=>PlayableUnitRules.RequiresTierThree(kind)?buildings.Values.Any(b=>b.Owner==owner&&b.Ready&&b.Health>0&&b.Sale==null&&CenterUpgraded(b.Id)):(kind!=PlayableEntityKind.Igla&&kind!=PlayableEntityKind.Shkval&&kind!=PlayableEntityKind.Skat)||UpgradeCenterReady(owner);
         private string ProducerUpgradeBlocked(Building b)
         {
@@ -45,7 +54,7 @@ namespace Spacewars.Runtime
         private PlayableCommandStatus QueueProducerUpgrade(int id,PlayableOwner owner,out string message,bool requireImmediatePayment=false)
         {
             var b=Producer(id,owner);message="Выберите собственную фабрику или ангар";
-            if(b==null)return PlayableCommandStatus.InvalidEntity;
+            if(b==null||b.Kind==PlayableBuildingKind.ExperimentalWorkshop)return PlayableCommandStatus.InvalidEntity;
             // Capacity and prerequisite are admission gates; payment is deferred until head activation.
             if(b.Orders.Count>=MaximumProductionOrders){message="Очередь заполнена";return PlayableCommandStatus.Overflow;}
             message=ProducerUpgradeBlocked(b);if(message!=null)return PlayableCommandStatus.Rejected;
@@ -108,16 +117,21 @@ namespace Spacewars.Runtime
                 order?.Active==true?order.Duration:done?.Duration??ActionDuration(profile.ProducerUpgradeSeconds(b.Kind)),ProducerUpgradeBlocked(b));
         }
         private Building Producer(int id,PlayableOwner owner)
-            =>buildings.TryGetValue(id,out var b)&&b.Owner==owner&&(b.Kind==PlayableBuildingKind.Factory||b.Kind==PlayableBuildingKind.Hangar)&&b.Ready&&b.Sale==null&&!SystemsDisabled(b.Id)?b:null;
+            =>buildings.TryGetValue(id,out var b)&&b.Owner==owner&&PlayableUnitRules.Producer(b.Kind)&&b.Ready&&b.Sale==null&&!SystemsDisabled(b.Id)?b:null;
         private ProductionOrder NewOrder(PlayableEntityKind kind,bool active)
             =>new ProductionOrder{TermsRevision=profile.Revision,Id=nextProductionSequence++,Kind=kind,PaidCost=PlayableUnitRules.Cost(profile,kind),
                 PopulationCost=PlayableUnitRules.Population(profile,kind),Duration=ActionDuration(PlayableUnitRules.Duration(profile,kind)),Remaining=ActionDuration(PlayableUnitRules.Duration(profile,kind)),Active=active};
         private PlayableCommandStatus QueueTank(int id,PlayableOwner owner,out string message)=>QueueUnit(id,owner,PlayableEntityKind.Tank,out message);
         private PlayableCommandStatus QueueUnit(int id,PlayableOwner owner,PlayableEntityKind kind,out string message)
         {
-            var b=Producer(id,owner);message="Select a ready factory.";
-            if(b==null||!PlayableUnitRules.Supported(kind)||(b.Kind==PlayableBuildingKind.Hangar)!=PlayableUnitRules.Aircraft(kind))return PlayableCommandStatus.InvalidEntity;
-            if(!UnitPrerequisite(owner,kind)){message=PlayableUnitRules.RequiresTierThree(kind)?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
+            var b=Producer(id,owner);message="Выберите готовое здание: "+(PlayableUnitRules.RequiresTierThree(kind)?"экспериментальный цех.":PlayableUnitRules.Aircraft(kind)?"ангар.":"фабрика.");
+            if(b==null||!PlayableUnitRules.Produces(b.Kind,kind))return PlayableCommandStatus.InvalidEntity;
+            if(!UnitPrerequisite(owner,kind)){message=PlayableUnitRules.RequiresTierThree(kind)?PlayableUnitRules.WorkshopRequirement:"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
+            if(WorkshopLimitReached(owner,kind))
+            {
+                message=PlayableUnitRules.WorkshopUnitLimitMessage;
+                return PlayableCommandStatus.Rejected;
+            }
             if (PlayableUnitRules.RequiresTierThree(kind) && AiHeavyOrderRejection(owner, kind) is string rejection)
             {
                 message = rejection;
@@ -137,8 +151,8 @@ namespace Spacewars.Runtime
                     return PlayableCommandStatus.Rejected;
                 }
             }
-            if(b.Orders.Count>=MaximumProductionOrders){message="Production queue is full.";return PlayableCommandStatus.Overflow;}
-            if(!CanAfford(owner,PlayableUnitRules.Cost(profile,kind))){message="Insufficient credits.";return PlayableCommandStatus.InsufficientCredits;}
+            if(b.Orders.Count>=MaximumProductionOrders){message="Очередь производства заполнена.";return PlayableCommandStatus.Overflow;}
+            if(!CanAfford(owner,PlayableUnitRules.Cost(profile,kind))){message="Недостаточно кредитов для заказа.";return PlayableCommandStatus.InsufficientCredits;}
             var order=NewOrder(kind,false);AddCredits(owner,-order.PaidCost);b.Orders.Add(order);Fact(owner,MatchFactKind.UnitOrdered,order.PaidCost,(int)order.Kind,order.Kind.ToString());
             Sound(PlayableSoundKind.ProductionQueued,b.Position,kind,owner,true);message=kind+" ordered.";return PlayableCommandStatus.Applied;
         }
@@ -179,6 +193,7 @@ namespace Spacewars.Runtime
             int index=b.Orders.FindIndex(o=>o.Id==orderId);
             if(index<0)return PlayableCommandStatus.InvalidTarget;
             var order=b.Orders[index];b.Orders.RemoveAt(index);
+            if(index==0&&b.Kind==PlayableBuildingKind.ExperimentalWorkshop){b.LaunchPhase=0;b.LaunchTime=0;}
             if(index==0&&b.Kind==PlayableBuildingKind.Factory&&b.LaunchPhase>0){b.LaunchPhase=FactoryReleaseRules.Closing;b.LaunchTime=0;}
             if(index==0&&b.Kind==PlayableBuildingKind.Hangar&&b.LaunchPhase>0&&b.LaunchPhase<4){b.LaunchPhase=5;b.LaunchTime=0;}
             AddCredits(owner,Math.Floor(order.PaidCost*(order.IsUpgrade?1:profile.UnitCancellationRefundRatio)));
@@ -195,12 +210,12 @@ namespace Spacewars.Runtime
         }
         private PlayableCommandStatus ToggleRepeat(int id,PlayableOwner owner,out string message,PlayableEntityKind kind=PlayableEntityKind.Tank)
         {
-            var b=Producer(id,owner);message="Select a ready factory.";
-            if(b==null||!PlayableUnitRules.Supported(kind)||(b.Kind==PlayableBuildingKind.Hangar)!=PlayableUnitRules.Aircraft(kind))return PlayableCommandStatus.InvalidEntity;
+            var b=Producer(id,owner);message="Выберите готовое здание: "+(PlayableUnitRules.RequiresTierThree(kind)?"экспериментальный цех.":PlayableUnitRules.Aircraft(kind)?"ангар.":"фабрика.");
+            if(b==null||!PlayableUnitRules.Produces(b.Kind,kind))return PlayableCommandStatus.InvalidEntity;
             if(b.RepeatTank&&b.RepeatKind==kind)b.RepeatTank=false;
             else
             {
-                if(!UnitPrerequisite(owner,kind)){message=PlayableUnitRules.RequiresTierThree(kind)?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
+                if(!UnitPrerequisite(owner,kind)){message=PlayableUnitRules.RequiresTierThree(kind)?PlayableUnitRules.WorkshopRequirement:"Нужен готовый собственный Научный центр";return PlayableCommandStatus.Rejected;}
                 if(kind==PlayableEntityKind.Igla&&IsAiOwner(owner))
                 {message="AI Igla orders require individual admission";return PlayableCommandStatus.Rejected;}
                 // Repeat is an unpaid tail intent; existing paid work keeps its order and progress.
@@ -235,7 +250,7 @@ namespace Spacewars.Runtime
         }
         private void AdvanceProduction(double dt)
         {
-            var factories=buildings.Values.Where(b=>(b.Kind==PlayableBuildingKind.Factory||b.Kind==PlayableBuildingKind.Hangar)&&b.Ready&&b.Sale==null&&!SystemsDisabled(b.Id)&&!eliminated.Contains(b.Owner)).OrderBy(b=>b.Id).ToArray();
+            var factories=buildings.Values.Where(b=>PlayableUnitRules.Producer(b.Kind)&&b.Ready&&b.Sale==null&&!SystemsDisabled(b.Id)&&!eliminated.Contains(b.Owner)).OrderBy(b=>b.Id).ToArray();
             var overflow=new HashSet<PlayableOwner>();
             foreach(PlayableOwner owner in Owners)
             {
@@ -256,8 +271,9 @@ namespace Spacewars.Runtime
                         refill=b.RepeatTank&&refill.KeepRepeat?AiProductionRefill.Series(chosen):AiProductionRefill.Once(chosen);
                     if(!refill.Kind.HasValue){b.RepeatTank=refill.KeepRepeat;continue;}
                     var kind=refill.Kind.Value;
-                    if((b.Kind==PlayableBuildingKind.Hangar)!=PlayableUnitRules.Aircraft(kind))continue;
+                    if(!PlayableUnitRules.Produces(b.Kind,kind))continue;
                     if(usage+PlayableUnitRules.Population(profile,kind)>profile.ArmyCapacity||!CanAfford(owner,PlayableUnitRules.Cost(profile,kind))||!UnitPrerequisite(owner,kind))continue;
+                    if(WorkshopLimitReached(owner,kind))continue;
                     if(PlayableUnitRules.RequiresTierThree(kind)&&AiHeavyOrderRejection(owner,kind)!=null)continue;
                     b.RepeatKind=kind;
                     b.RepeatTank=refill.KeepRepeat;
@@ -286,12 +302,46 @@ namespace Spacewars.Runtime
                 }
                 if(b.Kind==PlayableBuildingKind.Hangar){AdvanceHangar(b,dt);continue;}
                 if(b.Kind==PlayableBuildingKind.Factory){AdvanceFactoryRelease(b,dt);continue;}
+                if(b.Kind==PlayableBuildingKind.ExperimentalWorkshop)
+                {
+                    AdvanceWorkshop(b,order,dt);
+                    continue;
+                }
                 if(!TryFactoryExit(b,order.Kind,out var spawn))continue;
                 // Owner-thread transaction: there is no published gap between reserve and living population.
                 if(!TrySpawnProduced(spawn,b.HasRally?(NavPoint?)b.Rally:null,b.Owner,order.Kind,RallySurface(b)))continue;
                 Sound(PlayableSoundKind.ProductionComplete,b.Position,order.Kind,b.Owner,true,notificationPoint:spawn);b.Orders.RemoveAt(0);
             }
         }
+        private void AdvanceWorkshop(Building building,ProductionOrder order,double dt)
+        {
+            bool aircraft=PlayableUnitRules.Aircraft(order.Kind);
+            NavPoint spawn=building.Position;
+            if(aircraft ? !ReserveAirExit(building) : !TryFactoryExit(building,order.Kind,out spawn))return;
+            building.LaunchPhase=1;
+            building.LaunchTime=Math.Min(PlayableUnitRules.WorkshopReleaseSeconds,building.LaunchTime+dt);
+            if(building.LaunchTime<PlayableUnitRules.WorkshopReleaseSeconds)return;
+
+            if(aircraft)
+            {
+                var rally=AirRallyDestination(building);
+                if(!rally.HasValue)return;
+                int id=SpawnUnit(spawn,building.Owner,order.Kind);
+                var unit=units[id];
+                unit.Air.Actor.Heading=building.Heading;
+                unit.Air.Height=AirSurface(building.Position)+1.75;
+                unit.Air.PreviousHeight=unit.Air.Height;
+                CompleteProducedAt(id,rally,building.Owner,order.Kind,null);
+            }
+            else if(!TrySpawnProduced(spawn,building.HasRally?(NavPoint?)building.Rally:null,
+                building.Owner,order.Kind,RallySurface(building)))return;
+
+            Sound(PlayableSoundKind.ProductionComplete,building.Position,order.Kind,building.Owner,true,notificationPoint:spawn);
+            building.Orders.RemoveAt(0);
+            building.LaunchPhase=0;
+            building.LaunchTime=0;
+        }
+
         // Give automatic clearance time to turn and move before issuing a warning.
         private const double FactoryExitWarningWaitSeconds=2;
         private struct ProductionLimitObservation

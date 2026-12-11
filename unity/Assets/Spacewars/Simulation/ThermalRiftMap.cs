@@ -4,6 +4,9 @@ using System.Linq;
 
 namespace Spacewars.Simulation
 {
+    [Flags]
+    public enum ThermalRearYards { None=0, West=1, East=2, Both=West|East }
+
     public sealed class ThermalRiftMap : IBoundedSupportTerrain, INavArrivalPointTerrain
     {
         public const string DisplayName = "Термальный разлом (4)";
@@ -21,16 +24,20 @@ namespace Spacewars.Simulation
         const double RampBendZ = RampFootZ+RampLength/2;
         public const double StationInnerX = 37, StationWidth = 13, StationZ = -82, StationDepth = 14;
         public const double PassFloor = -1.5;
-        public const double PassSouth = 4.5, PassNorth = 29.5;
+        const double PassCenterZ = 17, PocketEnd = 8;
+        const double PocketHalfWidth = 8, ThroatHalfWidth = 4, MouthHalfWidth = 6;
         public const double PassFoot = 16, PassMouth = 33;
-        const double MouthSouth=1.5, MouthNorth=32.5;
+        const double YardRimX = 29, YardRimZ = 4, PassLowerCutZ = 8;
+        const double RearStartZ = 83;
+        const double NorthOutpostX = 43, NorthOutpostZ = 10.5;
         // Centreline of the transverse hall, mirrored across the southern road.
         public static IReadOnlyList<NavPoint> HallSpine { get; } = Array.AsReadOnly(new[]{
             new NavPoint(-25,-67),new NavPoint(-14,-62),new NavPoint(0,-60),
             new NavPoint(14,-62),new NavPoint(25,-67)});
         public const double HallHalfDepth = 3, HallEaves = 3.5, HallRoofRise = .65;
         public string Id => "thermal-rift-v1";
-        public int Revision => 10;
+        public const int PreviousHeadquartersRevision = 11;
+        public int Revision { get; }
         public double HalfExtent => 100;
         public double DirectFireHeight => 1;
         public int SurfaceSemanticsVersion => 1;
@@ -70,16 +77,58 @@ namespace Spacewars.Simulation
         }
 
         // Sections are shared by the rendered terrain, the ground solver and the void boundaries.
-        public static double PassX(double fraction) => PassFoot+(PassMouth-PassFoot)*fraction;
-        static readonly (double x,double south,double north,double height)[] PassSections =
-            new[]{0d,.15,.5,.85,1}.Select(t=>{
-                double blend=t*t*(3-2*t);
-                return (PassX(t),PassSouth+(MouthSouth-PassSouth)*blend,
-                    PassNorth+(MouthNorth-PassNorth)*blend,PassFloor*(1-blend));
-            }).ToArray();
-
-        public ThermalRiftMap()
+        static (double x,double south,double north,double height) PassSection(double x)
         {
+            const double throatStart=18, throatEnd=26;
+            double pocketBlend=Math.Max(0,(throatStart-x)/(throatStart-PocketEnd));
+            double mouthBlend=Math.Max(0,(x-throatEnd)/(PassMouth-throatEnd));
+            double halfWidth=ThroatHalfWidth+(PocketHalfWidth-ThroatHalfWidth)*pocketBlend
+                +(MouthHalfWidth-ThroatHalfWidth)*mouthBlend;
+            double t=Math.Max(0,(x-PassFoot)/(PassMouth-PassFoot));
+            double blend=t*t*(3-2*t);
+            return (x,PassCenterZ-halfWidth,PassCenterZ+halfWidth,PassFloor*(1-blend));
+        }
+
+        static readonly (double x,double south,double north,double height)[] PassSections =
+            new[]{PocketEnd,PassFoot,18,24.5,26,30,PassMouth}.Select(PassSection).ToArray();
+
+        public ThermalRearYards RearYards {get; private set;}=ThermalRearYards.Both;
+
+        // Only presentation depends on the occupied rear starts. All layouts share terrain and navigation.
+        public ThermalRiftMap WithRearYards(ThermalRearYards yards)
+        {
+            if(yards==RearYards)return this;
+            var copy=(ThermalRiftMap)MemberwiseClone();
+            copy.RearYards=yards;
+            return copy;
+        }
+
+        public bool HasRearYard(double x)=>(RearYards & (x<0 ? ThermalRearYards.West : ThermalRearYards.East))!=0;
+
+        public IEnumerable<TerritorySite> PavedSites(PlayableProfile profile)=>Sites(profile).Where(site=>
+            site.Kind!=PlayableBuildingKind.Headquarters || site.Position.Z!=RearStartZ ||
+            HasRearYard(site.Position.X));
+
+        static (int bank,int row) DrawBanks(int seed)
+        {
+            var random=new Random(seed);
+            return (random.Next(2),random.Next(2));
+        }
+
+        public static ThermalRearYards RearYardsForTeams(IEnumerable<int> teams,int seed)
+        {
+            var sizes=teams.GroupBy(t=>t).Select(g=>g.Count()).ToArray();
+            if(sizes.Length!=2 || sizes.Any(n=>n>2))return ThermalRearYards.Both;
+            var first=DrawBanks(seed).bank;
+            var result=ThermalRearYards.None;
+            for(int t=0;t<sizes.Length;t++)
+                if(sizes[t]==2)result|=(first^t)==0 ? ThermalRearYards.West : ThermalRearYards.East;
+            return result;
+        }
+
+        public ThermalRiftMap(bool previousHeadquarters = false)
+        {
+            Revision = previousHeadquarters ? PreviousHeadquartersRevision : PreviousHeadquartersRevision + 1;
             var land = new List<MapSupport>();
             var links = new List<NavSurfaceTransition>();
             void Join(string a,string b) => links.Add(new NavSurfaceTransition(a+"~"+b,a,b));
@@ -89,7 +138,7 @@ namespace Spacewars.Simulation
                 string bank = side < 0 ? "west" : "east";
                 var upper = Polygon(side,(28,100),(35,90),(31,78),(38,66),(32,55),(36,PlateauEdge),(100,PlateauEdge),(100,100));
                 var lower = Polygon(side,(PassMouth,ValleyEdge),(36,RampFootZ),(100,RampFootZ),(100,-100),(0,-100),
-                    (0,-30),(25,0),(PassMouth,MouthSouth),(PassMouth,MouthNorth));
+                    (0,-30),(25,0),(YardRimX,1.5),(YardRimX,YardRimZ),(PassMouth,PassLowerCutZ));
                 land.Add(new MapSupport("station",lower,false,surfaceId:bank+"-station"));
                 void Shoulder(string name,NavObstacle footprint)
                 {
@@ -132,8 +181,8 @@ namespace Spacewars.Simulation
                 }
                 Join(previous,bank+"-station");
             }
-            land.Add(new MapSupport("pass",Polygon(1,(-PassFoot,PassSouth),(PassFoot,PassSouth),
-                (PassFoot,PassNorth),(-PassFoot,PassNorth)),false,PassFloor,surfaceId:"relay-pass"));
+            land.Add(new MapSupport("pass",Polygon(1,(-PocketEnd,PassCenterZ-PocketHalfWidth),(PocketEnd,PassCenterZ-PocketHalfWidth),
+                (PocketEnd,PassCenterZ+PocketHalfWidth),(-PocketEnd,PassCenterZ+PocketHalfWidth)),false,PassFloor,surfaceId:"relay-pass"));
             Join("west-station","east-station");
             Supports = land.AsReadOnly();
             // The halls occupy the same foundation as their visible architecture.
@@ -156,20 +205,31 @@ namespace Spacewars.Simulation
             foreach(var group in SlateOutcrops) solids.AddRange(group);
             Solids=solids.AsReadOnly();
             var cuts=new List<NavObstacle>(solids);
-            var rim = new (double,double)[]{(28,100),(35,90),(31,78),(38,66),(32,55),(36,PlateauEdge),(PassMouth,ValleyEdge),(PassMouth,MouthNorth)};
+            var rim = new (double,double)[]{(28,100),(35,90),(31,78),(38,66),(32,55),(36,PlateauEdge),(PassMouth,ValleyEdge)};
             for(int i=1;i<rim.Length;i++)
             {
                 var (a,z) = rim[i-1];
                 var (b,v) = rim[i];
                 cuts.Add(Polygon(1,(-a,z),(a,z),(b,v),(-b,v)));
             }
-            for(int i=1;i<PassSections.Length;i++)
+            // Cut the void beside each strip. Across-width cuts would seal a throat
+            // when the contour turns back out towards the relay or the bank.
+            void CutPassEdges(int side,double x0,double south0,double north0,double x1,double south1,double north1)
             {
-                var a=PassSections[i-1];var b=PassSections[i];
-                cuts.Add(Polygon(1,(-b.x,b.north),(b.x,b.north),(a.x,a.north),(-a.x,a.north)));
-                cuts.Add(Polygon(1,(-a.x,a.south),(a.x,a.south),(b.x,b.south),(-b.x,b.south)));
+                cuts.Add(Polygon(side,(x0,north0),(x1,north1),(x1,ValleyEdge),(x0,ValleyEdge)));
+                cuts.Add(Polygon(side,(x0,PassLowerCutZ),(x1,PassLowerCutZ),(x1,south1),(x0,south0)));
             }
-            cuts.Add(Polygon(1,(-PassMouth,MouthSouth),(PassMouth,MouthSouth),(25,0),(-25,0)));
+            var pocket=PassSections[0];
+            CutPassEdges(1,-pocket.x,pocket.south,pocket.north,pocket.x,pocket.south,pocket.north);
+            foreach(int side in new[]{-1,1})
+                for(int i=1;i<PassSections.Length;i++)
+                {
+                    var a=PassSections[i-1];var b=PassSections[i];
+                    CutPassEdges(side,a.x,a.south,a.north,b.x,b.south,b.north);
+                }
+            cuts.Add(Polygon(1,(-PassMouth,PassLowerCutZ),(PassMouth,PassLowerCutZ),(YardRimX,YardRimZ),(-YardRimX,YardRimZ)));
+            cuts.Add(Polygon(1,(-YardRimX,YardRimZ),(YardRimX,YardRimZ),(YardRimX,1.5),(-YardRimX,1.5)));
+            cuts.Add(Polygon(1,(-YardRimX,1.5),(YardRimX,1.5),(25,0),(-25,0)));
             cuts.Add(Polygon(1,(-25,0),(25,0),(0,-30)));
             MovementBlockers = cuts.AsReadOnly();
             locations = new TerrainLocations(new NavGeometry(HalfExtent,cuts.ToArray(),Revision),Supports,links);
@@ -277,14 +337,16 @@ namespace Spacewars.Simulation
         {
             int seat=(int)owner;
             if(seat<0 || seat>=4) throw new ArgumentOutOfRangeException(nameof(owner));
-            return new NavPoint(seat<2?-65:65,seat%2==0?83:62);
+            return new NavPoint(seat<2?-65:65,seat%2==0?RearStartZ:62);
         }
 
         public TerritorySite[] Sites(PlayableProfile profile)
         {
             var sites=new List<TerritorySite>();
-            void Add(PlayableBuildingKind kind,NavPoint p) => sites.Add(new TerritorySite(sites.Count+1,kind,p,profile));
-            for(int i=0;i<4;i++) Add(PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i));
+            void Add(PlayableBuildingKind kind,NavPoint p,double phase=0) => sites.Add(new TerritorySite(sites.Count+1,kind,p,profile,phase));
+            for(int i=0;i<4;i++)
+                Add(PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i),
+                    Revision > PreviousHeadquartersRevision && i >= 2 ? Math.PI/5 : 0);
             foreach(int side in new[]{-1,1})
             {
                 Add(PlayableBuildingKind.Mine,new NavPoint(side*45,85));
@@ -294,6 +356,13 @@ namespace Spacewars.Simulation
             Add(PlayableBuildingKind.Mine,new NavPoint(0,-49));
             Add(PlayableBuildingKind.RelayTower,new NavPoint(0,17));
             Add(PlayableBuildingKind.RelayTower,new NavPoint(0,-76));
+            // Append to keep existing capture-site IDs stable.
+            foreach(int side in new[]{-1,1})
+            {
+                var yard=new NavPoint(side*NorthOutpostX,NorthOutpostZ);
+                double heading=side<0 ? Math.PI/6 : 5*Math.PI/6;
+                sites.Add(new TerritorySite(sites.Count+1,PlayableBuildingKind.Outpost,yard,profile,heading));
+            }
             return sites.ToArray();
         }
 
@@ -307,8 +376,7 @@ namespace Spacewars.Simulation
             var slots=OfflineStartAssignment.ResolveLobby(starts,roster,seed);
             if(teams.Length==2 && teams.All(t=>t.Count()<=2))
             {
-                var random=new Random(seed);
-                int firstBank=random.Next(2), firstRow=random.Next(2);
+                var (firstBank,firstRow)=DrawBanks(seed);
                 for(int t=0;t<2;t++)
                 {
                     // The second row is the lower start, next to the descent.

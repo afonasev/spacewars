@@ -28,14 +28,27 @@ public sealed class GameTemplateSettingsTests
         NativePreferenceWriter.Flush=PlayerPrefs.Save;nav.Dispose();UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(panel);
         foreach(var key in new[]{"spacewars.display.width","spacewars.display.height","spacewars.display.fullscreen",NativeDevicePreferences.Prefix+"frameLimit"}){if(saved.TryGetValue(key,out var value))PlayerPrefs.SetInt(key,value);else PlayerPrefs.DeleteKey(key);}restoreAll();PlayerPrefs.Save();Application.targetFrameRate=oldLimit;
     }
-    [UnityTest] public IEnumerator EverySettingsParameterExplainsItsEffectOnFocusAndHover()
+    [UnityTest] public IEnumerator EverySettingsParameterHasItsOwnVisibleHelp()
     {
-        foreach(string section in new[]{"Видео","Звук","Управление","Интерфейс"}){
-            nav.ActivateElement(page.Q<Button>("settings-tab-"+section));yield return null;
-            var fields=page.Q("settings-group-"+section).Query<VisualElement>().ToList().Where(e=>e is Toggle||e is Slider||e is DropdownField).ToArray();Assert.IsNotEmpty(fields);
-            foreach(var field in fields){
-                Assert.Greater(field.tooltip.Length,20,field.name);field.Focus();yield return null;Assert.AreEqual(field.tooltip,page.Q<Label>("settings-help").text,field.name+" focus");
-                using(var evt=PointerEnterEvent.GetPooled()){evt.target=field;field.SendEvent(evt);}Assert.AreEqual(field.tooltip,page.Q<Label>("settings-help").text,field.name+" hover");
+        Assert.IsNull(page.Q("settings-help"));
+        foreach (string section in new[] { "Видео", "Звук", "Управление", "Интерфейс" })
+        {
+            var tab = page.Q<Button>("settings-tab-" + section);
+            nav.Focus(tab);
+            nav.ActivateElement(tab);
+            yield return null;
+            var fields = page.Q("settings-group-" + section).Query<VisualElement>().ToList()
+                .Where(e => e is Toggle or Slider or DropdownField).ToArray();
+            Assert.IsNotEmpty(fields);
+            foreach (var field in fields)
+            {
+                var note = field.parent.Q<Label>(field.name + "-help");
+                Assert.IsNotNull(note, field.name);
+                Assert.AreEqual(field.tooltip, note.text, field.name);
+                Assert.Greater(note.text.Length, 20, field.name);
+                Assert.AreEqual(DisplayStyle.Flex, note.resolvedStyle.display, field.name);
+                Assert.GreaterOrEqual(note.worldBound.yMin, field.worldBound.yMax - .5f, field.name);
+                Assert.Less(note.resolvedStyle.fontSize, field.Q(className: "unity-base-field__label").resolvedStyle.fontSize, field.name);
             }
         }
     }

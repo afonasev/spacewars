@@ -37,7 +37,7 @@ namespace Spacewars.Runtime
         private NavPoint? PendingRally(int id)=>rallyWork.TryGetValue(id,out var work)?(NavPoint?)work.Target:null;
         private Building RallyProducer(int id,PlayableOwner owner)
             =>buildings.TryGetValue(id,out var b)&&b.Owner==owner&&b.Ready&&b.Sale==null&&
-              (b.Kind==PlayableBuildingKind.Factory||b.Kind==PlayableBuildingKind.Hangar||TerritoryRules.Center(b.Kind))?b:null;
+              (PlayableUnitRules.Producer(b.Kind)||TerritoryRules.Center(b.Kind))?b:null;
         // SetRally with this slot is an owner-authored cancellation. It shares
         // the normal permission and producer checks and cancels any pending proof.
         internal const int ClearAiRallySlot = -1;

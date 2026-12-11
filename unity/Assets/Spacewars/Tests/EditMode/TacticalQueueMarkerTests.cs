@@ -147,6 +147,97 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(new NavPoint(-10, -10), continuation.Anchor.Value.Position);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void QueuedAttackWaitsForTheFrameContainingItsIssuance(bool receiptOneTickAhead)
+        {
+            int tank = Spawn(-14, -14);
+            var ids = new[] { tank };
+            Send(ids, new NavPoint(-8, -14));
+            var model = new PlayableOrderMarkers(new EnvironmentArtProfile());
+            var append = new PlayableCommand(1, ++seq, "player-1", PlayableCommandKind.AttackMove,
+                ids, new NavPoint(-4, -10), mode: PlayableOrderMode.Append);
+
+            // The presentation worker can deliver several pre-command frames while the
+            // authority delivers its receipt independently of the visible frame.
+            var before = View();
+            if (receiptOneTickAhead) Deliver();
+            seq++;
+            var inFlight = View();
+            model.Submitted(before, append);
+            var receipt = Apply(append);
+            Assert.AreEqual(PlayableCommandStatus.Applied, receipt.Status);
+            Assert.AreEqual(receipt.AppliedTick, inFlight.Tick);
+            Assert.Greater(inFlight.Sequence, before.Sequence);
+            Assert.AreEqual(before.Tick + (receiptOneTickAhead ? 1 : 0), receipt.AppliedTick);
+            model.Observe(before, new[] { receipt }, 0);
+            model.Observe(inFlight, Array.Empty<PlayableCommandReceipt>(), .05);
+            Assert.IsEmpty(model.Visible(inFlight, ids, .05));
+
+            seq++;
+            var after = View();
+            model.Observe(after, Array.Empty<PlayableCommandReceipt>(), .1);
+            var markers = model.Visible(after, ids, .1);
+            Assert.AreEqual(2, markers.Count);
+            var flash = markers.Single(marker => marker.ConfirmationElapsed >= 0);
+            Assert.AreEqual(append.Sequence, flash.CommandSequence);
+            Assert.AreEqual(QueueMarkerPhase.Deferred, flash.Phase);
+            Assert.AreEqual(0, flash.ConfirmationElapsed, "the first confirmed frame starts the animation");
+            Assert.That(model.Visible(after, ids, .2).Last().ConfirmationElapsed, Is.EqualTo(.1).Within(.00001));
+            Assert.IsEmpty(model.Visible(after, ids, 1.11));
+        }
+
+        [Test]
+        public void SupersededReceiptCannotClearANewerConfirmation()
+        {
+            var ids = new[] { Spawn(-14, -14) };
+            var model = new PlayableOrderMarkers(new EnvironmentArtProfile());
+            var first = new PlayableCommand(1, ++seq, "player-1", PlayableCommandKind.Move, ids, new NavPoint(-8, -14));
+            model.Submitted(View(), first);
+            var firstReceipt = Apply(first);
+            var next = new PlayableCommand(1, ++seq, "player-1", PlayableCommandKind.AttackMove, ids, new NavPoint(-5, -12));
+            model.Submitted(View(), next);
+            var nextReceipt = Apply(next);
+
+            var view = View();
+            model.Observe(view, new[] { firstReceipt, nextReceipt }, .1);
+            Assert.AreEqual(next.Sequence, model.Visible(view, ids, .1).Single().CommandSequence);
+            Deliver();
+            seq++;
+            view = View();
+            model.Observe(view, Array.Empty<PlayableCommandReceipt>(), .2);
+            var marker = model.Visible(view, ids, .2).Single();
+            Assert.AreEqual(next.Sequence, marker.CommandSequence);
+            Assert.That(marker.ConfirmationElapsed, Is.EqualTo(.1).Within(.00001));
+        }
+
+        [Test]public void AppendShowsOnlyRealEdgesAcrossDivergentRecipientsUntilItsDeadline()
+        {
+            int a=Spawn(-14,-14), b=Spawn(-18,-14);
+            var first=new NavPoint(-8,-14); var second=new NavPoint(-12,-16);
+            Send(new[]{a},first); Send(new[]{b},second);
+            var ids=new[]{a,b};
+            var model=new PlayableOrderMarkers();
+            var append=new PlayableCommand(1,++seq,"player-1",PlayableCommandKind.AttackMove,ids,
+                new NavPoint(-4,-10),mode:PlayableOrderMode.Append);
+            model.Submitted(View(),append);
+            Assert.IsEmpty(model.Visible(View(),ids,10));
+            var receipt=Apply(append);
+            model.Observe(View(),new[]{receipt},10);
+            var nodes=model.Visible(View(),ids,10.8);
+            Assert.AreEqual(3,nodes.Count);
+            var tail=nodes.Single(m=>m.ConfirmationElapsed>=0);
+            CollectionAssert.AreEquivalent(new[]{first,second},tail.Incoming.Select(p=>p.Position));
+            Assert.IsTrue(nodes.All(m=>Math.Abs(m.ChainElapsed-.8)<.00001));
+            Assert.AreEqual(1,nodes[0].Incoming.Count);
+            Assert.AreEqual(1,nodes[1].Incoming.Count);
+            Assert.AreNotEqual(first,nodes[1].Incoming[0].Position);
+            var subset=model.Visible(View(),new[]{a},10.8);
+            Assert.AreEqual(2,subset.Count);
+            Assert.AreEqual(first,subset.Last().Incoming.Single().Position);
+            Assert.IsEmpty(model.Visible(View(),ids,11.01));
+        }
+
         [Test]public void VectorTimingRequiresAppliedIssuanceAndDoesNotRenewOrReplayOnSelection()
         {
             int a=Spawn(-14,-14),b=Spawn(-18,-14);var model=new PlayableOrderMarkers();

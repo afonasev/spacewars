@@ -15,13 +15,70 @@ namespace Spacewars.Presentation
         public readonly QueueMarkerPhase Phase;
         // Negative means selection/map exposure, not a new accepted-order animation.
         public readonly double ConfirmationElapsed;
+        public readonly double ChainElapsed;
+        public readonly IReadOnlyList<NavLocation> Incoming;
         public bool Attack=>Kind!=PlayableCommandKind.Move;
-        public PlayableQueueMarker(long issuance,long sequence,int number,PlayableCommandKind kind,NavLocation? location,QueueMarkerPhase phase,double confirmationElapsed=-1)
-        {IssuanceId=issuance;CommandSequence=sequence;Number=number;Kind=kind;Location=location;Phase=phase;ConfirmationElapsed=confirmationElapsed;}
+        public PlayableQueueMarker(long issuance,long sequence,int number,PlayableCommandKind kind,NavLocation? location,QueueMarkerPhase phase,double confirmationElapsed=-1, double chainElapsed=-1, IReadOnlyList<NavLocation> incoming=null)
+        {IssuanceId=issuance;CommandSequence=sequence;Number=number;Kind=kind;Location=location;Phase=phase;ConfirmationElapsed=confirmationElapsed;ChainElapsed=chainElapsed;Incoming=incoming??Array.Empty<NavLocation>();}
     }
     // Only typed owner observations enter this derived model. It has no authority or route service.
     public static class PlayableQueueMarkers
     {
+        // A pending replacement supersedes the old active head. Edges are built within
+        // each recipient's queue before merging shared issuances across the group.
+        internal static IEnumerable<PlayableQueueMarker> AppendChain(PlayableSnapshot view,
+            HashSet<int> recipients, long tail, double elapsed, IReadOnlyList<PlayableQueueMarker> observed)
+        {
+            var byId = observed.ToDictionary(marker => marker.IssuanceId);
+            var incoming = new Dictionary<long, List<NavLocation>>();
+            var edges = new HashSet<(long from, long to)>();
+            var numbers = new Dictionary<long, int>();
+            foreach (var unit in view.Entities)
+            {
+                if (unit.Owner != view.Owner || unit.Health <= 0 || !recipients.Contains(unit.Id)) continue;
+                var queue = unit.Queue;
+                if (queue == null) continue;
+                var head = queue.Pending ?? queue.Active;
+                var deferred = queue.Deferred;
+                if (head?.IssuanceId != tail && !deferred.Any(order => order.IssuanceId == tail)) continue;
+
+                NavLocation? previous = unit.Location ?? new NavLocation(unit.Position, NavLocation.FlatSurface);
+                long previousId = 0;
+                int number = 0;
+                void Visit(PlayableQueuedOrderSnapshot order)
+                {
+                    if (order == null) return;
+                    number++;
+                    var marker = byId[order.IssuanceId];
+                    if (marker.Location.HasValue)
+                    {
+                        if (!incoming.TryGetValue(order.IssuanceId, out var starts))
+                        {
+                            starts = new List<NavLocation>();
+                            incoming.Add(order.IssuanceId, starts);
+                            numbers.Add(order.IssuanceId, number);
+                        }
+                        if (previous.HasValue && edges.Add((previousId, order.IssuanceId)))
+                            starts.Add(previous.Value);
+                    }
+                    previous = marker.Location;
+                    previousId = order.IssuanceId;
+                }
+                Visit(head);
+                if (head?.IssuanceId == tail) continue;
+                foreach (var order in deferred)
+                {
+                    Visit(order);
+                    if (order.IssuanceId == tail) break;
+                }
+            }
+            foreach (var entry in incoming)
+            {
+                var m = byId[entry.Key];
+                yield return new PlayableQueueMarker(m.IssuanceId, m.CommandSequence, numbers[entry.Key],
+                    m.Kind, m.Location, m.Phase, entry.Key == tail ? elapsed : -1, elapsed, entry.Value);
+            }
+        }
         public static IReadOnlyList<PlayableQueueMarker> ForSelection(PlayableSnapshot view,IEnumerable<int> selection,bool activeOnly=false)
         {
             if(view==null)return Array.Empty<PlayableQueueMarker>();

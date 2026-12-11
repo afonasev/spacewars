@@ -1,0 +1,66 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Spacewars" SizeToContent="WidthAndHeight" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" Background="#171C20" Foreground="#F1F0E9"
+        FontFamily="Segoe UI" FontSize="15" UseLayoutRounding="True"
+        SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#DBE1E3"/>
+      <Setter Property="BorderBrush" Value="#59646A"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="17,0"/>
+      <Setter Property="Height" Value="40"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Frame" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+                    Padding="{TemplateBinding Padding}" CornerRadius="4">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Opacity" Value="0.86"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#70BACA"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Opacity" Value="0.70"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="Opacity" Value="0.56"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Width="720" Height="420">
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="80"/></Grid.RowDefinitions>
+    <Grid ClipToBounds="True">
+      <Image Name="Cover" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <Rectangle IsHitTestVisible="False">
+        <Rectangle.Fill><LinearGradientBrush StartPoint="0,1" EndPoint="0,0.6">
+          <GradientStop Color="#76080C10" Offset="0"/><GradientStop Color="#00080C10" Offset="1"/>
+        </LinearGradientBrush></Rectangle.Fill>
+      </Rectangle>
+      <StackPanel VerticalAlignment="Bottom" Margin="28,0,26,19">
+        <TextBlock Text="SPACEWARS" Foreground="#F1F0E9" FontFamily="Segoe UI Black"
+                   FontStyle="Italic" FontSize="52"/>
+        <TextBlock Name="Status" Visibility="Collapsed" TextWrapping="Wrap" FontSize="15"
+                   Background="#EF171C20" Padding="8,4" HorizontalAlignment="Left"/>
+      </StackPanel>
+      <ProgressBar Name="Progress" Visibility="Collapsed" VerticalAlignment="Bottom"
+                   Height="4" Minimum="0" Maximum="100" Foreground="#B6DCE1"/>
+    </Grid>
+    <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="#343C40" Padding="22,0,26,0">
+      <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Button Name="Version" HorizontalAlignment="Left" BorderBrush="Transparent" Padding="5,0" Foreground="#C3C9CC"
+                AutomationProperties.HelpText="Сведения о версии и история обновлений">
+          <StackPanel Orientation="Horizontal"><TextBlock Name="VersionLabel" Text="Версия"/>
+            <Path Data="M 0 0 L 4 4 L 8 0" Stroke="#C3C9CC" StrokeThickness="1.5" VerticalAlignment="Center" Margin="8,0,0,0"/>
+          </StackPanel>
+        </Button>
+        <Button Name="Secondary" Grid.Column="1" Visibility="Collapsed" Margin="0,0,10,0"/>
+        <Button Name="Play" Grid.Column="2" Content="Играть" IsDefault="True" MinWidth="110" Background="#E5E6DD"
+                BorderBrush="#E5E6DD" Foreground="#202526" FontWeight="SemiBold"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

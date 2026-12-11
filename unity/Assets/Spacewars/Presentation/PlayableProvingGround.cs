@@ -77,7 +77,7 @@ namespace Spacewars.Presentation
             var cameraPosition=cameraView.transform.position;var cameraRotation=cameraView.transform.rotation;float cameraZoom=cameraView.orthographicSize;
             StartSessionCore(false);paused=true;
             if(!terrain){cameraView.transform.SetPositionAndRotation(cameraPosition,cameraRotation);cameraView.orthographicSize=cameraZoom;}
-            if(terrain){loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка полигона…";loadingScreen.style.display=DisplayStyle.Flex;loadingScreen.BringToFront();yield return PrepareMapPresentation();yield return PrepareLocalPresentations();}
+            if(terrain){OrbitalLoadingView.SetTitle(loadingScreen, "Полигон");loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка полигона…";loadingScreen.style.display=DisplayStyle.Flex;loadingScreen.BringToFront();yield return PrepareMapPresentation();yield return PrepareLocalPresentations();}
             while(!runtime.IsPrepared){if(runtime.IsStopped)throw new InvalidOperationException(runtime.Latest?.Failure??"Полигон остановлен.");yield return null;}
             ReadPresentationFrame();cameraView.enabled=true;
             if(terrain){
@@ -409,10 +409,9 @@ namespace Spacewars.Presentation
         private void UpdateProvingMenu()
         {
             bool proving=provingGround!=null;
-            provingStartButton.EnableInClassList("orbital-primary",proving&&!provingGroundBattle);
-            provingStartButton.style.unityFontStyleAndWeight=FontStyle.Bold;
-            resumeButton.EnableInClassList("orbital-primary",!proving||provingGroundBattle);
-            modalRestartButton.EnableInClassList("orbital-primary",!proving);
+            provingStartButton.RemoveFromClassList("orbital-primary");
+            resumeButton.RemoveFromClassList("orbital-primary");
+            modalRestartButton.RemoveFromClassList("orbital-primary");
             provingStartButton.style.display=proving&&!provingGroundBattle?DisplayStyle.Flex:DisplayStyle.None;
             provingLabButton.style.display=proving?DisplayStyle.Flex:DisplayStyle.None;
             modalRestartButton.text=proving?(provingGroundBattle?"К расстановке":"Сбросить"):"Начать заново";
@@ -464,18 +463,23 @@ namespace Spacewars.Presentation
             provingConstruction.style.left=Mathf.Clamp(at.x,8,Mathf.Max(8,root.contentRect.width-288));
             provingConstruction.style.top=Mathf.Clamp(at.y,8,Mathf.Max(8,root.contentRect.height-330));
             int side=free?(pad.Site.Id-1)%2:(int)building.Owner;
-            provingConstruction.Add(LobbyText("ИГРОК "+(side+1)+" · "+(free?"ПЛОЩАДКА":BuildingName(building.Kind)),16));
+            provingConstruction.Add(LobbyText("ИГРОК "+(side+1)+" · "+(free?"ПЛОЩАДКА":BuildingDisplayName(building)),16));
             if(free){
                 foreach(var kind in ProvingGroundSetup.Buildable.Where(k=>TerritoryRules.DefenseSlot(pad.Slot.Id)==(TerritoryRules.Defensive(k)))){var k=kind;var position=pad.Slot.Position;
                     var button=Button(BuildingName(k)+" · бесплатно",()=>{ProvingCommand(side,PlayableCommandKind.BuildAt,site:pad.Site.Id,slot:pad.Slot.Id,buildingKind:k,parent:ProvingView(side).Buildings.First(b=>b.SiteId==pad.Site.Id&&b.SlotId==0).Id);CloseProvingConstruction();});
-                    button.name="proving-build-"+kind;provingConstruction.Add(button);
+                    button.name="proving-build-"+kind;
+                    if(kind==PlayableBuildingKind.ExperimentalWorkshop)
+                    {
+                        button.userData=side;
+                        UpdateProvingWorkshopBuild(button);
+                    }
+                    provingConstruction.Add(button);
                 }
             }else{
                 int site=building.SiteId,slot=building.SlotId;
-                if(building.Kind==PlayableBuildingKind.Factory||building.Kind==PlayableBuildingKind.Hangar){
-                    bool hangar=building.Kind==PlayableBuildingKind.Hangar;
+                if(PlayableUnitRules.Producer(building.Kind)){
                     foreach(var kind in Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>()
-                        .Where(k=>PlayableUnitRules.Supported(k)&&PlayableUnitRules.Aircraft(k)==hangar).OrderBy(RadialActionPresentation.UnitDisplayOrder))
+                        .Where(k=>PlayableUnitRules.Produces(building.Kind,k)).OrderBy(RadialActionPresentation.UnitDisplayOrder))
                     {
                         var order=Button(UnitName(kind)+" · произвести",()=>ProvingCommand(side,PlayableUnitRules.ProductionCommand(kind),new[]{building.Id}));
                         if(kind==PlayableEntityKind.Igla||kind==PlayableEntityKind.Skat||PlayableUnitRules.RequiresTierThree(kind))
@@ -499,6 +503,16 @@ namespace Spacewars.Presentation
             }
             var close=Button("Закрыть",()=>{CloseProvingConstruction();root.Focus();});provingConstruction.Add(close);ProvingMouseOnly(provingConstruction);provingConstruction.BringToFront();return true;
         }
+        private void UpdateProvingWorkshopBuild(Button button)
+        {
+            var view=ProvingView((int)button.userData);
+            bool ready=view!=null&&OfflinePadWorldActions.TierThreeAvailable(view);
+            button.SetEnabled(ready);
+            button.text=ready?"Экспериментальный цех · бесплатно":"Экспериментальный цех · "+PlayableUnitRules.WorkshopRequirement;
+            button.tooltip=PlayableMenuDescriptions.Building(profile,PlayableBuildingKind.ExperimentalWorkshop,freeEconomy:true)
+                +(ready?"":"\n"+PlayableUnitRules.WorkshopRequirement);
+        }
+
         private void UpdateProvingGatedOrder(Button order)
         {
             var (side,id)=((int,int))order.userData;
@@ -508,8 +522,15 @@ namespace Spacewars.Presentation
             bool cerberus=order.name=="proving-produce-Cerberus";
             bool tierThree=cerberus||order.name=="proving-produce-Leviathan";
             bool science=perspective!=null&&(tierThree?OfflinePadWorldActions.TierThreeAvailable(perspective):OfflinePadWorldActions.ShkvalAvailable(perspective));
-            order.SetEnabled(ready&&science);
-            order.tooltip=!ready?(cerberus||order.name=="proving-produce-Igla"?"Нужна готовая фабрика":"Нужен готовый ангар"):!science?(tierThree?"Нужен готовый улучшенный Научный центр":"Нужен готовый собственный Научный центр"):"Бесплатно";
+            bool workshopFull=tierThree&&perspective!=null&&
+                PlayableUnitRules.WorkshopSlotsUsed(perspective.Entities,perspective.Buildings,perspective.Owner)>=PlayableUnitRules.WorkshopUnitLimit;
+            order.SetEnabled(ready&&science&&!workshopFull);
+            string blocked=!ready?(tierThree?"Нужен готовый экспериментальный цех":order.name=="proving-produce-Igla"?"Нужна готовая фабрика":"Нужен готовый ангар"):
+                !science?(tierThree?PlayableUnitRules.WorkshopRequirement:"Нужен готовый собственный научный центр"):
+                workshopFull?PlayableUnitRules.WorkshopUnitLimitMessage:null;
+            var kind=(PlayableEntityKind)Enum.Parse(typeof(PlayableEntityKind),order.name.Substring("proving-produce-".Length));
+            order.text=UnitName(kind)+" · "+(blocked??"бесплатно");
+            order.tooltip=blocked??"Бесплатно";
         }
         private PlayableSnapshot ProvingView(int side)=>runtime?.ParticipantView(side==0?"player-1":"enemy-1");
         private void ProvingCommand(int side,PlayableCommandKind kind,int[] ids=null,int site=0,int slot=0,PlayableBuildingKind buildingKind=PlayableBuildingKind.Headquarters,int parent=0,PlayableResearchKind research=PlayableResearchKind.TankChassis)
@@ -545,6 +566,8 @@ namespace Spacewars.Presentation
             if(cerberusOrder!=null)UpdateProvingGatedOrder(cerberusOrder);
             var cruiserOrder=provingConstruction?.Q<Button>("proving-produce-Leviathan");
             if(cruiserOrder!=null)UpdateProvingGatedOrder(cruiserOrder);
+            var workshopBuild=provingConstruction?.Q<Button>("proving-build-ExperimentalWorkshop");
+            if(workshopBuild!=null)UpdateProvingWorkshopBuild(workshopBuild);
             if(runtime.ProvingGroundEditStatus!=null&&provingStatus!=null)provingStatus.text=runtime.ProvingGroundEditStatus;
         }
         private static double ProvingDistance(NavPoint a,NavPoint b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Z-b.Z)*(a.Z-b.Z));

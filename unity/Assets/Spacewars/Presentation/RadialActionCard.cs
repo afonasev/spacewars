@@ -227,7 +227,7 @@ namespace Spacewars.Presentation
             float buildingHeight=buildingActions.childCount*profile.actionHeight;
             PreferredHeight=profile.actionHeight+10+buildingHeight;if(action==null)return;
             var c=action.Presentation??new RadialActionPresentation{Title=action.Label,Description=action.Detail};title.text=c.Title.Replace("Произвести: ","").Replace("Построить: ","");title.style.fontSize=compact?profile.titleSize-4:profile.titleSize;
-            price.text=action.Price.HasValue&&!action.Sector.Id.EndsWith(":sale")?action.Price.Value.ToString("0"):"";cost.style.display=price.text.Length>0?DisplayStyle.Flex:DisplayStyle.None;
+            price.text=action.Price.HasValue&&!action.Sector.Id.EndsWith(":sale")?action.PriceText:"";cost.style.display=price.text.Length>0?DisplayStyle.Flex:DisplayStyle.None;
             foreach(var item in c.Composition)
             {
                 var cell=Box("radial-composition-item");cell.style.width=Length.Percent(50);cell.style.flexDirection=FlexDirection.Row;cell.style.alignItems=Align.Center;

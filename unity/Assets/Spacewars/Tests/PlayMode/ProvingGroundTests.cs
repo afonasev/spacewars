@@ -286,6 +286,7 @@ public sealed class ProvingGroundTests
         var load=typeof(PlayableBootstrap).GetMethod("LoadNormalProfile",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         var balancePath=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/order-response/balance.json"));
         var balance=NativeBalanceStore.ForApplication((PlayableProfile)load.Invoke(null,null),balancePath);
+        balance.Select("spacewars-default",13);
         var setup=new ProvingGroundSetup(balance.Active);
         Assert.AreEqual("spacewars-default",balance.SelectedId);
         Assert.AreEqual(13,setup.Profile.Revision);
@@ -354,6 +355,7 @@ public sealed class ProvingGroundTests
         var load=typeof(PlayableBootstrap).GetMethod("LoadNormalProfile",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
         var balancePath=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/order-response/balance.json"));
         var balance=NativeBalanceStore.ForApplication((PlayableProfile)load.Invoke(null,null),balancePath);
+        balance.Select("spacewars-default",14);
         Assert.AreEqual("spacewars-default",balance.SelectedId);
         Assert.AreEqual(14,balance.SelectedVersion);
         var setup=new ProvingGroundSetup(balance.Active);
@@ -459,20 +461,20 @@ public sealed class ProvingGroundTests
             var setup=new ProvingGroundSetup(profile,landscape);
             var map=(ProvingGroundMap)setup.Profile.AuthoredMap;
             var sites=map.Sites(setup.Profile);
-            var factories=new int[2];
+            var workshops=new int[2];
             for (int side=0;side<2;side++)
             {
                 foreach (var site in new[]{sites[side],sites[side+2]})
                 {
                     var kinds=new[]{PlayableBuildingKind.Factory,PlayableBuildingKind.ScientificCenter,
-                        PlayableBuildingKind.Hangar,PlayableBuildingKind.Refinery};
+                        site==sites[side]?PlayableBuildingKind.ExperimentalWorkshop:PlayableBuildingKind.Hangar,PlayableBuildingKind.Refinery};
                     for (int i=0;i<site.Slots.Count;i++)
                     {
                         var slot=site.Slots[i];
                         var kind=kinds[i%kinds.Length];
                         Assert.IsNull(setup.PlaceBuilding(side,kind,slot.Position),$"{landscape}, base {site.Id}, plot {slot.Id}");
                         if (kind==PlayableBuildingKind.ScientificCenter) Assert.IsNull(setup.UpgradeBuilding(site.Id,slot.Id));
-                        if (site==sites[side]&&kind==PlayableBuildingKind.Factory&&factories[side]==0) factories[side]=slot.Id;
+                        if (site==sites[side]&&kind==PlayableBuildingKind.ExperimentalWorkshop&&workshops[side]==0) workshops[side]=slot.Id;
                     }
                     foreach (var slot in site.DefenseSlots(setup.Profile))
                         Assert.IsNull(setup.PlaceBuilding(side,PlayableBuildingKind.SentryTurret,slot.Position),$"{landscape}, base {site.Id}, defense {slot.Id}");
@@ -493,7 +495,7 @@ public sealed class ProvingGroundTests
             Assert.AreEqual(setup.Buildings.Count,runtime.Latest.Buildings.Count(b=>b.SlotId!=0));
             for (int side=0;side<2;side++)
             {
-                var factory=runtime.Latest.Buildings.Single(b=>b.SiteId==side+1&&b.SlotId==factories[side]);
+                var factory=runtime.Latest.Buildings.Single(b=>b.SiteId==side+1&&b.SlotId==workshops[side]);
                 var participant=side==0?"player-1":"enemy-1";
                 Assert.True(runtime.EditProvingGround(new PlayableCommand(generation,1,participant,PlayableCommandKind.QueueCerberus,new[]{factory.Id})));
             }

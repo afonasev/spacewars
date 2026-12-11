@@ -7,7 +7,7 @@ namespace Spacewars.Simulation
 {
     public enum PlayableOwner { Player, Enemy, Third, Fourth, Fifth, Sixth, Seventh, Eighth }
     public enum PlayableEntityKind { Tank, Explorer, Shkval, Hawk, Skat, Cerberus, Igla, Leviathan, Breacher }
-    public enum PlayableBuildingKind { Headquarters, Factory, Refinery, Outpost, Mine, ScientificCenter, Hangar, SentryTurret, RepairTower, GaussTower, RelayTower }
+    public enum PlayableBuildingKind { Headquarters, Factory, Refinery, Outpost, Mine, ScientificCenter, Hangar, SentryTurret, RepairTower, GaussTower, RelayTower, ExperimentalWorkshop }
     public readonly struct PlayableDominationSnapshot
     {
         public const double WarningSeconds=90;
@@ -323,6 +323,17 @@ namespace Spacewars.Simulation
             copy.Metrics = metrics;
             return copy;
         }
+        internal PlayableSnapshot WithReplayCombat(long tick, IReadOnlyList<PlayableSoundEvent> sounds,
+            IReadOnlyList<PlayableProjectileSnapshot> shots, IReadOnlyList<PlayableImpactSnapshot> impacts)
+        {
+            var copy = CopyEnvelope();
+            copy.Tick = tick;
+            copy.Sounds = sounds;
+            copy.Projectiles = shots;
+            copy.Impacts = impacts;
+            return copy;
+        }
+
         public CampaignMissionView Mission{get;}
         public IReadOnlyList<Spacewars.Simulation.Ai.AiIntelEnvelope> IntelEnvelopes{get;}
         public IReadOnlyList<KnownRelay> MapRelayControl{get;}
@@ -343,8 +354,8 @@ namespace Spacewars.Simulation
         public IReadOnlyDictionary<PlayableOwner,double> RelayRecipientIncome {get;}
         public bool IsHostile(PlayableOwner other)=>Participants.Count==0?other!=Owner:Participants[(int)other].Team!=Team;
         public PlayablePopulationSnapshot Population{get;} public TeamVisionSnapshot Vision{get;} public IReadOnlyList<TerritorySite> DiscoveredSites{get;} public IReadOnlyList<TerritorySite> PublicSites{get;} public IReadOnlyList<TerritorySiteSnapshot> Sites{get;} public IReadOnlyList<PlayableResearchAvailabilitySnapshot> ResearchAvailability{get;} public IReadOnlyList<PlayableResearchOrderSnapshot> OwnerResearch{get;} public IReadOnlyList<PlayablePublicScoutObjective> PublicScoutObjectives{get;} public double IncomePerSecond{get;}
-        public IReadOnlyList<PlayableImpactSnapshot> Impacts{get;}
-        public IReadOnlyList<PlayableSoundEvent> Sounds{get;}
+        public IReadOnlyList<PlayableImpactSnapshot> Impacts{get;private set;}
+        public IReadOnlyList<PlayableSoundEvent> Sounds{get;private set;}
         public IReadOnlyList<PlayableIncomeEvent> IncomeEvents{get;}
         public IReadOnlyList<PlayableCenterDamageSnapshot> OwnCenterDamage{get;}
         public IReadOnlyList<PlayableRouteProof> RouteProofs{get;private set;}
@@ -369,6 +380,6 @@ namespace Spacewars.Simulation
             readBuildingRows = buildings;
         }
 
-        public PlayableOwner Owner{get;} public string ProfileId{get;} public int ProfileRevision{get;} public long Generation{get;} public int Seed{get;} public long Sequence{get;} public long Tick{get;} public RuntimeStatus Status{get;} public bool Paused{get;} public PlayableMatchOutcome Outcome{get;} public int Credits{get;} public double ExactCredits{get;} public NavGeometry Geometry{get;} public IReadOnlyList<PlayableEntitySnapshot> Entities => readEntityRows?.Invoke() ?? entityRows; public IReadOnlyList<PlayableBuildingSnapshot> Buildings => readBuildingRows?.Invoke() ?? buildingRows; public IReadOnlyList<PlayableProjectileSnapshot> Projectiles{get;} public PlayableRuntimeMetrics Metrics{get;private set;} public string Failure{get;}
+        public PlayableOwner Owner{get;} public string ProfileId{get;} public int ProfileRevision{get;} public long Generation{get;} public int Seed{get;} public long Sequence{get;} public long Tick{get;private set;} public RuntimeStatus Status{get;} public bool Paused{get;} public PlayableMatchOutcome Outcome{get;} public int Credits{get;} public double ExactCredits{get;} public NavGeometry Geometry{get;} public IReadOnlyList<PlayableEntitySnapshot> Entities => readEntityRows?.Invoke() ?? entityRows; public IReadOnlyList<PlayableBuildingSnapshot> Buildings => readBuildingRows?.Invoke() ?? buildingRows; public IReadOnlyList<PlayableProjectileSnapshot> Projectiles{get;private set;} public PlayableRuntimeMetrics Metrics{get;private set;} public string Failure{get;}
     }
 }

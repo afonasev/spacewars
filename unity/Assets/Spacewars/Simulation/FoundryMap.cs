@@ -5,7 +5,7 @@ namespace Spacewars.Simulation
 {
     [Serializable] public sealed class FoundryProfileData
     {
-        public string id="black-foundry-greybox-v2"; public int revision=5;
+        public string id="black-foundry-greybox-v2"; public int revision=6;
         public double scale=1, flankHeight=6, rearHeight=3, directFireHeight=1;
     }
     public sealed class FoundryField
@@ -24,6 +24,7 @@ namespace Spacewars.Simulation
             new FoundryField("flankHeight","Upper support height","Raised side mine lines; ramps stay continuous.","m",3,9,.25),
             new FoundryField("rearHeight","Player deck height","Homes, rear and outpost decks; must remain below flanks.","m",1,5,.25),
             new FoundryField("directFireHeight","Direct fire height","Launch and target plane above the local support.","m",.5,2,.05)});
+        public const int PreviousHeadquartersRevision = 5;
         public string Id{get;} public int Revision{get;} public double HalfExtent=>140*Scale;
         public double Scale{get;} public double RearHeight{get;} public double UpperHeight{get;} public double DirectFireHeight{get;}
         public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers{get;}
@@ -163,7 +164,17 @@ namespace Spacewars.Simulation
         public TerritorySite[] Sites(PlayableProfile p)
         {
             var result=new List<TerritorySite>();
-            for(int i=0;i<6;i++)result.Add(new TerritorySite(i+1,PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i),p,i<3?0:Math.PI));
+            for(int i=0;i<6;i++)
+            {
+                double phase = i < 3 ? 0 : Math.PI;
+                if (Revision > PreviousHeadquartersRevision)
+                {
+                    // Reflect the lower row across the rear road, then face each outer pair toward its crossroad.
+                    if (i >= 3) phase += Math.PI/5;
+                    if (i % 3 == 2) phase -= Math.PI/5;
+                }
+                result.Add(new TerritorySite(i+1,PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i),p,phase));
+            }
             double[,] forts={{-38,70},{38,70},{-38,-70},{38,-70}};
             for(int i=0;i<4;i++)result.Add(new TerritorySite(7+i,PlayableBuildingKind.Outpost,Point(forts[i,0],forts[i,1]),p,i<2?0:Math.PI));
             double[,] mines={{-57,86},{0,71},{57,86},{-57,-86},{0,-71},{57,-86},{-77,60},{77,60},{-77,-60},{77,-60},{-77,0},{77,0},{-17,18},{17,-18}};

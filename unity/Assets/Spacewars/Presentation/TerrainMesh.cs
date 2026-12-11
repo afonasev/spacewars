@@ -18,7 +18,7 @@ namespace Spacewars.Presentation
             }
         }
         public static Mesh ErodedRock(NavObstacle shape,double bottom,double top,float erosion)=>ErodedRock(shape,bottom,top,erosion,out _);
-        public static Mesh ErodedRock(NavObstacle shape,double bottom,double top,float erosion,out RockCap cap,bool broadLedges=false,float wavelength=12,int subdivisions=4)
+        public static Mesh ErodedRock(NavObstacle shape,double bottom,double top,float erosion,out RockCap cap,bool broadLedges=false,float wavelength=12,int subdivisions=4,bool flatCap=false)
         {
             var vertices=new List<Vector3>();var indices=new List<int>();
             var polygon=shape.Footprint;
@@ -43,6 +43,7 @@ namespace Spacewars.Presentation
             }
             float Roof(float x,float z)
             {
+                if(flatCap)return (float)top;
                 float n=broadLedges?Mathf.PerlinNoise(x/wavelength+31,z/wavelength+71):Mathf.PerlinNoise(x*.27f+31,z*.27f+71)*.65f+Mathf.PerlinNoise(x*.79f+11,z*.79f+17)*.35f;
                 return (float)top-Mathf.Min(erosion,(float)(top-bottom)*.4f)*Mathf.SmoothStep(0,1,Mathf.InverseLerp(.2f,.8f,n));
             }

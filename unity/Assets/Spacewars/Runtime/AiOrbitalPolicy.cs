@@ -33,7 +33,8 @@ namespace Spacewars.Runtime
         {
             var data=Data(p);double threshold=data.orbitalHackHealthPercent/100;
             var u=o.Entities.FirstOrDefault(e=>e.Id==id&&o.IsHostile(e.Owner)&&Visible(o,e.Position));
-            if(u!=null)return u.StasisRemaining<=0&&Health(u)>0&&Health(u)<PlayableUnitRules.MaximumHealth(p,u)*threshold;
+            if(u!=null)return u.StasisRemaining<=0&&Health(u)>0&&Health(u)<PlayableUnitRules.MaximumHealth(p,u)*threshold&&
+                (!PlayableUnitRules.IsWorkshopUnit(u.Kind)||PlayableUnitRules.WorkshopSlotsUsed(o.Entities,o.Buildings,o.Owner)<PlayableUnitRules.WorkshopUnitLimit);
             var b=o.Buildings.FirstOrDefault(e=>e.Id==id&&e.Kind==PlayableBuildingKind.Mine&&o.IsHostile(e.Owner)&&Visible(o,e.Position));
             return b!=null&&Health(b)>0&&b.MaxHealth>0&&Health(b)<b.MaxHealth*threshold;
         }

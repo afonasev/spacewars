@@ -18,12 +18,14 @@ namespace Spacewars.Presentation
         private void PanCameraManually(Vector3 displacement)
         {
             if(BotSeat||displacement.sqrMagnitude==0)return;
+            padGroupCamera.Cancel();
             ReleaseSpectatorCamera();
             cameraView.transform.position+=displacement;
         }
         private void ZoomCameraManually(float size)
         {
             if(BotSeat||cameraView.orthographicSize==size)return;
+            padGroupCamera.Cancel();
             ReleaseSpectatorCamera();
             cameraView.orthographicSize=size;
         }

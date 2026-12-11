@@ -144,6 +144,7 @@ namespace Spacewars.Presentation
             battleRing=new OrbitalBattleRing();battleRing.InvokeAction=(id,hold)=>ExecuteBattleAction(id,hold,false);root.Add(battleRing);buildRegion.RemoveFromHierarchy();commandRegion.RemoveFromHierarchy();
             battleInputProfile=JsonUtility.FromJson<NativeLocalInputProfile>(Resources.Load<TextAsset>("NativeLocalInputProfile").text);battleInputProfile.Validate();
             ConfigurePrecisionHud();
+            CreateDesktopConsole();
             root.RegisterCallback<KeyDownEvent>(e=>{if(e.keyCode!=KeyCode.Escape||ModalVisible())return;if(battleContextClosedFrame==Time.frameCount){e.StopImmediatePropagation();return;}if(CloseBattleContext())e.StopImmediatePropagation();else if(root.focusController?.focusedElement is Button){Pause(true);e.StopImmediatePropagation();}});
         }
         private bool CloseBattleContext()
@@ -155,7 +156,8 @@ namespace Spacewars.Presentation
                 inspectionEntityId=0;battleContextClosedFrame=Time.frameCount;
                 battleGestures.Cancel();root.Focus();return true;
             }
-            if(battleRing==null||battleRing.style.display.value!=DisplayStyle.Flex)return false;
+            if(!DesktopConsoleVisible&&(battleRing==null||battleRing.style.display.value!=DisplayStyle.Flex))return false;
+            HideDesktopConsole();
             battleContextClosedFrame=Time.frameCount;battleDismissed=true;selection.Clear();selectedSite=selectedSlot=0;confirmSaleBuilding=0;battleRing.style.display=DisplayStyle.None;battleGestures.Cancel();root.Focus();return true;
         }
         private OfflinePadAction[] CurrentBattleActions()
@@ -173,8 +175,8 @@ namespace Spacewars.Presentation
         }
         private void UpdateBattleHud(PlayableBuildingSnapshot building)
         {
-            UpdateOrbitalHud();if(orbitalOpen){battleRing.style.display=DisplayStyle.None;return;}
-            if(PadAuxiliaryWheel){battleRing.style.display=DisplayStyle.None;return;}
+            UpdateOrbitalHud();if(orbitalOpen){HideDesktopConsole();battleRing.style.display=DisplayStyle.None;return;}
+            if(PadAuxiliaryWheel){HideDesktopConsole();battleRing.style.display=DisplayStyle.None;return;}
             if(paused||view.Outcome!=PlayableMatchOutcome.Playing)ShowArmyComposition(false);
             var population=view.Population;hudFocusButton.text=""+(population==null?view.Entities.Count(e=>e.Owner==view.Owner).ToString():population.Living+" / "+population.Capacity);PackResourceRow();
             UpdateArmyCompositionCounts();
@@ -190,6 +192,13 @@ namespace Spacewars.Presentation
             UpdatePrecisionContext(inspectedBuilding??building);
             int anchor=building?.Id??0;if(anchor!=battleAnchor||selectedSite!=battleSite||selectedSlot!=battleSlot){battleDismissed=false;battleAnchor=anchor;battleSite=selectedSite;battleSlot=selectedSlot;confirmSaleBuilding=0;battleGestures.SetMode("buildingWheel");}
             battleActions=CurrentBattleActions();foreach(var action in battleActions)if(action.Sector.Hold=="sell"&&confirmSaleBuilding==battleAnchor&&battleAnchor!=0)action.Label="✓ Подтвердить продажу";bool show=battleActions.Length>0&&!battleDismissed&&!battleRally;
+            if(UseDesktopConsole)
+            {
+                battleRing.style.display=DisplayStyle.None;
+                UpdateDesktopConsole(building,show);
+                return;
+            }
+            HideDesktopConsole();
             battleRing.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             if(!show)return;
             battleRing.BringToFront();
@@ -221,7 +230,7 @@ namespace Spacewars.Presentation
             var focusedAction=battleActions.FirstOrDefault(a=>a.Sector.Id==battleSector);
             var buildingX=battleController?OfflinePadWorldActions.BuildingX(view,building?.Id??0,
                 "buildingWheel",battleActions,focusedAction):null;
-            battleRing.Set(battleActions,relayMenu?"Вышка связи":building==null?"Строительство":BuildingName(building.Kind),
+            battleRing.Set(battleActions,relayMenu?"Вышка связи":building==null?"Строительство":BuildingDisplayName(building),
                 battleController?battleSector:null,battleGestures.Progress,
                 relayMenu?"relay-tower":building==null?"building":OrbitalPrecision.BuildingArtwork(building),buildingX,battleGestures.RepeatCancelProgress);battleRing.PositionDetail(left>w-left-diameter,left>w-left-diameter?left:w-left-diameter,deck-6,battleRing.style.top.value.value,minY);
             if(!MouseBuildingMenuVisible(at,new Rect(left,battleRing.style.top.value.value,diameter,diameter)))battleRing.style.display=DisplayStyle.None;

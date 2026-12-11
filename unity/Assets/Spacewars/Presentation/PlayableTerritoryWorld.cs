@@ -57,6 +57,7 @@ namespace Spacewars.Presentation
         // The lower platform is the support datum; balconies/equipment may overhang it.
         private Vector2 ApronModelHalf(string key)
         {
+            if(key=="experimentalworkshop")return new Vector2(2.066f,1.895f);
             if(key=="factoryUpgraded")return ApronModelHalf("factory");
             if(key=="hangarUpgraded")return ApronModelHalf("hangar");
             if(apronModelBounds.TryGetValue(key,out var size))return size;
@@ -110,7 +111,7 @@ namespace Spacewars.Presentation
                 if(pad.ReserveBar&&camera)pad.ReserveBar.transform.rotation=camera.transform.rotation;
             }
             if(ReferenceEquals(padView,view))return;
-            if(padView==null&&profile.AuthoredMap is DeafMirrorMap mirror)CreateVacantMirrorSites(mirror,view);
+            if(profile.AuthoredMap is DeafMirrorMap mirror)CreateVacantMirrorSites(mirror,view);
             padView=view;
             var live=new HashSet<string>();
             foreach(var state in view.Sites)

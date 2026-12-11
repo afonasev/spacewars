@@ -78,9 +78,10 @@ namespace Spacewars.Input.Tests
             groups.Apply(1,true,0,ids,entities,300,out _);
             Selection(seat).Clear();Call(app,"UpdateFrame");ButtonFrame(pad,pad.rightShoulder,true);Set(pad.leftStick,Vector2.up);InputSystem.Update();Call(app,"UpdateFrame");yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
             var camera=Get<Camera>(seat,"cameraView");
+            camera.transform.position+=camera.transform.right*(6*camera.orthographicSize*camera.aspect);
             var beforeRecall=camera.transform.position;
             Tap(pad,pad.buttonSouth);
-            Assert.AreEqual(beforeRecall,camera.transform.position,"recalling a group from a petal keeps the current camera");
+            Assert.Greater(Vector3.Distance(beforeRecall,camera.transform.position),1,"confirming a group from the wheel starts camera focus");
             ButtonFrame(pad,pad.rightShoulder,false);Set(pad.leftStick,Vector2.zero);InputSystem.Update();Call(app,"UpdateFrame");CollectionAssert.AreEquivalent(ids,Selection(seat));
             Tap(pad,pad.rightTrigger);
             Assert.True(Get<bool>(seat,"selectionRosterPadFocus"),"RT opens the recalled unit's details");Assert.False(Get<bool>(seat,"orbitalOpen"));
@@ -90,7 +91,7 @@ namespace Spacewars.Input.Tests
             Assert.True(Get<bool>(seat,"orbitalOpen"),"LT opens orbital support");CollectionAssert.AreEquivalent(ids,Selection(seat));Call(seat,"CloseOrbital");
             Assert.AreEqual(sequence,Get<long>(seat,"sequence"),"group and trigger menus cannot issue simulation commands");CollectionAssert.AreEquivalent(otherBefore,Selection(other));Assert.IsEmpty(Get<KeyboardControlGroups>(other,"keyboardGroups").Members(1,(KeyboardSelectable[])Call(other,"KeyboardEntities")));
         }
-        [UnityTest] public IEnumerator BumperTapsSelectImmediatelyWithoutShowingWheels()
+        [UnityTest] public IEnumerator BumperTapsConfirmBeforeSelectingOrMoving()
         {
             yield return StartOrdinary(2,false,true);
             var seat=Seats[0];var pad=pads[0];var other=Seats[1];var before=Selection(other).ToArray();
@@ -105,27 +106,63 @@ namespace Spacewars.Input.Tests
                 Assert.AreEqual(DisplayStyle.None,Get<OrbitalBattleRing>(seat,"padAuxiliaryRing").style.display.value,"auxiliary wheel flashed");
                 Assert.AreEqual(DisplayStyle.None,Get<OrbitalBattleRing>(seat,"battleRing").style.display.value,"intermediate building wheel flashed");
             }
-            var camera=Get<Camera>(seat,"cameraView");camera.transform.position+=new Vector3(50,0,50);
+            var camera=Get<Camera>(seat,"cameraView");
+            var focus=Get<PlayableWorld>(seat,"world").Point(building.Position);
+            var forward=camera.transform.forward;
+            var target=focus+forward*((camera.transform.position.y-focus.y)/forward.y);
+            var screenWidth=camera.transform.right*(2*camera.orthographicSize*camera.aspect);
+            var matchProfile=Get<PlayableProfile>(seat,"profile");
+            TestContext.WriteLine($"Profile {matchProfile.ProfileId} @{matchProfile.Revision}");
+            camera.transform.position=target+3*screenWidth;
             var cameraBefore=camera.transform.position;
-            float doubleTapWait=Get<NativeLocalInputProfile>(seat,"battleInputProfile").doubleTapMs/1000f+.05f;
-            ButtonFrame(pad,pad.rightShoulder,true);Hidden();ButtonFrame(pad,pad.rightShoulder,false);Hidden();
-            CollectionAssert.AreEqual(new[]{building.Id},Selection(seat),"first release must cycle immediately, including building groups");
-            Assert.AreEqual(cameraBefore,camera.transform.position,"the first release must not jump before a potential double tap");
-            ButtonFrame(pad,pad.rightShoulder,true);Hidden();ButtonFrame(pad,pad.rightShoulder,false);Hidden();
+            float doubleTapWait=Get<NativeLocalInputProfile>(seat,"battleInputProfile").rbDoubleTapMs/1000f+.05f;
+            void Pending()
+            {
+                Hidden();
+                Assert.IsEmpty(Selection(seat));
+                Assert.AreEqual(cameraBefore,camera.transform.position,"pending and double RB must keep the camera in place");
+            }
+            ButtonFrame(pad,pad.rightShoulder,true);Pending();
+            ButtonFrame(pad,pad.rightShoulder,false);Pending();
+            ButtonFrame(pad,pad.rightShoulder,true);Pending();
+            ButtonFrame(pad,pad.rightShoulder,false);Hidden();
             CollectionAssert.AreEquivalent(v.Entities.Where(e=>e.Owner==v.Owner&&e.Health>0).Select(e=>e.Id),Selection(seat),"second short release selects army immediately");
-            Assert.AreEqual(cameraBefore,camera.transform.position,"the second release selects the army in place");
+            Assert.AreEqual(cameraBefore,camera.transform.position,"double RB selects the army in place");
             yield return new WaitForSecondsRealtime(doubleTapWait);Call(app,"UpdateFrame");Hidden();
-            Assert.AreEqual(cameraBefore,camera.transform.position,"the double tap cancels pending focus");
-            Tap(pad,pad.rightShoulder);Hidden();
-            Assert.AreEqual(cameraBefore,camera.transform.position,"a single tap still waits for the double-tap window");
+            Assert.AreEqual(cameraBefore,camera.transform.position,"confirmed double RB leaves no pending movement");
+
+            Selection(seat).Clear();Call(app,"UpdateFrame");
+            Tap(pad,pad.rightShoulder);Pending();
             yield return new WaitForSecondsRealtime(doubleTapWait);Call(app,"UpdateFrame");Hidden();
-            Assert.Greater(Vector3.Distance(cameraBefore,camera.transform.position),1,"a confirmed single tap focuses the selected group");
+            CollectionAssert.AreEqual(new[]{building.Id},Selection(seat));
+            var projected=camera.WorldToViewportPoint(focus);
+            Assert.That(Vector2.Distance(projected,new Vector2(.5f,.5f)),Is.LessThan(.001f),"confirmed far focus centers the group in one frame");
+
+            Selection(seat).Clear();Call(app,"UpdateFrame");
+            camera.transform.position=target+screenWidth;
+            cameraBefore=camera.transform.position;
+            Tap(pad,pad.rightShoulder);Pending();
+            yield return new WaitForSecondsRealtime(doubleTapWait);Call(app,"UpdateFrame");Hidden();
+            float firstFrameDistance=Vector3.Distance(camera.transform.position,target);
+            Assert.Greater(firstFrameDistance,.05f,"near focus is a pan");
+            Assert.Less(firstFrameDistance,screenWidth.magnitude,"near focus starts in the confirmation frame");
+            // The test disables MonoBehaviour.Update and drives the match itself.
+            double panDeadline=Time.realtimeSinceStartupAsDouble+.25;
+            while(Time.realtimeSinceStartupAsDouble<panDeadline)
+            {
+                yield return null;
+                Call(app,"UpdateFrame");
+                Hidden();
+            }
+            Assert.That(Vector3.Distance(camera.transform.position,target),Is.LessThan(.05f),"near focus finishes within 250 ms");
             camera.transform.position+=new Vector3(50,0,50);cameraBefore=camera.transform.position;
             ButtonFrame(pad,pad.leftShoulder,true);Hidden();ButtonFrame(pad,pad.leftShoulder,false);Hidden();
             Assert.Greater(Vector3.Distance(cameraBefore,camera.transform.position),1,"first LB release focuses base immediately");
             Call(app,"UpdateFrame");ButtonFrame(pad,pad.leftShoulder,true);Hidden();ButtonFrame(pad,pad.leftShoulder,false);Hidden();
             yield return Capture("bumper-short-no-wheel",captureWidth:1600,captureHeight:1000,captureChecks:Hidden);
+            cameraBefore=camera.transform.position;
             ButtonFrame(pad,pad.rightShoulder,true);Hidden();yield return new WaitForSecondsRealtime(radialWait);Call(app,"UpdateFrame");
+            Assert.AreEqual(cameraBefore,camera.transform.position,"holding RB opens the wheel in place");
             Assert.True(Get<OfflinePadGestures>(seat,"battleGestures").AuxiliaryWheelVisible);Assert.AreEqual(DisplayStyle.Flex,Get<OrbitalBattleRing>(seat,"padAuxiliaryRing").style.display.value);
             yield return Capture("bumper-held-group-wheel",captureWidth:1600,captureHeight:1000,captureChecks:()=>Assert.AreEqual(DisplayStyle.Flex,Get<OrbitalBattleRing>(seat,"padAuxiliaryRing").style.display.value));
             ButtonFrame(pad,pad.rightShoulder,false);Call(app,"UpdateFrame");Hidden();

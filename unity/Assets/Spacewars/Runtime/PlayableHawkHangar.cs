@@ -7,6 +7,8 @@ namespace Spacewars.Runtime
     internal sealed partial class PlayableDomain
     {
         private PlayableEntityKind? StagedUnitKind(Building building) =>
+            building.Kind == PlayableBuildingKind.ExperimentalWorkshop
+                ? building.Orders.FirstOrDefault(o=>o.Active&&!o.IsUpgrade)?.Kind :
             building.Kind == PlayableBuildingKind.Hangar && building.LaunchPhase >= 1 &&
             building.LaunchPhase <= 3 && building.Orders.Count > 0
             ? building.Orders[0].Kind : FactoryStagedKind(building);

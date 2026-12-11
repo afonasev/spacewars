@@ -125,6 +125,8 @@ public sealed class LoadingScreenTests
             try
             {
                 var screen=OrbitalTheme.Loading(hud,"Подготовка поверхности…");
+                OrbitalLoadingView.SetTitle(screen, "Нереида (4)");
+                Assert.AreEqual("Нереида", screen.Q<Label>("loading-map-title").text);
                 // LaunchLobbyMatch moves the overlay out of the themed local-seat HUD.
                 doc.rootVisualElement.Add(screen);
                 for(int i=0;i<8;i++)yield return null;
@@ -132,8 +134,10 @@ public sealed class LoadingScreenTests
                 Assert.That(screen.worldBound.width,Is.EqualTo(doc.rootVisualElement.worldBound.width).Within(1));
                 Assert.That(screen.worldBound.height,Is.EqualTo(doc.rootVisualElement.worldBound.height).Within(1));
                 var brand=screen.Q("loading-wordmark");
-                Assert.AreEqual(FlexDirection.Row,brand.resolvedStyle.flexDirection);
-                Assert.That(brand.worldBound.center.x,Is.EqualTo(screen.worldBound.center.x).Within(1));
+                Assert.NotNull(screen.Q("command-post-backdrop"));
+                Assert.NotNull(((Image)brand).image);
+                Assert.That(brand.worldBound.xMin, Is.EqualTo(screen.worldBound.xMin + screen.worldBound.width * .04f).Within(2));
+                Assert.That(brand.worldBound.yMax, Is.LessThan(screen.worldBound.center.y));
                 var status=screen.Q<Label>("loading-status");
                 Assert.Greater(status.resolvedStyle.color.r,.7f,"Status must stay readable over the backdrop.");
                 Assert.Greater(screen.Q(className:"orbital-loading-line").worldBound.width,100);

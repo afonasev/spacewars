@@ -22,7 +22,8 @@ namespace Spacewars.Simulation
         };
         public string Id => Landscape == ProvingGroundLandscape.OpenField
             ? "balance-proving-ground-map-v1" : "balance-proving-ground-" + Landscape + "-v1";
-        public int Revision => 1;
+        public const int PreviousHeadquartersRevision = 1;
+        public int Revision { get; }
         public double HalfExtent => 64;
         public double DirectFireHeight => 1;
         public int SurfaceSemanticsVersion => 1;
@@ -34,8 +35,9 @@ namespace Spacewars.Simulation
         private readonly TerrainLocations locations;
         TerrainLocations INavArrivalPointTerrain.ArrivalLocations=>locations;
 
-        public ProvingGroundMap(ProvingGroundLandscape landscape = ProvingGroundLandscape.OpenField)
+        public ProvingGroundMap(ProvingGroundLandscape landscape = ProvingGroundLandscape.OpenField, bool previousHeadquarters = false)
         {
+            Revision = previousHeadquarters ? PreviousHeadquartersRevision : PreviousHeadquartersRevision + 1;
             Landscape = landscape;
             double halfWidth = PassageWidth / 2, halfLength = PassageLength / 2;
             var blockers = halfWidth == 0 ? Array.Empty<NavObstacle>() : new[]
@@ -55,7 +57,8 @@ namespace Spacewars.Simulation
             =>Headquarters(owner==PlayableOwner.Player?PlayableOwner.Enemy:PlayableOwner.Player);
         public TerritorySite[] Sites(PlayableProfile p) => new[] {
             new TerritorySite(1,PlayableBuildingKind.Headquarters,Headquarters(PlayableOwner.Player),p),
-            new TerritorySite(2,PlayableBuildingKind.Headquarters,Headquarters(PlayableOwner.Enemy),p),
+            new TerritorySite(2,PlayableBuildingKind.Headquarters,Headquarters(PlayableOwner.Enemy),p,
+                Revision > PreviousHeadquartersRevision ? Math.PI/5 : 0),
             new TerritorySite(3,PlayableBuildingKind.Outpost,new NavPoint(-40,30),p),
             new TerritorySite(4,PlayableBuildingKind.Outpost,new NavPoint(40,30),p),
             new TerritorySite(5,PlayableBuildingKind.Mine,new NavPoint(-40,-30),p),

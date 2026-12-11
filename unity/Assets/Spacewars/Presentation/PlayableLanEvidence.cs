@@ -121,6 +121,11 @@ namespace Spacewars.Presentation
                 menuNavigation.ActivateElement(button);
             }
             yield return Wait(() => !initializingMenu && nativeMainMenu?.ScreenRoot != null, "main menu");
+            if (NetworkLoadRequested)
+            {
+                yield return RunNetworkLoad(Wait, Click);
+                yield break;
+            }
             if (recoveryRole != null)
             {
                 yield return RunInternetRecoveryEvidence(recoveryRole, Wait, Click);

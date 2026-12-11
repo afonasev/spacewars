@@ -9,7 +9,8 @@ namespace Spacewars.Simulation
     {
         public const int Capacity = 8;
         public string Id => "ai-eight-player-test-map-v1";
-        public int Revision => 2;
+        public const int PreviousHeadquartersRevision = 2;
+        public int Revision { get; }
         public double HalfExtent => 144;
         public double DirectFireHeight => 1;
         public int SurfaceSemanticsVersion => 1;
@@ -21,8 +22,9 @@ namespace Spacewars.Simulation
         private readonly TerrainLocations locations;
         TerrainLocations INavArrivalPointTerrain.ArrivalLocations=>locations;
 
-        public AiTestMap()
+        public AiTestMap(bool previousHeadquarters = false)
         {
+            Revision = previousHeadquarters ? PreviousHeadquartersRevision : PreviousHeadquartersRevision + 1;
             Supports = Array.AsReadOnly(new[] { new MapSupport("open-ground",
                 new NavObstacle(-HalfExtent, -HalfExtent, HalfExtent, HalfExtent), false, surfaceId: "open-ground") });
             geometry = new NavGeometry(HalfExtent, Array.Empty<NavObstacle>(), Revision);
@@ -42,7 +44,13 @@ namespace Spacewars.Simulation
         public TerritorySite[] Sites(PlayableProfile profile)
         {
             var sites = new List<TerritorySite>();
-            for (int i = 0; i < Capacity; i++) sites.Add(new TerritorySite(i + 1, PlayableBuildingKind.Headquarters, Headquarters((PlayableOwner)i), profile));
+            // Reduce the radial angle to the nearest equivalent pentagon turn to keep slot IDs local.
+            for (int i = 0; i < Capacity; i++)
+            {
+                double degrees = Math.IEEERemainder(94.5 + 45*i, 72);
+                double phase = Revision > PreviousHeadquartersRevision ? degrees*Math.PI/180 : 0;
+                sites.Add(new TerritorySite(i + 1, PlayableBuildingKind.Headquarters, Headquarters((PlayableOwner)i), profile, phase));
+            }
             for (int i = 0; i < Capacity; i++) sites.Add(new TerritorySite(i + 9, PlayableBuildingKind.Mine, Ring(i, 76), profile));
             for (int i = 0; i < 4; i++) sites.Add(new TerritorySite(i + 17, PlayableBuildingKind.Outpost, Ring(i * 2, 38), profile));
             for (int i = 0; i < 4; i++) sites.Add(new TerritorySite(i + 21, PlayableBuildingKind.RelayTower, Ring(i * 2, 32, Math.PI / 4), profile));

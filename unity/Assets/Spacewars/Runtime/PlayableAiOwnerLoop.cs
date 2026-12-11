@@ -1834,6 +1834,16 @@ namespace Spacewars.Runtime
                         planner.ObserveReceipt, 1, protectedFunds);
                 }
             }
+            if(!threatened&&!urgentRepair&&Available("economy")&&openingExecutor.Capture().InitialForceFulfilled)
+            {
+                var workshop=PlanWorkshop(observation,Math.Max(0,budget.Available-protectedFunds));
+                if(workshop!=null)
+                {
+                    var planner=economy.Fork();
+                    Propose("economy",planner.Admit(observation,workshop),()=>economy=planner,
+                        planner.ObserveReceipt,1,protectedFunds);
+                }
+            }
             var repairSupport = PlanSkatSupport(observation, Math.Max(0, budget.Available - protectedFunds));
             if (repairSupport?.Kind == PlayableCommandKind.BuildAt && Available("economy"))
             {
@@ -2034,6 +2044,28 @@ namespace Spacewars.Runtime
                 current.Destination.Equals(a.Target);
         }
         private static readonly PlayableEntityKind[] HeavyProductionKinds = { PlayableEntityKind.Cerberus, PlayableEntityKind.Leviathan };
+        private PlayableAiAction PlanWorkshop(PlayableAiObservation observation,long available)
+        {
+            const PlayableBuildingKind workshop=PlayableBuildingKind.ExperimentalWorkshop;
+            if(available<TerritoryRules.Cost(profile,workshop)||
+                !PlayableResearchRules.UpgradedCenterReady(observation.Buildings,observation.Owner)||
+                observation.Buildings.Any(b=>b.Owner==observation.Owner&&b.Kind==workshop)||
+                pendingItems.Any(item=>item.Action.Kind==PlayableCommandKind.BuildAt&&item.Action.BuildingKind==workshop)||
+                HeavyProductionKinds.All(kind=>AiEconomyAdmission.HeavyOrderRejection(observation,profile,kind)!=null))return null;
+
+            foreach(var site in observation.Sites.Where(s=>s.Owner==observation.Owner&&s.Ready).OrderBy(s=>s.Site.Id))
+            foreach(var slot in site.Site.Slots.OrderBy(s=>s.Id))
+            {
+                if(infrastructure.ClaimsSlot(site.Site.Id,slot.Id))continue;
+                var action=new PlayableAiAction(1,observation.OwnerId,observation.ProfileId,observation.ProfileRevision,
+                    observation.Generation,observation.SnapshotSequence,PlayableCommandKind.BuildAt,
+                    siteId:site.Site.Id,slotId:slot.Id,parentId:site.CenterId,buildingKind:workshop,
+                    seed:observation.Seed,sourceIdentity:opening.SourceIdentity);
+                if(AiEconomyAdmission.Reject(observation,profile,action)==null)return action;
+            }
+            return null;
+        }
+
         internal PlayableAiAction PlanHeavyProduction(PlayableAiObservation observation, PlayableEntityKind kind)
         {
             if (!PlayableResearchRules.UpgradedCenterReady(observation.Buildings, observation.Owner) ||

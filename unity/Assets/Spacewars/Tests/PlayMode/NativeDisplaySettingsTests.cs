@@ -14,7 +14,7 @@ using UnityEngine.UIElements;
 
 public sealed class NativeDisplaySettingsTests
 {
-    private readonly string[] ints={PlayableKeyboardLayout.PreferenceKey,"spacewars.display.fullscreen","spacewars.display.shadows","spacewars.display.vsync","spacewars.display.width","spacewars.display.height",NativeDevicePreferences.Prefix+"showPing"};
+    private readonly string[] ints={PlayableKeyboardLayout.PreferenceKey,"spacewars.display.fullscreen","spacewars.display.shadows","spacewars.display.vsync","spacewars.display.width","spacewars.display.height",NativeDevicePreferences.Prefix+"showPing",NativeDevicePreferences.Prefix+"showFps",NativeDevicePreferences.Prefix+"showTps"};
     private readonly string[] floats={"spacewars.controls.mapCursorSpeed","spacewars.controls.cameraSpeed",NativeCameraScrollSettings.EdgeKey,NativeCameraScrollSettings.ArrowKey};
     private readonly Dictionary<string,int> oldInts=new Dictionary<string,int>();
     private readonly Dictionary<string,float> oldFloats=new Dictionary<string,float>();
@@ -46,7 +46,13 @@ public sealed class NativeDisplaySettingsTests
     [Test] public void FirstLaunchUsesFullscreenAndMonitorModesHaveSafeFallback()
     {
         Assert.IsTrue(NativeDisplaySettings.Fullscreen);Assert.IsTrue(NativeDisplaySettings.Shadows);
-        Assert.IsFalse(NativeDisplaySettings.VSync);
+        Assert.IsTrue(NativeDisplaySettings.VSync);
+        NativeDisplaySettings.ApplyVSync();
+        Assert.AreEqual(1, QualitySettings.vSyncCount);
+        Assert.AreEqual(Vector2Int.zero, NativeDisplaySettings.SavedResolution);
+        Assert.IsFalse(NativeDevicePreferences.ShowFps);
+        Assert.IsFalse(NativeDevicePreferences.ShowTps);
+        Assert.IsFalse(NativeDevicePreferences.ShowPing);
         var desktop=new Vector2Int(1920,1080);
         var modes=NativeDisplaySettings.ResolutionOptions(new[]{desktop,new Vector2Int(1280,720),desktop,Vector2Int.zero},desktop);
         CollectionAssert.AreEqual(new[]{new Vector2Int(1280,720),desktop},modes);
@@ -147,7 +153,13 @@ public sealed class NativeDisplaySettingsTests
             Assert.LessOrEqual(page.Q<ScrollView>("settings-scroll").verticalScroller.worldBound.width,10.5f);
             AssertColumns(page);
             var rail=page.Q("settings-tabs");var pane=page.Q<ScrollView>("settings-scroll");
-            Assert.LessOrEqual(rail.worldBound.xMax,pane.worldBound.xMin,"Tabs stay to the left of the parameters");
+            Assert.LessOrEqual(rail.worldBound.yMax,pane.worldBound.yMin,"Horizontal tabs stay above the parameters");
+            var videoTab=page.Q<Button>("settings-tab-Видео");var audioTab=page.Q<Button>("settings-tab-Звук");
+            navigation.SetScope(page,()=>{},videoTab);navigation.Move(Vector2.right);Assert.AreSame(audioTab,root.focusController.focusedElement);
+            navigation.Activate();navigation.Move(Vector2.down);
+            Assert.IsTrue(pane.Contains(root.focusController.focusedElement as VisualElement),"Down enters the active section.");
+            navigation.Move(Vector2.up);Assert.AreSame(audioTab,root.focusController.focusedElement,"Up returns to the active tab.");
+            navigation.ActivateElement(videoTab);
             foreach(var name in new[]{"Видео","Звук","Управление","Интерфейс"})
             {
                 var tab=page.Q<Button>("settings-tab-"+name);Assert.NotNull(tab);
@@ -161,12 +173,24 @@ public sealed class NativeDisplaySettingsTests
             }
             navigation.ActivateElement(page.Q<Button>("settings-tab-Видео"));
             navigation.SetScope(page,()=>{},page.Q("settings-resolution"));yield return null;
-            var vsync=page.Q<Toggle>("settings-vsync");Assert.IsFalse(vsync.value);
+            var vsync=page.Q<Toggle>("settings-vsync");Assert.IsTrue(vsync.value);
             navigation.Move(Vector2.down);navigation.Move(Vector2.down);
             Assert.AreSame(vsync,root.focusController.focusedElement);
-            navigation.Activate();Assert.IsTrue(vsync.value);Assert.AreEqual(1,QualitySettings.vSyncCount);
             navigation.Activate();Assert.IsFalse(vsync.value);Assert.AreEqual(0,QualitySettings.vSyncCount);
-            navigation.Activate();Assert.IsTrue(vsync.value);
+            navigation.Activate();Assert.IsTrue(vsync.value);Assert.AreEqual(1,QualitySettings.vSyncCount);
+
+            string directory = Environment.GetEnvironmentVariable("SPACEWARS_SETTINGS_EVIDENCE");
+            var shadowsImpact = page.Q<Label>("settings-shadows-help");
+            page.Q<ScrollView>("settings-scroll").ScrollTo(shadowsImpact);
+            yield return null;
+            yield return null;
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+                Capture(target, Path.Combine(directory, "shadows-impact-800x620.png"));
+            }
+
+            navigation.Activate();Assert.IsFalse(vsync.value);
             var edge=page.Q<Slider>("settings-camera-edge");edge.value=edge.highValue;
             var arrows=page.Q<Slider>("settings-camera-arrows");arrows.value=arrows.lowValue;
             Assert.AreEqual(edge.highValue,NativeCameraScrollSettings.EdgeSpeed(8));Assert.AreEqual(arrows.lowValue,NativeCameraScrollSettings.ArrowSpeed(12));
@@ -191,9 +215,9 @@ public sealed class NativeDisplaySettingsTests
             Assert.AreEqual(1, page.Q<DropdownField>("settings-keyboard-layout").index);
             Assert.AreEqual(edge.highValue,page.Q<Slider>("settings-camera-edge").value);Assert.AreEqual(arrows.lowValue,page.Q<Slider>("settings-camera-arrows").value);
             Assert.IsFalse(page.Q<Toggle>("settings-fullscreen").value);Assert.IsFalse(page.Q<Toggle>("settings-shadows").value);
-            Assert.IsTrue(page.Q<Toggle>("settings-vsync").value);Assert.IsTrue(NativeDisplaySettings.VSync);
+            Assert.IsFalse(page.Q<Toggle>("settings-vsync").value);Assert.IsFalse(NativeDisplaySettings.VSync);
             Assert.AreSame(page.Q<DropdownField>("settings-resolution"),root.focusController.focusedElement);
-            string directory=Environment.GetEnvironmentVariable("SPACEWARS_SETTINGS_EVIDENCE");
+
             if(!string.IsNullOrEmpty(directory)){Directory.CreateDirectory(directory);Capture(target,Path.Combine(directory,"settings-800x620.png"));}
             var scroll=page.Q<ScrollView>("settings-scroll");
             // Four graphics controls and the cursor recenter slider extend the original focus path.
@@ -210,6 +234,10 @@ public sealed class NativeDisplaySettingsTests
             navigation.ActivateElement(page.Q<Button>("settings-tab-Видео"));navigation.SetScope(page,()=>{},page.Q<DropdownField>("settings-resolution"));scroll.scrollOffset=Vector2.zero;
             yield return new WaitForSecondsRealtime(.3f);yield return null;
             AssertColumns(page);
+            var settingsCard = page.Q(className: "orbital-settings-card");
+            Assert.AreEqual(652f, settingsCard.worldBound.width, 1f, "The menu panel keeps the approved compact width.");
+            Assert.AreEqual(page.worldBound.xMin+40, settingsCard.worldBound.xMin, 1f, "The panel aligns with the Command Post layout.");
+            Assert.GreaterOrEqual(settingsCard.worldBound.height, page.worldBound.height * .9f);
             if(!string.IsNullOrEmpty(directory))Capture(target,Path.Combine(directory,"settings-1280x800.png"));
             scroll.scrollOffset=new Vector2(0,100);yield return null;yield return null;
             if(!string.IsNullOrEmpty(directory))Capture(target,Path.Combine(directory,"settings-camera-scroll-1280x800.png"));
@@ -232,6 +260,30 @@ public sealed class NativeDisplaySettingsTests
             Assert.AreEqual(layoutInput.worldBound.xMin, popup.worldBound.xMin, .5f);
             if (!string.IsNullOrEmpty(directory))
                 Capture(target, Path.Combine(directory, "settings-keyboard-layout-options-1280x800.png"));
+            navigation.Back();
+            navigation.ActivateElement(page.Q<Button>("settings-tab-Звук"));
+            yield return null;
+            yield return null;
+            var volume = page.Q<Slider>("settings-volume");
+            AssertCompactSlider(page,volume);
+            if (!string.IsNullOrEmpty(directory))
+                Capture(target, Path.Combine(directory, "settings-audio-1280x800.png"));
+
+            var thumb = volume.Q(className: "unity-base-slider__dragger");
+            var track = volume.Q(className: "unity-base-slider__tracker");
+            var restingThumb = thumb.resolvedStyle.backgroundColor;
+            var restingTrack = track.resolvedStyle.backgroundColor;
+            navigation.Focus(volume);
+            yield return null;
+            Assert.AreNotEqual(restingThumb, thumb.resolvedStyle.backgroundColor, "Focus highlights the thumb.");
+
+            navigation.Activate();
+            yield return null;
+            Assert.IsTrue(volume.ClassListContains("settings-editing"));
+            AssertCompactSlider(page,volume);
+            Assert.AreNotEqual(restingTrack, track.resolvedStyle.backgroundColor, "Editing highlights the track.");
+            if (!string.IsNullOrEmpty(directory))
+                Capture(target, Path.Combine(directory, "settings-audio-editing-1280x800.png"));
             navigation.Back();
         }
         finally{panel.targetTexture=null;UnityEngine.Object.DestroyImmediate(target);}
@@ -302,13 +354,16 @@ public sealed class NativeDisplaySettingsTests
                 if(gamepad)navigation.UseGamepad();else navigation.UseKeyboardMouse();
                 yield return null;
                 yield return null;
-                AssertCaptionBounds(page,root,gamepad);
+                AssertCaptionBounds(page,root,gamepad,pad);
                 var body=page.Q("settings-body");
                 var viewport=page.Q<ScrollView>("settings-scroll").contentViewport;
                 Assert.Greater(viewport.worldBound.height,140,"Room for multiple settings rows");
                 foreach(var tab in page.Query<Button>(className:"settings-tab").ToList())
-                    Assert.LessOrEqual(tab.worldBound.yMax,body.worldBound.yMax,"All tabs fit above help");
-                Assert.LessOrEqual(viewport.worldBound.yMax,page.Q("settings-help").worldBound.yMin);
+                    Assert.LessOrEqual(tab.worldBound.xMax,page.Q("settings-tabs").worldBound.xMax+1,"All horizontal tabs remain visible");
+                Assert.LessOrEqual(viewport.worldBound.yMax,page.Q("settings-status").worldBound.yMin);
+                var card = page.Q(className: "orbital-settings-card");
+                Assert.GreaterOrEqual(card.worldBound.width, page.worldBound.width * .9f);
+                Assert.GreaterOrEqual(card.worldBound.height, page.worldBound.height * .9f);
                 Assert.LessOrEqual(page.Q("settings-status").worldBound.yMax,page.Q("settings-actions").worldBound.yMin);
             }
             if(!string.IsNullOrEmpty(directory))
@@ -319,7 +374,7 @@ public sealed class NativeDisplaySettingsTests
             navigation.ActivateElement(page.Q<Button>("settings-reset-all"));
             yield return null;
             yield return null;
-            AssertCaptionBounds(root.Q("settings-confirm"),root,true);
+            AssertCaptionBounds(root.Q("settings-confirm"),root,true,pad);
             if(!string.IsNullOrEmpty(directory))
                 Capture(target,Path.Combine(directory,"settings-800x620-scale125-confirm.png"));
             navigation.Back();
@@ -334,7 +389,7 @@ public sealed class NativeDisplaySettingsTests
         }
     }
 
-    private static void AssertCaptionBounds(VisualElement scope,VisualElement root,bool gamepad)
+    private static void AssertCaptionBounds(VisualElement scope,VisualElement root,bool gamepad,Gamepad pad)
     {
         var buttons=scope.Query<Button>(className:"settings-action").ToList().Where(NativeMenuNavigation.Visible).ToArray();
         Assert.IsNotEmpty(buttons);
@@ -348,13 +403,21 @@ public sealed class NativeDisplaySettingsTests
             Assert.LessOrEqual(caption.worldBound.xMax,button.worldBound.xMax,button.name);
             Assert.GreaterOrEqual(button.worldBound.yMin,root.worldBound.yMin,button.name);
             Assert.LessOrEqual(button.worldBound.yMax,root.worldBound.yMax,button.name);
-            var glyph=button.Q<NativeControllerGlyph>("menu-pad-glyph");
-            bool expectsGlyph=gamepad&&(button.name.EndsWith("-back")||button.name.EndsWith("-cancel")||button.name=="settings-reset-all");
-            Assert.AreEqual(expectsGlyph,glyph!=null,button.name);
-            if(glyph!=null)
+            var glyphs=button.Query<NativeControllerGlyph>().ToList();
+            var visibleGlyphs=glyphs.Where(g=>g.resolvedStyle.display!=DisplayStyle.None).ToArray();
+            Assert.AreEqual(gamepad?1:0,visibleGlyphs.Length,button.name+" visible gamepad glyph count");
+            if(gamepad)
             {
-                Assert.LessOrEqual(caption.worldBound.xMax,glyph.worldBound.xMin,button.name);
+                var glyph=visibleGlyphs[0];
+                string expected=button.name.EndsWith("-back",StringComparison.Ordinal)||button.name.EndsWith("-cancel",StringComparison.Ordinal)?"B":button.name=="settings-reset-all"?"Y":"A";
+                Assert.Greater(glyph.worldBound.width,0,button.name+" glyph has visible bounds");
+                Assert.GreaterOrEqual(glyph.worldBound.xMin,button.worldBound.xMin,button.name);
                 Assert.LessOrEqual(glyph.worldBound.xMax,button.worldBound.xMax,button.name);
+                var symbol=glyph.Q<Label>("controller-glyph-symbol");
+                Assert.NotNull(symbol,button.name+" glyph symbol");
+                Assert.AreEqual(NativeControllerGlyph.Symbol(expected,pad),symbol.text,button.name+" action glyph");
+                Assert.Greater(symbol.worldBound.width,0,button.name+" symbol has bounds");
+                Assert.IsFalse(caption.worldBound.Overlaps(symbol.worldBound),button.name+" caption does not overlap its glyph symbol");
             }
         }
     }
@@ -364,6 +427,7 @@ public sealed class NativeDisplaySettingsTests
         float left=page.Q<DropdownField>("settings-resolution").Q(className:"unity-base-field__input").worldBound.xMin;
         foreach(string name in new[]{"settings-fullscreen","settings-vsync"})
             Assert.AreEqual(left,page.Q(name).Q(className:"unity-base-field__input").worldBound.xMin,1,name+" control column");
+        AssertCompactSlider(page,page.Q<Slider>("settings-graphics-render-scale"));
         foreach(var toggle in page.Query<Toggle>().ToList().Where(t=>t.resolvedStyle.display!=DisplayStyle.None&&t.worldBound.height>0))
         {
             var input=toggle.Q(className:"unity-base-field__input");
@@ -371,6 +435,18 @@ public sealed class NativeDisplaySettingsTests
             Assert.Zero(input.resolvedStyle.backgroundColor.a,"Checkbox must not have an outer background");
         }
     }
+    private static void AssertCompactSlider(VisualElement page,Slider slider)
+    {
+        var input = slider.Q(className: "unity-base-field__input");
+        var viewport=page.Q<ScrollView>("settings-scroll").contentViewport;
+        Assert.Zero(input.resolvedStyle.borderLeftWidth, slider.name);
+        Assert.Zero(input.resolvedStyle.backgroundColor.a, slider.name);
+        Assert.Greater(input.worldBound.width, 0, slider.name);
+        Assert.GreaterOrEqual(input.worldBound.xMin,viewport.worldBound.xMin-.5f,slider.name+" begins inside the settings viewport");
+        Assert.LessOrEqual(input.worldBound.xMax,viewport.worldBound.xMax+.5f,slider.name+" stays inside the settings viewport");
+        Assert.LessOrEqual(input.worldBound.width,viewport.worldBound.width+.5f,slider.name+" fits the available settings width");
+    }
+
     private static void Capture(RenderTexture target,string path)
     {
         var previous=RenderTexture.active;var texture=new Texture2D(target.width,target.height,TextureFormat.RGB24,false);

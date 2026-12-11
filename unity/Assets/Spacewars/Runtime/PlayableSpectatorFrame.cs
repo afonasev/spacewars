@@ -12,6 +12,7 @@ namespace Spacewars.Runtime
         private readonly long publishedAt=System.Diagnostics.Stopwatch.GetTimestamp();
         public double AgeSeconds=>Math.Max(0,(System.Diagnostics.Stopwatch.GetTimestamp()-publishedAt)/(double)System.Diagnostics.Stopwatch.Frequency);
         public IReadOnlyList<PlayableSnapshot> Players { get; }
+        internal ReplayCombatSample[] ReplayCombat { get; set; }
         internal IReadOnlyList<long> LossCosts { get; }
 
         public long? LossCost(PlayableOwner owner) => LossCosts?[(int)owner];

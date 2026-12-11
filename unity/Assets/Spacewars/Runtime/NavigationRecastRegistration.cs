@@ -148,7 +148,21 @@ namespace Spacewars.Runtime
                 }
                 using var scratch = NavStorageScratch.Reserve(reservation,checked(256L+64L*(i+1)));
                 var approach = new List<NavLocation>(i+1);
-                for (int n=0;n<i;n++) approach.Add(route.Legs[n].To);
+                for (int n=0; n<i; n++)
+                {
+                    var step = route.Legs[n];
+                    if (step.Kind == NavTypedLegKind.Portal && prepared.Provider is PartitionNavigationProvider partition)
+                    {
+                        // Both incident surfaces name the same seam point. A replayed
+                        // XZ trace ends on its canonical owner and crosses on departure
+                        // or arrival. Present that one point to the normal certifier.
+                        if (!partition.TryLocate(step.To.Position, prepared.Clearance, out var seam)) return false;
+                        if (approach.Count > 0 && approach[approach.Count-1].Position.Equals(seam.Position))
+                            approach[approach.Count-1] = seam;
+                        else approach.Add(seam);
+                    }
+                    else approach.Add(step.To);
+                }
                 if (length>0 && clear*length>request.Profile.ArrivalTolerance)
                 {
                     double distance = Math.Max(0,clear*length-NavigationProfile.LocalObstacleRange*.5);

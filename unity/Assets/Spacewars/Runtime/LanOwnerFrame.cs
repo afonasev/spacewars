@@ -31,6 +31,11 @@ namespace Spacewars.Runtime
     internal sealed class LanOwnerFrame
     {
         public long Generation, Sequence, Tick;
+        [JsonProperty(DefaultValueHandling=DefaultValueHandling.Ignore)]
+        public bool OfferBaseline;
+        public LanFrameDelta Delta;
+        [JsonIgnore] internal PlayableSnapshot Prepared;
+        internal LanOwnerFrame CopyForWire() => (LanOwnerFrame)MemberwiseClone();
         public int Credits, HomeSiteId, Team, RelayTransferRecipients;
         public double ExactCredits, IncomePerSecond, SettledIncome;
         public string OwnerId;
@@ -165,6 +170,8 @@ namespace Spacewars.Runtime
         public byte[] Coverage;
         public KnownBuilding[] Buildings;
         public KnownRelay[] Relays;
+
+        internal LanVisionFrame CopyForWire() => (LanVisionFrame)MemberwiseClone();
 
         internal static LanVisionFrame Project(TeamVisionSnapshot view) => new LanVisionFrame
         {

@@ -20,21 +20,24 @@ public sealed class PlayableEscMenuTests
     void Call(string name)=>typeof(PlayableBootstrap).GetMethod(name,Flags).Invoke(hud,null);
     [SetUp] public void Setup(){host=new GameObject("minimal Esc menu");hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;Set("profile",PlayableProfile.Default);Call("CreateHud");}
     [TearDown] public void Cleanup(){UnityEngine.Object.DestroyImmediate(host);}
-    [TestCase(-1)] [TestCase(0)] [TestCase(1)]
-    public void CommonAndProvingMenusHaveOnlyTheirRequiredActions(int phase)
+    private static readonly int[] MenuPhases = { -1, 0, 1 };
+
+    [UnityTest]
+    public IEnumerator CommonAndProvingMenusHaveOnlyTheirRequiredActions([ValueSource(nameof(MenuPhases))] int phase)
     {
         Set("view",new PlayableSnapshot(PlayableProfile.RequiredProfileId,1,1,7,1,1,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,10000,null,
             Array.Empty<PlayableEntitySnapshot>(),Array.Empty<PlayableBuildingSnapshot>(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,activeProfile:PlayableProfile.Default));
         Set("paused",true);Set("menuPaused",true);
         if(phase>=0){Set("provingGround",new ProvingGroundSetup(PlayableProfile.Default));Set("provingGroundBattle",phase==1);}
         Call("UpdateHud");
+        yield return null;
         var card=Get<VisualElement>("modalCard");
         Assert.IsNull(card.Q("match-lab-identity"));Assert.IsNull(card.Q("menu-copyright"));Assert.IsNull(card.Q("pause-controls"));
         Assert.AreEqual(phase<0?"Пауза":"Полигон",Get<Label>("modalTitle").text);
         var expected=phase<0?new[]{"Продолжить","Начать заново","Настройки","Завершить матч"}:phase==0?
             new[]{"Продолжить","Начать бой","Сбросить","Настройки","Выйти в лабораторию"}:new[]{"Продолжить","К расстановке","Настройки","Выйти в лабораторию"};
         CollectionAssert.AreEqual(expected,card.Query<Button>().ToList().Where(b=>b.style.display.value!=DisplayStyle.None).Select(b=>b.text).ToArray());
-        if(phase==0){Assert.True(Get<Button>("provingStartButton").ClassListContains("orbital-primary"));Assert.AreEqual(FontStyle.Bold,Get<Button>("provingStartButton").style.unityFontStyleAndWeight.value);Assert.False(Get<Button>("resumeButton").ClassListContains("orbital-primary"));}
+        if(phase==0){var actions=card.Query<Button>().ToList().Where(b=>b.style.display.value!=DisplayStyle.None).ToArray();Assert.IsEmpty(actions.Where(b=>b.ClassListContains("orbital-primary")));Assert.AreEqual(1,actions.Count(b=>b.ClassListContains("orbital-focused")));Assert.AreEqual(FontStyle.Bold,Get<Button>("provingStartButton").resolvedStyle.unityFontStyleAndWeight);}
         if(phase>=0){
             Assert.AreEqual(DisplayStyle.None,Get<Label>("creditsLabel").style.display.value,"Campaign HUD must not restore proving credits");
             Get<VisualElement>("top").style.display=Get<VisualElement>("bottom").style.display=DisplayStyle.Flex;

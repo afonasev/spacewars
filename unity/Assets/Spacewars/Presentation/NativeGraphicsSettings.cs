@@ -34,14 +34,14 @@ namespace Spacewars.Presentation
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
                 if (BattleMarkBenchmarkMode.HasValue) return BattleMarkBenchmarkMode.Value;
 #endif
-                return battleMarksMode ??= Mathf.Clamp(PlayerPrefs.GetInt(Key("battleMarksMode"), 3), 0, 3);
+                return battleMarksMode ??= Mathf.Clamp(PlayerPrefs.GetInt(Key("battleMarksMode"), 2), 0, 3);
             }
             set { battleMarksMode = Mathf.Clamp(value, 0, 3); NativePreferenceWriter.SetInt(Key("battleMarksMode"), battleMarksMode.Value); Changed?.Invoke("visual.battleMarks"); }
         }
         internal const string EnhancedMaterialsPath = "visual.enhancedMaterials.enabled";
         public static bool EnhancedMaterialsEnabled
         {
-            get => PlayerPrefs.GetInt(Key("enhancedMaterialsEnabled"), 0) != 0;
+            get => PlayerPrefs.GetInt(Key("enhancedMaterialsEnabled"), 1) != 0;
             set
             {
                 NativePreferenceWriter.SetInt(Key("enhancedMaterialsEnabled"), value ? 1 : 0);

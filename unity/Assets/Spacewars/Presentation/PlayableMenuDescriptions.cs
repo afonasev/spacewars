@@ -26,7 +26,7 @@ namespace Spacewars.Presentation
             string tier=bonus.Tier==DamageBonusTier.Light?"Лёгкий бонус":"Сильный бонус";
             return " · "+ArmourName(bonus.Target)+" +"+N(percent)+"% ("+tier+", "+N(damage)+unit+")";
         }
-        public static bool RallyProducer(PlayableBuildingKind kind)=>kind==PlayableBuildingKind.Factory||kind==PlayableBuildingKind.Hangar;
+        public static bool RallyProducer(PlayableBuildingKind kind)=>PlayableUnitRules.Producer(kind);
         public static string Building(PlayableProfile p,PlayableBuildingKind kind,bool upgraded=false,bool freeEconomy=false,double? maxHealth=null)
         {
             string role=kind switch {
@@ -37,6 +37,7 @@ namespace Spacewars.Presentation
                 PlayableBuildingKind.Outpost=>"Такие посты ставят на спорной территории вдали от штаба. Форпост приносит доход и даёт место под строительство новой базы.",
                 PlayableBuildingKind.Mine=>"За право поставить такую шахту корпорации ведут войны. На захваченном месторождении она добывает сырьё и приносит доход. Запас постепенно истощается, и после его исчерпания доход падает.",
                 PlayableBuildingKind.Factory=>"Сборочные цеха для колоний, которым далеко до верфей снабжения. Выпускают патрульных Исследователей, танки «Вепрь» и ракетные установки «Шквал».",
+                PlayableBuildingKind.ExperimentalWorkshop=>"Производит редкие экспериментальные образцы высокотехнологичного вооружения.",
                 PlayableBuildingKind.Hangar=>"На дальних рубежах ангар заменяет аэродром. Здесь собирают ударные вертолёты «Ястреб» и ремонтные дроны «Скат».",
                 PlayableBuildingKind.Refinery=>"Готовит сырьё к отправке на экспорт. После постройки научного центра завод можно модернизировать, чтобы увеличить доход.",
                 PlayableBuildingKind.RelayTower=>RelayDescription,
@@ -45,7 +46,9 @@ namespace Spacewars.Presentation
             if(freeEconomy&&kind==PlayableBuildingKind.Outpost)role="Закрепляет территорию и открывает площадки для зданий.";
             if(freeEconomy&&(kind==PlayableBuildingKind.Mine||kind==PlayableBuildingKind.Refinery))role="На полигоне действия бесплатны; экономика отключена.";
             double income=kind==PlayableBuildingKind.Refinery&&upgraded?p.RefineryUpgradedIncome:TerritoryRules.Income(p,kind);
-            return OfflinePadWorldActions.Name(kind)+"\n"+role+"\n\n"+
+            string name=kind==PlayableBuildingKind.ScientificCenter&&upgraded
+                ?PlayableResearchRules.UpgradedCenterName:OfflinePadWorldActions.Name(kind);
+            return name+"\n"+role+"\n\n"+
                 (!freeEconomy&&income>0?"Доход: +"+N(income)+" кредитов каждые "+N(p.IncomePeriodSeconds)+" с\n":"")+
                 "Здоровье: "+N(maxHealth??PlayableStatRounding.MaximumHealth(p,TerritoryRules.Health(p,kind)))+HealthArmour(p,TargetArmour.Structure)+"\n"+(freeEconomy?"Бесплатно":"Стоимость: "+N(TerritoryRules.Cost(p,kind))+" кредитов")+"\nПостройка: "+N(freeEconomy?p.ProvingGroundActionSeconds:TerritoryRules.Duration(p,kind))+" с";
         }
@@ -238,8 +241,7 @@ namespace Spacewars.Presentation
             }
             return OfflinePadWorldActions.Name(kind)+"\n"+role+"\n\nЗдоровье: "+(entity==null?N(health):N(PlayableStatRounding.DisplayHealth(entity.ExactHealth??entity.Health))+" / "+N(health))+
                 HealthArmour(p,PlayableUnitRules.Armour(kind))+"\n"+weaponStats+"\nСкорость: "+N(PlayableUnitRules.Speed(p,kind,chassis))+" м/с\nОбзор: "+N(PlayableUnitRules.Vision(p,kind))+" м"+
-                "\n\n"+(freeEconomy?"Бесплатно":"Стоимость: "+N(PlayableUnitRules.Cost(p,kind))+" кредитов")+"\nПроизводство: "+N(freeEconomy?p.ProvingGroundActionSeconds:PlayableUnitRules.Duration(p,kind))+" с\nМесто в армии: "+N(PlayableUnitRules.Population(p,kind))+
-                (kind==PlayableEntityKind.Leviathan?"\nТребование: Ангар Т3":"");
+                "\n\n"+(freeEconomy?"Бесплатно":"Стоимость: "+N(PlayableUnitRules.Cost(p,kind))+" кредитов")+"\nПроизводство: "+N(freeEconomy?p.ProvingGroundActionSeconds:PlayableUnitRules.Duration(p,kind))+" с\nМесто в армии: "+N(PlayableUnitRules.Population(p,kind));
         }
     }
 }

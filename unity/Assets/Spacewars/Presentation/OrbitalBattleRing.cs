@@ -375,7 +375,7 @@ namespace Spacewars.Presentation
                     b.Title.style.top=stackTop+iconHeight+2;b.Title.style.height=titleHeight;
                     b.Price.style.top=stackTop+iconHeight+titleHeight+4;b.Price.style.height=priceHeight;
                 }
-                bool group=contextGlyph=="army"&&int.TryParse(a.Sector.Id,out int groupIndex)&&groupIndex>=1&&groupIndex<=9;b.Icon.style.display=group?DisplayStyle.None:DisplayStyle.Flex;string label=SingleDisc?a.Label.Replace("Построить: ","Построить\n"):group?a.Sector.Id:ShortName(a);b.Title.text=label;b.Title.style.display=portrait&&inputMode!="baseWheel"?DisplayStyle.None:DisplayStyle.Flex;b.Price.text=a.Price.HasValue?a.Price.Value.ToString("0"):a.Progress.HasValue?((int)(a.Progress.Value*100))+"%":"";
+                bool group=contextGlyph=="army"&&int.TryParse(a.Sector.Id,out int groupIndex)&&groupIndex>=1&&groupIndex<=9;b.Icon.style.display=group?DisplayStyle.None:DisplayStyle.Flex;string label=SingleDisc?a.Label.Replace("Построить: ","Построить\n"):group?a.Sector.Id:ShortName(a);b.Title.text=label;b.Title.style.display=portrait&&inputMode!="baseWheel"?DisplayStyle.None:DisplayStyle.Flex;b.Price.text=a.Price.HasValue?a.PriceText:a.Progress.HasValue?((int)(a.Progress.Value*100))+"%":"";
                 if(group)
                 {
                     int count=a.Presentation?.Count??0;
@@ -604,7 +604,7 @@ namespace Spacewars.Presentation
                 void Petal()=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,size*OuterRatio,cardProfile.sectorGap,cardProfile.petalCorner);
                 bool reversing=a.Repeat&&a.Sector.Id==buildingX?.RepeatSector&&repeatCancel>0;
                 bool repeatFill=a.Repeat&&!reversing;
-                Color fill=SectorFill(a);
+                Color fill=repeatFill?OrbitalTheme.RepeatFill:SectorFill(a);
                 OpticalSurface(p,fill,t=>RadialPetalGeometry.Path(p,c,start,end,size*InnerRatio,Mathf.Lerp(size*InnerRatio,size*OuterRatio,t),cardProfile.sectorGap,cardProfile.petalCorner),repeatFill);
                 OpticalEdge(p,Petal,active);
                 float rim=size*OuterRatio-cardProfile.opticalEdgeInset;

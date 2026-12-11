@@ -13,9 +13,11 @@ namespace Spacewars.Presentation
         private static readonly string[] Titles = { "Поле", "Здания", "Группы", "Карта", "Клавиатура и мышь" };
         private static readonly string[] Images = { "field-events-up", "buildings", "groups", "map", "keyboard" };
 
-        public static VisualElement Open(VisualElement root, NativeMenuNavigation navigation, Action closed)
+        public static VisualElement Open(VisualElement root, NativeMenuNavigation navigation, Action closed,bool inMatch=false)
         {
             var page = OrbitalTheme.Screen(root, "controls-help");
+            page.AddToClassList(inMatch?"controls-help-in-match":"controls-help-command-post");
+            if(!inMatch)CommandPostBackdrop.Apply(page,.24f);
             var card = OrbitalTheme.Card(page);
             card.style.width = 1200;
             card.style.maxWidth = Length.Percent(96);

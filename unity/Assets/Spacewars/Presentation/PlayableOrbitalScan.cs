@@ -36,16 +36,23 @@ namespace Spacewars.Presentation
         private void BeginMineTarget(bool pad)=>BeginOrbitalTarget(pad,2);
         private bool CancelScanTarget()
         {
-            if(!scanTargeting)return false;ReturnReinforcementPayment();abilityTargetFailure=null;abilityCompletionUntil=0;scanTargeting=false;scanPendingSequence=-1;scanAppliedTick=-1;notice="";
+            if(!scanTargeting)return false;
+            ReturnReinforcementPayment();
+            ClearScanTarget();
+            return true;
+        }
+        private void ClearScanTarget()
+        {
+            abilityTargetFailure=null;abilityCompletionUntil=0;scanTargeting=false;scanPendingSequence=-1;scanAppliedTick=-1;notice="";
             confirmedMatrixCenter=null;
             if(abilityTargetReason!=null)abilityTargetReason.style.display=DisplayStyle.None;
             compactMap?.SetScanPreview(null,0);tacticalMap?.SetScanPreview(null,0);
             world?.HideReinforcementPreviewModels();
-            compactMap?.SetReinforcementPreview(null,default,0,false);tacticalMap?.SetReinforcementPreview(null,default,0,false);return true;
+            compactMap?.SetReinforcementPreview(null,default,0,false);tacticalMap?.SetReinforcementPreview(null,default,0,false);
         }
         private bool ScanPointer(Vector2 at,bool left,bool down,bool alt)
         {
-            if(!scanTargeting)return false;
+            if(!scanTargeting||orbitalOpen)return false;
             if(scanTargetPad)return true;
             if(down){if(!left)CancelScanTarget();else if(MapAt(at)!=3&&(MapAt(at)>0||!OverUi(at)))ConfirmOrbitalTarget(MapAt(at)>0?MapGround(MapAt(at),at):Ground(at),MapAt(at)==2,MapAt(at)==0?Pick(at,false):0);}
             return true;
@@ -83,6 +90,7 @@ namespace Spacewars.Presentation
         private void ObserveScanReceipts(IEnumerable<PlayableCommandReceipt> receipts)
         {
             ObserveReinforcementReceipts(receipts);
+            ObserveOrbitalReplacementReceipts(receipts);
             if(scanPendingSequence<0)return;
             var receipt=receipts.FirstOrDefault(r=>r.Sequence==scanPendingSequence&&r.OwnerId==LocalOwnerId);if(receipt==null)return;
             if(receipt.Status!=PlayableCommandStatus.Applied){

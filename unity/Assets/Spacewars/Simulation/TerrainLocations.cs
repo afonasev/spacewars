@@ -20,6 +20,7 @@ namespace Spacewars.Simulation
     }
     // Provider compiler over the SAME authored support objects. The provider declares
     // ownership precedence and region connections; height never selects an identity.
+    // These maps serve concurrent path queries through their shared TerrainLocations.
     internal interface INavArrivalPointTerrain
     {
         TerrainLocations ArrivalLocations {get;}

@@ -145,7 +145,7 @@ namespace Spacewars.Runtime
             PlayableAiOpening.BlindRush=>"План: ранняя атака",
             PlayableAiOpening.ExplorerAllIn=>"План: ранняя атака",
             PlayableAiOpening.DoubleMineExplorerRush=>"План: экономика",
-            PlayableAiOpening.FastTech=>"План: быстрый Т2",
+            PlayableAiOpening.FastTech=>"План: ранний научный центр",
             PlayableAiOpening.Air=>"План: авиация",
             _=>throw new ArgumentOutOfRangeException(nameof(opening))
         };

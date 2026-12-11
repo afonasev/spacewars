@@ -173,6 +173,8 @@ namespace Spacewars.Runtime
         internal long SentBytes { get; private set; }
         internal long ReceivedBytes { get; private set; }
 
+        public bool CanQueueFrame => !Closed && newestFrame == null;
+
         public bool TrySend(byte[] message, bool replaceable = false)
         {
             if (Closed || message == null || message.Length == 0 || message.Length > LanRoomConnection.MaxMessageBytes)

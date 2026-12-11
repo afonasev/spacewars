@@ -17,7 +17,7 @@ namespace Spacewars.Presentation
             if(controller&&button!="LS")
             {
                 var glyph=new NativeControllerGlyph(button,()=>pad,false);glyph.style.position=Position.Absolute;glyph.style.left=glyph.style.top=3;glyph.style.marginRight=0;badge.Add(glyph);
-                if(hold)badge.generateVisualContent+=ctx=>{var p=ctx.painter2D;p.strokeColor=holdColor??OrbitalTheme.Amber;p.lineWidth=1.5f;p.BeginPath();p.Arc(new Vector2(17,17),16,-70,230);p.Stroke();};
+                if(hold)badge.generateVisualContent+=ctx=>DrawHoldArc(ctx, 34, holdColor??OrbitalTheme.Amber);
             }
             else if(!controller && button is "Мышь" or "ЛКМ" or "ПКМ")
             {
@@ -34,6 +34,17 @@ namespace Spacewars.Presentation
             }
             var text=Label("radial-hint",caption,profile.textSize);text.style.flexShrink=1;text.style.minWidth=0;text.style.whiteSpace=WhiteSpace.Normal;text.style.unityFontStyleAndWeight=bold?FontStyle.Bold:FontStyle.Normal;Add(text);
         }
+        internal static void DrawHoldArc(MeshGenerationContext context, float size, Color color)
+        {
+            var painter = context.painter2D;
+            float center = size / 2;
+            painter.strokeColor = color;
+            painter.lineWidth = 1.5f;
+            painter.BeginPath();
+            painter.Arc(new Vector2(center, center), center - 1, -70, 230);
+            painter.Stroke();
+        }
+
         static Label Label(string name,string value,float size)
         {
             var label=new Label(value){name=name,pickingMode=PickingMode.Ignore};label.style.fontSize=size;label.style.color=OrbitalTheme.Ink;

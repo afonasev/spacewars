@@ -43,6 +43,209 @@ public sealed class NativeMainMenuTests
         }
         finally{panel.targetTexture=null;texture.Release();UnityEngine.Object.Destroy(texture);}
     }
+    [UnityTest]
+    public IEnumerator CommandPostEntranceRunsOnceAndReturnsParked()
+    {
+        CommandPostBackdrop.BeginSession();
+        var host = new GameObject("command post entrance");
+        GameObject returned = null;
+        try
+        {
+            var menu = host.AddComponent<NativeMainMenu>();
+            menu.Replays = menu.LoadMatch = menu.Network = () => {};
+            yield return null;
+            var scout = menu.ScreenRoot.Q<Image>("Scout");
+            Assert.That(scout.image, Is.Not.Null);
+            Assert.That(scout.style.translate.value.x.value, Is.GreaterThan(350));
+            Assert.That(menu.ScreenRoot.Q<Button>("main-play").enabledSelf, Is.True);
+
+            string evidence = Environment.GetEnvironmentVariable("COMMAND_POST_CAPTURE");
+            if (!string.IsNullOrEmpty(evidence))
+                yield return RecordCommandPost(menu, evidence);
+            else
+                yield return new WaitForSecondsRealtime(4.0f);
+
+            Assert.That(scout.style.translate.value.x.value, Is.Zero.Within(.01));
+            float idle = scout.style.translate.value.y.value;
+            bool moved = false;
+            for (int i = 0; i < 12; i++)
+            {
+                yield return null;
+                float y = scout.style.translate.value.y.value;
+                Assert.That(Mathf.Abs(y), Is.LessThanOrEqualTo(.15f));
+                moved |= Mathf.Abs(idle - y) > .02f;
+            }
+            Assert.That(moved, Is.True, "Parked engine idles.");
+            menu.Navigation.ActivateElement(menu.ScreenRoot.Q<Button>("main-settings"));
+            yield return null;
+            Assert.That(menu.ScreenRoot.style.display.value, Is.EqualTo(DisplayStyle.None));
+            menu.RestoreFocus();
+            Assert.That(scout.style.translate.value.x.value, Is.Zero.Within(.01));
+            UnityEngine.Object.DestroyImmediate(host);
+            returned = new GameObject("return from match");
+            var next = returned.AddComponent<NativeMainMenu>();
+            yield return null;
+            Assert.That(next.ScreenRoot.Q<Image>("Scout").style.translate.value.x.value, Is.Zero.Within(.01));
+        }
+        finally
+        {
+            if (host) UnityEngine.Object.DestroyImmediate(host);
+            if (returned) UnityEngine.Object.DestroyImmediate(returned);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator RollingTyresStopAndFloodlightsFollowIndependentWorldSweeps()
+    {
+        CommandPostBackdrop.BeginSession();
+        var host = new GameObject("command post running gear and lighting");
+        try
+        {
+            var menu = host.AddComponent<NativeMainMenu>();
+            yield return null;
+            yield return null;
+            var scene = menu.ScreenRoot.Q<CommandPostBackdrop>();
+            var wheel = scene.Q<Image>("ScoutTyres");
+            var hull = scene.Q<Image>("Scout");
+            var lamps = scene.Q<CommandPostWorkLights>();
+            Assert.That(wheel.image && lamps.image);
+            var firstPhase = wheel.uv;
+            var leftFrames = new System.Collections.Generic.HashSet<Quaternion>();
+            var rightFrames = new System.Collections.Generic.HashSet<Quaternion>();
+            bool turned = false, separateSuspension = false, independent = false;
+            for (int i = 0; i < 64; i++)
+            {
+                scene.Advance(.125f);
+                leftFrames.Add(lamps.Rotation(0));
+                rightFrames.Add(lamps.Rotation(1));
+                independent |= Mathf.Abs(Mathf.DeltaAngle(0, lamps.Rotation(0).eulerAngles.y)) != Mathf.Abs(Mathf.DeltaAngle(0, lamps.Rotation(1).eulerAngles.y));
+                turned |= wheel.uv != firstPhase;
+                separateSuspension |= Mathf.Abs(hull.style.rotate.value.angle.value) > .3f;
+            }
+            Assert.That(turned && separateSuspension && independent, Is.True);
+            Assert.That(leftFrames.Count, Is.GreaterThan(6));
+            Assert.That(rightFrames.Count, Is.GreaterThan(6));
+            var parked = wheel.uv;
+            var ground = wheel.style.translate.value;
+            var panes = scene.Query<Image>("WindowShadows").ToList();
+            Assert.That(panes.Count, Is.EqualTo(3));
+            Assert.That(panes[0].style.opacity.value, Is.EqualTo(1).Within(.01));
+            scene.Advance(6);
+            Assert.That(panes[0].style.opacity.value, Is.Zero.Within(.01));
+            Assert.That(wheel.uv, Is.EqualTo(parked));
+            Assert.That(wheel.style.translate.value, Is.EqualTo(ground));
+        }
+        finally { UnityEngine.Object.DestroyImmediate(host); }
+    }
+
+    [UnityTest]
+    public IEnumerator WorkLightLayerKeepsClearSkyAndFiltersTheOpaqueHeads()
+    {
+        var host = new GameObject("command post light coverage");
+        Texture2D pixels = null;
+        var previous = RenderTexture.active;
+        try
+        {
+            var menu = host.AddComponent<NativeMainMenu>();
+            yield return null;
+            yield return null;
+            var lamps = menu.ScreenRoot.Q<CommandPostWorkLights>();
+            lamps.Present(0);
+            var layer = (RenderTexture)lamps.image;
+            // Roof-height strip, including clear sky on either side of the left fixture.
+            var strip = new Rect(205, 275, 110, 75);
+            pixels = new Texture2D((int)strip.width, (int)strip.height, TextureFormat.RGBA32, false);
+            RenderTexture.active = layer;
+            pixels.ReadPixels(strip, 0, 0);
+            pixels.Apply();
+            var colours = pixels.GetPixels32();
+            Assert.That(System.Array.Exists(colours, p => p.a == 0), "Sky must show through");
+            Assert.That(System.Array.Exists(colours, p => p.a == 255), "The lamp head must be visible");
+            Assert.That(System.Array.Exists(colours, p => p.a > 32 && p.a < 224), "Filter silhouette coverage");
+        }
+        finally
+        {
+            RenderTexture.active = previous;
+            if (pixels) UnityEngine.Object.DestroyImmediate(pixels);
+            UnityEngine.Object.DestroyImmediate(host);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator ParkedChassisHasOnlySubpixelIdleFromTheFirstStoppedFrame()
+    {
+        CommandPostBackdrop.BeginSession();
+        var host = new GameObject("scout settling");
+        try
+        {
+            var menu = host.AddComponent<NativeMainMenu>();
+            yield return null;
+            yield return null;
+            var scene = menu.ScreenRoot.Q<CommandPostBackdrop>();
+            var hull = scene.Q<Image>("Scout");
+            int parked = 0;
+            float peak = 0;
+            for (int i = 0; i < 540; i++)
+            {
+                scene.Advance(1f / 60);
+                var offset = hull.style.translate.value;
+                if (offset.x.value > .005f) continue;
+                peak = Mathf.Max(peak, Mathf.Abs(offset.y.value));
+                Assert.That(Mathf.Abs(hull.style.rotate.value.angle.value), Is.LessThan(.012f));
+                parked++;
+            }
+            Assert.That(parked, Is.GreaterThan(300));
+            Assert.That(peak, Is.InRange(.08f,.15f));
+        }
+        finally { UnityEngine.Object.DestroyImmediate(host); }
+    }
+
+    private static IEnumerator RecordCommandPost(NativeMainMenu menu, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var panel = menu.GetComponent<UIDocument>().panelSettings;
+        var target = RenderTexture.GetTemporary(1280, 800, 24);
+        var oldTarget = panel.targetTexture;
+        var frame = new Texture2D(1280, 800, TextureFormat.RGB24, false);
+        try
+        {
+            panel.targetTexture = target;
+            yield return null;
+            yield return null;
+            double start = Time.realtimeSinceStartupAsDouble;
+            // Keep presentation timestamps so a slow editor frame cannot speed up the evidence.
+            using var timestamps = new StreamWriter(Path.Combine(folder, "frames.tsv"));
+            int index = 0;
+            double next = 0;
+            while (next < 15)
+            {
+                double time = Time.realtimeSinceStartupAsDouble - start;
+                if (time >= next)
+                {
+                    var previous = RenderTexture.active;
+                    try
+                    {
+                        RenderTexture.active = target;
+                        frame.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+                        frame.Apply();
+                    }
+                    finally { RenderTexture.active = previous; }
+                    string name = $"frame-{index++:D4}.jpg";
+                    File.WriteAllBytes(Path.Combine(folder, name), frame.EncodeToJPG(90));
+                    timestamps.WriteLine(FormattableString.Invariant($"{time:F4}\t{name}"));
+                    next = time + 1.0 / 30;
+                }
+                yield return null;
+            }
+        }
+        finally
+        {
+            panel.targetTexture = oldTarget;
+            RenderTexture.ReleaseTemporary(target);
+            UnityEngine.Object.Destroy(frame);
+        }
+    }
+
     [UnityTest] public IEnumerator ReleaseFooterRemainsReadableInStandardAndCompactWindows()
     {
         var saved=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT");Environment.SetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT",null);

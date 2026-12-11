@@ -43,8 +43,8 @@ namespace Spacewars.Presentation
                 foreach(var deck in mirror.Bridges)if(deck.Contains(p))return GroundTrailSurfaceKind.Hard;
                 return PlayableWorld.MirrorDistrictAt(mirror,p).a>=.5f?GroundTrailSurfaceKind.Hard:GroundTrailSurfaceKind.Sand;
             }
-            if(map is ThermalRiftMap){
-                if(PlayableWorld.ThermalRoadAt(p))return GroundTrailSurfaceKind.Hard;
+            if(map is ThermalRiftMap rift){
+                if(PlayableWorld.ThermalRoadAt(rift,p))return GroundTrailSurfaceKind.Hard;
                 return PlayableWorld.OnThawedSoil(p)?GroundTrailSurfaceKind.Soil:GroundTrailSurfaceKind.Snow;
             }
             if(map is WhiteMeridianMap)return GroundTrailSurfaceKind.Salt;

@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'tools/**'
+      - 'services/native-internet/**'
       - 'Makefile'
       - 'native/recast/**'
       - 'unity/Assets/Spacewars/Plugins/**'
@@ -45,6 +46,12 @@ jobs:
           PYTHONPATH: tools
           SELECTED_TESTS: ${{ steps.selection.outputs.modules }}
         run: python3 -m unittest $SELECTED_TESTS
+      - name: Run internet service tests
+        if: steps.selection.outputs.internet_service == 'true'
+        run: python3 -m unittest discover -s services/native-internet -v
+      - name: Run telemetry service tests
+        if: steps.selection.outputs.telemetry_service == 'true'
+        run: python3 -m unittest discover -s tools/telemetry -v
       - uses: actions/setup-dotnet@v6
         if: steps.selection.outputs.decision_lab == 'true'
         with:

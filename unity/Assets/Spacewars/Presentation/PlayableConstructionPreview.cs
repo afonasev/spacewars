@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -79,10 +80,11 @@ namespace Spacewars.Presentation
             colour.a=.55f;footprintMaterial.SetColor("_Tint",colour);
             previewRoot=new GameObject("Construction preview "+kind);previewRoot.transform.SetParent(root,false);
             string key=BuildingKey(kind.ToString(),false);
-            var model=UnityEngine.Object.Instantiate(ModelPrefab(key),previewRoot.transform,false);
+            var model=kind==PlayableBuildingKind.ExperimentalWorkshop?ExperimentalPrinterPresentation.Create(previewRoot.transform,colour).gameObject:
+                UnityEngine.Object.Instantiate(ModelPrefab(key),previewRoot.transform,false);
             var point=pad.Root.transform.position;
-            model.transform.SetPositionAndRotation(point+Vector3.up*ApronArt.apronHeight,kind==PlayableBuildingKind.Factory
-                ? Quaternion.Euler(0,90-(float)TerritoryRules.BuildingHeading*Mathf.Rad2Deg,0)
+            model.transform.SetPositionAndRotation(point+Vector3.up*ApronArt.apronHeight,(kind==PlayableBuildingKind.Factory||kind==PlayableBuildingKind.ExperimentalWorkshop)
+                ? Quaternion.Euler(0,90-(float)(kind==PlayableBuildingKind.ExperimentalWorkshop?pad.Site.Slots.First(s=>s.Id==pad.Slot).Heading:TerritoryRules.BuildingHeading)*Mathf.Rad2Deg,0)
                 : SiteFacing(point,camera,kind==PlayableBuildingKind.Mine));
             model.transform.localScale=Vector3.one*(float)BuildingScale(key);
             foreach(var collider in model.GetComponentsInChildren<Collider>(true))collider.enabled=false;

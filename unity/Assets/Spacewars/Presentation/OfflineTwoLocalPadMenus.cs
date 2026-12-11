@@ -37,7 +37,7 @@ namespace Spacewars.Presentation
             if(gestures.Mode=="buildingWheel")return v.Anchor!=0?OfflinePadWorldActions.Building(v.View,profile,v.Anchor):OfflinePadWorldActions.Build(v.View,profile,v.Site,v.Slot);
             return Array.Empty<OfflinePadAction>();
         }
-        private int[] padGroupAwaitingFocus;
+        private readonly PadGroupCameraPan padGroupCamera = new PadGroupCameraPan();
 
         private bool PadMenuIntent(OfflinePadIntent intent,OfflinePadAction[] actions,Viewport v)
         {
@@ -54,23 +54,23 @@ namespace Spacewars.Presentation
                 }
                 return true;
             }
-            if(intent.Kind=="focusCycledGroup")
+            if(intent.Kind=="cycleGroup"||intent.Kind=="recallGroup")
             {
-                var ids=padGroupAwaitingFocus;padGroupAwaitingFocus=null;
-                if(ids!=null&&v.Selection.SetEquals(ids))
-                {
-                    var point=OfflinePadGroups.Focus(ids,PadUnits(1),v.CameraState.X,v.CameraState.Z,padProfile.controlGroupFocusRadius);
-                    if(point.HasValue){Focus(1,new NavPoint(point.Value.X,point.Value.Z));v.Cursor=Center(1);}
-                }
+                var units=PadUnits(1);
+                var selected=intent.Kind=="cycleGroup"?v.Groups.Cycle(units,v.Selection):int.TryParse(intent.Id,out var slot)?v.Groups.Recall(slot,units):null;
+                if(selected==null)return true;
+                session.RecordHumanAction(session.Seats[1].Id);
+                v.Selection.Clear();
+                foreach(var id in selected)v.Selection.Add(id);
+                SelectionMarkerEvent(1);
+                padGroupCamera.Cancel();
+                var point=OfflinePadGroups.Focus(selected,units,v.CameraState.X,v.CameraState.Z,padProfile.controlGroupFocusRadius);
+                if(point.HasValue)
+                    padGroupCamera.Start(v.Camera,new Vector3((float)v.CameraState.X,0,(float)v.CameraState.Z),
+                        new Vector3((float)(point.Value.X-v.CameraState.X),0,(float)(point.Value.Z-v.CameraState.Z)));
                 return true;
             }
-            if(intent.Kind=="cycleGroup"||intent.Kind=="recallGroup"){
-                var selected=intent.Kind=="cycleGroup"?v.Groups.Cycle(PadUnits(1),v.Selection):int.TryParse(intent.Id,out var slot)?v.Groups.Recall(slot,PadUnits(1)):null;
-                padGroupAwaitingFocus=intent.Kind=="cycleGroup"?selected:null;
-                if(selected!=null){session.RecordHumanAction(session.Seats[1].Id);v.Selection.Clear();foreach(var id in selected)v.Selection.Add(id);SelectionMarkerEvent(1);}
-                return true;
-            }
-            if(intent.Kind=="selectAllArmy"){padGroupAwaitingFocus=null;session.RecordHumanAction(session.Seats[1].Id);v.Selection.Clear();v.Anchor=v.Site=v.Slot=v.Parent=0;v.Groups.ClearActive();foreach(var unit in v.View.Entities.Where(e=>e.Owner==v.View.Owner))v.Selection.Add(unit.Id);SelectionMarkerEvent(1);return true;}
+            if(intent.Kind=="selectAllArmy"){session.RecordHumanAction(session.Seats[1].Id);v.Selection.Clear();v.Anchor=v.Site=v.Slot=v.Parent=0;v.Groups.ClearActive();foreach(var unit in v.View.Entities.Where(e=>e.Owner==v.View.Owner))v.Selection.Add(unit.Id);SelectionMarkerEvent(1);return true;}
             if(intent.Kind=="cycleBase"||intent.Kind=="selectBase"){
                 var point=intent.Kind=="cycleBase"?v.Groups.CycleBase(PadBases(v),v.OriginalHq):actions.FirstOrDefault(a=>a.Sector.Id==intent.Id&&a.Sector.Enabled)?.Point is NavPoint p?new OfflinePadBase(0,p.X,p.Z):(OfflinePadBase?)null;
                 if(point.HasValue){Focus(1,new NavPoint(point.Value.X,point.Value.Z));v.Cursor=new NavPoint(point.Value.X,point.Value.Z);}return true;

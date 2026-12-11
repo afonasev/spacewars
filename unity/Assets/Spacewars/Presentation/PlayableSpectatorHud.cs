@@ -57,7 +57,7 @@ namespace Spacewars.Presentation
                 var packet = LanGuest.ObserverFrame;
                 if (packet == null) return;
                 if (spectatorFrame?.Overview.Sequence != packet.Overview.Sequence)
-                    spectatorFrame = new PlayableSpectatorFrame(packet.Materialize(profile, lanParticipants), spectatorFrame);
+                    spectatorFrame = new PlayableSpectatorFrame(LanGuest.PreparedObserver ?? packet.Materialize(profile, lanParticipants), spectatorFrame);
                 view = spectatorFrame.Perspective(spectatorPerspective);
                 ValidateInspection();
                 return;
@@ -280,7 +280,7 @@ namespace Spacewars.Presentation
             foreach(var building in buildings)
             {
                 var state=building.PrivateState;
-                var name=BuildingName(building.Kind);
+                var name=BuildingDisplayName(building);
                 if(building.Phase==ConstructionPhase.Constructing)
                     work.Add((OrbitalPrecision.BuildingGlyph(building.Kind),name,building.Progress,null,false));
                 if(state==null)continue;

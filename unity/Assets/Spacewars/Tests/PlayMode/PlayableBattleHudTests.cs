@@ -53,6 +53,38 @@ public sealed class PlayableBattleHudTests
         Assert.False(factory.enabledSelf);
         Assert.That(factory.tooltip,Does.Contain("Недостаточно кредитов"));
     }
+    [Test] public void WorkshopConstructionCardShowsPortraitAndEveryMissingRequirement()
+    {
+        var profile=PlayableProfile.Default;
+        var site=new TerritorySite(7,PlayableBuildingKind.Headquarters,default,profile);
+        var owned=new TerritorySiteSnapshot(site,PlayableOwner.Player,PlayableOwner.Player,1,false,42,true);
+        var headquarters=new PlayableBuildingSnapshot(42,PlayableOwner.Player,PlayableBuildingKind.Headquarters,default,500,1,0,0,default);
+        var view=new PlayableSnapshot(profile.ProfileId,profile.Revision,1,7,1,1,RuntimeStatus.Running,false,
+            PlayableMatchOutcome.Playing,399,null,Array.Empty<PlayableEntitySnapshot>(),new[]{headquarters},
+            Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,sites:new[]{owned});
+        var action=OfflinePadWorldActions.Build(view,profile,site.Id,site.Slots[0].Id)
+            .Single(option=>option.ConstructionPreview==PlayableBuildingKind.ExperimentalWorkshop);
+        Assert.IsNull(action.Command);
+        Assert.That(action.Presentation.Note,Does.Contain("Нужен свой готовый улучшенный научный центр").And.Contain("Не хватает 1 кредита"));
+        Assert.AreEqual("Экспериментальный цех",action.Presentation.Title);
+        Assert.AreEqual("Производит редкие экспериментальные образцы высокотехнологичного вооружения.",action.Presentation.Description);
+        Assert.NotNull(DockArtwork.TextureFor(action.Presentation.Artwork));
+    }
+
+    [TestCase(false,"Научный центр")]
+    [TestCase(true,"Улучшенный научный центр")]
+    public void ScientificCenterTooltipNamesTheActualBuilding(bool upgraded,string expected)
+    {
+        var science=new PlayableBuildingSnapshot(8,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,
+            default,250,1,0,0,default,scientificCenterUpgraded:upgraded);
+        Set("view",Snapshot(buildings:new[]{science}));
+        Get<HashSet<int>>("selection").Add(science.Id);
+        Call("UpdateHud");
+
+        Assert.AreEqual(expected.ToUpperInvariant(),Get<Label>("selectionLabel").text);
+        StringAssert.StartsWith(expected+"\n",Get<VisualElement>("dockIdentity").tooltip);
+    }
+
     [UnityTest] public IEnumerator HoldFeedbackDoesNotPaintQuickTapsInEitherRing()
     {
         var root=Get<VisualElement>("root");var panel=host.GetComponent<UIDocument>().panelSettings;
@@ -173,10 +205,13 @@ public sealed class PlayableBattleHudTests
         var button=Get<Button>("hudFocusButton");button.Focus();
         Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>("armyComposition").style.display.value);
         var counts=Get<Label[]>("armyCounts");Assert.AreEqual("1",counts[0].text);Assert.AreEqual("1",counts[1].text);Assert.AreEqual(DisplayStyle.None,counts[2].style.display.value);
-        Assert.AreEqual("4 / 100",button.text);Assert.AreEqual(1,Get<VisualElement>("selectionRoster").childCount);
+        Assert.AreEqual("4 / 100",button.text);
+        Assert.AreEqual(1,Get<PlayableEntitySnapshot[]>("selectionDockUnits").Single().Id);
+        Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("selectionRoster").style.display.value);
         Set("view",Snapshot(new[]{new PlayableEntitySnapshot(4,PlayableOwner.Player,PlayableEntityKind.Hawk,default,100,false,0,0,0)}));Call("UpdateHud");
-        CollectionAssert.AreEqual(new[]{"0","0","0","1"},counts.Select(label=>label.text));
-        CollectionAssert.AreEqual(new[]{DisplayStyle.None,DisplayStyle.None,DisplayStyle.None,DisplayStyle.Flex},counts.Select(label=>label.style.display.value));
+        var visible=counts.Where(label=>label.style.display.value==DisplayStyle.Flex).ToArray();
+        CollectionAssert.AreEqual(new[]{"hawk"},visible.Select(label=>label.Q<OrbitalGlyph>().Kind));
+        CollectionAssert.AreEqual(new[]{"1"},visible.Select(label=>label.text));
         Set("view",Snapshot(Array.Empty<PlayableEntitySnapshot>()));Call("UpdateHud");Assert.True(counts.All(label=>label.style.display.value==DisplayStyle.None),"No army leaves no icon slots.");
         Get<VisualElement>("root").Focus();Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("armyComposition").style.display.value);
     }
@@ -210,22 +245,26 @@ public sealed class PlayableBattleHudTests
         Set("view",Snapshot(new[]{new PlayableEntitySnapshot(1,PlayableOwner.Player,PlayableEntityKind.Tank,default,100,false,0,0,0),new PlayableEntitySnapshot(2,PlayableOwner.Enemy,PlayableEntityKind.Explorer,default,100,false,0,0,0)}));
         var layerOrder=Get<VisualElement>("root").Children().ToArray();
         Call("ToggleMap");Call("ShowArmyComposition",false);Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>("armyComposition").style.display.value);
-        var counts=Get<Label[]>("armyCounts");CollectionAssert.AreEqual(new[]{"0","1","0","0"},counts.Select(label=>label.text));CollectionAssert.AreEqual(new[]{DisplayStyle.None,DisplayStyle.Flex,DisplayStyle.None,DisplayStyle.None},counts.Select(label=>label.style.display.value));
+        var counts=Get<Label[]>("armyCounts");
+        var visible=counts.Where(label=>label.style.display.value==DisplayStyle.Flex).ToArray();
+        CollectionAssert.AreEqual(new[]{"tankHybrid"},visible.Select(label=>label.Q<OrbitalGlyph>().Kind));
+        CollectionAssert.AreEqual(new[]{"1"},visible.Select(label=>label.text));
         Call("CloseMap");CollectionAssert.AreEqual(layerOrder,Get<VisualElement>("root").Children().ToArray(),"Closing restores the ordinary HUD/modal layer order.");Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("armyComposition").style.display.value);Assert.AreEqual(DisplayStyle.None,counts[0].style.display.value);
         Get<Button>("hudFocusButton").Focus();Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>("armyComposition").style.display.value);Get<VisualElement>("root").Focus();Assert.AreEqual(DisplayStyle.None,Get<VisualElement>("armyComposition").style.display.value);
     }
     [TestCase(false)]
     [TestCase(true)]
-    public void HangarOffersCruiserPurchaseAndRepeatAtTierThree(bool upgraded)
+    public void WorkshopOffersCruiserPurchaseAndRepeatAtTierThree(bool upgraded)
     {
-        var hangar=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Hangar,default,250,1,0,0,default);
+        var workshop=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.ExperimentalWorkshop,default,400,1,0,0,default);
         var science=new PlayableBuildingSnapshot(8,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,default,250,1,0,0,default,scientificCenterUpgraded:upgraded);
-        Set("view",Snapshot(buildings:new[]{hangar,science}));
-        Get<HashSet<int>>("selection").Add(hangar.Id);
+        Set("view",Snapshot(buildings:new[]{workshop,science}));
+        Get<HashSet<int>>("selection").Add(workshop.Id);
         Call("UpdateHud");
         var action=Get<OfflinePadAction[]>("battleActions").Single(a=>a.ProductionUnit==PlayableEntityKind.Leviathan);
         Assert.AreEqual(upgraded, action.Command!=null);
         Assert.AreEqual(upgraded, action.HoldCommand!=null);
+        if(!upgraded)StringAssert.Contains(PlayableUnitRules.WorkshopRequirement,action.Presentation.Note);
         if(upgraded)
         {
             Assert.AreEqual(PlayableCommandKind.QueueLeviathan,action.Command.Kind);
@@ -233,11 +272,33 @@ public sealed class PlayableBattleHudTests
         }
     }
 
+    [Test] public void ReleasedUnitDescriptionsLabelEveryStatAndShowOneCost()
+    {
+        var defaults=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
+        var profile=new NativeBalanceStore(defaults,authoring:false,startOnRelease:true).Active;
+        foreach(var kind in Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>())
+        {
+            bool prototype=kind==PlayableEntityKind.Breacher;
+            var lines=PlayableMenuDescriptions.Unit(profile,kind).Split('\n').Skip(prototype?1:2).Where(line=>line.Length>0).ToArray();
+            Assert.True(lines.All(line=>line.IndexOf(':')>0),kind+" has an unlabelled stat");
+            Assert.AreEqual(prototype?0:1,lines.Count(line=>line.StartsWith("Стоимость:")),kind.ToString());
+        }
+    }
     [UnityTest] public IEnumerator ProductionCardsDistinguishPriceAndBuildingRequirements()
     {
         var defaults=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text));
         var store=new NativeBalanceStore(defaults,authoring:false,startOnRelease:true);
         Set("profile",store.Active);
+        Assert.AreEqual(45,store.Active.CerberusDuration);
+        Assert.AreEqual(45,store.Active.LeviathanDuration);
+        Assert.AreEqual(400,store.Active.CerberusCreditCost);
+        Assert.AreEqual(400,store.Active.LeviathanCost);
+        Assert.AreEqual(10,store.Active.CerberusPopulation);
+        Assert.AreEqual(10,store.Active.LeviathanSupply);
+        Assert.AreEqual(500,store.Active.CerberusHealth);
+        Assert.AreEqual(400,store.Active.LeviathanHealth);
+        Assert.AreEqual(18,store.Active.CerberusDamage);
+        Assert.AreEqual(20,store.Active.LeviathanDamage);
         var root=Get<VisualElement>("root");
         var panel=host.GetComponent<UIDocument>().panelSettings;
         const int width=1680,height=1080;
@@ -247,44 +308,42 @@ public sealed class PlayableBattleHudTests
         var folder=Environment.GetEnvironmentVariable("UNIT_CARD_EVIDENCE");
         try
         {
-            foreach(var state in new[]{"available","credits","building","both","queue"})
+            foreach(var state in new[]{"available","credits","building","both","queue","cap"})
             {
                 bool upgraded=state!="building" && state!="both";
                 bool funded=state!="credits" && state!="both";
-                bool canOrder=upgraded && funded && state!="queue";
-                var orders=Enumerable.Range(1,state=="queue"?6:0).Select(id=>new PlayableProductionOrderSnapshot(id,PlayableEntityKind.Hawk,200,3,15,15,false)).ToArray();
-                var hangar=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Hangar,default,250,1,orders.Length,0,default,orders:orders);
+                bool canOrder=upgraded && funded && state!="queue" && state!="cap";
+                var orders=Enumerable.Range(1,state=="queue"?6:state=="cap"?4:0).Select(id=>new PlayableProductionOrderSnapshot(id,PlayableEntityKind.Cerberus,400,10,45,45,false)).ToArray();
+                var workshop=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.ExperimentalWorkshop,default,400,1,orders.Length,0,default,orders:orders);
                 var science=new PlayableBuildingSnapshot(8,PlayableOwner.Player,PlayableBuildingKind.ScientificCenter,default,250,1,0,0,default,scientificCenterUpgraded:upgraded);
-                Set("view",Snapshot(buildings:new[]{hangar,science},credits:funded?1000:250));
-                Get<HashSet<int>>("selection").Add(hangar.Id);
+                Set("view",Snapshot(buildings:new[]{workshop,science},credits:funded?1000:250));
+                Get<HashSet<int>>("selection").Add(workshop.Id);
                 for(int i=0;i<4;i++){Call("UpdateHud");yield return null;}
-                var ring=Get<OrbitalBattleRing>("battleRing");
+                var grid=root.Q("desktop-command-grid");
+                var productionCells=grid.Query<Button>().ToList();
+                Assert.AreEqual("desktop-7:cerberus",productionCells[0].name,state);
+                Assert.AreEqual("desktop-7:leviathan",productionCells[1].name,state);
                 var order=Get<OfflinePadAction[]>("battleActions").Single(a=>a.ProductionUnit==PlayableEntityKind.Leviathan);
                 Assert.AreEqual(canOrder,order.Command!=null);
                 Assert.AreEqual(upgraded,order.HoldCommand!=null);
-                var button=ring.Q<Button>("radial-"+order.Sector.Id);
-                var padlock=button.Q("radial-sector-lock");
+                if(state=="cap")Assert.AreEqual("Лимит экспериментальной техники 4/4",order.Presentation.Note);
+                var button=grid.Q<Button>("desktop-"+order.Sector.Id);
+                var padlock=button.Q("desktop-command-lock");
                 Assert.AreEqual(!upgraded,padlock.resolvedStyle.display==DisplayStyle.Flex);
                 var expectedFill=(Color)(canOrder ? new Color32(23,57,72,255) : new Color32(51,59,64,255));
                 Assert.AreEqual(expectedFill,OrbitalBattleRing.SectorFill(order));
                 using(var leave=PointerLeaveEvent.GetPooled()){leave.target=button;button.SendEvent(leave);}
                 for(int i=0;i<4;i++)yield return null;
-                Capture(state+"-idle",ring.worldBound,ring.worldBound);
+                Capture(state+"-idle",grid.worldBound,grid.worldBound);
                 using(var evt=PointerEnterEvent.GetPooled()){evt.target=button;button.SendEvent(evt);}
                 for(int i=0;i<5;i++)yield return null;
-                var card=ring.Q("radial-context-card");
+                var card=root.Q("desktop-hover-card");
                 Assert.That(card.Query<Label>("radial-stat-label").ToList().Select(l=>l.text),Does.Contain("Производство"));
-                foreach(var kind in Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>())
-                {
-                    var lines=PlayableMenuDescriptions.Unit(store.Active,kind).Split('\n').Skip(2).Where(line=>line.Length>0).ToArray();
-                    Assert.True(lines.All(line=>line.IndexOf(':')>0),kind+" has an unlabelled stat");
-                    Assert.AreEqual(1,lines.Count(line=>line.StartsWith("Стоимость:")),kind.ToString());
-                }
                 Assert.AreEqual(expectedFill,OrbitalBattleRing.SectorFill(order));
                 Assert.NotNull(card.Q<Image>("mouse-select")?.image);
                 if(upgraded)Assert.NotNull(card.Q<Image>("mouse-right")?.image);
                 if(canOrder)Assert.NotNull(card.Q<Image>("mouse-left")?.image);
-                Capture(state,ring.worldBound,card.worldBound);
+                Capture(state,grid.worldBound,card.worldBound);
             }
             void Capture(string filename,Rect rect,Rect detail)
             {
@@ -307,6 +366,7 @@ public sealed class PlayableBattleHudTests
 
     [TestCase(false)][TestCase(true)] public void RingKeepsRepeatWhenPurchaseUnavailableAndBlocksStaleAction(bool hangar)
     {
+        Set("battleController",true);
         var lifecycle=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,1,300,false);
         var b=new PlayableBuildingSnapshot(7,PlayableOwner.Player,hangar?PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory,default,250,1,0,0,default,lifecycle:lifecycle);
         Set("view",Snapshot(buildings:new[]{b},credits:0));Get<HashSet<int>>("selection").Add(7);Call("UpdateHud");
@@ -324,6 +384,7 @@ public sealed class PlayableBattleHudTests
     }
     [UnityTest] public IEnumerator CircularActionsStayInsideCompactViewport()
     {
+        Set("battleController",true);
         var root=Get<VisualElement>("root");root.style.width=800;root.style.height=620;
         var lifecycle=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,1,300,false);
         Set("view",Snapshot(buildings:new[]{new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Factory,default,250,1,0,0,default,lifecycle:lifecycle)}));Get<HashSet<int>>("selection").Add(7);
@@ -357,22 +418,37 @@ public sealed class PlayableBattleHudTests
         {
             yield return null;yield return null;yield return null;
             var art=ring.Q("radial-centre-artwork");var label=ring.Q<Label>("radial-centre-label");Assert.AreEqual(ring.worldBound.center.x,art.worldBound.center.x,.5f);Assert.AreEqual(ring.worldBound.center.y,(art.worldBound.yMin+label.worldBound.yMax)/2,.5f);
-            var previous=RenderTexture.active;RenderTexture.active=image;var pixels=new Texture2D(800,600,TextureFormat.RGBA32,false);
+            var previous=RenderTexture.active;RenderTexture.active=image;
+            var first=new Texture2D(800,600,TextureFormat.RGBA32,false);
+            var second=new Texture2D(800,600,TextureFormat.RGBA32,false);
+            void AssertOpaque(int x,int y,string subject)=>
+                Assert.AreEqual((Color32)first.GetPixel(x,y),(Color32)second.GetPixel(x,y),subject);
             try
             {
-                pixels.ReadPixels(new Rect(0,0,800,600),0,0);pixels.Apply();
+                first.ReadPixels(new Rect(0,0,800,600),0,0);first.Apply();
+                root.style.backgroundColor=Color.green;
+                RenderTexture.active=previous;
+                yield return null;yield return null;yield return null;
+                RenderTexture.active=image;
+                second.ReadPixels(new Rect(0,0,800,600),0,0);second.Apply();
+                Assert.AreNotEqual(first.GetPixel(7,7),second.GetPixel(7,7),"The two renders must have different backgrounds.");
                 foreach(float radius in new[]{65f,95f,125f})
                 {
                     // Boundary between the upper and right petals: bright backdrop must never leak.
                     float angle=-Mathf.PI/6;var point=new Vector2(140+Mathf.Cos(angle)*radius,140+Mathf.Sin(angle)*radius);
-                    var color=pixels.GetPixel(Mathf.RoundToInt(point.x+20),599-Mathf.RoundToInt(point.y+20));Assert.Less(color.r,.2f,"opaque seam at radius "+radius);Assert.Less(color.b,.25f,"opaque seam at radius "+radius);
+                    AssertOpaque(Mathf.RoundToInt(point.x+20),599-Mathf.RoundToInt(point.y+20),"seam at radius "+radius);
                     Assert.False(ring.Q<Button>("radial-1").ContainsPoint(point));Assert.False(ring.Q<Button>("radial-2").ContainsPoint(point));
                     var tangent=new Vector2(-Mathf.Sin(angle),Mathf.Cos(angle));Assert.True(ring.Q<Button>("radial-1").ContainsPoint(point-tangent*4));Assert.True(ring.Q<Button>("radial-2").ContainsPoint(point+tangent*4));
                 }
-                var centreSeam=pixels.GetPixel(160,599-210);Assert.Less(centreSeam.r,.2f,"opaque inner-disc seam");Assert.Less(centreSeam.b,.25f);
-                string folder=Environment.GetEnvironmentVariable("ORDINARY_PAD_EVIDENCE");if(!string.IsNullOrEmpty(folder)){System.IO.Directory.CreateDirectory(folder);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"rounded-ring-seam-proof.png"),pixels.EncodeToPNG());}
+                AssertOpaque(160,599-210,"inner-disc seam");
+                string folder=Environment.GetEnvironmentVariable("ORDINARY_PAD_EVIDENCE");if(!string.IsNullOrEmpty(folder)){System.IO.Directory.CreateDirectory(folder);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"rounded-ring-seam-proof.png"),first.EncodeToPNG());}
             }
-            finally{RenderTexture.active=previous;UnityEngine.Object.DestroyImmediate(pixels);}
+            finally
+            {
+                RenderTexture.active=previous;
+                UnityEngine.Object.DestroyImmediate(first);
+                UnityEngine.Object.DestroyImmediate(second);
+            }
         }
         finally{panel.targetTexture=null;image.Release();UnityEngine.Object.DestroyImmediate(image);}
     }
@@ -381,8 +457,10 @@ public sealed class PlayableBattleHudTests
         var names=new[]{"tank","explorer","shkval","headquarters","outpost","mine","factory","refinery","science","rally","repair","sale","upgrade","chassis","assault","guidance","army"};
         foreach(var name in names)Assert.NotNull(OrbitalGlyph.TextureFor(name),name);
         Assert.AreEqual(17,names.Select(OrbitalGlyph.TextureFor).Distinct().Count());
-        Assert.AreSame(OrbitalGlyph.TextureFor("sale"),OrbitalGlyph.TextureFor("credits"));
-        Assert.AreSame(OrbitalGlyph.TextureFor("sale"),OrbitalGlyph.TextureFor("income"));
+        var credits=OrbitalGlyph.TextureFor("credits");
+        Assert.NotNull(credits);
+        Assert.AreSame(credits,OrbitalGlyph.TextureFor("income"));
+        Assert.AreNotSame(credits,OrbitalGlyph.TextureFor("sale"));
         foreach(PlayableBuildingKind kind in Enum.GetValues(typeof(PlayableBuildingKind)))
         {
             var glyph=OrbitalPrecision.BuildingGlyph(kind);
@@ -401,7 +479,7 @@ public sealed class PlayableBattleHudTests
             Assert.AreSame(DockArtwork.TextureFor(glyph),ring.Q<RadialArtwork>("radial-centre-artwork").Q<Image>("model-portrait").image);
         }
         var actions=new[]{"rally","7:sale","7:repair","7:upgrade","7:tank","7:explorer","7:shkval","7:tank-chassis","7:explorer-assault-guns","7:shkval-guidance"};
-        var expected=new[]{"rally","sale","repair","upgrade","tank","explorer","shkval","chassis","assault","guidance"};
+        var expected=new[]{"rally","sale","repair","upgrade","tank","explorer","shkval","vepr-chassis","assault","guidance"};
         CollectionAssert.AreEqual(expected,actions.Select(OrbitalPrecision.Glyph).ToArray());
         Assert.AreEqual("assault",OrbitalPrecision.ResearchGlyph(PlayableResearchKind.ExplorerAssaultGuns));
         var card=new Button();OrbitalPrecision.QueueCard(card,"assault",.4,true,true);var icon=card.Q<OrbitalGlyph>();
@@ -527,11 +605,13 @@ public sealed class PlayableBattleHudTests
         var world=Get<PlayableWorld>("world");world.Building(7,"Headquarters",true).Root.position=world.Point(start);
         var buildings=new List<PlayableBuildingSnapshot>{new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Headquarters,start,250,1,0,0,default,heading:.7)};
         int buildingId=20;
+        Vector3 Front(PlayableBuildingKind kind)=>kind==PlayableBuildingKind.Mine
+            ?Quaternion.Euler(0,ArmoredMineProfile.Load().facingYawDegrees,0)*Vector3.back:Vector3.back;
         foreach(var kind in new[]{"Factory","Refinery","ScientificCenter","Outpost","Mine"})
         {
             var building=world.Building(buildingId,kind,true);building.Root.position=world.Point(new NavPoint(start.X+(buildingId-22)*5,start.Z+8));buildingId++;
             buildings.Add(new PlayableBuildingSnapshot(buildingId-1,PlayableOwner.Player,(PlayableBuildingKind)Enum.Parse(typeof(PlayableBuildingKind),kind),new NavPoint(start.X+(buildingId-23)*5,start.Z+8),250,1,0,0,default,heading:1.3));
-            Assert.That(Vector3.Dot(building.Hull.forward,Vector3.back),Is.GreaterThan(.999));
+            Assert.That(Vector3.Dot(building.Hull.forward,Front(buildings.Last().Kind)),Is.GreaterThan(.999));
         }
         var tank=world.Tank(10,true,PlayableEntityKind.Tank);tank.Root.position=world.Point(new NavPoint(start.X-4,start.Z+4));
         world.Tank(11,true,PlayableEntityKind.Explorer).Root.position=world.Point(new NavPoint(start.X+4,start.Z+4));
@@ -540,7 +620,7 @@ public sealed class PlayableBattleHudTests
         var units=new[]{new PlayableEntitySnapshot(10,PlayableOwner.Player,PlayableEntityKind.Tank,new NavPoint(start.X-4,start.Z+4),100,false,0,0,0),new PlayableEntitySnapshot(11,PlayableOwner.Player,PlayableEntityKind.Explorer,new NavPoint(start.X+4,start.Z+4),70,false,0,0,0)};
         Set("view",new PlayableSnapshot(profile.ProfileId,profile.Revision,1,7,1,1,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,1000,null,units,buildings.ToArray(),Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,vision:vision.Snapshot()));
         Call("Render");
-        foreach(var building in buildings)Assert.That(Vector3.Dot(world.Actors[building.Id].Hull.forward,Vector3.back),Is.GreaterThan(.999),"Snapshot domain headings must not turn fronts away from the camera.");
+        foreach(var building in buildings)Assert.That(Vector3.Dot(world.Actors[building.Id].Hull.forward,Front(building.Kind)),Is.GreaterThan(.999),"Snapshot domain headings must not turn fronts away from the camera.");
         var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/isometric-camera"));System.IO.Directory.CreateDirectory(folder);
         var texture=new RenderTexture(1280,800,24);texture.Create();camera.targetTexture=texture;
         // Use the actual startup camera and Zoom path; the former default is only a scale reference.
@@ -567,7 +647,7 @@ public sealed class PlayableBattleHudTests
                 if(state=="before")referenceWidth=width;
                 if(state=="start"){startWidth=width;Assert.That(width/referenceWidth,Is.EqualTo(1.2).Within(.01));}
                 if(state=="near")Assert.Greater(width,startWidth*2);
-                if(state=="far")Assert.That(width/startWidth,Is.InRange(.7f,.8f));
+                if(state=="far")Assert.That(width/startWidth,Is.EqualTo(profile.CameraOrthoSize/profile.CameraMaxZoom).Within(.01));
                 var previous=RenderTexture.active;RenderTexture.active=texture;var pixels=new Texture2D(1280,800,TextureFormat.RGBA32,false);
                 pixels.ReadPixels(new Rect(0,0,1280,800),0,0);pixels.Apply();RenderTexture.active=previous;
                 System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,state+".png"),pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);
@@ -579,8 +659,137 @@ public sealed class PlayableBattleHudTests
             foreach(var light in UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).Where(x=>!priorLights.Contains(x.GetInstanceID())))UnityEngine.Object.DestroyImmediate(light.gameObject);
         }
     }
+    [Test]
+    public void RepairQuoteRefreshesFromTheOwnerSnapshot()
+    {
+        var root=Get<VisualElement>("root");
+        Get<HashSet<int>>("selection").Add(7);
+        void Show(int health,double quote,bool repairing=false,string blocked=null,bool waiting=false)
+        {
+            var life=new PlayableBuildingLifecycleSnapshot(false,0,repairing,waiting,0,10,null,blocked,1,100,false,quote,1);
+            var building=new PlayableBuildingSnapshot(7,PlayableOwner.Player,PlayableBuildingKind.Factory,default,health,1,0,0,default,lifecycle:life);
+            Set("view",Snapshot(buildings:new[]{building}));
+            Call("UpdateHud");
+        }
+        Show(127,73.75);
+        var button=root.Q<Button>("desktop-7:repair");
+        using(var hover=PointerEnterEvent.GetPooled()){hover.target=button;button.SendEvent(hover);}
+        var price=button.Q<Label>(className:"desktop-command-price");
+        var card=root.Q("desktop-hover-card");
+        var detail=card.Q<Label>("radial-price");
+        Assert.AreEqual(73.75.ToString("0.##"),price.text);
+        Assert.AreEqual(price.text,detail.text);
+        Show(151,59.25,blocked:"Здание в бою");
+        Assert.AreEqual(59.25.ToString("0.##"),price.text);
+        Assert.AreEqual(price.text,detail.text);
+        Assert.That(card.Q<Label>("radial-note").text,Does.Contain("в бою"));
+        Show(184,20.5,repairing:true,waiting:true);
+        Assert.IsEmpty(price.text);
+        Assert.That(card.Query<Label>().ToList().Select(l=>l.text),Does.Contain("Осталось оплатить"));
+        Assert.That(card.Query<Label>().ToList().Select(l=>l.text),Does.Contain(20.5.ToString("0.##")+" кр."));
+        Show(250,0,blocked:"Здание не повреждено");
+        Assert.IsEmpty(price.text);
+        Assert.IsEmpty(detail.text);
+
+        Set("battleController",true);
+        Show(127,73.75);
+        var wheelPrice=root.Q<Button>("radial-7:repair").Q<Label>("radial-sector-count");
+        Assert.AreEqual(73.75.ToString("0.##"),wheelPrice.text);
+        var freeRepair=OfflinePadWorldActions.Building(Get<PlayableSnapshot>("view"),Get<PlayableProfile>("profile"),7,freeEconomy:true)
+            .Single(a=>a.Sector.Id=="7:repair");
+        Assert.IsNull(freeRepair.Price);
+    }
+
+    [UnityTest]
+    public IEnumerator DesktopConsoleKeepsTwelveSlotsAndSwitchesWithTheLocalDevice()
+    {
+        var root=Get<VisualElement>("root");
+        var panel=host.GetComponent<UIDocument>().panelSettings;
+        var target=new RenderTexture(1280,800,24);
+        target.Create();
+        panel.targetTexture=target;
+        panel.scaleMode=PanelScaleMode.ConstantPixelSize;
+        panel.scale=1;
+        root.style.width=1280;
+        root.style.height=800;
+        root.style.backgroundColor=OrbitalTheme.Background;
+        var release=new NativeBalanceStore(PlayableProfile.Default,authoring:false,startOnRelease:true);
+        Set("profile",release.Active);
+        TestContext.WriteLine("Desktop console profile "+release.ActiveIdentity);
+        var selected=Get<HashSet<int>>("selection");
+        var folder=Environment.GetEnvironmentVariable("DESKTOP_CONSOLE_EVIDENCE");
+        var ring=Get<OrbitalBattleRing>("battleRing");
+        var units=new[]{new PlayableEntitySnapshot(1,PlayableOwner.Player,PlayableEntityKind.Tank,default,100,false,0,0,0),
+            new PlayableEntitySnapshot(2,PlayableOwner.Player,PlayableEntityKind.Explorer,default,70,false,0,0,0)};
+        try
+        {
+            foreach(var kind in new PlayableBuildingKind?[]{null,PlayableBuildingKind.Factory,PlayableBuildingKind.Hangar,PlayableBuildingKind.Refinery,PlayableBuildingKind.ScientificCenter})
+            {
+                var unit=kind==PlayableBuildingKind.Hangar?PlayableEntityKind.Hawk:PlayableEntityKind.Tank;
+                var orders=Enumerable.Range(1,6).Select(i=>new PlayableProductionOrderSnapshot(i,unit,100,2,20,i==1?12:20,i==1)).ToArray();
+                var research=new[]{new PlayableResearchOrderSnapshot(1,PlayableResearchKind.TankChassis,7,300,12,30,true,false)};
+                bool producer=kind==PlayableBuildingKind.Hangar||kind==PlayableBuildingKind.Factory;
+                double quote=kind.HasValue?TerritoryRules.Cost(release.Active,kind.Value)*release.Active.BuildingRepairCostRatio*
+                    (1-150.0/TerritoryRules.Health(release.Active,kind.Value)):0;
+                var upkeep=new PlayableBuildingLifecycleSnapshot(false,0,false,false,0,0,null,null,1,225,false,quote,release.Active.Revision);
+                var buildings=kind.HasValue?new[]{new PlayableBuildingSnapshot(7,PlayableOwner.Player,kind.Value,default,150,1,producer?6:0,.4,default,
+                    orders:producer?orders:null,lifecycle:upkeep,research:kind==PlayableBuildingKind.ScientificCenter?research:null)}:Array.Empty<PlayableBuildingSnapshot>();
+                var view=new PlayableSnapshot(release.Active.ProfileId,release.Active.Revision,1,7,1,100,RuntimeStatus.Running,false,PlayableMatchOutcome.Playing,
+                    1500,null,units,buildings,Array.Empty<PlayableProjectileSnapshot>(),new PlayableRuntimeMetrics(0,0,0,0,0),null,activeProfile:release.Active,
+                    researchAvailability:Enum.GetValues(typeof(PlayableResearchKind)).Cast<PlayableResearchKind>()
+                        .Select(k=>new PlayableResearchAvailabilitySnapshot(k,PlayableResearchRules.Cost(release.Active,k),true)).ToArray());
+                Set("view",view);
+                selected.Clear();
+                if(kind.HasValue)selected.Add(7);else selected.UnionWith(new[]{1,2});
+                for(int frame=0;frame<4;frame++){Call("UpdateHud");yield return null;}
+                var grid=root.Q("desktop-command-grid");
+                var dock=Get<VisualElement>("armyRegion");
+                Assert.NotNull(grid,kind.ToString());
+                Assert.AreEqual(DisplayStyle.None,ring.style.display.value);
+                Assert.AreEqual(3,grid.childCount);
+                Assert.True(grid.Children().All(row=>row.childCount==4));
+                var buttons=grid.Query<Button>().ToList();
+                Assert.That(buttons.All(button=>dock.worldBound.Contains(button.worldBound.center)));
+                Assert.Greater(dock.worldBound.xMin-root.Q("tactical-minimap-frame").worldBound.xMax,100);
+                if(kind.HasValue)
+                {
+                    var actions=Get<OfflinePadAction[]>("battleActions");
+                    CollectionAssert.AreEquivalent(actions.Select(a=>"desktop-"+a.Sector.Id),buttons.Where(b=>b.name!="desktop-empty").Select(b=>b.name));
+                    if(kind==PlayableBuildingKind.ScientificCenter)Assert.Greater(actions.Count(a=>a.Presentation?.IsResearch==true),2);
+                    if(producer)Assert.LessOrEqual(root.Q<Button>("production-slot-5").worldBound.xMax,grid.worldBound.xMin);
+                }
+                else Assert.AreEqual(5,buttons.Count(b=>b.name.StartsWith("desktop-order:")));
+                if(!string.IsNullOrEmpty(folder))
+                {
+                    System.IO.Directory.CreateDirectory(folder);
+                    var rect=dock.worldBound;
+                    int x=Mathf.Max(0,Mathf.FloorToInt(rect.xMin)-4),top=Mathf.Max(0,Mathf.FloorToInt(rect.yMin)-4);
+                    var image=new Texture2D(Mathf.Min(target.width-x,Mathf.CeilToInt(rect.width)+8),Mathf.Min(target.height-top,Mathf.CeilToInt(rect.height)+8),TextureFormat.RGB24,false);
+                    var previous=RenderTexture.active;
+                    try{RenderTexture.active=target;image.ReadPixels(new Rect(x,target.height-top-image.height,image.width,image.height),0,0);image.Apply();
+                        System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,(kind?.ToString()??"Units")+".png"),image.EncodeToPNG());}
+                    finally{RenderTexture.active=previous;UnityEngine.Object.DestroyImmediate(image);}
+                }
+            }
+            using(var enter=PointerEnterEvent.GetPooled())
+            {
+                var cell=root.Q("desktop-command-grid").Query<Button>().ToList().First(b=>b.name!="desktop-empty");
+                enter.target=cell;cell.SendEvent(enter);
+            }
+            Assert.AreEqual(DisplayStyle.Flex,root.Q("desktop-hover-card").style.display.value);
+            Set("battleController",true);Call("UpdateHud");yield return null;
+            Assert.AreEqual(DisplayStyle.None,root.Q("desktop-hover-card").style.display.value);
+            Assert.IsNull(root.Q("desktop-command-grid"));
+            Assert.AreEqual(DisplayStyle.Flex,ring.style.display.value);
+            Set("battleController",false);Call("UpdateHud");yield return null;
+            Assert.AreEqual(DisplayStyle.Flex,root.Q("desktop-command-grid").style.display.value);
+        }
+        finally{panel.targetTexture=null;target.Release();UnityEngine.Object.DestroyImmediate(target);}
+    }
+
     [UnityTest] public IEnumerator SoftDockKeepsSixFullOrdersInsideNarrowLocalViewport()
     {
+        Set("battleController",true);
         var root=Get<VisualElement>("root");var panel=host.GetComponent<UIDocument>().panelSettings;
         root.style.width=400;root.style.height=400;root.style.backgroundColor=new Color(.055f,.08f,.10f);
         Set("localHumanCount",4);Set("localViewportIndex",0);Set("notice","");
@@ -598,7 +807,7 @@ public sealed class PlayableBattleHudTests
             Assert.LessOrEqual(Get<OrbitalBattleRing>("battleRing").worldBound.yMax,context.worldBound.yMin+1,"Wrapped queue and radial actions must remain separate in a short local viewport.");
             foreach(var button in root.Q("production-slots").Children().OfType<Button>())
             {Assert.GreaterOrEqual(button.worldBound.xMin,context.worldBound.xMin);Assert.LessOrEqual(button.worldBound.xMax,context.worldBound.xMax);Assert.LessOrEqual(button.worldBound.yMax,context.worldBound.yMax);Assert.True(button.enabledSelf);
-                if(button.name!="production-slot-0"){Assert.That(button.worldBound.width,Is.EqualTo(button.worldBound.height).Within(.1f));Assert.AreEqual(DisplayStyle.None,button.Q<Label>("order-status").style.display.value);Assert.GreaterOrEqual(button.Q<Image>("order-portrait").worldBound.width,64);}}
+                if(button.name!="production-slot-0"){Assert.That(button.worldBound.width,Is.EqualTo(button.worldBound.height).Within(.1f));Assert.AreEqual(DisplayStyle.None,button.Q<Label>("order-status").style.display.value);Assert.That(button.Q<VisualElement>("order-artwork").worldBound.width,Is.EqualTo(RadialCardProfile.Load().dockOrderHeight).Within(.1f));}}
             Assert.Greater(root.Q<Button>("production-slot-5").worldBound.yMin,root.Q<Button>("production-slot-0").worldBound.yMin,"Full narrow queues wrap readable circles instead of squeezing them.");
             var previous=RenderTexture.active;RenderTexture.active=texture;var pixels=new Texture2D(400,400,TextureFormat.RGBA32,false);pixels.ReadPixels(new Rect(0,0,400,400),0,0);pixels.Apply();RenderTexture.active=previous;
             var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/precision-hud"));System.IO.Directory.CreateDirectory(folder);System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,"full-queue-local400.png"),pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);
@@ -638,6 +847,7 @@ public sealed class PlayableBattleHudTests
     }
     [UnityTest] public IEnumerator PrecisionPanelsRenderPopulatedQueuesAtBothViewports()
     {
+        Set("battleController",true);
         var root=Get<VisualElement>("root");var panel=host.GetComponent<UIDocument>().panelSettings;
         Set("notice","");Get<Button>("mapClock").text="03:42";Get<PlayableMapSurface>("compactMap").SetPublic(Array.Empty<PlayableMapMark>(),64);
         var folder=System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath,"../../.local/precision-hud"));System.IO.Directory.CreateDirectory(folder);
@@ -671,8 +881,11 @@ public sealed class PlayableBattleHudTests
                     Assert.LessOrEqual(ring.worldBound.width,science?212:282);Assert.LessOrEqual(ring.worldBound.yMax,context.worldBound.yMin+1);
                     Assert.GreaterOrEqual(context.worldBound.xMin,root.Q("tactical-minimap-frame").worldBound.xMax);
                     Assert.LessOrEqual(context.worldBound.xMax,size.x);Assert.LessOrEqual(context.worldBound.yMax,size.y);
-                    Assert.That(root.Q<Button>(science?"research-slot-0":"production-slot-0").worldBound.height,Is.InRange(74f,78f));
-                    Assert.GreaterOrEqual(root.Q<Image>("building-dock-portrait").worldBound.width,80);
+                    var activeCard=root.Q<Button>(science?"research-slot-0":"production-slot-0");
+                    var portrait=activeCard.Q<VisualElement>("order-artwork").worldBound;
+                    Assert.That(portrait.height,Is.EqualTo(RadialCardProfile.Load().dockOrderHeight).Within(.1f));
+                    Assert.That(root.Q<VisualElement>("building-dock-artwork").worldBound.width,
+                        Is.EqualTo(RadialCardProfile.Load().dockPortraitSize).Within(.1f));
                     Assert.True(context.worldBound.Contains(Get<Label>("contextHealthText").worldBound.center));
                     var slots=root.Q(science?"research-slots":"production-slots");
                     Assert.LessOrEqual(slots.worldBound.xMax,context.worldBound.xMax);
@@ -680,19 +893,17 @@ public sealed class PlayableBattleHudTests
                     var queueHeading=root.Q<Label>("building-dock-queue-count");
                     if(science)Assert.That(queueHeading.text,Does.Contain("3"));
                     else{Assert.AreEqual("",queueHeading.text);Assert.AreEqual(DisplayStyle.None,queueHeading.style.display.value,"Production has no caption or reserved heading row.");}
-                    var activeCard=root.Q<Button>(science?"research-slot-0":"production-slot-0");
-                    var capsule=activeCard.worldBound;float radius=capsule.height/2;var railBounds=activeCard.Q("order-progress-rail").worldBound;
-                    foreach(var corner in new[]{railBounds.min,railBounds.max,new Vector2(railBounds.xMin,railBounds.yMax),new Vector2(railBounds.xMax,railBounds.yMin)})
-                    {
-                        var spine=new Vector2(Mathf.Clamp(corner.x,capsule.xMin+radius,capsule.xMax-radius),capsule.center.y);
-                        Assert.LessOrEqual(Vector2.Distance(corner,spine),radius-1,"The entire rail must remain inside the capsule, including its rounded corners.");
-                    }
+                    var railBounds=activeCard.Q("order-progress-rail").worldBound;
+                    Assert.GreaterOrEqual(railBounds.yMin,portrait.yMax);
+                    Assert.LessOrEqual(railBounds.yMax,activeCard.worldBound.yMax-1);
+                    Assert.GreaterOrEqual(railBounds.xMin,activeCard.worldBound.xMin+1);
+                    Assert.LessOrEqual(railBounds.xMax,activeCard.worldBound.xMax-1);
                     if(!science)
                     {
-                        var name=activeCard.Q<Label>("order-name");var repeat=activeCard.Q<Label>("repeat-badge");
-                        Assert.AreSame(name.parent,repeat.parent);Assert.AreEqual(DisplayStyle.Flex,repeat.style.display.value);
-                        Assert.That(repeat.worldBound.xMin-name.worldBound.xMax,Is.EqualTo(3).Within(1));
-                        Assert.That(repeat.worldBound.center.y,Is.EqualTo(name.worldBound.center.y).Within(1));
+                        var repeat=activeCard.Q<Label>("repeat-badge");
+                        Assert.AreEqual(DisplayStyle.Flex,repeat.style.display.value);
+                        Assert.That(repeat.worldBound.center.x,Is.EqualTo(portrait.center.x).Within(1));
+                        Assert.That(repeat.worldBound.center.y,Is.EqualTo(portrait.center.y).Within(1));
                     }
                     var old=RenderTexture.active;RenderTexture.active=texture;var pixels=new Texture2D(size.x,size.y,TextureFormat.RGBA32,false);pixels.ReadPixels(new Rect(0,0,size.x,size.y),0,0);pixels.Apply();RenderTexture.active=old;
                     System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder,(science?"research-":"production-")+size.x+".png"),pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);

@@ -14,6 +14,21 @@ namespace Spacewars.Tests.EditMode
     public sealed class LanRoomTests
     {
         [Test]
+        public void ThermalRiftRoomPreviewUsesMatchBanks()
+        {
+            var setup = new NativeLobbyConfiguration { ThermalRift = true };
+            setup.InitializeParticipants();
+            setup.Participants.RemoveAt(1);
+            using var host = new LanRoomHost("yards", "Thermal Rift", ThermalRiftMap.DisplayName, 4, setup, "thermal-rift");
+            var yards = host.Room.RiftRearYards;
+            var match = host.Setup;
+            Assert.IsTrue(match.HasExplicitSeed);
+            Assert.AreEqual(match.ExplicitSeed, host.Setup.ExplicitSeed);
+            Assert.That(yards, Is.EqualTo(ThermalRearYards.West).Or.EqualTo(ThermalRearYards.East));
+            Assert.AreEqual(ThermalRiftMap.RearYardsForTeams(match.Participants.Select(p => p.Team), match.ExplicitSeed), yards);
+        }
+
+        [Test]
         public void SpectatorCapacityIsIndependentOfStartsAndRoleChangesPreserveMembers()
         {
             var setup = new NativeLobbyConfiguration();

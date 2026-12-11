@@ -195,7 +195,24 @@ namespace Spacewars.Simulation
         {foreach(var row in productionCommands)if(row.Value==command)return row.Key;return null;}
         public static bool Supported(PlayableEntityKind k)=>productionCommands.ContainsKey(k);
         public static bool RangePlaceable(PlayableEntityKind kind)=>kind==PlayableEntityKind.Breacher||Supported(kind);
-        public static bool RequiresTierThree(PlayableEntityKind kind) => kind is PlayableEntityKind.Cerberus or PlayableEntityKind.Leviathan;
+        public const int WorkshopUnitLimit = 4;
+        public const string WorkshopUnitLimitMessage = "Лимит экспериментальной техники 4/4";
+        public static bool IsWorkshopUnit(PlayableEntityKind kind) => kind is PlayableEntityKind.Cerberus or PlayableEntityKind.Leviathan;
+        public static bool RequiresTierThree(PlayableEntityKind kind) => IsWorkshopUnit(kind);
+        public static int WorkshopSlotsUsed(IEnumerable<PlayableEntitySnapshot> entities,
+            IEnumerable<PlayableBuildingSnapshot> buildings, PlayableOwner owner) =>
+            entities.Count(unit=>unit.Owner==owner&&unit.Health>0&&IsWorkshopUnit(unit.Kind))+
+            buildings.Where(b=>b.Owner==owner&&b.PrivateState!=null)
+                .Sum(b=>b.PrivateState.Orders.Count(order=>!order.IsUpgrade&&IsWorkshopUnit(order.Kind)));
+        public const double WorkshopReleaseSeconds = 1.8;
+        public const string WorkshopRequirement = "Нужен свой готовый улучшенный научный центр";
+        public static bool Producer(PlayableBuildingKind kind) =>
+            kind is PlayableBuildingKind.Factory or PlayableBuildingKind.Hangar or PlayableBuildingKind.ExperimentalWorkshop;
+        public static PlayableBuildingKind ProducerFor(PlayableEntityKind kind) =>
+            RequiresTierThree(kind) ? PlayableBuildingKind.ExperimentalWorkshop :
+            Aircraft(kind) ? PlayableBuildingKind.Hangar : PlayableBuildingKind.Factory;
+        public static bool Produces(PlayableBuildingKind producer, PlayableEntityKind kind) =>
+            Supported(kind) && ProducerFor(kind) == producer;
         public static bool Aircraft(PlayableEntityKind kind) => kind == PlayableEntityKind.Hawk || kind == PlayableEntityKind.Skat || kind == PlayableEntityKind.Leviathan;
         // C3.2 source is 3.02 m wide and 4.43 m long before the common actor scale.
         public const float IglaBeamVisibleSeconds = .24f;
@@ -208,6 +225,7 @@ namespace Spacewars.Simulation
         public static double Radius(PlayableProfile p,PlayableEntityKind k)=>k==PlayableEntityKind.Breacher?.95:k==PlayableEntityKind.Leviathan?1.18:k==PlayableEntityKind.Igla?.65:k==PlayableEntityKind.Cerberus?CerberusCollisionRadius(p):Aircraft(k)?p.HawkRadius:k==PlayableEntityKind.Shkval?p.ShkvalCollisionRadius:k==PlayableEntityKind.Explorer?p.ExplorerCollisionRadius:p.TankCollisionRadius;
         public static double AirBuildingHeight(PlayableProfile profile,PlayableBuildingKind k)
         {
+            if(k==PlayableBuildingKind.ExperimentalWorkshop)return 1.54;
             if(k==PlayableBuildingKind.Hangar)return profile.HangarModelHeightMeters*profile.HangarModelScale;
             double visual=k==PlayableBuildingKind.Headquarters?profile.HeadquartersModelHeightMeters*profile.HeadquartersModelScale:k==PlayableBuildingKind.Factory?profile.FactoryModelHeightMeters*profile.FactoryModelScale:k==PlayableBuildingKind.Refinery?profile.RefineryModelHeightMeters*profile.RefineryModelScale:k==PlayableBuildingKind.Outpost?profile.OutpostModelHeightMeters*profile.OutpostModelScale:k==PlayableBuildingKind.Mine?profile.MineModelHeightMeters*profile.MineModelScale:profile.ScienceModelHeightMeters*profile.ScienceModelScale;
             return Math.Max(profile.ShkvalBuildingCollisionHeight,visual);

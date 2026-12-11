@@ -333,6 +333,14 @@ namespace Spacewars.Presentation
         public void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normal,Color color,int role,int theme=0,Vector2? size=null)
             => GradientQuad(a,b,c,d,normal,color,color,role,theme,size);
 
+        public void CurvedQuad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Vector3 normalAD,Vector3 normalBC,Color color,int role)
+        {
+            int start=normals.Count;
+            Quad(a,b,c,d,(normalAD+normalBC).normalized,color,role);
+            normals[start]=normals[start+3]=normalAD;
+            normals[start+1]=normals[start+2]=normalBC;
+        }
+
         public void GradientQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 normal,
             Color nearColor, Color farColor, int role, int theme=0, Vector2? size=null)
         {

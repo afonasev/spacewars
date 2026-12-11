@@ -8,6 +8,7 @@ using Spacewars.Runtime;
 using Spacewars.Simulation;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 namespace Spacewars.Input.Tests
@@ -142,14 +143,140 @@ namespace Spacewars.Input.Tests
             yield return Wait(() => Runtime.IsStopped, "stop");
         }
 
-        private IEnumerator StartMouseOrbital()
+        [UnityTest] public IEnumerator MouseRightClickOffersReplacementAndKeepsPendingUnlock()
+        {
+            yield return StartMouseOrbital(withPendingUnlock:true);
+            var seat=Seats[0];
+            var other=Seats[1];
+            var input=Get<PlayableInput>(seat,"input");
+            var root=Get<VisualElement>(seat,"root");
+            var nav=Get<NativeMenuNavigation>(seat,"menuNavigation");
+            var initial=Get<PlayableSnapshot>(seat,"view").Orbital;
+            int pending=initial.PendingLevel;
+            Assert.AreEqual(2,pending);
+            nav.ActivateElement(root.Q<Button>("orbital-slot-1"));
+            Call(seat,"ConfirmScan",new NavPoint(0,0),false);
+            yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.Abilities[0].Remaining>0,"scan cooldown");
+            double before=Get<PlayableSnapshot>(seat,"view").Orbital.Abilities[0].Remaining;
+            long sequence=Get<long>(seat,"sequence");
+
+            void RightClickSlot()
+            {
+                var center=root.Q<Button>("orbital-slot-1").worldBound.center;
+                float scale=host.GetComponent<UIDocument>().panelSettings.scale;
+                var position=new Vector2(center.x*scale,Screen.height-center.y*scale);
+                var mouse=input.AssignedMouse??Mouse.current;
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=position,buttons=2});
+                InputSystem.QueueStateEvent(mouse,new MouseState{position=position});
+                InputSystem.Update();
+                input.Poll();
+            }
+
+            yield return null;
+            RightClickSlot();
+            Assert.True(Get<bool>(seat,"orbitalOpen"));
+            Assert.False(Get<bool>(other,"orbitalOpen"));
+            Assert.Null(root.Q("orbital-card-1"));
+            Assert.NotNull(root.Q("orbital-card-2"));
+            Assert.NotNull(root.Q("orbital-card-8"));
+            Assert.That(root.Q<Label>("orbital-replacement-ready").text,Does.StartWith("Готовность через "));
+            yield return Capture("orbital-replacement-mouse",captureWidth:1280,captureHeight:720,captureChecks:()=>
+            {
+                Inside(root.worldBound,root.Q("orbital-cards").worldBound,"replacement choices");
+                Assert.False(root.Q("orbital-choice-details").worldBound.Overlaps(root.Q("orbital-controls").worldBound));
+            });
+            nav.ActivateElement(Get<Button>(seat,"orbitalClose"));
+            Assert.False(Get<bool>(seat,"orbitalOpen"));
+            Assert.AreEqual(sequence,Get<long>(seat,"sequence"),"cancellation sends no command");
+            Assert.AreEqual(1,Get<PlayableSnapshot>(seat,"view").Orbital.Abilities[0].Id);
+            Call(seat,"UpdateOrbitalHud");
+            yield return null;
+
+            RightClickSlot();
+            nav.ActivateElement(root.Q<Button>("orbital-card-8"));
+            yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.Abilities[0].Id==OrbitalAbilities.ControlHack&&
+                !Get<bool>(seat,"orbitalOpen"),"mouse replacement applied");
+            var result=Get<PlayableSnapshot>(seat,"view").Orbital;
+            double incoming=OrbitalAbilities.Duration(OrbitalAbilities.ControlHack,Get<PlayableProfile>(seat,"profile").CopyData());
+            Assert.Greater(result.Abilities[0].Remaining,incoming,"the scan's remaining cooldown carries over");
+            Assert.LessOrEqual(result.Abilities[0].Remaining,incoming+before,"cancellation did not add a cooldown cycle");
+            Assert.AreEqual(pending,result.PendingLevel);
+            Assert.IsEmpty(Get<PlayableSnapshot>(other,"view").Orbital.Abilities);
+            Runtime.RequestStop();
+            yield return Wait(()=>Runtime.IsStopped,"stop");
+        }
+
+        [UnityTest] public IEnumerator PadShortXSwitchesPageAndHeldXReplacesInTheSameWheelSlot()
+        {
+            yield return StartOrdinary(2);
+            var seat=Seats[1];
+            var other=Seats[0];
+            var pad=pads[1];
+            var owner=Get<PlayableSnapshot>(seat,"view").Owner;
+            Runtime.RequestPause(true);
+            yield return Wait(()=>Runtime.Latest.Paused,"paused fixture setup");
+            var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);
+            var type=domain.GetType();
+            var data=Get<PlayableProfile>(seat,"profile").CopyData();
+            double damage=OrbitalAbilities.Threshold(0,data)+OrbitalAbilities.Threshold(1,data);
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)owner,Get<PlayableSnapshot>(other,"view").Owner,damage});
+            Assert.AreEqual(PlayableCommandStatus.Applied,type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{owner,1}));
+            Runtime.RequestPause(false);
+            yield return Wait(()=>!Runtime.Latest.Paused&&Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Count==1,"seed published");
+
+            void Poll(){InputSystem.Update();Call(seat,"PollOrbitalPad",pad);}
+            void TapOrbital(UnityEngine.InputSystem.Controls.ButtonControl button){Press(button);Poll();Release(button);Poll();}
+            TapOrbital(pad.leftTrigger);
+            Assert.True(Get<bool>(seat,"orbitalShowChoices"));
+            TapOrbital(pad.buttonWest);
+            Assert.False(Get<bool>(seat,"orbitalShowChoices"));
+
+            IEnumerator OpenReplacement()
+            {
+                Set(pad.leftStick,Vector2.up);
+                Poll();
+                Press(pad.buttonWest);
+                Poll();
+                float end=Time.realtimeSinceStartup+2;
+                while(Get<int>(seat,"orbitalReplacementLevel")==0&&Time.realtimeSinceStartup<end)
+                {
+                    yield return null;
+                    Poll();
+                }
+                Assert.AreEqual(1,Get<int>(seat,"orbitalReplacementLevel"));
+                Release(pad.buttonWest);
+                Set(pad.leftStick,Vector2.zero);
+                Poll();
+            }
+
+            yield return OpenReplacement();
+            long sequence=Get<long>(seat,"sequence");
+            TapOrbital(pad.buttonEast);
+            Assert.True(Get<bool>(seat,"orbitalOpen"));
+            Assert.AreEqual(0,Get<int>(seat,"orbitalFocus"));
+            Assert.AreEqual(sequence,Get<long>(seat,"sequence"));
+            yield return OpenReplacement();
+            TapOrbital(pad.buttonSouth);
+            yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.Abilities[0].Id==2&&
+                Get<int>(seat,"orbitalReplacementLevel")==0,"pad replacement applied");
+            Assert.True(Get<bool>(seat,"orbitalOpen"));
+            Assert.AreEqual(0,Get<int>(seat,"orbitalFocus"));
+            Assert.False(Get<bool>(other,"orbitalOpen"));
+            Assert.IsEmpty(Get<PlayableSnapshot>(other,"view").Orbital.Abilities);
+            Runtime.RequestStop();
+            yield return Wait(()=>Runtime.IsStopped,"stop");
+        }
+
+        private IEnumerator StartMouseOrbital(bool withPendingUnlock=false)
         {
             yield return StartOrdinary(2,configureRoster:d=>d.Participants[0].DeviceId=0);var seat=Seats[0];var other=Seats[1];var initial=Get<PlayableSnapshot>(seat,"view");
             Runtime.RequestPause(true);yield return Wait(()=>Runtime.Latest.Paused,"paused fixture setup");
             // Fixture initialization at the paused authority boundary. Real command execution below
             // uses the ordinary threaded runtime, not a substituted presentation snapshot.
             var domain=typeof(PlayableRuntime).GetField("domain",F).GetValue(Runtime);var type=domain.GetType();
-            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,Get<PlayableSnapshot>(other,"view").Owner,750d});
+            var data=Get<PlayableProfile>(seat,"profile").CopyData();
+            double damage=withPendingUnlock?OrbitalAbilities.Threshold(0,data)+OrbitalAbilities.Threshold(1,data):750d;
+            type.GetMethod("CreditOrbital",F).Invoke(domain,new object[]{(PlayableOwner?)initial.Owner,Get<PlayableSnapshot>(other,"view").Owner,damage});
             Assert.AreEqual(PlayableCommandStatus.Applied,type.GetMethod("ChooseOrbital",F).Invoke(domain,new object[]{initial.Owner,1}));
             Runtime.RequestPause(false);yield return Wait(()=>Get<PlayableSnapshot>(seat,"view").Orbital.Abilities.Count==1,"seed published");Call(seat,"UpdateOrbitalHud");
         }

@@ -10,11 +10,14 @@ namespace Spacewars.Presentation
 {
     public sealed partial class PlayableBootstrap
     {
-        private const float TacticalInset=12, TacticalGap=12, TacticalTeamWidth=320, TacticalToggleWidth=110;
+        private const float TacticalInset=12, TacticalGap=12, TacticalTeamWidth=320, TacticalToggleWidth=120;
         private const float TacticalToggleHeight=28, TacticalHeadingHeight=20, TacticalRowHeight=42;
-        private VisualElement tacticalTeam, tacticalTeamBody;
+        private VisualElement tacticalTeam, tacticalTeamHeader, tacticalTeamBody;
         private ScrollView tacticalTeamRows;
         private Button tacticalTeamToggle;
+        private Label tacticalTeamCaption, tacticalTeamChevron;
+        private VisualElement tacticalTeamTrigger;
+        private bool ShowTacticalTrigger => battleController && SeatPad?.added == true;
         private readonly List<TacticalTeamRow> tacticalRows=new List<TacticalTeamRow>();
         private readonly List<TacticalOpponentRow> tacticalOpponents=new List<TacticalOpponentRow>();
         private float tacticalContentHeight;
@@ -27,28 +30,84 @@ namespace Spacewars.Presentation
         private bool TacticalTeamCollapsed=>SplitTacticalTeam?!splitTacticalTeamExpanded:tacticalTeamCollapsed;
         private bool TacticalRosterOnly=>TacticalTeamActive&&SplitTacticalTeam&&splitTacticalTeamExpanded;
 
+        private VisualElement CreateTacticalControlFrame(string name)
+        {
+            var frame = Panel();
+            frame.name = name;
+            StyleRegion(frame);
+            frame.style.paddingTop = frame.style.paddingBottom = 0;
+            frame.style.paddingLeft = frame.style.paddingRight = 0;
+            return frame;
+        }
+
+        private Button CreateTacticalToggle(string name, Action toggle, bool hold,
+            out Label caption, out VisualElement trigger)
+        {
+            var button = Button("", toggle);
+            button.name = name;
+            button.focusable = false;
+            button.style.height = button.style.minHeight = TacticalToggleHeight;
+            button.style.flexShrink = 0;
+            button.style.marginLeft = button.style.marginRight = 0;
+            button.style.marginTop = button.style.marginBottom = 0;
+            button.style.fontSize = 12;
+            button.style.whiteSpace = WhiteSpace.NoWrap;
+            button.style.paddingLeft = button.style.paddingRight = 6;
+            button.style.flexDirection = FlexDirection.Row;
+            button.style.alignItems = Align.Center;
+            button.style.justifyContent = Justify.FlexEnd;
+
+            caption = CreateTacticalToggleLabel("tactical-toggle-caption");
+            button.Add(caption);
+
+            const float size = 24;
+            trigger = new VisualElement
+            {
+                name = hold ? "tactical-rt-hold" : "tactical-rt-tap",
+                pickingMode = PickingMode.Ignore
+            };
+            trigger.style.width = trigger.style.height = size;
+            trigger.style.flexShrink = 0;
+            trigger.style.marginLeft = 4;
+            if (hold)
+                trigger.generateVisualContent += context => RadialControlHint.DrawHoldArc(context, size, OrbitalTheme.Amber);
+
+            var glyph = new NativeControllerGlyph("RT", () => SeatPad, false);
+            glyph.style.position = Position.Absolute;
+            glyph.style.left = glyph.style.top = -2;
+            glyph.style.marginRight = 0;
+            glyph.style.scale = new Scale(new Vector3(.75f, .75f, 1));
+            trigger.Add(glyph);
+            button.Add(trigger);
+            return button;
+        }
+
+        private static Label CreateTacticalToggleLabel(string name)
+        {
+            var label = new Label { name = name, pickingMode = PickingMode.Ignore };
+            label.style.marginLeft = label.style.marginRight = label.style.marginTop = label.style.marginBottom = 0;
+            label.style.paddingLeft = label.style.paddingRight = label.style.paddingTop = label.style.paddingBottom = 0;
+            label.style.flexShrink = 0;
+            return label;
+        }
+
         private void CreateTacticalTeam()
         {
-            tacticalTeam=Panel();
-            tacticalTeam.name="tactical-team";
-            StyleRegion(tacticalTeam);
-            tacticalTeam.style.paddingTop=tacticalTeam.style.paddingBottom=0;
-            tacticalTeam.style.paddingLeft=tacticalTeam.style.paddingRight=0;
+            tacticalTeam=CreateTacticalControlFrame("tactical-team");
             tacticalTeam.style.display=DisplayStyle.None;
-
-            tacticalTeamToggle=Button("",ToggleTacticalTeam);
-            tacticalTeamToggle.name="tactical-team-toggle";
-            tacticalTeamToggle.focusable=false;
-            tacticalTeamToggle.style.height=TacticalToggleHeight;
-            tacticalTeamToggle.style.minHeight=TacticalToggleHeight;
-            tacticalTeamToggle.style.flexShrink=0;
-            tacticalTeamToggle.style.marginLeft=tacticalTeamToggle.style.marginRight=0;
-            tacticalTeamToggle.style.marginTop=tacticalTeamToggle.style.marginBottom=0;
-            tacticalTeamToggle.style.fontSize=12;
-            tacticalTeamToggle.style.whiteSpace=WhiteSpace.NoWrap;
-            tacticalTeamToggle.style.paddingLeft=tacticalTeamToggle.style.paddingRight=6;
-            tacticalTeamToggle.style.unityTextAlign=TextAnchor.MiddleRight;
-            tacticalTeam.Add(tacticalTeamToggle);
+            tacticalTeamToggle=CreateTacticalToggle("tactical-team-toggle",ToggleTacticalTeam,false,
+                out tacticalTeamCaption,out tacticalTeamTrigger);
+            tacticalTeamChevron=CreateTacticalToggleLabel("tactical-team-chevron");
+            tacticalTeamChevron.style.marginLeft=4;
+            tacticalTeamToggle.Add(tacticalTeamChevron);
+            tacticalTeamHeader=new VisualElement{name="tactical-team-header"};
+            tacticalTeamHeader.style.flexDirection=FlexDirection.Row;
+            tacticalTeamHeader.style.justifyContent=Justify.SpaceBetween;
+            tacticalTeamHeader.style.flexShrink=0;
+            tacticalTeamHeader.style.height=TacticalToggleHeight;
+            tacticalTeamHeader.style.backgroundColor=ActionColor;
+            tacticalTeamHeader.Add(tacticalTeamToggle);
+            tacticalTeam.Add(tacticalTeamHeader);
 
             tacticalTeamBody=new VisualElement{name="tactical-team-body"};
             tacticalTeamBody.style.flexShrink=1;
@@ -78,14 +137,18 @@ namespace Spacewars.Presentation
         private void SyncTacticalTeam()
         {
             bool active=TacticalTeamActive;
-            tacticalMap.parent.style.display=TacticalRosterOnly?DisplayStyle.None:DisplayStyle.Flex;
-            SyncTacticalColorsControl();
+            bool rosterOnly=TacticalRosterOnly;
+            tacticalMap.parent.style.display=rosterOnly?DisplayStyle.None:DisplayStyle.Flex;
+            tacticalTeamToggle.style.flexGrow=rosterOnly?0:1;
+            SyncTacticalColorsControl(active,rosterOnly);
             tacticalTeam.style.display=active?DisplayStyle.Flex:DisplayStyle.None;
             if(active)
             {
                 top.style.display=DisplayStyle.None;
                 armyComposition.style.display=DisplayStyle.None;
-                tacticalTeamToggle.text=TacticalTeamCollapsed?"Участники  RT ▾":"УЧАСТНИКИ  RT ▴";
+                tacticalTeamCaption.text=TacticalTeamCollapsed?"Участники":"УЧАСТНИКИ";
+                tacticalTeamChevron.text=TacticalTeamCollapsed?"▾":"▴";
+                tacticalTeamTrigger.style.display=ShowTacticalTrigger?DisplayStyle.Flex:DisplayStyle.None;
                 tacticalTeamBody.style.display=TacticalTeamCollapsed?DisplayStyle.None:DisplayStyle.Flex;
                 if(!TacticalTeamCollapsed)RefreshTacticalTeam();
             }
@@ -151,21 +214,35 @@ namespace Spacewars.Presentation
             // Device diagnostics sit above the player viewports and may straddle a split seam.
             float topInset=NativeDevicePreferences.ShowFps || NativeDevicePreferences.ShowTps || NativeDevicePreferences.ShowPing && InNetworkMatch ? 36:TacticalInset;
             float height=Mathf.Max(0,tacticalOverlay.contentRect.height+tacticalOverlay.resolvedStyle.paddingTop+tacticalOverlay.resolvedStyle.paddingBottom-topInset-TacticalInset);
+            float controlsHeight=tacticalColorsFrame.style.height.value.value+TacticalGap;
+            tacticalColorsFrame.style.left=TacticalInset;
+            tacticalTeam.style.right=TacticalInset;
             if(TacticalRosterOnly)
             {
-                float controlsHeight=Mathf.Max(tacticalColorsToggle.style.height.value.value,
-                    tacticalColorsToggle.style.minHeight.value.value)+TacticalGap;
                 tacticalTeam.style.width=width;
-                tacticalTeam.style.height=Mathf.Min(Mathf.Max(0,height-controlsHeight),
-                    TacticalToggleHeight+tacticalContentHeight+2);
-                tacticalTeam.style.top=topInset+controlsHeight;
-                tacticalTeam.style.right=TacticalInset;
+                tacticalTeam.style.height=Mathf.Min(height,TacticalToggleHeight+tacticalContentHeight+2);
+                tacticalTeam.style.top=topInset;
                 return;
             }
+
+            if (!ViewingField) height = Mathf.Max(0, height - TacticalRallyFooterHeight);
+            if (TacticalTeamCollapsed)
+            {
+                float mapHeight = Mathf.Max(0, height - controlsHeight);
+                float mapSize = Mathf.Max(20, Mathf.Min(width, mapHeight));
+                float mapInset = TacticalInset + (width - mapSize) / 2;
+                tacticalColorsFrame.style.left = mapInset;
+                tacticalTeam.style.right = mapInset;
+                tacticalTeam.style.width = Mathf.Min(width, TacticalToggleWidth);
+                tacticalTeam.style.height = TacticalToggleHeight;
+                tacticalTeam.style.top = topInset;
+                PlaceTacticalMap(mapInset, topInset + controlsHeight + (mapHeight - mapSize) / 2, mapSize);
+                return;
+            }
+
             // The regions are computed for the local viewport, not the full screen.
-            bool collapsed=TacticalTeamCollapsed;
-            float panelWidth=Mathf.Min(width,collapsed?TacticalToggleWidth:TacticalTeamWidth);
-            float desiredHeight=collapsed?TacticalToggleHeight:TacticalToggleHeight+tacticalContentHeight+2;
+            float panelWidth=Mathf.Min(width,TacticalTeamWidth);
+            float desiredHeight=TacticalToggleHeight+tacticalContentHeight+2;
             float below=Mathf.Min(width,height-desiredHeight-TacticalGap);
             float beside=Mathf.Min(width-panelWidth-TacticalGap,height);
             bool side=beside>=below;
@@ -175,20 +252,14 @@ namespace Spacewars.Presentation
             float size=Mathf.Max(20,Mathf.Min(availableWidth,availableHeight));
             float x=TacticalInset+(availableWidth-size)/2;
             float y=topInset+(availableHeight-size)/2+(side?0:panelHeight+TacticalGap);
-            if(collapsed)
-            {
-                float centered=Mathf.Min(width,height);
-                if((width-centered)/2>=panelWidth+TacticalGap||(height-centered)/2>=panelHeight+TacticalGap)
-                {
-                    size=centered;
-                    x=TacticalInset+(width-size)/2;
-                    y=topInset+(height-size)/2;
-                }
-            }
             tacticalTeam.style.width=panelWidth;
             tacticalTeam.style.height=panelHeight;
             tacticalTeam.style.top=topInset;
-            tacticalTeam.style.right=TacticalInset;
+            PlaceTacticalMap(x,y,size);
+        }
+
+        private void PlaceTacticalMap(float x, float y, float size)
+        {
             var frame=tacticalMap.parent;
             frame.style.position=Position.Absolute;
             frame.style.left=x;

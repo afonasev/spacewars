@@ -46,6 +46,7 @@ namespace Spacewars.Runtime
    if(TerritoryRules.ArmedDefense(b.Kind))return new BuildingCombatPose(new SentryCombatPose(b.Position,GroundHeight(b.Position)+BuildingCombatGeometry.ApronLift,profile.TurretModelScale,b.Weapon?.Heading??Math.PI/2,b.Weapon?.Pitch??0,b.Ready?1:b.Build/BuildingDuration(b),gauss:b.Kind==PlayableBuildingKind.GaussTower,recoil:b.Kind==PlayableBuildingKind.GaussTower&&b.Ready&&b.Health>0&&b.Sale==null?GaussTowerGeometry.Recoil(profile,b.Gauss?.VisibleSeconds??0):0));
    double opening=0,platform=0;double heading=TerritoryRules.BuildingHeading;
    bool available=b.Ready&&b.Sale==null;
+   if(b.Kind==PlayableBuildingKind.ExperimentalWorkshop)heading=b.Heading;
    if(b.Kind==PlayableBuildingKind.Factory&&available)
    {
     double u=Math.Min(1,b.LaunchTime/profile.FactoryGateSeconds);

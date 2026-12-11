@@ -6,8 +6,9 @@ namespace Spacewars.Runtime
 {
     internal sealed partial class PlayableDomain
     {
-        private PlayableCommandStatus HackControl(PlayableOwner owner,int id,PlayableCommand command)
+        private PlayableCommandStatus HackControl(PlayableOwner owner,int id,PlayableCommand command,out string message)
         {
+            message=null;
             if(eliminated.Contains(owner)||!Orbital(owner).CanUse(OrbitalAbilities.ControlHack))return PlayableCommandStatus.Rejected;
             RefreshVision();
             if(!VisibleTarget(owner,id))return PlayableCommandStatus.InvalidTarget;
@@ -16,6 +17,11 @@ namespace Spacewars.Runtime
             {
                 double maximum=UnitMaximumHealth(unit.Owner,unit.Kind);
                 if(Frozen(unit)||unit.Health<=0||unit.Health>=maximum*threshold||!TryActor(id,out var actor))return PlayableCommandStatus.InvalidTarget;
+                if(WorkshopLimitReached(owner,unit.Kind))
+                {
+                    message=PlayableUnitRules.WorkshopUnitLimitMessage;
+                    return PlayableCommandStatus.Rejected;
+                }
                 // Admit the route cancellation before spending cooldown or changing ownership.
                 var stop=new PlayableCommand(navigation.Generation,command.Sequence,OwnerName(owner),PlayableCommandKind.Stop,new[]{id},origin:command.Origin,source:command.Source,jobId:command.JobId,actionId:command.ActionId);
                 if(unit.Air==null){

@@ -38,6 +38,13 @@ namespace Spacewars.Presentation
             // The lobby attaches replay capture before releasing match time, including on a restart.
             bool startPaused = preparing || restarting;
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (NetworkLoadRequested)
+                {
+                    var prepared = preparedLoadRuntime;
+                    preparedLoadRuntime = null;
+                    if (prepared?.Generation != nextGeneration) throw new InvalidOperationException("Missing prepared load match.");
+                    return prepared;
+                }
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-splitScreenPerformanceEvidence")>=0)
                 return PlayableRuntime.CreateSplitScreenPerformanceMatch(profile,nextGeneration,matchSetup,startPaused:startPaused,aiProfile:balanceStore.ActiveAiProfile,unitsPerSeat:SplitScaleRequested?SplitScaleArgument("-splitScaleUnits",20):50,allowAi:SplitScaleRequested);
             if(Array.IndexOf(Environment.GetCommandLineArgs(),"-smallFivePerformanceEvidence")>=0)
@@ -76,6 +83,7 @@ namespace Spacewars.Presentation
         {
             if(preparing)return;
             inLobby=true;matchSetup=null;menuNavigation?.SetScope(null);preparing=preparingPresentation=true;cameraView.enabled=false;
+            OrbitalLoadingView.SetTitle(loadingScreen, "Кампания");
             loadingScreen.Q<Label>("loading-profile").style.display=DisplayStyle.None;loadingScreen.Q<Label>("loading-status").text="Подготовка миссии…";panelRoot.Add(loadingScreen);loadingScreen.style.display=DisplayStyle.Flex;
             StartCoroutine(LoadingPreparation.Run(PrepareCampaign(),FailLobbyPreparation));
         }

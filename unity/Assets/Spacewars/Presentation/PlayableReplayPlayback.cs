@@ -62,8 +62,14 @@ namespace Spacewars.Presentation
             preparing = preparingPresentation = true;
             menuNavigation.SetScope(null);
             cameraView.enabled = false;
+            OrbitalLoadingView.SetTitle(loadingScreen, entry.Match.MapName);
+            loadingScreen.Q<Label>("loading-status").text = "Загрузка повтора…";
+            loadingScreen.Q<Label>("loading-profile").style.display = DisplayStyle.None;
+            panelRoot.Add(loadingScreen);
+            loadingScreen.style.display = DisplayStyle.Flex;
             StartCoroutine(LoadingPreparation.Run(PrepareReplayPlayback(), error =>
             {
+                loadingScreen.style.display = DisplayStyle.None;
                 Debug.LogWarning("Не удалось открыть повтор: " + error.Message);
                 ExitReplayPlayback(showStatistics: false);
                 replayScreen?.Add(LobbyText("Запись повреждена или несовместима с этой версией игры.", 14, Muted));
@@ -72,11 +78,17 @@ namespace Spacewars.Presentation
 
         private IEnumerator PrepareReplayPlayback()
         {
-            yield return PrepareMapPresentation();
+            if(profile.AuthoredMap is not ThermalRiftMap)yield return PrepareMapPresentation();
             while (!openingReplay.IsCompleted) yield return null;
             replayPlayback = openingReplay.GetAwaiter().GetResult();
             openingReplay = null;
+            if(profile.AuthoredMap is ThermalRiftMap)
+            {
+                profile=WithRiftYards(profile,RiftLobbyYards(matchSetup,replayPlayback.Frame.Overview.Seed));
+                yield return PrepareMapPresentation();
+            }
             preparingPresentation = preparing = false;
+            loadingScreen.style.display = DisplayStyle.None;
             cameraView.enabled = true;
             SetMatchUi(true);
             input.CommandInputEnabled = false;
@@ -96,7 +108,7 @@ namespace Spacewars.Presentation
             replayPause.tooltip = "Пауза";
             replayControls.Add(replayPause);
 
-            replayPosition = new Slider(0, (float)replayPlayback.Duration)
+            replayPosition = new Slider((float)replayPlayback.Start, (float)replayPlayback.Duration)
             {
                 name = "replay-position",
                 tooltip = "Перемотка повтора",
@@ -231,7 +243,7 @@ namespace Spacewars.Presentation
                 }
             }
             spectatorFrame = replayPlayback.Frame;
-            view = replayPlayback.View;
+            view = replayPlayback.PresentationView;
             paused = menuPaused || replayPlayback.Paused || replayDragging || replaySeek != null;
             RefreshLocalKeyboardBinding();
             input.WorldInputEnabled = !menuPaused;
@@ -239,7 +251,7 @@ namespace Spacewars.Presentation
             input.InspectionInputEnabled = true;
             Render();
             if (!paused && replayPlayback.FollowingView is { } next)
-                world.PrepareReplayTrailGeometry(view, next, replayPlayback.Position);
+                world.PrepareReplayTrailGeometry(replayPlayback.View, next, replayPlayback.Position);
             UpdateMaps();
             UpdateSpectatorHud();
             UpdateMatchNotifications();
@@ -266,11 +278,12 @@ namespace Spacewars.Presentation
                 if (replayMenu == null)
                 {
                     replayMenu = CreateMatchMenuCard("replay-menu-card");
-                    var title = LobbyText("Пауза", 32, Ink);
-                    title.style.unityTextAlign = TextAnchor.MiddleCenter;
-                    title.style.marginBottom = 20;
+                    var title = LobbyText("Пауза", 34, Ink);
+                    title.style.unityFontStyleAndWeight = FontStyle.Bold;
+                    title.style.unityTextAlign = TextAnchor.MiddleLeft;
+                    title.style.marginBottom = 12;
                     replayMenu.Add(title);
-                    replayMenuResume = OrbitalTheme.Action("Продолжить", () => SetReplayMenu(false), "replay-resume", true);
+                    replayMenuResume = OrbitalTheme.Action("Продолжить", () => SetReplayMenu(false), "replay-resume");
                     replayMenuSettings = OrbitalTheme.Action("Настройки", OpenPauseSettings, "replay-settings");
                     var finish = OrbitalTheme.Action("Завершить", () => ExitReplayPlayback(showStatistics: true), "replay-finish");
                     foreach (var action in new[] { replayMenuResume, replayMenuSettings, finish })
@@ -320,12 +333,12 @@ namespace Spacewars.Presentation
             ResetSpectatorPresentation();
             paused = menuPaused = preparing = preparingPresentation = false;
             inLobby = true;
-            cameraView.enabled = false;
             SetMatchUi(false);
-            world.Clear();
 
             if (!showStatistics || entry?.Match.Statistics == null)
             {
+                cameraView.enabled = false;
+                world.Clear();
                 ShowReplayLibrary();
                 return;
             }
@@ -337,6 +350,8 @@ namespace Spacewars.Presentation
             void Back()
             {
                 results.Root.RemoveFromHierarchy();
+                cameraView.enabled = false;
+                world.Clear();
                 ShowReplayLibrary();
             }
 

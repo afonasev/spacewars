@@ -65,7 +65,7 @@ namespace Spacewars.Simulation
             if(Units.Any(u=>!PlayableUnitRules.Aircraft(u.Kind)&&Math.Abs(u.Position.X-pick.Slot.Position.X)<br+PlayableUnitRules.Radius(Profile,u.Kind)&&Math.Abs(u.Position.Z-pick.Slot.Position.Z)<br+PlayableUnitRules.Radius(Profile,u.Kind)))return "Освободите слот от юнитов.";
             Buildings.Add(new OfflineScenarioBuilding(side+1,kind,pick.Site.Id,pick.Slot.Id,pick.Slot.Position,pick.Slot.Heading));return null;
         }
-        public static readonly PlayableBuildingKind[] Buildable={PlayableBuildingKind.Factory,PlayableBuildingKind.Refinery,PlayableBuildingKind.ScientificCenter,PlayableBuildingKind.Hangar,PlayableBuildingKind.SentryTurret,PlayableBuildingKind.RepairTower,PlayableBuildingKind.GaussTower};
+        public static readonly PlayableBuildingKind[] Buildable={PlayableBuildingKind.Factory,PlayableBuildingKind.Refinery,PlayableBuildingKind.ScientificCenter,PlayableBuildingKind.Hangar,PlayableBuildingKind.ExperimentalWorkshop,PlayableBuildingKind.SentryTurret,PlayableBuildingKind.RepairTower,PlayableBuildingKind.GaussTower};
         private IEnumerable<OfflineScenarioBuilding> AllBuildings()
         {
             foreach(var s in Profile.AuthoredMap.Sites(Profile))yield return new OfflineScenarioBuilding(s.Id%2==1?1:2,s.Kind,s.Id,0,s.Position);

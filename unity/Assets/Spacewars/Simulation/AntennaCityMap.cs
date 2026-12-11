@@ -5,7 +5,7 @@ namespace Spacewars.Simulation
 {
     [Serializable] public sealed class AntennaCityProfileData
     {
-        public string id="antenna-city-greybox-v1"; public int revision=9;
+        public string id="antenna-city-greybox-v1"; public int revision=10;
         public double scale=1, plazaHeight=4, blockHeight=6;
         public double mainStreetWidth=16,sideStreetWidth=12,baseYardRadius=18,outpostYardRadius=14,mineYardRadius=6,blockGap=6,districtPassageWidth=16;
         public double keyPointPadScale=.85,keyPointPadBorder=.8;
@@ -36,6 +36,7 @@ namespace Spacewars.Simulation
             new AntennaCityField("districtPassageWidth","Inner cross passage width","Ground passage between inner and middle city blocks; widens both edges equally.","m",9,18,.5),
             new AntennaCityField("keyPointPadScale","Key point pad scale","Visual-only apron size relative to reserved yard; does not change movement or construction.","ratio",.65,.9,.05),
             new AntennaCityField("keyPointPadBorder","Key point pad border","Visual-only border inset for key-point aprons.","m",.4,1.5,.1)});
+        public const int PreviousHeadquartersRevision = 9;
         public string Id=>"antenna-city-greybox-v1"; public int Revision{get;} public double Scale{get;} public double PlazaHeight{get;} public double BlockHeight{get;}
         public double HalfExtent=>170*Scale; public double DirectFireHeight=>1; public int SurfaceSemanticsVersion=>1;
         public IReadOnlyList<MapSupport> Supports{get;} public IReadOnlyList<NavObstacle> Solids{get;} public IReadOnlyList<NavObstacle> MovementBlockers{get;}
@@ -87,9 +88,12 @@ namespace Spacewars.Simulation
         public bool TryTraverse(NavLocation l,NavPoint p,double r,out NavLocation end)=>locations.Traverse(l,p,r,out end);
         public bool CompatibleCombatSurface(NavLocation a,NavLocation b)=>locations.Combat(a,b);
         public NavPoint Headquarters(PlayableOwner owner){int i=(int)owner;if(i<0||i>=6)throw new ArgumentOutOfRangeException(nameof(owner));return PointAt(-120+60*i,120);}
+        // Signed adjustments in site order, clockwise from the northwestern courtyard.
+        static readonly double[] HeadquartersPadDegrees = {13.5, 22.5, 36, -22.5, -13.5, 0};
         public TerritorySite[] Sites(PlayableProfile p){
             var sites=new List<TerritorySite>();
-            for(int i=0;i<6;i++)sites.Add(new TerritorySite(i+1,PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i),p));
+            for(int i=0;i<6;i++)sites.Add(new TerritorySite(i+1,PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i),p,
+                Revision > PreviousHeadquartersRevision ? HeadquartersPadDegrees[i]*Math.PI/180 : 0));
             for(int i=0;i<6;i++)sites.Add(new TerritorySite(i+7,PlayableBuildingKind.Outpost,PointAt(-120+60*i,82),p));
             for(int i=0;i<6;i++)sites.Add(new TerritorySite(i+13,PlayableBuildingKind.Mine,PointAt(-120+60*i,142),p));
             for(int i=0;i<6;i++)sites.Add(new TerritorySite(i+19,PlayableBuildingKind.Mine,PointAt(-90+60*i,124),p));

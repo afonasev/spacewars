@@ -21,6 +21,7 @@ namespace Spacewars.Runtime
         private PlayableSpectatorFrame following;
         private readonly Dictionary<int, PlayableEntitySnapshot> followingEntities = new Dictionary<int, PlayableEntitySnapshot>();
 
+        internal double Start { get; }
         internal double Duration { get; }
         internal double Position { get; private set; }
         internal bool Paused { get; private set; }
@@ -30,14 +31,121 @@ namespace Spacewars.Runtime
         internal PlayableSnapshot FollowingView { get; private set; }
         internal PlayableSnapshot View => Frame.Perspective(Perspective);
 
+        private readonly Dictionary<long, ReplayCombatSample> combatByTick = new Dictionary<long, ReplayCombatSample>();
+        private readonly Dictionary<int, PlayableProjectileSnapshot> nextShots = new Dictionary<int, PlayableProjectileSnapshot>();
+        private readonly Dictionary<int, PlayableSoundEvent> contacts = new Dictionary<int, PlayableSoundEvent>();
+        private readonly List<PlayableSoundEvent> intervalSounds = new List<PlayableSoundEvent>();
+        private PlayableSnapshot combatView;
+        private int ViewMask => Perspective.HasValue ? 2 << (int)Perspective.Value : 1;
+
+        // The archive clock drives effects even when full world snapshots are one second apart.
+        // Keep the original frame for HUD state, unit interpolation, and the trail prefetch cursor.
+        internal PlayableSnapshot PresentationView
+        {
+            get
+            {
+                var current = View;
+                if (FollowingView == null) return current;
+                long tick = Math.Clamp((long)Math.Floor(Position / secondsPerTick + 1e-8), current.Tick, FollowingView.Tick - 1);
+                if (tick == current.Tick) return current;
+                if (combatView?.Tick == tick) return combatView;
+
+                var sounds = intervalSounds.FindAll(e => e.Tick <= tick && tick - e.Tick <= 30).AsReadOnly();
+                var shots = new List<PlayableProjectileSnapshot>();
+                var impacts = new List<PlayableImpactSnapshot>();
+                if (following.ReplayCombat != null)
+                {
+                    if (combatByTick.TryGetValue(tick, out var sample))
+                    {
+                        sample.Shots?.Select(ViewMask, shots);
+                        sample.Impacts?.Select(ViewMask, impacts);
+                    }
+                }
+                else
+                {
+                    SampleLegacyFlights(current, tick, shots);
+                    foreach (var hit in current.Impacts)
+                        if (PlayableRuntime.MatchSecondsAt(tick - hit.Tick) < profile.ImpactEffectSec) impacts.Add(hit);
+                    foreach (var hit in FollowingView.Impacts)
+                        if (hit.Tick > current.Tick && hit.Tick <= tick) impacts.Add(hit);
+                }
+                return combatView = current.WithReplayCombat(tick, sounds, shots.AsReadOnly(), impacts.AsReadOnly());
+            }
+        }
+
+        private void IndexCombat()
+        {
+            combatView = null;
+            combatByTick.Clear();
+            contacts.Clear();
+            nextShots.Clear();
+            intervalSounds.Clear();
+            if (FollowingView == null) return;
+            var current = View;
+            intervalSounds.AddRange(current.Sounds);
+            var events = new List<PlayableSoundEvent>();
+            if (following.ReplayCombat != null)
+            {
+                foreach (var sample in following.ReplayCombat)
+                {
+                    combatByTick.Add(sample.Tick, sample);
+                    sample.Sounds?.Select(ViewMask, events);
+                }
+            }
+            else
+            {
+                foreach (var p in FollowingView.Projectiles) nextShots[p.Id] = p;
+                foreach (var e in FollowingView.Sounds)
+                    if (e.Tick > current.Tick)
+                    {
+                        events.Add(e);
+                        if (e.Contact != null) contacts[e.Contact.ProjectileId] = e;
+                    }
+            }
+            // Pooled event rows can have different visibility per owner. Consumers
+            // use increasing event IDs to trigger a muzzle flash or a sound once.
+            events.Sort((a, b) => a.Id.CompareTo(b.Id));
+            intervalSounds.AddRange(events);
+        }
+
+        private void SampleLegacyFlights(PlayableSnapshot current, long tick, List<PlayableProjectileSnapshot> result)
+        {
+            foreach (var shot in current.Projectiles)
+            {
+                var position = shot.Position;
+                double height = shot.Height, heading = shot.Heading, pitch = shot.Pitch, age = shot.Age;
+                if (contacts.TryGetValue(shot.Id, out var hit))
+                {
+                    if (tick >= hit.Tick) continue;
+                    double f = (double)(tick - current.Tick) / (hit.Tick - current.Tick);
+                    var end = hit.Contact.From;
+                    position = new NavPoint(position.X + (end.X - position.X) * f, position.Z + (end.Z - position.Z) * f);
+                    height += (end.Y - height) * f;
+                }
+                else if (shot.Visible && nextShots.TryGetValue(shot.Id, out var next) && next.Visible)
+                {
+                    double f = (double)(tick - current.Tick) / (FollowingView.Tick - current.Tick);
+                    position = new NavPoint(position.X + (next.Position.X - position.X) * f, position.Z + (next.Position.Z - position.Z) * f);
+                    height += (next.Height - height) * f;
+                    heading += Math.IEEERemainder(next.Heading - heading, 2 * Math.PI) * f;
+                    pitch += (next.Pitch - pitch) * f;
+                    age += (next.Age - age) * f;
+                }
+                result.Add(new PlayableProjectileSnapshot(shot.Id, shot.OwnerId, shot.TargetId, position, shot.Kind,
+                    heading, height, pitch, shot.Faction, age, shot.Visible, shot.Marker, shot.Launch,
+                    shot.DirectLaunchTick, shot.DirectBarrel, shot.Rocket));
+            }
+        }
+
         internal MatchReplayPlayback(MatchReplayTimeline timeline, PlayableProfile profile, OfflineParticipant[] roster,
             long? cutoff = null)
         {
             this.timeline = timeline ?? throw new ArgumentNullException(nameof(timeline));
             this.profile = profile ?? throw new ArgumentNullException(nameof(profile));
             this.roster = (OfflineParticipant[])(roster ?? throw new ArgumentNullException(nameof(roster))).Clone();
+            Start = PlayableRuntime.MatchSecondsAt(timeline.FirstTick);
             Duration = PlayableRuntime.MatchSecondsAt(Math.Max(timeline.LastTick, cutoff ?? 0));
-            ApplySeek(ReadSeek(timeline.FindFrame(0), 0));
+            ApplySeek(ReadSeek(0, Start));
         }
 
         internal void SelectPerspective(PlayableOwner? owner)
@@ -53,6 +161,7 @@ namespace Spacewars.Runtime
         {
             followingEntities.Clear();
             FollowingView = following?.Perspective(Perspective);
+            IndexCombat();
             if (FollowingView == null) return;
             foreach (var actor in FollowingView.Entities) followingEntities[actor.Id] = actor;
         }
@@ -147,7 +256,7 @@ namespace Spacewars.Runtime
         internal Task<PreparedSeek> PrepareSeekAsync(double seconds)
         {
             if (double.IsNaN(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
-            double next = Math.Max(0, Math.Min(seconds, Duration));
+            double next = Math.Max(Start, Math.Min(seconds, Duration));
             long tick = next == Duration ? timeline.LastTick : (long)Math.Floor(next / secondsPerTick);
             int index = timeline.FindFrame(tick);
             if (index == displayedFrame)

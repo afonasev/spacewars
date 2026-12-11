@@ -85,6 +85,9 @@ namespace Spacewars.Presentation
             double threshold=ScanData.orbitalHackHealthPercent;
             if(entity?.StasisRemaining>0)return "Юнит в стазисе";
             if(ratio<=0)return "Цель уничтожена";
+            if(entity!=null&&PlayableUnitRules.IsWorkshopUnit(entity.Kind)&&
+                PlayableUnitRules.WorkshopSlotsUsed(view.Entities,view.Buildings,view.Owner)>=PlayableUnitRules.WorkshopUnitLimit)
+                return PlayableUnitRules.WorkshopUnitLimitMessage;
             if(ratio*100>=threshold)return "HP "+(ratio*100).ToString("0.#")+"% — нужно ниже "+threshold.ToString("0.#")+"%";
             valid=true;return (entity!=null?"Юнит":"Шахта")+" · HP "+(ratio*100).ToString("0.#")+"% · можно захватить";
         }

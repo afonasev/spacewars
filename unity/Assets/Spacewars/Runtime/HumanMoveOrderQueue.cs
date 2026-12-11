@@ -59,7 +59,7 @@ namespace Spacewars.Runtime
             // A certified physical map owns its layer-aware route and slot admission.
             // The legacy XZ flood cannot cross a semantic connector or retain a picked floor.
             if (head.Profile.AuthoredMap is IRecastPhysicalTerrain && head.RelaySiteId == 0) project=false;
-            if(project&&HumanMoveDestination.CanPrepareInBackground(head.Profile,head.RelaySiteId)){
+            if(project&&HumanMoveDestination.CanPrepareInBackground(head.Profile)){
                 if(head.Preparation==null){
                     if (head.RelaySiteId==0)
                         destinations=HumanMoveDestination.TryResolveDirect(head.Profile,head.View,head.Recipients,head.Intent.Target);

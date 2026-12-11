@@ -8,6 +8,9 @@
 .orbital-button { min-height: 40px; height: 44px; flex-shrink: 0; margin: 0 0 7px 0; padding: 6px 16px; background-color: rgba(12,28,37,0.97); border-width: 1px; border-color: rgb(58,84,99); border-radius: 2px; color: rgb(227,240,247); font-size: 17px; -unity-text-align: middle-left; white-space: normal; }
 .orbital-primary { border-left-width: 4px; border-color: rgb(69,217,240); -unity-font-style: bold; }
 .orbital-button:hover, .orbital-button:focus, .orbital-focused { background-color: rgb(20,49,61); border-color: rgb(69,217,240); color: white; }
+.orbital-match-menu { background-color: transparent; border-width: 0; }
+.orbital-button.orbital-command-post-action { min-height: 54px; height: 54px; padding: 8px 50px 8px 18px; margin-bottom: 4px; border-width: 0; border-left-width: 4px; border-left-color: transparent; background-color: transparent; color: rgb(245,247,248); font-size: 22px; -unity-font-style: bold; -unity-text-align: middle-left; }
+.orbital-button.orbital-command-post-action:hover, .orbital-button.orbital-command-post-action:focus, .orbital-button.orbital-command-post-action.orbital-focused { border-left-color: rgb(69,217,240); background-color: rgba(0,104,96,0.88); color: white; }
 .orbital-button:disabled { opacity: 1; color: rgb(116,139,152); background-color: rgb(16,25,30); border-color: rgb(47,58,64); }
 .minimap-menu-button {
     align-self: stretch;
@@ -131,7 +134,9 @@
 
 .orbital-lab-groups .orbital-button { height: auto; min-height: 44px; padding: 10px 12px; font-size: 15px; }
 
-.orbital-settings-card { width: 1000px; height: 94%; max-height: 740px; }
+#settings-screen { padding: 12px; }
+.orbital-settings-card { width: 100%; height: 100%; max-width: 900px; max-height: 100%; padding: 20px; }
+#settings-screen .orbital-title { margin-bottom: 14px; }
 #settings-body { flex-direction: row; flex-basis: 0; flex-grow: 1; min-height: 0; }
 #settings-tabs { width: 146px; min-width: 146px; flex-shrink: 0; margin-right: 20px; }
 #settings-tabs .settings-tab { padding-left: 12px; padding-right: 12px; border-left-width: 4px; }
@@ -147,20 +152,38 @@
 #settings-scroll .unity-toggle__checkmark { width: 24px; height: 24px; min-width: 24px; min-height: 24px; flex-shrink: 0; border-width: 2px; border-radius: 3px; border-color: rgb(135,163,179); background-color: rgb(18,32,41); -unity-background-image-tint-color: white; }
 #settings-scroll .unity-toggle:checked .unity-toggle__checkmark { background-color: rgb(24,91,108); border-color: rgb(69,217,240); }
 #settings-scroll .unity-toggle:focus .unity-toggle__checkmark { border-color: white; }
-#settings-scroll .settings-value { margin-left: 232px; }
+#settings-scroll .settings-field {
+    flex-shrink: 0;
+    margin-bottom: 6px;
+    padding: 5px 10px 8px;
+    background-color: rgb(17,30,38);
+    border-width: 1px;
+    border-color: rgb(48,70,82);
+    border-radius: 3px;
+}
+#settings-scroll .settings-field > .unity-base-field { margin-bottom: 0; }
+#settings-scroll .settings-field > .unity-slider > .unity-base-field__input {
+    max-width: 320px;
+    min-width: 0;
+    flex-shrink: 1;
+    background-color: transparent;
+    border-width: 0;
+    padding: 4px 0;
+}
+#settings-scroll .settings-value { margin: 0 0 0 232px; }
+.settings-field-help { color: rgb(164,190,203); font-size: 13px; white-space: normal; margin: 3px 8px 0 0; }
 
 /* Shared quiet signature, with reserved space on every menu page. */
 #native-main-menu { padding-bottom: 58px; }
 .orbital-copyright { position: absolute; left: 24px; right: 24px; bottom: 16px; color: rgb(227,240,247); background-color: rgba(4,10,15,0.9); padding: 6px 12px; border-radius: 2px; font-size: 13px; white-space: normal; -unity-text-align: middle-center; flex-shrink: 0; margin: 0; }
 .orbital-loading-shade { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
-.orbital-loading-stack { position: absolute; top: 17%; left: 0; right: 0; align-items: center; }
-.orbital-loading-wordmark { flex-direction: row; justify-content: center; flex-shrink: 0; }
-.orbital-loading-title { -unity-font-style: bold; color: rgb(236,246,250); margin: 0; padding: 0; white-space: nowrap; }
-.orbital-loading-caption { margin-top: 16px; font-size: 11px; letter-spacing: 5px; color: rgb(165,197,208); -unity-text-align: middle-center; }
-.orbital-loading-activity { position: absolute; bottom: 17%; align-items: center; }
-.orbital-loading-status { color: rgb(195,214,223); font-size: 15px; margin: 0 0 22px 0; padding: 0; -unity-text-align: middle-center; white-space: normal; }
-.orbital-loading-line { width: 100%; height: 2px; }
-
+.orbital-loading-wordmark { position: absolute; top: 6%; left: 4%; width: 18%; max-width: 260px; height: 7%; }
+.orbital-loading-activity { position: absolute; left: 4%; right: 6%; bottom: 8%; align-items: flex-start; }
+.orbital-loading-title { color: rgb(246,242,234); -unity-font-style: bold; font-size: 55px; white-space: normal; margin: 0 0 12px 0; }
+.orbital-loading-line { flex-direction: row; width: 100%; align-items: center; }
+#loading-emblem { width: 20px; height: 20px; flex-shrink: 0; margin-right: 12px; }
+.orbital-loading-status { color: rgb(229,236,231); font-size: 18px; white-space: normal; margin: 0; }
+.orbital-loading-profile { color: rgb(188,203,205); font-size: 14px; white-space: normal; margin: 6px 0 0 32px; }
 
 /* The settings scrollbar is isolated from label and control columns. */
 .orbital-root .settings-scroll .unity-scroller { visibility: visible; }
@@ -295,15 +318,262 @@
 .settings-action { flex-direction: row; align-items: center; justify-content: center; white-space: nowrap; }
 .settings-action #settings-action-caption { flex-shrink: 0; white-space: nowrap; margin: 0; padding: 0; }
 .settings-heading { color: rgb(164,190,203); -unity-font-style: bold; margin: 6px 0 10px 0; }
-.settings-edit-hint { color: rgb(69,217,240); font-size: 13px; min-height: 17px; margin: 0; }
-#settings-scroll .settings-editing > .unity-base-field__input { background-color: rgb(20,49,61); border-color: rgb(69,217,240); }
+.settings-edit-hint { color: rgb(69,217,240); font-size: 13px; white-space: normal; margin: 3px 0 0 0; }
+#settings-scroll .settings-field > .unity-slider:focus .unity-base-slider__dragger { background-color: rgb(213,247,252); }
+#settings-scroll .settings-editing .unity-base-slider__tracker { background-color: rgb(69,217,240); }
 #settings-scroll .unity-base-field:focus > .unity-base-field__label { color: white; -unity-font-style: bold; }
 
-.settings-compact { padding: 14px 18px 36px 18px; }
+#settings-screen.settings-compact { padding: 8px; }
 .settings-compact .orbital-settings-card { padding: 12px; }
-.settings-compact .orbital-title { font-size: 24px; margin-bottom: 8px; }
+#settings-screen.settings-compact .orbital-title { font-size: 24px; margin-bottom: 8px; }
 .settings-compact #settings-tabs { width: 122px; min-width: 122px; margin-right: 12px; }
 .settings-compact .settings-action { height: 34px; min-height: 34px; font-size: 14px; padding: 2px 12px; margin-bottom: 4px; }
 .settings-compact #settings-scroll .unity-base-field__label { width: 154px; min-width: 154px; max-width: 154px; }
+.settings-compact #settings-scroll .settings-field { padding: 3px 8px 5px; margin-bottom: 5px; }
 .settings-compact #settings-scroll .settings-value { margin-left: 166px; }
-.settings-compact #settings-help, .settings-compact #settings-status { margin-top: 3px; margin-bottom: 3px; }
+.settings-compact .settings-field-help { font-size: 12px; }
+.settings-compact #settings-status { margin-top: 3px; margin-bottom: 3px; }
+
+#native-main-menu { padding: 0; overflow: hidden; }
+#native-main-menu .orbital-logo {
+    margin: 0 0 60px 20px; padding: 0;
+    color: rgba(0,0,0,0);
+    -unity-background-scale-mode: scale-to-fit;
+}
+#native-main-menu .orbital-button {
+    margin: 0; min-height: 24px; padding-top: 0; padding-bottom: 0;
+    background-color: transparent; border-width: 0; border-left-width: 5px;
+    border-left-color: transparent; border-radius: 0;
+    -unity-font-style: bold; color: rgb(244,241,234);
+}
+#native-main-menu .orbital-button #menu-action-icon { display: none; }
+#native-main-menu .orbital-button #menu-action-caption { margin: 0; text-shadow: 0 1px 3px rgba(0,0,0,0.8); }
+#native-main-menu .orbital-button.orbital-focused,
+#native-main-menu .orbital-button:focus, #native-main-menu .orbital-button:hover {
+    background-color: rgba(0,89,85,0.84); border-left-color: rgb(0,219,207);
+}
+#native-main-menu .orbital-button:disabled { color: rgb(157,157,164); }
+#native-main-menu .orbital-copyright { background-color: transparent; -unity-text-align: middle-left; }
+#native-main-menu .orbital-server-status { color: rgb(238,233,229); }
+#native-main-menu .orbital-server-unavailable { color: rgb(228,202,183); }
+
+.desktop-command-cell {
+    margin: 0;
+    padding: 0;
+    flex-shrink: 0;
+    background-color: rgb(26, 44, 54);
+    border-width: 1px;
+    border-color: rgb(64, 86, 98);
+    border-radius: 3px;
+}
+.desktop-command-cell.desktop-command-empty {
+    background-color: rgb(17, 29, 35);
+    border-color: rgb(38, 55, 62);
+}
+.desktop-command-cell.desktop-command-unavailable {
+    background-color: rgb(51, 59, 64);
+}
+.desktop-command-cell.desktop-command-hover {
+    background-color: rgb(34, 69, 82);
+    border-color: rgb(90, 211, 227);
+}
+.desktop-command-price, .desktop-command-key {
+    margin: 0;
+    padding: 0;
+    font-size: 9px;
+    color: rgb(221, 235, 239);
+    -unity-font-style: bold;
+}
+.desktop-command-price { right: 2px; bottom: 0; font-size: 8px; -unity-font-style: normal; }
+.desktop-command-key { left: 2px; top: 0; color: rgb(105, 212, 224); }
+
+/* Command Post settings: a compact reader panel over the shared menu artwork. */
+#settings-screen.settings-command-post {
+    padding: 0;
+    align-items: flex-start;
+    justify-content: flex-start;
+    background-color: transparent;
+}
+#settings-screen.settings-command-post .orbital-settings-card {
+    position: absolute;
+    left: 40px;
+    top: 40px;
+    bottom: 40px;
+    width: 652px;
+    max-width: 56%;
+    max-height: none;
+    height: auto;
+    padding: 0 0 4px 0;
+    border-width: 0;
+    background-color: transparent;
+}
+#settings-screen.settings-command-post .orbital-title {
+    font-size: 47px;
+    margin: 0 0 20px 0;
+    color: rgb(245, 242, 233);
+}
+#settings-screen.settings-horizontal .orbital-title { font-size: 47px; margin: 0 0 20px; color: rgb(245, 242, 233); }
+#settings-screen.settings-horizontal #settings-body { flex-direction: column; }
+#settings-screen.settings-horizontal #settings-tabs {
+    flex-direction: row;
+    width: auto;
+    min-width: 0;
+    margin: 0 0 8px 0;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(180, 203, 198, 0.36);
+}
+#settings-screen.settings-horizontal #settings-tabs .settings-tab {
+    width: auto;
+    min-width: 0;
+    height: 48px;
+    min-height: 48px;
+    margin: 0 5px 0 0;
+    padding: 0 14px;
+    border-width: 0;
+    border-bottom-width: 3px;
+    border-color: transparent;
+    background-color: transparent;
+    color: rgb(200, 213, 210);
+    font-size: 16px;
+    -unity-text-align: middle-center;
+}
+#settings-screen.settings-horizontal #settings-tabs .settings-tab-selected {
+    border-bottom-color: rgb(35, 202, 194);
+    background-color: rgb(7, 83, 81);
+    color: rgb(250, 248, 240);
+}
+#settings-screen.settings-horizontal #settings-scroll { margin-bottom: 12px; }
+#settings-screen.settings-horizontal #settings-scroll .settings-heading {
+    margin: 12px 0 3px;
+    color: rgb(145, 170, 168);
+    font-size: 15px;
+}
+#settings-screen.settings-horizontal #settings-scroll .settings-field {
+    position: relative;
+    margin: 0;
+    padding: 5px 4px 9px;
+    border-width: 0;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(148, 170, 168, 0.23);
+    border-radius: 0;
+    background-color: transparent;
+}
+#settings-screen.settings-horizontal #settings-scroll .settings-field > .unity-base-field { width: 100%; }
+#settings-screen.settings-horizontal #settings-scroll .settings-field > .unity-slider {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+}
+#settings-screen.settings-horizontal #settings-scroll .unity-base-field__label {
+    width: 220px;
+    min-width: 0;
+    max-width: none;
+    color: rgb(228, 235, 231);
+    font-size: 16px;
+}
+#settings-screen.settings-horizontal #settings-scroll .settings-field > .unity-slider > .unity-base-field__label { width: 100%; }
+#settings-screen.settings-horizontal #settings-scroll .settings-field > .unity-slider > .unity-base-field__input {
+    max-width: none;
+    width: 100%;
+    min-width: 0;
+    flex-grow: 1;
+    align-self: stretch;
+    padding: 4px 0;
+}
+#settings-screen.settings-horizontal #settings-scroll .settings-value {
+    position: absolute;
+    right: 2px;
+    top: 7px;
+    margin: 0;
+    color: rgb(228, 235, 231);
+    font-size: 15px;
+}
+#settings-screen.settings-horizontal .settings-field-help {
+    margin: 1px 0 0;
+    color: rgb(191, 207, 204);
+    font-size: 13px;
+}
+#settings-screen.settings-horizontal #settings-status { margin: 0 0 6px; }
+#settings-screen.settings-horizontal #settings-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 0;
+}
+#settings-screen.settings-horizontal #settings-actions .settings-action {
+    width: auto;
+    min-width: 0;
+    min-height: 38px;
+    height: 38px;
+    margin: 0 8px 0 0;
+    padding: 3px 14px;
+    background-color: rgba(20, 40, 47, 0.74);
+}
+#settings-screen.settings-in-match {
+    background-color: rgba(3, 8, 12, 0.58);
+    padding: 0;
+}
+#settings-screen.settings-in-match .orbital-settings-card {
+    width: 652px;
+    max-width: 94%;
+    height: 94%;
+    max-height: 94%;
+}
+#settings-screen.settings-compact.settings-command-post .orbital-settings-card {
+    left: 16px;
+    right: 16px;
+    top: 16px;
+    bottom: 16px;
+    width: auto;
+    max-width: none;
+    padding: 10px 12px;
+    background-color: rgba(7, 16, 22, 0.46);
+}
+#settings-screen.settings-compact.settings-horizontal .orbital-title { font-size: 28px; margin-bottom: 7px; }
+#settings-screen.settings-compact.settings-horizontal #settings-tabs { margin-bottom: 5px; }
+#settings-screen.settings-compact.settings-horizontal #settings-tabs .settings-tab {
+    min-width: 0;
+    height: 40px;
+    min-height: 40px;
+    margin-right: 2px;
+    padding: 0 8px;
+    font-size: 14px;
+}
+#settings-screen.settings-compact.settings-horizontal #settings-scroll .unity-base-field__label {
+    width: 154px;
+    min-width: 0;
+    max-width: none;
+    font-size: 14px;
+}
+#settings-screen.settings-compact.settings-horizontal #settings-scroll .settings-field > .unity-slider { flex-direction: column; }
+#settings-screen.settings-compact.settings-horizontal #settings-scroll .settings-field > .unity-slider > .unity-base-field__input { width: 100%; flex-grow: 1; }
+#settings-screen.settings-compact.settings-horizontal #settings-scroll .settings-field > .unity-slider > .unity-base-field__label { width: 100%; }
+#settings-screen.settings-compact.settings-horizontal #settings-scroll .settings-field { padding: 3px 4px 6px; }
+#settings-screen.settings-compact.settings-horizontal .settings-field-help { font-size: 12px; }
+#settings-screen.settings-compact.settings-horizontal #settings-status { margin-top: 2px; margin-bottom: 3px; }
+
+/* Auxiliary menu screens share the Command Post scene and its restrained palette. */
+#laboratory-screen.laboratory-command-post,
+#audio-laboratory-screen.audio-laboratory-command-post,
+#controls-help.controls-help-command-post {
+    background-color: transparent;
+}
+#laboratory-screen.laboratory-command-post .orbital-lab-card,
+#audio-laboratory-screen.audio-laboratory-command-post .orbital-lab-card,
+#controls-help.controls-help-command-post .orbital-card {
+    background-color: rgba(7, 16, 22, 0.91);
+    border-color: rgba(115, 139, 136, 0.72);
+}
+#controls-help.controls-help-in-match { background-color: rgba(3, 8, 12, 0.58); }
+#controls-help.controls-help-in-match .orbital-card {
+    background-color: rgba(7, 16, 22, 0.96);
+    border-color: rgba(115, 139, 136, 0.72);
+}
+#lab-name-dialog, #lab-confirm, #settings-confirm { background-color: rgba(3, 8, 12, 0.78); }
+
+/* The load library leaves the right side of the command post visible. */
+.load-library { width: 100%; max-width: 710px; height: 100%; max-height: 640px; align-self: flex-start; }
+.load-library-details { height: 34%; max-height: 234px; min-height: 132px; flex-direction: row; align-items: stretch; margin-top: 10px; }
+.load-library-map { max-width: 32%; margin-right: 16px; }
+.load-library-metadata { flex-grow: 2; flex-basis: 0; justify-content: center; min-width: 0; }

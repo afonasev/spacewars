@@ -45,26 +45,60 @@ namespace Spacewars.Presentation
                 childMenu=null;modal.style.display=DisplayStyle.Flex;
                 if (replayPlayback != null) FocusReplayMenu(replayMenuSettings);
                 else menuNavigation.SetScope(modalCard,()=>Pause(false),pauseSettings);
-            },LocalControlSettings);
+            },LocalControlSettings,true);
         }
         private VisualElement CreateMatchMenuCard(string name)
         {
             var card = new VisualElement { name = name };
             card.AddToClassList("orbital-match-menu");
-            card.style.width = 540;
-            card.style.maxWidth = Length.Percent(100);
-            card.style.paddingLeft = card.style.paddingRight = 30;
-            card.style.paddingTop = card.style.paddingBottom = 28;
-            StyleRegion(card);
+            card.style.width = 440;
+            card.style.maxWidth = Length.Percent(92);
+            card.style.paddingLeft = card.style.paddingRight = 0;
+            card.style.paddingTop = card.style.paddingBottom = 0;
             return card;
         }
 
-        private static void StyleMatchMenuAction(Button action)
+        private void StyleMatchMenuAction(Button action)
         {
+            action.AddToClassList("orbital-command-post-action");
+            if (action.Q<NativeControllerGlyph>("match-confirm-glyph") == null)
+            {
+                var hint = new NativeControllerGlyph("A", () => MenuPad, false) { name = "match-confirm-glyph" };
+                hint.style.position = Position.Absolute;
+                hint.style.right = 12;
+                hint.style.top = Length.Percent(50);
+                hint.style.marginTop = -14;
+                hint.style.marginRight = 0;
+                action.style.position = Position.Relative;
+                action.style.paddingRight = 50;
+                action.Add(hint);
+            }
             action.style.marginRight = 0;
-            action.style.height = action.style.minHeight = 44;
-            action.style.fontSize = 18;
-            action.style.marginBottom = 7;
+            action.style.alignSelf = Align.Stretch;
+            action.style.height = action.style.minHeight = 54;
+            action.style.fontSize = 22;
+            action.style.unityFontStyleAndWeight = FontStyle.Bold;
+            action.style.marginBottom = 4;
+            action.style.backgroundColor = Color.clear;
+            action.style.color = Ink;
+            action.style.borderLeftWidth = 4;
+            action.style.borderRightWidth = action.style.borderTopWidth = action.style.borderBottomWidth = 0;
+            action.style.borderLeftColor = action.style.borderRightColor = action.style.borderTopColor = action.style.borderBottomColor = Color.clear;
+            action.RegisterCallback<FocusInEvent>(_ => FocusMatchMenuAction(action, true));
+            action.RegisterCallback<FocusOutEvent>(_ => FocusMatchMenuAction(action, false));
+            action.RegisterCallback<PointerEnterEvent>(_ => FocusMatchMenuAction(action, true));
+            action.RegisterCallback<PointerLeaveEvent>(_ => FocusMatchMenuAction(action, action.focusController?.focusedElement == action));
+            FocusMatchMenuAction(action, false);
+        }
+
+        private static void FocusMatchMenuAction(Button action, bool active)
+        {
+            Color fill = active ? new Color(.015f,.29f,.27f,.92f) : Color.clear;
+            Color edge = active ? Cyan : Color.clear;
+            action.style.backgroundColor = fill;
+            action.style.color = active ? Color.white : Ink;
+            action.style.borderLeftColor = edge;
+            action.style.borderRightColor = action.style.borderTopColor = action.style.borderBottomColor = Color.clear;
         }
 
         private void ReturnToMainMenu()

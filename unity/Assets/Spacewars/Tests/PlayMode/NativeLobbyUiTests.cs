@@ -88,6 +88,8 @@ public sealed class NativeLobbyUiTests
                 "Имя корабля на борту давно съела соль. На открытой частоте всё ещё звучит голос женщины, успевшей перед крушением передать координаты и попросить о помощи. Спасатели прилетели много лет назад и никого не нашли. Теперь пилоты, пересекая эту часть сектора, настраиваются на её голос и по нему сверяют курс."),
             ("Нереида (4)",typeof(NereidaMap),4,"nereida",
                 "У пилотов, летающих на Нереиду, есть обычай. В свой первый рейс новичок везёт для зимовщиков что-нибудь свежее, хоть одно яблоко. Когда за посадочные вышки начались бои, снабжение колонии взяла на себя частная военная компания. Первый её пилот спустился на лёд в бронежилете. Из кармана у него торчала веточка винограда."),
+            (ThermalRiftMap.DisplayName,typeof(ThermalRiftMap),4,"thermal-rift",
+                "На картах снабжения здесь числилась одна метеобудка. Дежурная по станции первой поняла, что их нашли. Пилот грузового рейса попросил посадку у второй турбины. С воздуха сквозь пар её не разглядеть."),
             ("Огненный разлом (6)",typeof(FoundryMap),6,"foundry",
                 "В ту ночь пол литейного цеха треснул от печи до самых ворот. Мастер вывел смену, пересчитал людей под дождём из пепла и только тогда заметил, что всё ещё держит в руке мелок. Теперь у разлома снова льют металл. На первом ковше рабочие выбили фамилии семей, которые отстроили завод. Покупателю из столицы колонии пришлось трижды повышать цену, прежде чем он понял, что ковш ему не продадут. В следующий раз он прислал охрану."),
             (AntennaCityMap.DisplayName,typeof(AntennaCityMap),6,"nova-city",
@@ -115,6 +117,12 @@ public sealed class NativeLobbyUiTests
                     Assert.AreEqual(terrain==typeof(FoundryMap),Get<NativeLobbyConfiguration>("lobbySetup").Foundry);
                     var profile = Get<PlayableProfile>("profile");
                     Assert.AreEqual(terrain, profile.AuthoredMap.GetType());
+                    if (terrain == typeof(ThermalRiftMap))
+                    {
+                        Assert.True(Get<NativeLobbyConfiguration>("lobbySetup").ThermalRift);
+                        Assert.AreEqual("thermal-rift-v1", profile.AuthoredMap.Id);
+                        Assert.AreEqual(ThermalRiftMap.PreviousHeadquartersRevision + 1, profile.AuthoredMap.Revision);
+                    }
                     string key = PreparedMapCache.MapKey(profile.AuthoredMap);
                     var packaged = PreparedMapCache.ReadPackaged(PlayableTacticalMapTerrain.OverheadGroup(key));
                     Assert.IsNotNull(packaged, key);
@@ -150,8 +158,13 @@ public sealed class NativeLobbyUiTests
                     {
                         float minPreviewSide=narrow?(size.y<740?(storyVisible?136:100):150):160;
                         Assert.That(previewBounds.height, Is.GreaterThanOrEqualTo(minPreviewSide-.5f), key);
+                        if (size == new Vector2Int(1280,800))
+                            Assert.That(previewBounds.height, Is.EqualTo(389).Within(2f), key + " enlarged preview");
+                        Assert.That(previewBounds.height, Is.LessThanOrEqualTo(389.5f), key + " preview cap");
                         Assert.That(previewBounds.width, Is.EqualTo(previewBounds.height).Within(1f), key);
                         var card=Get<VisualElement>("mapPanel").worldBound;
+                        Assert.GreaterOrEqual(card.yMin, root.worldBound.yMin-.5f, key + " map panel fits viewport");
+                        Assert.LessOrEqual(card.yMax, root.worldBound.yMax+.5f, key + " map panel fits viewport");
                         if(narrow)
                             Assert.GreaterOrEqual(previewBounds.xMin,choice.worldBound.xMax-.5f,key);
                         else

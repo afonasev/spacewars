@@ -26,19 +26,22 @@ namespace Spacewars.Tests.PlayMode
         [SetUp] public void Setup()
         {
             Assert.IsNotEmpty(Environment.GetEnvironmentVariable("SPACEWARS_GRAPHICS_PREFS_NAMESPACE"),"QA must isolate device preferences");
-            floats.Clear();ints.Clear();foreach(var key in NativeGraphicsSettings.PreferenceKeys){if(PlayerPrefs.HasKey(key)){if(key.EndsWith("Enabled"))ints[key]=PlayerPrefs.GetInt(key);else floats[key]=PlayerPrefs.GetFloat(key);}PlayerPrefs.DeleteKey(key);}PlayerPrefs.Save();
+            floats.Clear();ints.Clear();foreach(var key in NativeGraphicsSettings.PreferenceKeys){if(PlayerPrefs.HasKey(key)){if(key.EndsWith("Enabled") || key.EndsWith("battleMarksMode"))ints[key]=PlayerPrefs.GetInt(key);else floats[key]=PlayerPrefs.GetFloat(key);}PlayerPrefs.DeleteKey(key);}PlayerPrefs.Save();
             ambient=RenderSettings.ambientLight;ambientMode=RenderSettings.ambientMode;shadowDistance=UniversalRenderPipeline.asset.shadowDistance;renderScale=UniversalRenderPipeline.asset.renderScale;
+            NativeGraphicsSettings.Refresh();
         }
         [TearDown] public void Cleanup()
         {
             foreach(var host in hosts)if(host)UnityEngine.Object.DestroyImmediate(host);hosts.Clear();foreach(var panel in panels)if(panel)UnityEngine.Object.DestroyImmediate(panel);panels.Clear();
             foreach(var key in NativeGraphicsSettings.PreferenceKeys){if(ints.TryGetValue(key,out int i))PlayerPrefs.SetInt(key,i);else if(floats.TryGetValue(key,out float f))PlayerPrefs.SetFloat(key,f);else PlayerPrefs.DeleteKey(key);}PlayerPrefs.Save();
+            NativeGraphicsSettings.Refresh();
             RenderSettings.ambientLight=ambient;RenderSettings.ambientMode=ambientMode;UniversalRenderPipeline.asset.shadowDistance=shadowDistance;UniversalRenderPipeline.asset.renderScale=renderScale;
         }
         private static IEnumerable<SurfaceParameter> Effective()=>CameraAntialiasingProfile.Load().Parameters().Concat(ContactOcclusionProfile.Load().Parameters()).Concat(ActorMaterialProfile.Load().Parameters()).Concat(IndustrialLightingProfile.Load().Parameters()).Concat(IndustrialLightingProfile.Load("three-crossings-greybox-v1").Parameters());
         private static void Legacy(string path,float value)=>PlayerPrefs.SetFloat(NativeGraphicsSettings.PreferenceKeys.Single(k=>k.EndsWith(path)),value);
         [Test] public void DeveloperMetadataStaysInLabAndLegacyPlayerOverridesAreIgnored()
         {
+            NativeGraphicsSettings.EnhancedMaterialsEnabled = false;
             var parameters=NativeGraphicsSettings.Parameters;
             var paths=parameters.Select(p=>p.Path).ToArray();
             Assert.AreEqual(53,paths.Length);
@@ -58,7 +61,14 @@ namespace Spacewars.Tests.PlayMode
             foreach(var name in resources){var raw=Resources.Load<TextAsset>(name).text;IEnumerable<SurfaceParameter> fields;
                 if(name=="CameraAntialiasingProfile")fields=JsonUtility.FromJson<CameraAntialiasingProfile>(raw).Parameters();else if(name=="ContactOcclusionProfile")fields=JsonUtility.FromJson<ContactOcclusionProfile>(raw).Parameters();else if(name=="ActorMaterialProfile")fields=JsonUtility.FromJson<ActorMaterialProfile>(raw).Parameters();else fields=JsonUtility.FromJson<IndustrialLightingProfile>(raw).Parameters();
                 foreach(var p in fields){p.Write(p.Maximum);Assert.AreEqual(p.Maximum,p.Read(),"Lab metadata setter remains available");}}
-            NativeGraphicsSettings.Reset();foreach(var p in Effective())Assert.AreEqual(parameters.Single(x=>x.Path==p.Path).Read(),p.Read());CollectionAssert.AreEqual(originals,resources.Select(x=>Resources.Load<TextAsset>(x).text).ToArray());
+            NativeGraphicsSettings.Reset();
+            var enhanced = JsonUtility.FromJson<ActorMaterialProfile>(Resources.Load<TextAsset>("ActorMaterialEnhancedProfile").text);
+            foreach (var p in Effective())
+            {
+                var defaults = p.Path.StartsWith("visual.actorFinish.") ? enhanced.Parameters() : parameters;
+                Assert.AreEqual(defaults.Single(x => x.Path == p.Path).Read(), p.Read(), p.Path);
+            }
+            CollectionAssert.AreEqual(originals,resources.Select(x=>Resources.Load<TextAsset>(x).text).ToArray());
         }
         [Test] public void EffectTogglesUseAuthoredIntensityAndResetRestoresAcceptedDefaults()
         {
@@ -111,24 +121,40 @@ namespace Spacewars.Tests.PlayMode
                 var aa=page.Q<DropdownField>("settings-graphics-aa");CollectionAssert.AreEqual(new[]{"Выключено","MSAA 4×","SMAA · высокое качество"},aa.choices);Assert.AreEqual(1,aa.index);aa.index=0;
                 var marks = page.Q<DropdownField>("settings-graphics-battle-marks");
                 CollectionAssert.AreEqual(new[]{"Выкл.", "100 последних", "1000 последних", "Без ограничений"}, marks.choices);
-                Assert.AreEqual(3, marks.index);
+                Assert.AreEqual(2, marks.index);
                 marks.index = 1;
                 var materials = page.Q<Toggle>("settings-graphics-materials");
-                Assert.False(materials.value);
-                materials.value = true;
-                Assert.True(NativeGraphicsSettings.EnhancedMaterialsEnabled);
+                Assert.True(materials.value);
+                materials.value = false;
+                Assert.False(NativeGraphicsSettings.EnhancedMaterialsEnabled);
+                foreach (var name in new[] { "settings-shadows-help", "settings-graphics-render-scale-help" })
+                {
+                    var note = page.Q<Label>(name);
+                    Assert.IsNotNull(note);
+                    Assert.IsNotEmpty(note.text);
+                    Assert.AreEqual(DisplayStyle.Flex, note.resolvedStyle.display);
+                }
                 page.Q<Toggle>("settings-graphics-ssao").value=false;page.Q<Toggle>("settings-graphics-bloom").value=false;page.Q<Toggle>("settings-graphics-trails").value=false;Assert.True(page.Q<Toggle>("settings-graphics-vehicle-dust").value);page.Q<Toggle>("settings-graphics-vehicle-dust").value=false;page.Q<Toggle>("settings-graphics-wrecks").value=false;page.Q<Slider>("settings-graphics-render-scale").value=75;
                 nav.Back();page=NativeSettingsView.Open(doc.rootVisualElement,nav,()=>{},new NativeLocalControlSettings());nav.ActivateElement(page.Q<Button>("settings-tab-Видео"));yield return null;yield return null;
                 materials = page.Q<Toggle>("settings-graphics-materials");
-                Assert.True(materials.value);
+                Assert.False(materials.value);
                 marks = page.Q<DropdownField>("settings-graphics-battle-marks");
                 Assert.AreEqual(1, marks.index);
                 Assert.Zero(page.Q<DropdownField>("settings-graphics-aa").index);Assert.False(page.Q<Toggle>("settings-graphics-ssao").value);Assert.False(page.Q<Toggle>("settings-graphics-bloom").value);Assert.False(page.Q<Toggle>("settings-graphics-trails").value);Assert.False(page.Q<Toggle>("settings-graphics-vehicle-dust").value);Assert.False(page.Q<Toggle>("settings-graphics-wrecks").value);Assert.AreEqual(75,page.Q<Slider>("settings-graphics-render-scale").value);
                 foreach(var size in new[]{new Vector2Int(800,620),new Vector2Int(1280,800)}){
                     panel.targetTexture=null;target.Release();target.width=size.x;target.height=size.y;target.Create();panel.targetTexture=target;yield return null;yield return null;
-                    var bloom=page.Q<Toggle>("settings-graphics-bloom");bloom.Focus();page.Q<ScrollView>("settings-scroll").ScrollTo(bloom);yield return null;yield return null;nav.Activate();Assert.True(bloom.value);nav.Activate();Assert.False(bloom.value);var wrecks=page.Q<Toggle>("settings-graphics-wrecks");wrecks.Focus();page.Q<ScrollView>("settings-scroll").ScrollTo(wrecks);yield return null;yield return null;nav.Activate();Assert.True(wrecks.value);Assert.True(NativeGraphicsSettings.UnitWrecksEnabled);nav.Activate();Assert.False(wrecks.value);Save(target,"player-graphics-"+size.x+"x"+size.y);var scale=page.Q<Slider>("settings-graphics-render-scale");scale.Focus();page.Q<ScrollView>("settings-scroll").ScrollTo(scale);yield return null;yield return null;Assert.AreEqual(scale.tooltip,page.Q<Label>("settings-help").text);Save(target,"render-scale-help-"+size.x+"x"+size.y);
+                    var bloom=page.Q<Toggle>("settings-graphics-bloom");bloom.Focus();page.Q<ScrollView>("settings-scroll").ScrollTo(bloom);yield return null;yield return null;nav.Activate();Assert.True(bloom.value);nav.Activate();Assert.False(bloom.value);var wrecks=page.Q<Toggle>("settings-graphics-wrecks");wrecks.Focus();page.Q<ScrollView>("settings-scroll").ScrollTo(wrecks);yield return null;yield return null;nav.Activate();Assert.True(wrecks.value);Assert.True(NativeGraphicsSettings.UnitWrecksEnabled);nav.Activate();Assert.False(wrecks.value);Save(target,"player-graphics-"+size.x+"x"+size.y);var scale=page.Q<Slider>("settings-graphics-render-scale");
+                    nav.Focus(scale);
+                    yield return null;
+                    yield return null;
+                    var scaleHelp = scale.parent.Q<Label>("settings-graphics-render-scale-help");
+                    Assert.AreEqual(scale.tooltip, scaleHelp.text);
+                    var viewport = page.Q<ScrollView>("settings-scroll").contentViewport;
+                    Assert.GreaterOrEqual(scale.worldBound.yMin, viewport.worldBound.yMin - 1);
+                    Assert.LessOrEqual(scaleHelp.worldBound.yMax, viewport.worldBound.yMax + 1);
+                    Save(target, "render-scale-help-" + size.x + "x" + size.y);
                 }
-                var restore=NativePreferenceWriter.Capture();try {nav.ActivateElement(page.Q<Button>("settings-reset-all"));nav.ActivateElement(doc.rootVisualElement.Q<Button>("settings-confirm-accept"));nav.ActivateElement(doc.rootVisualElement.Q<Button>("settings-confirm-accept"));Assert.AreEqual(1,page.Q<DropdownField>("settings-graphics-aa").index);Assert.True(page.Q<Toggle>("settings-graphics-bloom").value);Assert.True(page.Q<Toggle>("settings-graphics-ssao").value);Assert.True(page.Q<Toggle>("settings-graphics-trails").value);Assert.True(page.Q<Toggle>("settings-graphics-vehicle-dust").value);Assert.True(page.Q<Toggle>("settings-graphics-wrecks").value);Assert.AreEqual(100,page.Q<Slider>("settings-graphics-render-scale").value);Assert.False(materials.value);Assert.False(NativeGraphicsSettings.EnhancedMaterialsEnabled);Assert.AreEqual(3, marks.index);}finally{restore();PlayerPrefs.Save();}
+                var restore=NativePreferenceWriter.Capture();try {nav.ActivateElement(page.Q<Button>("settings-reset-all"));nav.ActivateElement(doc.rootVisualElement.Q<Button>("settings-confirm-accept"));nav.ActivateElement(doc.rootVisualElement.Q<Button>("settings-confirm-accept"));Assert.AreEqual(1,page.Q<DropdownField>("settings-graphics-aa").index);Assert.True(page.Q<Toggle>("settings-graphics-bloom").value);Assert.True(page.Q<Toggle>("settings-graphics-ssao").value);Assert.True(page.Q<Toggle>("settings-graphics-trails").value);Assert.True(page.Q<Toggle>("settings-graphics-vehicle-dust").value);Assert.True(page.Q<Toggle>("settings-graphics-wrecks").value);Assert.AreEqual(100,page.Q<Slider>("settings-graphics-render-scale").value);Assert.True(page.Q<Toggle>("settings-graphics-materials").value);Assert.True(NativeGraphicsSettings.EnhancedMaterialsEnabled);Assert.AreEqual(2,page.Q<DropdownField>("settings-graphics-battle-marks").index);Assert.True(page.Q<Toggle>("settings-vsync").value);Assert.Zero(page.Q<DropdownField>("settings-resolution").index);}finally{restore();PlayerPrefs.Save();}
             }finally{panel.targetTexture=null;target.Release();UnityEngine.Object.Destroy(target);}}yield return null;
         }
         private static Color TeamPaint(PlayableWorld.Actor actor)
@@ -176,6 +202,7 @@ namespace Spacewars.Tests.PlayMode
         }
         [UnityTest] public IEnumerator NewCrossingsViewInheritsOverridesAndUsesOnlyItsOwnLightingGroup()
         {
+            NativeGraphicsSettings.EnhancedMaterialsEnabled = false;
             NativeGraphicsSettings.Set(NativeGraphicsSettings.AaPath,0);NativeGraphicsSettings.BloomEnabled=false;Legacy("visual.actorFinish.armorSmoothness",.35f);
             Legacy("visual.lighting.sunIntensity",.5f);Legacy("visual.threeCrossings.lighting.sunIntensity",1.7f);
             var profile=PlayableProfile.Create(JsonUtility.FromJson<PlayableProfileData>(Resources.Load<TextAsset>("PlayableProfile").text),new ThreeCrossingsMap(JsonUtility.FromJson<ThreeCrossingsProfileData>(Resources.Load<TextAsset>("ThreeCrossingsProfile").text)));
@@ -184,7 +211,7 @@ namespace Spacewars.Tests.PlayMode
             Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity);Assert.That(Armor(actor),Is.EqualTo(.28f).Within(.00001f));Assert.True(camera.GetComponent<ActorGlowCamera>().Profile.TryGet<Bloom>(out var bloom));Assert.Zero(bloom.intensity.value);
             for(int n=0;n<8;n++)yield return null;Assert.AreEqual(1,RenderSamples(camera),"New screen view inherits saved AA Off");
             Legacy("visual.lighting.sunIntensity",1.1f);Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity,"General lighting never changes Crossings");Legacy("visual.threeCrossings.lighting.sunIntensity",1.6f);Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity,"Legacy player map lighting is ignored");
-            NativeGraphicsSettings.Reset();for(int n=0;n<8;n++)yield return null;Assert.AreEqual(4,RenderSamples(camera));Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity);Assert.That(Armor(actor),Is.EqualTo(.28f).Within(.00001f));
+            NativeGraphicsSettings.Reset();for(int n=0;n<8;n++)yield return null;Assert.AreEqual(4,RenderSamples(camera));Assert.AreEqual(IndustrialLightingProfile.Load(profile.AuthoredMap.Id).sunIntensity,sun.intensity);Assert.That(Armor(actor),Is.EqualTo(.49f).Within(.00001f));
         }
     }
 }

@@ -62,6 +62,26 @@ public sealed class MatchMenuLayoutTests
         Directory.Delete(directory, true);
     }
 
+    [UnityTest]
+    public IEnumerator ReplayBackDuringScoutArrivalReturnsParkedWithReplayFocus()
+    {
+        UnityEngine.Object.DestroyImmediate(Get<NativeMainMenu>("nativeMainMenu").gameObject);
+        CommandPostBackdrop.BeginSession();
+        Call("ShowMainMenu");
+        yield return null;
+        var menu = Get<NativeMainMenu>("nativeMainMenu");
+        var scout = menu.ScreenRoot.Q<Image>("Scout");
+        var replays = root.Q<Button>("main-replays");
+        Assert.That(scout.style.translate.value.x.value, Is.GreaterThan(350));
+        menu.Navigation.ActivateElement(replays);
+        yield return null;
+        menu.Navigation.ActivateElement(root.Q<Button>("replay-back"));
+        yield return null;
+        Assert.That(menu.ScreenRoot.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        Assert.That(scout.style.translate.value.x.value, Is.Zero.Within(.01));
+        Assert.That(root.focusController.focusedElement, Is.SameAs(replays));
+    }
+
     IEnumerator Capture(string name)
     {
         for (int frame = 0; frame < 5; frame++) yield return null;
@@ -80,11 +100,11 @@ public sealed class MatchMenuLayoutTests
         finally { RenderTexture.active = previous; UnityEngine.Object.Destroy(image); }
     }
 
-    IEnumerator CheckSidebar(VisualElement page)
+    IEnumerator CheckSidebar(VisualElement page, float desktopWidth = 340)
     {
         var sidebar = page.Q(className: "match-menu-sidebar");
         Assert.NotNull(sidebar, page.name);
-        Assert.That(sidebar.layout.width, Is.EqualTo(340).Within(1), page.name);
+        Assert.That(sidebar.layout.width, Is.EqualTo(desktopWidth).Within(1), page.name);
         root.style.width = 920;
         yield return null;
         yield return null;
@@ -92,7 +112,7 @@ public sealed class MatchMenuLayoutTests
         root.style.width = 1280;
         yield return null;
         yield return null;
-        Assert.That(sidebar.layout.width, Is.EqualTo(340).Within(1), page.name);
+        Assert.That(sidebar.layout.width, Is.EqualTo(desktopWidth).Within(1), page.name);
     }
 
     static void CheckActionSlots(Button button, bool showPad)
@@ -118,6 +138,20 @@ public sealed class MatchMenuLayoutTests
         Assert.That(glyph.resolvedStyle.display, Is.EqualTo(showPad ? DisplayStyle.Flex : DisplayStyle.None), button.name);
         if (showPad)
             Assert.That(glyph.worldBound.xMin, Is.GreaterThan(captionLeft + captionWidth), button.name);
+    }
+
+    static void CheckMainMenuAction(Button button)
+    {
+        Assert.NotNull(button);
+        var icon = button.Q("menu-action-icon");
+        Assert.NotNull(icon, button.name);
+        Assert.That(icon.resolvedStyle.display, Is.EqualTo(DisplayStyle.None), button.name);
+        var caption = button.Q<Label>("menu-action-caption");
+        Assert.NotNull(caption, button.name);
+        Assert.That(caption.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), button.name);
+        Assert.That(caption.resolvedStyle.unityTextAlign, Is.EqualTo(TextAnchor.MiddleLeft), button.name);
+        Assert.That(caption.worldBound.xMin, Is.GreaterThanOrEqualTo(button.worldBound.xMin), button.name);
+        Assert.That(caption.worldBound.xMax, Is.LessThanOrEqualTo(button.worldBound.xMax + 1), button.name);
     }
 
     IEnumerator CheckControllerLayout(NativeMenuNavigation nav, string layout, string capture,
@@ -159,7 +193,7 @@ public sealed class MatchMenuLayoutTests
         Set("runtime", runtime);
         try
         {
-            Call("StartLocalReplayCapture", runtime);
+            Call("StartLocalReplayCapture", runtime, null);
             Assert.That(Get<object>("localReplaySave"), Is.Not.Null);
             runtime.RequestPause(false);
             float deadline = Time.realtimeSinceStartup + 15;
@@ -249,7 +283,7 @@ public sealed class MatchMenuLayoutTests
             navigation.ActivateElement(menu.Q<Button>("replay-resume"));
             Assert.That(playback.Paused, Is.True);
             var minimapMenu = root.Q<Button>("minimap-menu");
-            Assert.That(minimapMenu.text, Is.EqualTo("Меню"));
+            Assert.That(minimapMenu.tooltip, Is.EqualTo("Меню паузы"));
             navigation.ActivateElement(minimapMenu);
             Assert.That(navigation.Scope, Is.SameAs(menu));
             navigation.ActivateElement(menu.Q<Button>("replay-finish"));
@@ -382,8 +416,15 @@ public sealed class MatchMenuLayoutTests
         var start = screen.Q<Button>("lan-start");
         var chat = screen.Q("lan-room-chat");
         var map = screen.Q(className: "match-menu-sidebar");
+        var mapPreview = screen.Q(className: "lan-room-preview-frame");
         var mode = screen.Q<Button>("lobby-match-mode");
         yield return Capture("lan-guest-domination");
+
+        Assert.NotNull(mapPreview);
+        Assert.That(mapPreview.Q<PlayableMapSurface>().worldBound.height, Is.EqualTo(389).Within(2f));
+        Assert.That(mapPreview.worldBound.height, Is.EqualTo(389).Within(2f));
+        Assert.That(screen.Q<Label>("lan-map-story").worldBound.yMin,
+            Is.GreaterThanOrEqualTo(mapPreview.worldBound.yMax));
 
         Assert.False(bot.enabledInHierarchy);
         Assert.False(start.enabledInHierarchy);
@@ -520,11 +561,11 @@ public sealed class MatchMenuLayoutTests
         yield return null;
         yield return Capture("main");
         foreach (var id in new[] { "main-network", "main-replays", "main-settings" })
-            CheckActionSlots(root.Q<Button>(id), false);
+            CheckMainMenuAction(root.Q<Button>(id));
         Get<NativeMainMenu>("nativeMainMenu").ScreenRoot.style.display = DisplayStyle.None;
         Call("ShowLobby");
         yield return Capture("single");
-        yield return CheckSidebar(Get<VisualElement>("lobbyScreen"));
+        yield return CheckSidebar(Get<VisualElement>("lobbyScreen"), 431);
         var seat = root.Q(className: "premium-participant");
         Assert.That(seat.layout.height, Is.EqualTo(46).Within(1));
         Call("ShowMainMenu");
@@ -562,7 +603,7 @@ public sealed class MatchMenuLayoutTests
         Assert.That(root.Q<Button>("lan-mode-local").Q("menu-action-icon"), Is.Null);
         Assert.That(join.worldBound.xMin - create.worldBound.xMax, Is.EqualTo(12).Within(1));
         var catalog = Get<VisualElement>("lanScreen");
-        yield return CheckSidebar(catalog);
+        yield return CheckSidebar(catalog, 431);
         string[] keyboardHints = { "Esc", "Enter", "N", "Ctrl+←", "Ctrl+→" };
         Assert.False(catalog.Query<TextElement>().ToList().Any(e => keyboardHints.Contains(e.text)));
         var nav = Get<NativeMenuNavigation>("menuNavigation");
@@ -582,6 +623,10 @@ public sealed class MatchMenuLayoutTests
         Assert.That(row.layout.height, Is.EqualTo(28).Within(1));
         Assert.That(row.Query<Label>().ToList().Select(cell => cell.text), Does.Contain("1/2"));
         Assert.NotNull(root.Q("lan-catalog-preview").Q<PlayableMapSurface>());
+        Assert.That(root.Q("lan-catalog-preview").Q<PlayableMapSurface>().worldBound.height,
+            Is.EqualTo(389).Within(2f));
+        Assert.That(root.Q(className: "lan-catalog-preview-frame").worldBound.height,
+            Is.EqualTo(389).Within(2f));
         nav.Activate();
         yield return Capture("join-password");
         var password = root.Q<TextField>("lan-room-password");
@@ -705,7 +750,7 @@ public sealed class MatchMenuLayoutTests
         yield return (IEnumerator)typeof(PlayableBootstrap).GetMethod("CheckRoomChatClip", Private).Invoke(app, null);
         CheckChatGap();
         Assert.That(toolbar.layout.yMax, Is.EqualTo(toolbar.parent.contentRect.yMax).Within(1));
-        yield return CheckSidebar(Get<VisualElement>("lanScreen"));
+        yield return CheckSidebar(Get<VisualElement>("lanScreen"), 431);
         Assert.That(root.Q("lan-roster-rows")?.Q(className: "premium-participant") ?? root.Q("native-lan-screen").Q(className: "premium-participant"), Is.Not.Null);
         Call("ShowLanCatalog", "", false);
         Call("BackFromLan");

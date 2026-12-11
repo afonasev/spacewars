@@ -10,6 +10,7 @@ namespace Spacewars.Runtime
         {internal PlayableSoundEvent Event;internal int Mask;internal PlayableOwner? SubjectOwner;internal int[] ShkvalVictimsByOwner;}
         private readonly Queue<ObservedSound> soundJournal=new Queue<ObservedSound>();
         private long nextSoundEvent;
+        private long lastSoundTick = -1;
         private void Sound(PlayableSoundKind kind,NavPoint position,PlayableEntityKind weapon,PlayableOwner? subjectOwner=null,bool building=false,int unitId=0,double hullHeading=0,double altitude=0,int shotSide=-1,NavPoint? notificationPoint=null,long phaseEndTick=0,bool rocketLaunch=false)
         {
             if(subjectOwner.HasValue){
@@ -38,6 +39,7 @@ namespace Spacewars.Runtime
         {
             while(soundJournal.Count>0&&(soundJournal.Count>=256||Tick-soundJournal.Peek().Event.Tick>30))soundJournal.Dequeue();
             soundJournal.Enqueue(sound);
+            lastSoundTick = sound.Event.Tick;
         }
         private void ShkvalImpactSound(NavPoint position,int visibleMask,bool building,int total,int[] byOwner)
             =>EnqueueSound(new ObservedSound{

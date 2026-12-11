@@ -22,10 +22,11 @@ namespace Spacewars.Simulation
             public Group[] Result=>task.GetAwaiter().GetResult();
             public void Cancel()=>Volatile.Write(ref cancelled,1);
         }
-        public static bool CanPrepareInBackground(PlayableProfile profile,int relaySiteId=0)=>(relaySiteId!=0&&profile.AuthoredMap is NullDockMap)||profile.AuthoredMap==null||profile.AuthoredMap is ThreeCrossingsMap||profile.AuthoredMap is ProvingGroundMap||profile.AuthoredMap is AiTestMap;
+        public static bool CanPrepareInBackground(PlayableProfile profile)
+            => profile.AuthoredMap == null || profile.AuthoredMap is INavArrivalPointTerrain;
         public static Preparation Prepare(PlayableProfile profile,PlayableSnapshot view,IEnumerable<int> recipients,NavPoint requested,int relaySiteId=0)
         {
-            if(!CanPrepareInBackground(profile,relaySiteId))throw new ArgumentException("Unknown terrain requires its owner thread.");
+            if(!CanPrepareInBackground(profile))throw new ArgumentException("Unknown terrain requires its owner thread.");
             return new Preparation(profile,view,recipients.ToArray(),requested,relaySiteId);
         }
         public sealed class Group

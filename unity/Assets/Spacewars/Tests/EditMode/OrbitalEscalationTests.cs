@@ -62,7 +62,7 @@ namespace Spacewars.Tests.EditMode
             }
             var valid=PlayableProfile.Default.CopyData();valid.orbitalThresholdMax=45.1;Assert.AreEqual(45.1,OrbitalAbilities.Threshold(5,PlayableProfile.Create(valid).CopyData()));
         }
-        [Test] public void PendingChoicesAreOrderedUniqueAndPermanent()
+        [Test] public void PendingUnlocksAreOrderedAndChoicesAreUnique()
         {
             var p=new PlayableProfileData();var s=new OrbitalEscalationState();s.Damage(15750,p);
             Assert.AreEqual(1,s.PendingLevel);Assert.False(s.Choose(3));Assert.True(s.Choose(2));
@@ -146,6 +146,44 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(OrbitalAbilities.Implemented.Count,new OrbitalEscalationState(provingGround:true,compact:true).Snapshot(data).Abilities.Count);
         }
 
+        [Test] public void ReplacementAccumulatesIncomingCooldownAcrossMaxAndPreservesUnlocks()
+        {
+            var data=PlayableProfile.Default.CopyData();
+            data.orbitalProgressionVersion=OrbitalAbilities.CompactProgressionVersion;
+            data.orbitalBasicSeconds=30;
+            data.orbitalHackSeconds=45;
+            data.orbitalFinalSpeed=2;
+            var state=new OrbitalEscalationState(compact:true);
+            state.Damage(data.orbitalThreshold1+data.orbitalThreshold2+1,data);
+            Assert.True(state.Choose(1));
+            Assert.True(state.Use(1,data));
+            Assert.False(state.Replace(1,1,1,data));
+            Assert.False(state.Replace(1,1,OrbitalAbilities.SystemFailure,data));
+            Assert.False(state.Replace(2,1,2,data));
+            Assert.AreEqual(data.orbitalCommonSeconds,state.CommonRemaining);
+
+            state.Advance(15,data);
+            Assert.True(state.Replace(1,1,OrbitalAbilities.ControlHack,data));
+            Assert.AreEqual(60,state.Recovery(0));
+            Assert.AreEqual(2,state.PendingLevel);
+            Assert.AreEqual(1,state.Progress);
+            Assert.False(state.CanUse(OrbitalAbilities.ControlHack));
+            Assert.False(state.Replace(1,1,2,data),"a stale command cannot replace the new occupant");
+            Assert.True(state.Choose(OrbitalAbilities.SystemFailure));
+            state.Damage(1e9,data);
+            Assert.True(state.Choose(OrbitalAbilities.Reinforcement));
+            Assert.False(state.Replace(3,OrbitalAbilities.Reinforcement,OrbitalAbilities.SystemFailure,data));
+            Assert.True(state.Replace(1,OrbitalAbilities.ControlHack,2,data));
+            Assert.AreEqual(90,state.Recovery(0));
+            Assert.AreEqual(45,state.Snapshot(data).Abilities[0].Remaining);
+            Assert.True(state.Choose(OrbitalAbilities.NuclearStrike));
+            Assert.True(state.Replace(4,OrbitalAbilities.NuclearStrike,OrbitalAbilities.ProtectiveMatrix,data));
+            Assert.AreEqual(data.orbitalUltimateSeconds,state.Recovery(3));
+
+            var ground=new OrbitalEscalationState(provingGround:true,compact:true);
+            Assert.False(ground.Replace(1,1,2,data));
+        }
+
         [TestCase(false)][TestCase(true)] public void DomainCreditsActualHostileDamageAndRejectsInvalidUse(bool compact)
         {
             var type=typeof(PlayableRuntime).Assembly.GetType("Spacewars.Runtime.PlayableDomain");const BindingFlags f=BindingFlags.NonPublic|BindingFlags.Instance;
@@ -163,11 +201,25 @@ namespace Spacewars.Tests.EditMode
             var apply=type.GetMethod("Apply",f);PlayableCommandStatus Cmd(PlayableCommandKind kind,int id,string owner="player-1")=>(PlayableCommandStatus)apply.Invoke(domain,new object[]{new PlayableCommand(1,10,owner,kind,null,targetId:id),null});
             Assert.AreEqual(PlayableCommandStatus.Rejected,Cmd(PlayableCommandKind.UseOrbital,1));Assert.AreEqual(PlayableCommandStatus.Applied,Cmd(PlayableCommandKind.ChooseOrbital,1));Assert.AreEqual(PlayableCommandStatus.Applied,Cmd(PlayableCommandKind.UseOrbital,1));Assert.AreEqual(PlayableCommandStatus.Rejected,Cmd(PlayableCommandKind.UseOrbital,1));Assert.AreEqual(30,View().Orbital.Abilities[0].Remaining);
             type.GetMethod("AdvanceOrbital",f).Invoke(domain,new object[]{.125d});
+            var beforeReplacement=View().Orbital;
+            var replace=new PlayableCommand(1,11,"player-1",PlayableCommandKind.ReplaceOrbital,null,
+                slotId:1,parentId:1,targetId:OrbitalAbilities.ControlHack);
+            Assert.AreEqual(PlayableCommandStatus.Applied,apply.Invoke(domain,new object[]{replace,null}));
             var before=View().Orbital;
+            Assert.AreEqual(OrbitalAbilities.ControlHack,before.Abilities[0].Id);
+            Assert.AreEqual(beforeReplacement.Abilities[0].Recovery+data.orbitalHackSeconds,before.Abilities[0].Recovery);
+            Assert.AreEqual(beforeReplacement.CommonRemaining,before.CommonRemaining);
+            var perspective=(PlayableSnapshot)type.GetMethod("PlayerSnapshot",f).Invoke(domain,
+                new object[]{1L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7,PlayableOwner.Player});
+            Assert.AreEqual(1,perspective.OrbitalScans.Count,"an active scan survives replacement");
+            var packet=LanPacket.Encode(LanMessage.SpectatorFrame,LanOwnerFrame.ProjectReplay(perspective));
+            var recorded=LanPacket.Decode<LanOwnerFrame>(packet).Orbital.Abilities[0];
+            Assert.AreEqual(before.Abilities[0].Id,recorded.Id);
+            Assert.AreEqual(before.Abilities[0].Recovery,recorded.Recovery);
             var bytes=(byte[])type.GetMethod("CaptureWorldBytes",f).Invoke(domain,new object[]{7,"orbital-escalation-test"});
             var restored=type.GetMethod("RestoreWorldBytes",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{bytes,profile,7,"orbital-escalation-test"});
             var after=((PlayableSnapshot)type.GetMethod("Snapshot",f).Invoke(restored,new object[]{1L,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7})).Orbital;
-            Assert.AreEqual(before.Level,after.Level);Assert.AreEqual(before.Progress,after.Progress);Assert.AreEqual(before.CommonRemaining,after.CommonRemaining);Assert.AreEqual(before.Abilities[0].Recovery,after.Abilities[0].Recovery);
+            Assert.AreEqual(before.Level,after.Level);Assert.AreEqual(before.Progress,after.Progress);Assert.AreEqual(before.CommonRemaining,after.CommonRemaining);Assert.AreEqual(before.Abilities[0].Recovery,after.Abilities[0].Recovery);Assert.AreEqual(before.Abilities[0].Id,after.Abilities[0].Id);
             CollectionAssert.AreEqual(bytes,(byte[])type.GetMethod("CaptureWorldBytes",f).Invoke(restored,new object[]{7,"orbital-escalation-test"}));
         }
     }

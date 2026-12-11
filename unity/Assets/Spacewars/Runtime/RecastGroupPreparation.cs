@@ -169,7 +169,9 @@ namespace Spacewars.Runtime
         private static bool Compatible(NavigationRequest a,NavigationRequest b){
             var id=a.MemberIdentity;var other=b.MemberIdentity;
             return ReferenceEquals(a,b)||(id!=null&&id.GroupId!=0&&other!=null&&b.Entity>=0&&other.GroupId==id.GroupId&&a.Session==b.Session&&
-                a.Profile.Radius==b.Profile.Radius&&a.Profile.LocalGridCell==b.Profile.LocalGridCell&&a.Profile.ProfileId==b.Profile.ProfileId&&a.Profile.Revision==b.Profile.Revision&&a.HeldIdentity==b.HeldIdentity&&ReferenceEquals(a.Geometry,b.Geometry)&&a.StartLocation?.SurfaceId==b.StartLocation?.SurfaceId&&a.GoalLocation?.SurfaceId==b.GoalLocation?.SurfaceId);
+                a.Profile.Radius==b.Profile.Radius&&a.Profile.LocalGridCell==b.Profile.LocalGridCell&&a.Profile.ProfileId==b.Profile.ProfileId&&a.Profile.Revision==b.Profile.Revision&&a.HeldIdentity==b.HeldIdentity&&
+                // Owned requests can carry different copies of the same observer geometry.
+                RecastMapCache.SameMapGeometry(a.Geometry,b.Geometry)&&a.StartLocation?.SurfaceId==b.StartLocation?.SurfaceId&&a.GoalLocation?.SurfaceId==b.GoalLocation?.SurfaceId);
         }
         internal bool TryGet(NavigationAdmissionPin observed,NavigationRequest request,ILayeredNavigationProvider provider,INavStorageReservation r,Func<bool> cancelled,out RecastMemberRoute route,out NavSolveStatus status,bool reuseCompatibleRoutes=true)
         {

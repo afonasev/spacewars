@@ -35,6 +35,41 @@ public sealed class ProvingGroundContractTests
         var domain=typeof(OfflineParticipantAuthority).GetField("domain",flags).GetValue(authority);
         return domain.GetType().GetMethod(method,flags).Invoke(domain,args);
     }
+    [TestCase(0)]
+    [TestCase(1)]
+    public void WorkshopBuildIsFreeAndRequiresTheOwnersCompletedCenter(int side)
+    {
+        const int generation=196;
+        var setup=ResearchChainSetup();
+        var authority=new OfflineParticipantAuthority(setup.Configuration(),generation);
+        try
+        {
+            string owner=side==0?"player-1":"enemy-1";
+            var view=authority.View(owner);
+            var site=view.Sites.Single(s=>s.Site.Id==side+1);
+            var slot=site.Site.Slots.First(s=>!view.Buildings.Any(b=>b.SiteId==site.Site.Id&&b.SlotId==s.Id));
+            var center=view.Buildings.Single(b=>(int)b.Owner==side&&b.Kind==PlayableBuildingKind.ScientificCenter);
+            PlayableCommand Build(int sequence)=>new PlayableCommand(generation,sequence,owner,
+                PlayableCommandKind.BuildAt,Array.Empty<int>(),siteId:site.Site.Id,slotId:slot.Id,
+                buildingKind:PlayableBuildingKind.ExperimentalWorkshop,parentId:site.CenterId);
+
+            Assert.AreEqual(PlayableCommandStatus.Rejected,authority.Apply(Build(1)).Status);
+            Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(new PlayableCommand(generation,2,owner,
+                PlayableCommandKind.QueueResearch,new[]{center.Id},researchKind:PlayableResearchKind.ScientificCenterUpgrade)).Status);
+            ResearchChainCall(authority,"AdvanceResearch",setup.Profile.ProvingGroundActionSeconds);
+            Assert.AreEqual(PlayableCommandStatus.Applied,authority.Apply(Build(3)).Status);
+            ResearchChainCall(authority,"AdvanceFoundations");
+            ResearchChainCall(authority,"AdvanceBuildings",setup.Profile.ProvingGroundActionSeconds);
+            var after=authority.View(owner);
+            var workshop=after.Buildings.Single(b=>b.SiteId==site.Site.Id&&b.SlotId==slot.Id);
+            Assert.AreEqual(ConstructionPhase.Ready,workshop.Phase);
+            Assert.AreEqual(PlayableBuildingKind.ExperimentalWorkshop,workshop.Kind);
+            Assert.AreEqual(400,workshop.Health);
+            Assert.Zero(after.Credits);
+        }
+        finally { Destroy(authority); }
+    }
+
     [Test] public void RemovingUpperDefenseLevelsNeverDisplaysPhantomHealthAboveTheMaximum()
     {
         var setup=new ProvingGroundSetup(PlayableProfile.Default);setup.SetResearch(0,PlayableResearchKind.UltimateDefensiveSystems,true);
@@ -384,6 +419,8 @@ public sealed class ProvingGroundContractTests
         var setup=new ProvingGroundSetup(PlayableProfile.Default);var kinds=new[]{PlayableEntityKind.Tank,PlayableEntityKind.Explorer,PlayableEntityKind.Shkval,PlayableEntityKind.Hawk};
         for(int side=0;side<2;side++)for(int i=0;i<kinds.Length;i++)Assert.IsNull(setup.PlaceUnit(side,kinds[i],new NavPoint(side==0?-12:12,-9+6*i)));
         var authority=new OfflineParticipantAuthority(setup.Configuration(),110);
+        var airOrders=new System.Collections.Generic.List<RecordedAirAssignment>();
+        authority.Domain.AirAssignmentRecorded=airOrders.Add;
         try
         {
             ResearchChainCall(authority,"StartProvingGroundBattle");
@@ -396,7 +433,11 @@ public sealed class ProvingGroundContractTests
                     if(unit.Kind==PlayableEntityKind.Hawk)
                     {
                         Assert.NotNull(unit.CurrentOrder);Assert.AreEqual(PlayableTacticalOrderKind.AttackMove,unit.CurrentOrder.Kind);
-                        Assert.AreEqual(goal,unit.CurrentOrder.Destination);
+                        var assignment=airOrders.Single(order=>order.Aircraft.Contains(unit.Id));
+                        Assert.AreEqual(PlayableCommandKind.AttackMove,assignment.Kind);
+                        Assert.AreEqual(goal,assignment.Target);
+                        Assert.AreEqual(assignment.Aircraft.Zip(assignment.Destinations,(id,point)=>(id,point)).Single(entry=>entry.id==unit.Id).point,
+                            unit.CurrentOrder.Destination);
                     }
                     else
                     {

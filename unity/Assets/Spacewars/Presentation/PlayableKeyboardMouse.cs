@@ -32,8 +32,9 @@ namespace Spacewars.Presentation
         private bool WorldCameraOwnsToolkit=>!orbitalOpen&&!orbitalReleaseGate&&!signalWheelOpen&&SeatUsesKeyboard&&input?.WorldInputEnabled==true&&!KeyboardBlocksCamera;
         private void BindKeyboardCommands()
         {
+            input.PlaceDesktopOrder=PlaceDesktopUnitOrder;
             input.TrySharedRally=TryMouseSharedRally;
-            input.SignalPointer=(at,left,down,alt)=>ScanPointer(at,left,down,alt)||SignalPointer(at,left,down,alt);input.SignalModal=()=>signalWheelOpen||orbitalOpen||orbitalReleaseGate;input.CancelSignal=()=>{if(orbitalOpen)CloseOrbital();else SignalBack();};
+            input.SignalPointer=(at,left,down,alt)=>OrbitalReplacementPointer(at,left,down)||ScanPointer(at,left,down,alt)||SignalPointer(at,left,down,alt);input.SignalModal=()=>signalWheelOpen||orbitalOpen||orbitalReleaseGate;input.CancelSignal=()=>{if(orbitalOpen)ExitOrbitalPage();else SignalBack();};
             input.IsKeyboardBlockingCamera=()=>BotSeat||orbitalOpen||orbitalReleaseGate||signalWheelOpen||KeyboardBlocksCamera;
             input.SelectionDragPixels=(float)profile.SelectionDragPixels;
             input.DoubleClickMilliseconds=KeyboardProfile.doubleTapMs;
@@ -59,6 +60,7 @@ namespace Spacewars.Presentation
         private void ResetKeyboardCamera()
         {
             if(BotSeat)return;
+            padGroupCamera.Cancel();
             if(cameraView.transform.position!=keyboardHomePosition||cameraView.transform.rotation!=keyboardHomeRotation||cameraView.orthographicSize!=keyboardHomeZoom)ReleaseSpectatorCamera();
             cameraView.transform.SetPositionAndRotation(keyboardHomePosition,keyboardHomeRotation);
             cameraView.orthographicSize=keyboardHomeZoom;
@@ -71,6 +73,7 @@ namespace Spacewars.Presentation
             inspectionEntityId=0;selection.Clear();foreach(int id in ids)selection.Add(id);selectedSite=selectedSlot=primarySelection=0;confirmSaleBuilding=0;battleDismissed=false;battleRally=false;
             if(focus)
             {
+                padGroupCamera.Cancel();
                 var center=Ground(SeatScreenCenter);
                 var point=KeyboardControlGroups.Focus(ids,entities,center.X,center.Z,KeyboardProfile.controlGroupFocusRadius);
                 if(point.HasValue)cameraView.transform.position+=new Vector3((float)(point.Value.X-center.X),0,(float)(point.Value.Z-center.Z));

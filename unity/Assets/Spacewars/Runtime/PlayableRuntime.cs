@@ -304,10 +304,11 @@ namespace Spacewars.Runtime
                 spectator: false, profile, openings);
         }
 #endif
-        private PlayableRuntime(OfflineMatchConfiguration configuration,long generation,bool startPaused,AiDifficulty aiDifficulty,AiDifficulty[] participantDifficulties,bool spectator,AiProfile aiProfile,PlayableAiOpening?[] forcedOpenings)
+        private PlayableRuntime(OfflineMatchConfiguration configuration,long generation,bool startPaused,AiDifficulty aiDifficulty,AiDifficulty[] participantDifficulties,bool spectator,AiProfile aiProfile,PlayableAiOpening?[] forcedOpenings,Action<PlayableDomain> prepareScenario=null)
         {
             localSpectator=spectator;offlineConfiguration=configuration??throw new ArgumentNullException(nameof(configuration));if(generation<1)throw new ArgumentOutOfRangeException(nameof(generation));
             seed=configuration.Seed;Generation=generation;paused=menuPaused=startPaused?1:0;domain=new PlayableDomain(configuration.Profile,generation,configuration);
+            prepareScenario?.Invoke(domain);
             NativeAiProfile=aiProfile??AiProfile.Initial;NativeAiCatalog=AiRosterCatalog.Initial;EnemyAiConfig=new AiOwnerConfig(configuration.Roster.FirstOrDefault(p=>p.Control==OfflineControl.Ai)?.Id??"enemy-1",aiDifficulty,seed,NativeAiProfile);
             aiScheduler=new AiAuthorityScheduler(configuration.Roster.Where(p=>p.Control==OfflineControl.Ai).Select((p,i)=>{
                 var difficulty=participantDifficulties==null?aiDifficulty:participantDifficulties[i];
@@ -402,6 +403,7 @@ namespace Spacewars.Runtime
                     replayResult = domain.CaptureResult();
                 capture.Submit(new PresentationInput(views, overview, trails, completedOwner, null, 0, lossCosts: lossCosts), replayResult, replayTerminal);
             }
+            else capture?.RecordCombat(domain, views);
             var input = new PresentationInput(views, spectator ? overview : null, trails,
                 completedOwner, history, ordinal, currentPlayer, spectator ? lossCosts : null);
             if (presentationWorker == null) CompletePresentation(input);

@@ -141,6 +141,33 @@ public sealed class HeadquartersGameModelTests
     }
 
     [UnityTest]
+    public IEnumerator MenuHeadsTrackTheActualHeadquartersPivotsDuringTurnsAndHolds()
+    {
+        var host = new GameObject("menu and match lamp comparison");
+        try
+        {
+            var menu = host.AddComponent<NativeMainMenu>();
+            yield return null;
+            yield return null;
+            var lights = UnityEngine.UIElements.UQueryExtensions.Q<CommandPostWorkLights>(menu.ScreenRoot);
+            using var world = new PlayableWorld(host.transform, PlayableProfile.Default);
+            var building = world.Building(7000, "Headquarters", true);
+            var beams = building.Hull.GetComponentsInChildren<Light>();
+            Assert.That(beams.Length, Is.EqualTo(2));
+            for (int tick = 0; tick <= 420; tick += 3)
+            {
+                double time = tick / 30d;
+                lights.Present(time);
+                building.Floodlights.Drive(7000, time, true);
+                for (int side = 0; side < 2; side++)
+                    Assert.That(Quaternion.Angle(beams[side].transform.parent.localRotation,
+                        lights.Rotation(side)), Is.LessThan(.06f), $"side {side}, tick {tick}");
+            }
+        }
+        finally { Object.DestroyImmediate(host); }
+    }
+
+    [UnityTest]
     public IEnumerator GroundKeepsTheSameHeadquartersBeamWhenTheCameraTurns()
     {
         const int layer = 30;

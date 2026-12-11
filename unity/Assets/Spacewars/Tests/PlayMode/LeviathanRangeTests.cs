@@ -32,7 +32,7 @@ public sealed class LeviathanRangeTests
             while(!runtime.IsPrepared&&clock.Elapsed.TotalSeconds<30){routes.Service(runtime,setup.Profile.NavigationRequestsPerFrame);yield return null;}
             Assert.True(runtime.IsPrepared,runtime.Latest?.Failure);
             var cruiser=runtime.Latest.Entities.Single(e=>e.Kind==PlayableEntityKind.Leviathan);
-            Assert.AreEqual(300,cruiser.Health);Assert.Greater(cruiser.Altitude,0);
+            Assert.AreEqual(setup.Profile.LeviathanHealth,cruiser.Health);Assert.Greater(cruiser.Altitude,0);
             Assert.True(runtime.StartProvingGroundBattle());
             var tanks=runtime.Latest.Entities.Where(e=>e.Kind==PlayableEntityKind.Tank).Select(e=>e.Id).ToArray();
             while(!runtime.Latest.Entities.Any(e=>e.Kind==PlayableEntityKind.Tank&&e.Moving)&&clock.Elapsed.TotalSeconds<20)

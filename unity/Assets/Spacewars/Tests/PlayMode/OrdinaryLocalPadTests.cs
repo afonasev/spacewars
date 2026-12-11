@@ -598,11 +598,52 @@ namespace Spacewars.Input.Tests
             Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(seat,"top").style.display.value,"The table owns the tactical economy");
             Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(seat,"armyComposition").style.display.value,"The table owns the tactical army count");
             Inside(root.worldBound,table.worldBound,"team table");
-            if(mapVisible)Assert.False(frame.worldBound.Overlaps(table.worldBound),"Team panel must leave the entire map usable");
+            var colorFrame=Get<VisualElement>(seat,"tacticalColorsFrame");
+            var colors=Get<Button>(seat,"tacticalColorsToggle");
+            var participants=Get<Button>(seat,"tacticalTeamToggle");
+            Inside(root.worldBound,colors.worldBound,"color control");
+            Assert.AreEqual(participants.resolvedStyle.fontSize,colors.resolvedStyle.fontSize);
+            Assert.AreEqual(participants.resolvedStyle.paddingLeft,colors.resolvedStyle.paddingLeft);
+            Assert.That(colors.worldBound.height,Is.EqualTo(participants.worldBound.height).Within(pixel+.01f));
+            foreach (var (button, hintName) in new[] { (colors, "tactical-rt-hold"), (participants, "tactical-rt-tap") })
+            {
+                var caption=button.Q<Label>("tactical-toggle-caption");
+                var hint=button.Q(hintName);
+                Inside(button.worldBound,caption.worldBound,caption.text);
+                if(hint.resolvedStyle.display!=DisplayStyle.Flex)continue;
+                Assert.IsNotNull(hint.Q<NativeControllerGlyph>());
+                Inside(button.worldBound,hint.worldBound,hintName);
+                Assert.False(caption.worldBound.Overlaps(hint.worldBound));
+            }
+            float edgeTolerance = pixel + .01f;
+            if (mapVisible)
+            {
+                Assert.AreSame(colorFrame, colors.parent);
+                Assert.AreEqual(table.resolvedStyle.borderTopColor,colorFrame.resolvedStyle.borderTopColor);
+                Assert.That(colorFrame.worldBound.yMin, Is.EqualTo(table.worldBound.yMin).Within(edgeTolerance));
+                Assert.False(frame.worldBound.Overlaps(table.worldBound), "Team panel must leave the entire map usable");
+                if (Get<VisualElement>(seat, "tacticalTeamBody").style.display.value == DisplayStyle.None)
+                {
+                    Assert.That(frame.worldBound.center.x, Is.EqualTo(root.worldBound.center.x).Within(edgeTolerance));
+                    Assert.That(colorFrame.worldBound.xMin, Is.EqualTo(frame.worldBound.xMin).Within(edgeTolerance));
+                    Assert.That(table.worldBound.xMax, Is.EqualTo(frame.worldBound.xMax).Within(edgeTolerance));
+                    Assert.LessOrEqual(colorFrame.worldBound.yMax, frame.worldBound.yMin);
+                    Assert.False(colorFrame.worldBound.Overlaps(table.worldBound));
+                }
+            }
             else
             {
-                var colors=Get<Button>(seat,"tacticalColorsToggle");
-                Assert.False(colors.worldBound.Overlaps(table.worldBound),"The color toggle must clear the roster.");
+                var header = table.Q("tactical-team-header");
+                Assert.AreSame(header, colors.parent);
+                Assert.AreSame(header, participants.parent);
+                Assert.AreEqual(DisplayStyle.None, colorFrame.style.display.value);
+                Assert.That(colors.worldBound.xMin,
+                    Is.EqualTo(table.worldBound.xMin + table.resolvedStyle.borderLeftWidth).Within(edgeTolerance));
+                Assert.That(participants.worldBound.xMax,
+                    Is.EqualTo(table.worldBound.xMax - table.resolvedStyle.borderRightWidth).Within(edgeTolerance));
+                Assert.That(colors.worldBound.yMin, Is.EqualTo(participants.worldBound.yMin).Within(edgeTolerance));
+                Assert.Less(colors.worldBound.xMax, participants.worldBound.xMin, "The header has two compact controls.");
+                Assert.LessOrEqual(header.worldBound.yMax, Get<VisualElement>(seat, "tacticalTeamBody").worldBound.yMin);
             }
             var diagnostics=Get<VisualElement>(app,"panelRoot");
             foreach(var counterName in new[]{"device-fps","device-tps"})
@@ -697,6 +738,11 @@ namespace Spacewars.Input.Tests
             Set(pad.rightStick,Vector2.zero);InputSystem.Update();
             yield return Capture("tactical-screen",captureWidth:1280,captureHeight:800);
             AssertTacticalScreen(seat);
+            Call(seat,"ToggleTacticalTeam");
+            yield return null;
+            AssertTacticalScreen(seat);
+            yield return Capture("tactical-screen-map-only",captureWidth:1280,captureHeight:800);
+            Call(seat,"ToggleTacticalTeam");
             Put(seat,"battleRally",true);Call(seat,"UpdateMaps");Assert.IsEmpty(VisibleMapLabels(),"Rally mode does not restore key hints on the map.");Put(seat,"battleRally",false);
             Call(seat,"ToggleMap");Call(app,"UpdateFrame");Assert.False(Get<bool>(seat,"mapOpen"));
             Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(seat,"bottom").style.display.value);Assert.AreEqual(DisplayStyle.Flex,Get<PlayableMapSurface>(seat,"compactMap").parent.style.display.value);
@@ -776,6 +822,12 @@ namespace Spacewars.Input.Tests
 
             Tap(pad,pad.selectButton);
             Assert.True(Get<bool>(first,"mapOpen"));
+            var colorHint=Get<Button>(first,"tacticalColorsToggle").Q("tactical-rt-hold");
+            var rosterHint=Get<Button>(first,"tacticalTeamToggle").Q("tactical-rt-tap");
+            Assert.AreEqual(DisplayStyle.Flex,colorHint.style.display.value);
+            Assert.AreEqual(DisplayStyle.Flex,rosterHint.style.display.value);
+            Assert.AreEqual("RT",colorHint.Q<Label>("controller-glyph-symbol").text);
+            Assert.AreEqual("RT",rosterHint.Q<Label>("controller-glyph-symbol").text);
             bool expanded=Get<bool>(first,"splitTacticalTeamExpanded");
             ButtonFrame(pad,pad.rightTrigger,true);
             Assert.AreEqual(expanded,Get<bool>(first,"splitTacticalTeamExpanded"),"RT must wait for the short/long decision");
@@ -956,12 +1008,53 @@ namespace Spacewars.Input.Tests
             yield return StartOrdinary(2);var secondary=Seats[1];Call(app,"PauseFrom",secondary,true);Call(app,"UpdateFrame");Assert.AreSame(app,Get<PlayableBootstrap>(app,"localPauseOwner"));Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(app,"modal").style.display.value);Assert.AreEqual(DisplayStyle.None,Get<VisualElement>(secondary,"root").style.display.value);
             Tap(pads[0],pads[0].buttonSouth);Assert.True(Get<bool>(app,"paused"),"another pad cannot resume the menu owner");
             Call(app,"OpenPauseSettings");var settings=Get<VisualElement>(app,"childMenu");var speed=settings.Q<Slider>("settings-pad-mapCursorSpeed");Assert.NotNull(speed);float before=speed.value;((Action<int>)speed.userData)(1);Assert.Greater(speed.value,before);Assert.AreEqual(speed.value,new NativeLocalControlSettings().MapCursorSpeed);Assert.AreEqual(before,Get<NativeLocalInputProfile>(app,"battleInputProfile").mapCursorSpeed);
-            Get<NativeMenuNavigation>(app,"menuNavigation").Back();Call(app,"UpdateFrame");yield return Capture("ordinary-local-pause");Call(app,"OpenPauseHelp");Assert.NotNull(Resources.Load<Texture2D>("ControlsHelp/field-events-up"));yield return Capture("ordinary-controls-help");var navigation=Get<NativeMenuNavigation>(app,"menuNavigation");navigation.Move(Vector2.down);navigation.Move(Vector2.down);navigation.Activate();Assert.AreSame(Resources.Load<Texture2D>("ControlsHelp/groups"),navigation.Scope.Q<Image>("controls-help-image").image);yield return Capture("ordinary-controls-groups");Get<NativeMenuNavigation>(app,"menuNavigation").Back();
+            var navigation = Get<NativeMenuNavigation>(app, "menuNavigation");
+            navigation.Back();
+            Call(app, "UpdateFrame");
+            yield return Capture("ordinary-local-pause");
+            navigation.UseGamepad();
+            navigation.Focus(navigation.Scope.Q<Button>("pause-settings"));
+            Call(app, "UpdateFrame");
+            yield return Capture("ordinary-local-pause-800x620", captureWidth:800, captureHeight:620, captureChecks:() =>
+            {
+                var root = Get<VisualElement>(app, "root");
+                var card = Get<VisualElement>(app, "modalCard");
+                var title = Get<Label>(app, "modalTitle");
+                var visible = card.Query<Button>().ToList().Where(button => button.resolvedStyle.display != DisplayStyle.None && button.worldBound.width > 0 && button.worldBound.height > 0).ToArray();
+                Assert.AreEqual("Пауза", title.text);
+                Assert.AreEqual("Продолжить", visible.First().text);
+                Assert.AreEqual("Сдаться", visible.Last().text);
+                Inside(root.worldBound, title.worldBound, "pause title at 800x620");
+                Inside(root.worldBound, visible.First().worldBound, "first pause action at 800x620");
+                Inside(root.worldBound, visible.Last().worldBound, "last pause action at 800x620");
+                var focused = root.focusController?.focusedElement as Button;
+                Assert.NotNull(focused);
+                Inside(root.worldBound, focused.worldBound, "focused pause action at 800x620");
+                var shownGlyphs = card.Query<NativeControllerGlyph>(name:"match-confirm-glyph").ToList().Where(glyph => glyph.resolvedStyle.display != DisplayStyle.None).ToArray();
+                Assert.AreEqual(1, shownGlyphs.Length, "Only the focused action displays the confirm glyph.");
+                Assert.AreSame(focused, shownGlyphs[0].parent);
+                Inside(root.worldBound, shownGlyphs[0].worldBound, "focused confirm glyph at 800x620");
+            });
+            navigation.ActivateElement(navigation.Scope.Q<Button>("pause-settings"));
+            navigation.ActivateElement(navigation.Scope.Q<Button>("settings-tab-Управление"));
+            navigation.ActivateElement(navigation.Scope.Q<Button>("settings-controls"));
+            Assert.AreSame(Resources.Load<Texture2D>("ControlsHelp/field-events-up"), navigation.Scope.Q<Image>("controls-help-image").image);
+            yield return Capture("ordinary-controls-help");
+            navigation.ActivateElement(navigation.Scope.Q<Button>("help-tab-2"));
+            Assert.AreSame(Resources.Load<Texture2D>("ControlsHelp/groups"), navigation.Scope.Q<Image>("controls-help-image").image);
+            yield return Capture("ordinary-controls-groups");
+            navigation.Back();
+            navigation.Back();
             Call(secondary,"Pause",false);Call(app,"UpdateFrame");long generation=Runtime.Generation;Call(secondary,"Restart");yield return Wait(()=>Runtime.Generation>generation&&!Runtime.IsStopped,"restart");Call(app,"UpdateFrame");Assert.AreEqual(2,Seats.Length);Assert.AreSame(Runtime,Get<PlayableRuntime>(Seats[1],"runtime"));
             Runtime.RequestFinish();yield return Wait(()=>Runtime.Result!=null,"finish");Call(app,"UpdateFrame");Assert.True((bool)typeof(PlayableBootstrap).GetProperty("ResultsVisible",F).GetValue(app));
             Assert.AreEqual(100,Get<VisualElement>(app,"root").style.width.value.value);yield return Capture("ordinary-local-results");
+            Get<PostMatchResultsView>(app,"postMatch").ShowTab(2);
+            yield return Capture("ordinary-local-results-log-1280x720",captureWidth:1280,captureHeight:720);
             Call(app,"ReturnToLobby");yield return Wait(()=>Get<bool>(app,"inLobby")&&!Get<bool>(app,"returningToLobby"),"return lobby");Assert.AreEqual(0,Seats.Length);Assert.AreEqual(1,host.GetComponent<UIDocument>().rootVisualElement.Query<VisualElement>("local-seat-hud").ToList().Count);
-            Get<NativeLobbyConfiguration>(app,"lobbySetup").Participants[1].Human=false;Call(app,"RebuildRoster");Call(app,"LaunchLobbyMatch");yield return Wait(()=>Runtime!=null&&!Get<bool>(app,"preparing"),"one-human relaunch");Call(app,"UpdateFrame");yield return null;
+            var setup = Get<NativeLobbyConfiguration>(app, "lobbySetup");
+            setup.Participants[1].Human = false;
+            Assert.IsNull(NativeScreenLayout.Assign(setup, setup.Participants[1], -1), "Relaunch with a single viewport");
+            Call(app,"RebuildRoster");Call(app,"LaunchLobbyMatch");yield return Wait(()=>Runtime!=null&&!Get<bool>(app,"preparing"),"one-human relaunch");Call(app,"UpdateFrame");yield return null;
             Assert.AreEqual(1,Seats.Length);Assert.AreEqual(DisplayStyle.Flex,Get<VisualElement>(app,"root").Q("tactical-minimap-frame").style.display.value);Assert.AreEqual(0,Get<VisualElement>(app,"armyRegion").style.marginRight.value.value);Runtime.RequestStop();yield return Wait(()=>Runtime.IsStopped,"stop");
         }
         [UnityTest] public IEnumerator PrimaryOwnsPauseAndKeyboardMouseRemainMenuFallback()

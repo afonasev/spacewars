@@ -49,8 +49,8 @@ namespace Spacewars.Presentation
     public sealed class PlayableOrderMarkers
     {
         public const double Duration=1;
-        sealed class Candidate { public PlayableCommand Command;public PlayableCommandReceipt Receipt;public long SeenSnapshot; }
-        sealed class Flash { public long Issuance;public int[] Units;public double Until;public PlayableQueueMarker Marker; }
+        sealed class Candidate { public PlayableCommand Command;public PlayableCommandReceipt Receipt; }
+        sealed class Flash { public bool Append;public long Issuance;public int[] Units;public double Started;public double Until => Started + Duration;public PlayableQueueMarker Marker; }
         readonly Dictionary<long,Candidate> candidates=new Dictionary<long,Candidate>();
         readonly List<Flash> recent=new List<Flash>();
         EnvironmentArtProfile art;
@@ -80,24 +80,35 @@ namespace Spacewars.Presentation
             {
                 if(receipt.OwnerId!=view.OwnerId||!candidates.TryGetValue(receipt.Sequence,out var c))continue;
                 if(receipt.Status!=PlayableCommandStatus.Applied){candidates.Remove(receipt.Sequence);continue;}
-                c.Receipt=receipt;c.SeenSnapshot=view.Sequence;
+                c.Receipt=receipt;
             }
             foreach(var pair in candidates.ToArray())
             {
                 var c=pair.Value;if(c.Receipt==null||view.Tick<c.Receipt.AppliedTick)continue;
                 var ids=c.Command.CopyEntityIds();var orders=PlayableQueueMarkers.ForSelection(view,ids).Where(m=>m.CommandSequence==pair.Key).ToArray();
-                // Stop/Hold have no spatial issuance to await; their Applied receipt cancels feedback immediately.
-                if(orders.Length==0&&view.Sequence<=c.SeenSnapshot&&c.Command.Kind!=PlayableCommandKind.Stop&&c.Command.Kind!=PlayableCommandKind.Hold)continue;
+                // A snapshot captured on the application tick may still precede the command.
+                // Only a later tick rules out its issuance. Stop/Hold have no point to await.
+                if(orders.Length==0&&view.Tick==c.Receipt.AppliedTick&&c.Command.Kind!=PlayableCommandKind.Stop&&c.Command.Kind!=PlayableCommandKind.Hold)continue;
+                if (c.Command.Mode == PlayableOrderMode.Append && orders.Length > 0)
+                {
+                    var requested = new HashSet<int>(ids);
+                    ids = view.Entities.Where(unit => requested.Contains(unit.Id) && unit.Owner == view.Owner
+                        && unit.Health > 0 && unit.Queue != null && (
+                            unit.Queue.Pending?.CommandSequence == pair.Key || unit.Queue.Active?.CommandSequence == pair.Key
+                            || unit.Queue.Deferred.Any(order => order.CommandSequence == pair.Key)))
+                        .Select(unit => unit.Id).ToArray();
+                }
                 // An Applied silent no-op has no new issuance in the typed observation.
                 if(orders.Length>0||c.Command.Mode==PlayableOrderMode.Replace){
                     selectionEvent=selectionEvent.Except(ids).ToArray();
-                    foreach(var f in recent)f.Units=f.Units.Except(ids).ToArray();
+                    foreach(var f in recent)
+                        if(f.Marker.CommandSequence<=pair.Key)f.Units=f.Units.Except(ids).ToArray();
                 }
                 foreach(var order in orders)
                 {
                     if(art==null)art=EnvironmentArtProfile.Load();
                     if(order.Location.HasValue)recent.RemoveAll(f=>Near(f.Marker.Location,order.Location.Value,art.orderConfirmationMergeRadius));
-                    recent.Add(new Flash{Issuance=order.IssuanceId,Units=ids,Until=now+Duration,Marker=order});
+                    recent.Add(new Flash{Append=c.Command.Mode==PlayableOrderMode.Append,Issuance=order.IssuanceId,Units=ids,Started=now,Marker=order});
                 }
                 candidates.Remove(pair.Key);
             }
@@ -116,14 +127,23 @@ namespace Spacewars.Presentation
             if(now<selectionUntil)markers.AddRange(PlayableQueueMarkers.ForSelection(view,selectionEvent.Intersect(currentSelection??Array.Empty<int>()),true));
             foreach(var f in recent.Where(f=>now<f.Until&&f.Units.Length>0))
             {
-                var current=PlayableQueueMarkers.ForSelection(view,f.Units).FirstOrDefault(m=>m.IssuanceId==f.Issuance);
+                var observed = PlayableQueueMarkers.ForSelection(view, f.Units);
+                double elapsed = now - f.Started;
+                if (f.Append && currentSelection != null)
+                {
+                    var recipients = new HashSet<int>(f.Units.Intersect(currentSelection));
+                    var chain = PlayableQueueMarkers.AppendChain(view, recipients, f.Issuance, elapsed, observed).ToArray();
+                    markers.AddRange(chain);
+                    if (chain.Any(node => node.IssuanceId == f.Issuance)) continue;
+                }
+                var current=observed.FirstOrDefault(m=>m.IssuanceId==f.Issuance);
                 // A short ground order may finish before its confirmation fades. Keep its accepted
                 // point, but never use a cached position for a hidden/dead direct-attack target.
                 if(current==null&&(f.Marker.Kind==PlayableCommandKind.Move||f.Marker.Kind==PlayableCommandKind.AttackMove)
                     &&view.Entities.Any(e=>e.Owner==view.Owner&&e.Health>0&&f.Units.Contains(e.Id)))current=f.Marker;
-                if(current!=null)markers.Add(new PlayableQueueMarker(current.IssuanceId,current.CommandSequence,current.Number,current.Kind,current.Location,current.Phase,now-(f.Until-Duration)));
+                if(current!=null)markers.Add(new PlayableQueueMarker(current.IssuanceId,current.CommandSequence,current.Number,current.Kind,current.Location,current.Phase,elapsed));
             }
-            return Array.AsReadOnly(markers.Where(m=>m.Location.HasValue).GroupBy(m=>m.IssuanceId).Select(g=>g.OrderByDescending(m=>(m.Phase&QueueMarkerPhase.Active)!=0).First()).OrderBy(m=>m.CommandSequence).ToArray());
+            return Array.AsReadOnly(markers.Where(m=>m.Location.HasValue).GroupBy(m=>m.IssuanceId).Select(g=>g.OrderByDescending(m=>m.ChainElapsed>=0).ThenByDescending(m=>(m.Phase&QueueMarkerPhase.Active)!=0).First()).OrderBy(m=>m.CommandSequence).ToArray());
         }
     }
 }

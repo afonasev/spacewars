@@ -27,26 +27,26 @@ public sealed class TacticalQueuePreviewTests
         var art=EnvironmentArtProfile.Load();var fields=art.Parameters().Where(f=>f.Path.Contains(".orderConfirmation")).ToArray();Assert.AreEqual(9,fields.Length);
         foreach(var f in fields){float original=f.Read();Assert.IsNotEmpty(f.Description);Assert.IsNotEmpty(f.Unit);Assert.Greater(f.Step,0);f.Write(f.Maximum+f.Step);Assert.Throws<ArgumentException>(()=>art.Validate());f.Write(original);}art.Validate();
     }
-    [UnityTest] public IEnumerator VectorFramesRenderDistinctSilhouettesConvergeAndFade()
+    [UnityTest] public IEnumerator BracketFramesRenderDistinctSilhouettesConvergeAndFade()
     {
-        var host=new GameObject("Vector accepted-order animation proof");var panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ConstantPixelSize;
+        var host=new GameObject("Bracket order animation proof");var panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ConstantPixelSize;
         var target=new RenderTexture(800,360,24);target.Create();panel.targetTexture=target;var doc=host.AddComponent<UIDocument>();doc.panelSettings=panel;
         var root=doc.rootVisualElement;root.style.width=800;root.style.height=360;root.style.backgroundColor=new Color(.07f,.09f,.11f);root.style.unityFont=Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         var art=EnvironmentArtProfile.Load();var layer=new PlayableOrderMarkerLayer(location=>new Vector2((float)location.Position.X,(float)location.Position.Z),art:art);root.Add(layer);
-        var times=new[]{0f,.12f,.28f,.65f};var list=new List<PlayableQueueMarker>();
+        var times=new[]{0f,.12f,.28f,art.orderConfirmationDuration};var list=new List<PlayableQueueMarker>();
         for(int row=0;row<2;row++)for(int i=0;i<times.Length;i++)list.Add(new PlayableQueueMarker(row*4+i+1,row*4+i+1,1,row==0?PlayableCommandKind.Move:PlayableCommandKind.AttackMove,new NavLocation(new NavPoint(100+i*200,110+row*140),NavLocation.FlatSurface),QueueMarkerPhase.Pending,times[i]));
         layer.Set(list);
-        foreach(var text in new[]{"VECTOR / ACCEPTED MOVE","VECTOR / ACCEPTED ATTACK"}){int row=text.EndsWith("MOVE")?0:1;var label=new Label(text);label.style.position=Position.Absolute;label.style.left=20;label.style.top=20+row*140;label.style.color=Color.white;label.style.fontSize=16;root.Add(label);}
+        foreach(var text in new[]{"BRACKETS / ACCEPTED MOVE","BRACKETS / ACCEPTED ATTACK"}){int row=text.EndsWith("MOVE")?0:1;var label=new Label(text);label.style.position=Position.Absolute;label.style.left=20;label.style.top=20+row*140;label.style.color=Color.white;label.style.fontSize=16;root.Add(label);}
         for(int i=0;i<times.Length;i++){var label=new Label((times[i]*1000).ToString("0")+" ms");label.style.position=Position.Absolute;label.style.left=75+i*200;label.style.top=310;label.style.color=Color.white;root.Add(label);}
         Texture2D pixels=null;
         try
         {
             yield return null;yield return null;yield return null;
             var old=RenderTexture.active;RenderTexture.active=target;pixels=new Texture2D(800,360,TextureFormat.RGB24,false);pixels.ReadPixels(new Rect(0,0,800,360),0,0);pixels.Apply();RenderTexture.active=old;
-            int Count(int cx,int cy,int range=45){int count=0;for(int y=cy-range;y<=cy+range;y++)for(int x=cx-range;x<=cx+range;x++){var c=pixels.GetPixel(x,359-y);if(c.g>.5f&&c.g>c.r*2||c.r>.5f&&c.r>c.g*2)count++;}return count;}
+            int Count(int cx,int cy,int range=45){int count=0;for(int y=cy-range;y<=cy+range;y++)for(int x=cx-range;x<=cx+range;x++){var c=pixels.GetPixel(x,359-y);if(c.g>.5f&&c.g-c.r>.10f||c.r>.5f&&c.r-c.g>.10f)count++;}return count;}
             for(int row=0;row<2;row++){for(int i=0;i<3;i++)Assert.Greater(Count(100+i*200,110+row*140),30,"visible animation frame");Assert.Zero(Count(700,110+row*140),"confirmation must fully disappear at configured duration");}
             Assert.Greater(Count(100,110,15),20,"the exact destination must be readable from the first frame, before arrows converge");
-            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/order-marker-captures"));Directory.CreateDirectory(folder);File.WriteAllBytes(Path.Combine(folder,"vector-animation.png"),pixels.EncodeToPNG());
+            var folder=Path.GetFullPath(Path.Combine(Application.dataPath,"../../.local/order-marker-captures"));Directory.CreateDirectory(folder);File.WriteAllBytes(Path.Combine(folder,"bracket-animation.png"),pixels.EncodeToPNG());
         }
         finally{if(pixels)UnityEngine.Object.DestroyImmediate(pixels);panel.targetTexture=null;UnityEngine.Object.DestroyImmediate(host);UnityEngine.Object.DestroyImmediate(panel);target.Release();UnityEngine.Object.DestroyImmediate(target);}
     }
@@ -110,8 +110,22 @@ public sealed class TacticalQueuePreviewTests
                 IEnumerator Frame(string name,int expected){Call("UpdateHud");Call("UpdateOrderMarkers",(object)Array.Empty<PlayableCommandReceipt>());Assert.AreEqual(expected,layer.VisibleCount);yield return null;yield return null;var previous=RenderTexture.active;RenderTexture.active=texture;var pixels=new Texture2D(800,620,TextureFormat.RGBA32,false);pixels.ReadPixels(new Rect(0,0,800,620),0,0);pixels.Apply();RenderTexture.active=previous;frames.Add(new{stage=name,seat,seed=7,owner=view.OwnerId,view.Sequence,view.Tick,view.Paused,selection=selection.ToArray(),markers=layer.VisibleCount,presentationTime=Time.unscaledTimeAsDouble});File.WriteAllBytes(Path.Combine(folder,name+"-seat-"+seat+".png"),pixels.EncodeToPNG());UnityEngine.Object.DestroyImmediate(pixels);}
                 Call("SelectionMarkerEvent");yield return Frame("01-selection-before-expiry",1);
                 yield return new WaitForSecondsRealtime(1.08f);yield return Frame("02-still-selected-after-expiry",0);Assert.AreEqual(2,selection.Count);
-                var command=new PlayableCommand(1,++seq,view.OwnerId,PlayableCommandKind.Move,selected,new NavPoint(-8,-12),mode:PlayableOrderMode.Append);model.Submitted(view,command);var args=new object[]{command,null};var status=(PlayableCommandStatus)type.GetMethod("Apply",F).Invoke(domain,args);Assert.AreEqual(PlayableCommandStatus.Applied,status);view=(PlayableSnapshot)Domain("PlayerSnapshot",seq,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7,owner);Set("view",view);selection.Clear();map.Set(view,selection,null);
-                Call("UpdateOrderMarkers",(object)new[]{new PlayableCommandReceipt(command.Sequence,view.Tick,status,(string)args[1],0,view.OwnerId)});yield return Frame("03-recent-accepted-deselected",1);
+                var command=new PlayableCommand(1,++seq,view.OwnerId,PlayableCommandKind.Move,selected,new NavPoint(-8,-12),mode:PlayableOrderMode.Append);model.Submitted(view,command);var args=new object[]{command,null};var status=(PlayableCommandStatus)type.GetMethod("Apply",F).Invoke(domain,args);Assert.AreEqual(PlayableCommandStatus.Applied,status);view=(PlayableSnapshot)Domain("PlayerSnapshot",seq,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7,owner);Set("view",view);map.Set(view,selection,null);
+                Call("UpdateOrderMarkers",(object)new[]{new PlayableCommandReceipt(command.Sequence,view.Tick,status,(string)args[1],0,view.OwnerId)});
+                yield return Frame("03-append-field-and-minimap",4);
+                var tactical=Get<PlayableMapSurface>("tacticalMap");
+                Assert.AreEqual(4,tactical.Q<PlayableOrderMarkerLayer>().VisibleCount);
+                var live=model.Visible(view,selection,Time.unscaledTimeAsDouble);
+                Assert.AreEqual(1,live.Count(marker=>marker.ConfirmationElapsed>=0));
+                Assert.IsTrue(live.All(marker=>marker.Incoming.Count==1));
+                tactical.Set(view,selection,null);
+                var overlay=Get<VisualElement>("tacticalOverlay");
+                overlay.style.display=DisplayStyle.Flex;
+                Call("LayoutTacticalMap");
+                yield return Frame("03-append-tactical",4);
+                overlay.style.display=DisplayStyle.None;
+                selection.Clear();map.Set(view,selection,null);
+                yield return Frame("03-recent-accepted-deselected",1);
                 yield return new WaitForSecondsRealtime(1.08f);yield return Frame("04-recent-expired-deselected",0);Assert.True(view.Entities.Where(e=>selected.Contains(e.Id)).All(e=>e.Queue.Deferred.Count>=3));
                 int target=seat==0?other[0]:own[0];Send(view.OwnerId,selected,default,PlayableCommandKind.Attack,false,target);view=(PlayableSnapshot)Domain("PlayerSnapshot",++seq,RuntimeStatus.Running,false,new PlayableRuntimeMetrics(0,0,0,0,0),null,7,owner);Set("view",view);foreach(int id in selected)selection.Add(id);map.Set(view,selection,null);Call("SelectionMarkerEvent");yield return Frame("05-visible-direct-attack",1);
                 var actor=nav.Crowd.Units.Single(u=>u.Id==target);var location=new NavPoint(26,26);typeof(NavUnit).GetProperty("Position").SetValue(actor,location);typeof(NavUnit).GetProperty("Location").SetValue(actor,new NavLocation(location,NavLocation.FlatSurface));view=(PlayableSnapshot)Domain("PlayerSnapshot",++seq,RuntimeStatus.Running,true,new PlayableRuntimeMetrics(0,0,0,0,0),null,7,owner);Set("view",view);world.Fog.Update(view.Vision,1);foreach(var id in world.Actors.Keys.Where(id=>!view.Entities.Any(e=>e.Id==id)).ToArray())world.Remove(id);Get<PlayableMapTerrain>("mapTerrain").Update(world.Fog);map.Set(view,selection,null);yield return Frame("06-hidden-living-target-paused",0);

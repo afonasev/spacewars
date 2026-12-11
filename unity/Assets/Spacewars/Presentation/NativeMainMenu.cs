@@ -13,13 +13,14 @@ namespace Spacewars.Presentation
     public sealed class NativeMainMenu : MonoBehaviour
     {
         [Serializable] private sealed class AdmissionState { public string state; }
-        public Action Play, Laboratory, Campaign, Network, Replays;
+        public Action Play, Laboratory, Campaign, Network, Replays, LoadMatch;
         public UnityEngine.InputSystem.Gamepad EntryGamepad {get;private set;}
         public VisualElement HostRoot;
         public NativeMenuNavigation Navigation;
         public VisualElement ScreenRoot { get; private set; }
         private bool ownsNavigation;
         private VisualElement card;
+        private CommandPostBackdrop backdrop;
         private string endpoint,token;
         private Label launchStatus;
         private Button playButton;
@@ -38,14 +39,18 @@ namespace Spacewars.Presentation
             endpoint=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_ENDPOINT");token=Environment.GetEnvironmentVariable("SPACEWARS_UPDATE_TOKEN");
             VisualElement root=HostRoot;
             if(root==null){panel=ScriptableObject.CreateInstance<PanelSettings>();panel.themeStyleSheet=Resources.Load<ThemeStyleSheet>("FoundationTheme");panel.scaleMode=PanelScaleMode.ScaleWithScreenSize;panel.referenceResolution=new Vector2Int(1280,800);var doc=gameObject.AddComponent<UIDocument>();doc.panelSettings=panel;root=doc.rootVisualElement;OrbitalTheme.ConfigurePanel(panel,root);}
-            OrbitalTheme.Install(root);ScreenRoot=OrbitalTheme.Screen(root,"native-main-menu",true);
+            OrbitalTheme.Install(root);ScreenRoot=OrbitalTheme.Screen(root,"native-main-menu");
+            backdrop = new CommandPostBackdrop();
+            ScreenRoot.Add(backdrop);
             OrbitalTheme.Footer(ScreenRoot);
             connectionStatus=OrbitalTheme.Text(Connecting,"orbital-server-status");
             connectionStatus.name="main-server-status";
             ScreenRoot.Add(connectionStatus);
             if(Navigation==null){Navigation=new NativeMenuNavigation(root);ownsNavigation=true;}
             card=new VisualElement();card.AddToClassList("orbital-main-stack");ScreenRoot.Add(card);
-            card.Add(OrbitalTheme.Text("SPACEWARS","orbital-logo"));
+            var logo = OrbitalTheme.Text("SPACEWARS","orbital-logo");
+            logo.style.backgroundImage = Resources.Load<Texture2D>("CommandPost/Wordmark");
+            card.Add(logo);
             playButton = MenuActionIcon.Attach(OrbitalTheme.Action("В бой!", () => StartCoroutine(EnterGame()), "main-play", true), MenuActionIcon.Kind.Sword, TextAnchor.MiddleLeft);
             card.Add(playButton);
             var campaign=OrbitalTheme.Action("Кампания",OpenCampaign,"main-campaign");
@@ -56,16 +61,32 @@ namespace Spacewars.Presentation
             card.Add(network);
             if (Replays != null)
                 card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Повторы", Replays, "main-replays"), MenuActionIcon.Kind.Film, TextAnchor.MiddleLeft));
+            if (LoadMatch != null)
+                card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Загрузка", LoadMatch, "main-load-match"), MenuActionIcon.Kind.Save, TextAnchor.MiddleLeft));
             card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Настройки", OpenSettings, "main-settings"), MenuActionIcon.Kind.Settings, TextAnchor.MiddleLeft));
             card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Лаборатория геймдизайна", () => Laboratory?.Invoke(), "main-laboratory"), MenuActionIcon.Kind.Flask, TextAnchor.MiddleLeft));
             card.Add(MenuActionIcon.Attach(OrbitalTheme.Action("Выйти", () => Application.Quit(), "main-exit"), MenuActionIcon.Kind.Door, TextAnchor.MiddleLeft));
             launchStatus=OrbitalTheme.Text("","orbital-muted");launchStatus.name="main-launch-status";launchStatus.style.whiteSpace=WhiteSpace.Normal;launchStatus.style.display=DisplayStyle.None;card.Add(launchStatus);
             ScreenRoot.RegisterCallback<GeometryChangedEvent>(_=>{
-                bool small=ScreenRoot.resolvedStyle.width<850;card.style.left=Length.Percent(small?8:53);card.style.width=Length.Percent(small?84:40);
-                bool compact=ScreenRoot.resolvedStyle.height<650;
-                card.style.top=compact?new Length(46):Length.Percent(10);
-                foreach(var element in card.Children())if(element is Button action){action.style.height=compact?42:46;action.style.fontSize=compact?17:19;}
-                var logo=card.Q<Label>(className:"orbital-logo");logo.style.fontSize=ScreenRoot.resolvedStyle.height<650?36:52;
+                float width = ScreenRoot.resolvedStyle.width;
+                float height = ScreenRoot.resolvedStyle.height;
+                float scale = Mathf.Clamp(Mathf.Min(width / 1280f, height / 800f), .72f, 1.35f);
+                card.style.left = width * .03f;
+                card.style.top = Mathf.Max(30, height * .098f);
+                card.style.width = Mathf.Min(width * .94f, 420 * scale);
+                logo.style.width = 332 * scale;
+                logo.style.height = 73 * scale;
+                logo.style.marginBottom = Mathf.Min(61 * scale, height * .077f);
+                foreach (var element in card.Children())
+                {
+                    if (!(element is Button action)) continue;
+                    action.style.height = Mathf.Min(55 * scale, height * .067f);
+                    action.style.fontSize = 24 * scale;
+                    action.style.width = Mathf.Min(width * .94f,
+                        (action.name == "main-laboratory" ? 420 : 330) * scale);
+                    action.style.paddingLeft = 19 * scale;
+                    action.style.paddingRight = 5 * scale;
+                }
             });
             RestoreFocus(playButton);
             if(!string.IsNullOrEmpty(endpoint))StartCoroutine(RequestAdmission("/ready",null));
@@ -86,6 +107,7 @@ namespace Spacewars.Presentation
         }
         public void RestoreFocus(VisualElement preferred=null)
         {
+            if (ScreenRoot.style.display.value == DisplayStyle.None) backdrop.Park();
             ScreenRoot.style.display=DisplayStyle.Flex;
             nextConnectionCheck=0;
             Navigation.SetScope(ScreenRoot,null,preferred??playButton);
@@ -103,6 +125,7 @@ namespace Spacewars.Presentation
                 if(connectionCheck!=null)StopConnectionCheck();
                 return;
             }
+            backdrop.Advance(Time.unscaledDeltaTime);
             if(connectionCheck!=null || Time.realtimeSinceStartupAsDouble<nextConnectionCheck)return;
             connectionCheck=StartCoroutine(CheckServerConnection());
         }

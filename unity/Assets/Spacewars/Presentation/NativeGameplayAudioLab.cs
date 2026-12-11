@@ -26,7 +26,7 @@ namespace Spacewars.Presentation
         public static VisualElement Open(VisualElement root,NativeMenuNavigation navigation,Action closed)
         {
             var draft=JsonUtility.FromJson<GameplayAudioProfile>(JsonUtility.ToJson(Current));
-            var page=OrbitalTheme.Screen(root,"audio-laboratory-screen");var card=OrbitalTheme.Card(page);card.AddToClassList("orbital-lab-card");
+            var page=OrbitalTheme.Screen(root,"audio-laboratory-screen");page.AddToClassList("audio-laboratory-command-post");CommandPostBackdrop.Apply(page,.24f);var card=OrbitalTheme.Card(page);card.AddToClassList("orbital-lab-card");
             card.Add(OrbitalTheme.Text("ЗВУК · СМЕШАННЫЙ","orbital-title"));
             card.Add(OrbitalTheme.Text("Профиль "+draft.id+". Настройки слышимости и микса применяются отдельно от правил матча.","orbital-muted"));
             var scroll=new ScrollView(){name="audio-lab-fields"};scroll.style.flexGrow=1;scroll.style.minHeight=0;card.Add(scroll);

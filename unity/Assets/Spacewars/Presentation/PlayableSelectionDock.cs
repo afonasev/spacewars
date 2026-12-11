@@ -100,7 +100,7 @@ namespace Spacewars.Presentation
             {
                 selectionGroupCount.text="ВЫБРАНО "+selectionDockUnits.Length;
                 var groups=selectionDockUnits.GroupBy(e=>(e.Kind,e.Upgraded,e.RocketLauncher)).OrderBy(g=>RadialActionPresentation.UnitDisplayOrder(g.Key.Kind)).ThenBy(g=>g.Key.Upgraded).ToArray();
-                string signature=string.Join(";",groups.Select(g=>g.Key+":"+g.Count()));
+                string signature=UseDesktopConsole+"|"+string.Join(";",groups.Select(g=>g.Key+":"+g.Count()));
                 if(signature!=selectionSummarySignature)
                 {
                     selectionSummarySignature=signature;selectionSummary.Clear();selectionSummaryWidth=0;
@@ -109,7 +109,7 @@ namespace Spacewars.Presentation
                         var item=new VisualElement{name="selection-type-"+g.Key.Kind+"-"+g.Key.Upgraded};item.style.flexDirection=FlexDirection.Row;item.style.alignItems=Align.Center;item.style.marginRight=selectionDockProfile.selectionGap*2;
                         item.tooltip=UnitName(g.Key.Kind)+(g.Key.Upgraded?" · улучшенный":"")+" × "+g.Count();
                         var art=new ModelPortrait("selection-type-portrait");art.Set(RadialActionPresentation.UnitArtwork(g.Key.Kind,g.Key.Upgraded,g.Key.RocketLauncher));art.style.width=art.style.height=selectionDockProfile.selectionIconSize;item.Add(art);
-                        var count=SelectionText("selection-type-count");count.text=g.Count().ToString();item.Add(count);selectionSummary.Add(item);
+                        var count=SelectionText("selection-type-count");count.text=UseDesktopConsole?UnitName(g.Key.Kind)+" ×"+g.Count():g.Count().ToString();item.Add(count);selectionSummary.Add(item);
                         selectionSummaryWidth+=selectionDockProfile.selectionIconSize+count.text.Length*selectionDockProfile.selectionFont+selectionDockProfile.selectionGap*2;
                     }
                 }
@@ -141,7 +141,7 @@ namespace Spacewars.Presentation
 
         private void UpdateInspectedBuildingStats(PlayableBuildingSnapshot building)
         {
-            string description=PlayableMenuDescriptions.Building(profile,building.Kind,building.RefineryUpgraded,
+            string description=PlayableMenuDescriptions.Building(profile,building.Kind,building.ModelUpgraded,
                 freeEconomy:provingGround!=null,maxHealth:TerritoryRules.MaximumHealth(profile,building));
             var weapons=CompletedResearch(WeaponResearch(building.WeaponSystemsLevel));
             var defense=PlayableMenuDescriptions.DefenseStats(profile,building.Kind,weapons);

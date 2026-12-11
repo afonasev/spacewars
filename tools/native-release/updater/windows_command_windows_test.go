@@ -50,11 +50,11 @@ func TestWindowsApplyScriptRoundTrip(t *testing.T) {
 	}
 }
 
-// Run on an interactive Windows desktop: this catches a hidden WinForms window,
+// Run on an interactive Windows desktop: this catches a hidden launcher window,
 // script startup/encoding errors and broken redirected stdin together.
 func TestWindowsLauncherVisibleWithRedirectedPipes(t *testing.T) {
 	release := t.TempDir()
-	for dest, source := range map[string]string{"LauncherView.ps1": "../launcher/LauncherView.ps1", "Spacewars.ico": "../icons/Spacewars.ico"} {
+	for dest, source := range map[string]string{"LauncherView.ps1": "../launcher/LauncherView.ps1", "Spacewars.ico": "../icons/Spacewars.ico", "LauncherView.xaml": "../launcher/LauncherView.xaml", "LauncherCover.png": "../../../landing/hero.png"} {
 		b, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
@@ -79,13 +79,18 @@ func TestWindowsLauncherVisibleWithRedirectedPipes(t *testing.T) {
 	enum := user.NewProc("EnumWindows")
 	pid := user.NewProc("GetWindowThreadProcessId")
 	visible := user.NewProc("IsWindowVisible")
-	found := false
+	caption := user.NewProc("GetWindowTextW")
+	var window uintptr
 	callback := syscall.NewCallback(func(h, unused uintptr) uintptr {
 		var id uint32
 		pid.Call(h, uintptr(unsafe.Pointer(&id)))
 		if id == uint32(cmd.Process.Pid) {
 			if v, _, _ := visible.Call(h); v != 0 {
-				found = true
+				var title [64]uint16
+				caption.Call(h, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+				if syscall.UTF16ToString(title[:]) == "Spacewars" {
+					window = h
+				}
 			}
 		}
 		return 1
@@ -101,9 +106,27 @@ func TestWindowsLauncherVisibleWithRedirectedPipes(t *testing.T) {
 			t.Fatal("no visible launcher on Windows desktop")
 		case <-tick.C:
 			enum.Call(callback, 0)
-			if found {
+			if window != 0 {
+				assertLauncherDPI(t, user, window)
 				return
 			}
 		}
 	}
+}
+
+// Query the window created by the production script, not the bootstrap process.
+// A DPI-unaware or system-aware HWND would be bitmap-stretched by Windows.
+func assertLauncherDPI(t *testing.T, user *syscall.LazyDLL, window uintptr) {
+	t.Helper()
+	context, _, _ := user.NewProc("GetWindowDpiAwarenessContext").Call(window)
+	// DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 is the pseudo-handle -4.
+	equal, _, _ := user.NewProc("AreDpiAwarenessContextsEqual").Call(context, ^uintptr(3))
+	if equal == 0 {
+		t.Fatalf("launcher HWND has DPI context %#x, expected Per-Monitor V2", context)
+	}
+	dpi, _, _ := user.NewProc("GetDpiForWindow").Call(window)
+	if dpi == 0 {
+		t.Fatal("no effective DPI for launcher window")
+	}
+	t.Logf("launcher HWND is Per-Monitor V2 at %d DPI", dpi)
 }

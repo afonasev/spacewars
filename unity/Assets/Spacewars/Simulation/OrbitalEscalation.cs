@@ -23,6 +23,9 @@ namespace Spacewars.Simulation
             5 when p.orbitalProgressionVersion!=CompactProgressionVersion=>p.orbitalThresholdMax,
             _=>0
         };
+        public static IEnumerable<int> AvailableAtTier(int tier,Func<int,bool> selected)
+            =>Implemented.Where(id=>Tier(id)==tier&&!selected(id));
+
         internal static int ChoiceTier(int stage,bool compact)
         {
             if(compact&&stage>=2)stage++;
@@ -109,7 +112,7 @@ namespace Spacewars.Simulation
         public int[] Options()
         {
             int tier=OrbitalAbilities.ChoiceTier(PendingLevel,compact);
-            return tier==0?Array.Empty<int>():OrbitalAbilities.Implemented.Where(id=>OrbitalAbilities.Tier(id)==tier&&!choices.Contains(id)).ToArray();
+            return OrbitalAbilities.AvailableAtTier(tier, id=>choices.Contains(id)).ToArray();
         }
         public void Damage(double amount,PlayableProfileData p)
         {
@@ -120,6 +123,19 @@ namespace Spacewars.Simulation
         }
         public bool Choose(int id)
         {int pending=PendingLevel;if(pending==0||!Options().Contains(id))return false;choices[pending-1]=id;return true;}
+        public bool Replace(int level,int previous,int next,PlayableProfileData p)
+        {
+            if(provingGround||level<=0||level>Math.Min(Level,ChoiceCount)||previous==0) return false;
+            int slot=level-1;
+            if(choices[slot]!=previous||
+                !OrbitalAbilities.AvailableAtTier(OrbitalAbilities.ChoiceTier(level,compact),id=>choices.Contains(id)).Contains(next))
+                return false;
+
+            choices[slot]=next;
+            remaining[slot]+=Duration(next,p);
+            return true;
+        }
+
         public bool CanUse(int id)=>id!=0&&Array.IndexOf(choices,id)>=0&&CommonRemaining<=1e-9&&remaining[Array.IndexOf(choices,id)]<=1e-9;
         public bool Use(int id,PlayableProfileData p)
         {

@@ -675,7 +675,7 @@ namespace Spacewars.Presentation
             if(!double.IsFinite(p.X)||!double.IsFinite(p.Z))return GroundTrailSurfaceKind.Hard;
             if(!trailAreasInitialized){trailAreasInitialized=true;
                 if(profile.AuthoredMap is ThermalRiftMap rift)
-                    foreach(var site in rift.Sites(profile))
+                    foreach(var site in rift.PavedSites(profile))
                         if(site.Kind!=PlayableBuildingKind.RelayTower)trailHardAreas.Add(RiftYardFootprint(site,profile));
                 if(profile.AuthoredMap is NereidaMap shelf)
                     foreach(var site in shelf.Sites(profile))

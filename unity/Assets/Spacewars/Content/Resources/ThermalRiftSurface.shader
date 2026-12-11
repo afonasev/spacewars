@@ -47,18 +47,26 @@ Shader "Spacewars/ThermalRiftSurface"
                 float b=SAMPLE_TEXTURE2D(_StoneB,sampler_Stone,detail).r;
                 float c=SAMPLE_TEXTURE2D(_StoneC,sampler_Stone,detail).r;
                 float grain=lerp(lerp(a,b,smoothstep(.10,.125,blend)),c,smoothstep(.17,.195,blend));
-                if(i.role>4.5)
-                {
-                    float rise=saturate((i.world.y-2.2)/5.5);
-                    float cloud=SAMPLE_TEXTURE2D(_StoneB,sampler_Stone,float2(i.world.x*.24,i.world.y*.25-_Time.y*.29)).r;
-                    float coverage=saturate((.27+cloud*1.4)*(1-rise)*smoothstep(0,.12,rise));
-                    float screenNoise=frac(52.9829189*frac(dot(floor(i.pos.xy),float2(.06711056,.00583715))));
-                    clip(coverage-screenNoise);
-                }
                 float3 color=SRGBToLinear(i.color.rgb);
                 if(i.role < -7.5)
                 {
                     color=PolarYardSurface(i.yard.xy,i.yard.zw,grain*6,-i.role);
+                }
+                else if(i.role < -4.5)
+                {
+                    float along=-abs(i.world.x)+i.world.z*.68;
+                    float2 face=float2(along,i.world.y);
+                    float chip=SAMPLE_TEXTURE2D(_StoneC,sampler_Stone,face*float2(.37,.54)).r;
+                    float fault=along*.19+i.world.y*.24+sin(along*.41)*.08+chip*.35;
+                    float joint=1-smoothstep(.012,.036,abs(frac(fault)-.5));
+                    float strike=i.world.y*.78+along*.075+sin(along*.67)*.14+grain*.58;
+                    float bedding=1-smoothstep(.025,.11,abs(frac(strike)-.5));
+                    float shards=frac(fault)*.18+smoothstep(.10,.31,chip)*.23;
+                    color*=.66+shards+grain*.65-joint*.29-bedding*.18;
+                    color+=float3(.025,.032,.038)*bedding*smoothstep(.23,.48,chip+grain*.19);
+                    // The last beds pinch out before the relay pocket.
+                    float margin=abs(i.world.x)-8;
+                    clip(margin-(.3+.38*sin(i.world.y*1.6)+chip*2.5));
                 }
                 else if(i.role < -2.5)
                 {
@@ -91,18 +99,20 @@ Shader "Spacewars/ThermalRiftSurface"
                     color=lerp(color,color*float3(.51,.58,.67),scour);
                     color*=.93+.18*grain+.055*drift;
                     if(i.role<-.5)color*=float3(.88,.93,.97);
-                    // Thawed iron-rich ground around the turbine foundations.
+                    float ventMelt=length((i.world.xz-float2(-24.2,12.7))/float2(2.5,1.13));
+                    color=lerp(color,color*float3(.43,.48,.48),1-smoothstep(.44,1.08,ventMelt+grain*.16));
+                    // Damp exposed ground around the turbine foundations.
                     float radius=length((float2(abs(i.world.x),i.world.z)-_ThawedSoil.xy)/_ThawedSoil.zw);
                     float pool=1-smoothstep(.62,1.06,radius+(grain-.5)*abs(radius-.84)*.28);
                     if(pool>0){
                         float3 earth=lerp(lerp(SAMPLE_TEXTURE2D(_Earth,sampler_Stone,detail).rgb,
                              SAMPLE_TEXTURE2D(_EarthB,sampler_Stone,detail).rgb,smoothstep(.10,.125,blend)),
                              SAMPLE_TEXTURE2D(_EarthC,sampler_Stone,detail).rgb,smoothstep(.17,.195,blend));
-                        color=lerp(color,float3(.36,.19,.075)*(.74+1.9*earth),pool);
+                        color=lerp(color,float3(.14,.155,.16)*(.74+1.9*dot(earth,float3(.21,.72,.07))),pool);
                     }
                     if(i.role>-.5 && n.y>.55)
                     {
-                        float4 road=SAMPLE_TEXTURE2D(_RoadMask,sampler_RoadMask,float2(abs(i.world.x)/_FogBounds.x,.5+i.world.z/(2*_FogBounds.y)));
+                        float4 road=SAMPLE_TEXTURE2D(_RoadMask,sampler_RoadMask,(.5+i.world.xz/(2*_FogBounds.xy)));
                         // R falls from one at the centre to zero at the outer shoulder.
                         // Leave the rolled snow shoulder receptive to fresh tracks.
                         float distanceFromAxis=(1-road.r)*_PolarRoadWidths.y;
@@ -126,11 +136,37 @@ Shader "Spacewars/ThermalRiftSurface"
                     }
                 }
                 else color*=.9+.32*grain;
+                float frost=0;
+                if(i.role>4.5)
+                {
+                    float weather=SAMPLE_TEXTURE2D(_StoneC,sampler_Stone,i.world.xz*.19).r;
+                    float fine=SAMPLE_TEXTURE2D(_StoneB,sampler_Stone,uv*2.7).r;
+                    frost=smoothstep(.72,1.04,n.y+(weather-.22)*.61+(fine-.22)*.27);
+                    color=lerp(color,float3(.65,.72,.77),frost*(.36+.56*smoothstep(.10,.39,weather+fine*.33)));
+                }
                 Light sun=GetMainLight(TransformWorldToShadowCoord(i.world));
                 float3 lit=color*(float3(.57,.64,.76)+.65*saturate(dot(n,sun.direction))*sun.color*sun.shadowAttenuation);
                 if(i.role>2.5&&i.role<3.5)lit+=color*.6;
-                if(i.role>3.5)lit=color*(.79+blend*.38+grain*.1);
+                if(i.role>3.5 && i.role<4.5)lit=color*(.79+blend*.38+grain*.1);
                 if(i.role<4.5)lit+=color*FrontierLocalIrradiance(i.world,n);
+                if(i.role>4.5)
+                {
+                    float3 halfDir=normalize(sun.direction+GetWorldSpaceNormalizeViewDir(i.world));
+                    lit+=(1-frost)*.18*pow(saturate(dot(n,halfDir)),20)*sun.color*sun.shadowAttenuation;
+                }
+                // Condensate runs down the south-facing rock directly below the drain.
+                if((i.role==0 || i.role==-5) && n.z<-.75 && abs(i.world.x+23.65)<1.9 && abs(i.world.z-13)<1.25)
+                {
+                    float drop=-3.48-i.world.y;
+                    float t=saturate(drop/5.5);
+                    float dx=i.world.x+23.65+.22*t-.12*sin(drop*1.35);
+                    float width=lerp(.62,.10,t);
+                    float stone=SAMPLE_TEXTURE2D(_StoneB,sampler_Stone,i.world.xy*float2(.7,.38)).r;
+                    float edge=abs(dx)+(stone-.21)*.64+(grain-.22)*.21;
+                    float wet=(1-smoothstep(width*.64,width+.18,edge))*smoothstep(-.12,.28,drop)*(1-smoothstep(4.6,5.7,drop));
+                    float glint=(1-smoothstep(.045,.15,abs(dx-width*.41)))*smoothstep(.20,.32,stone);
+                    lit=lerp(lit,lit*.42+float3(.006,.011,.014)+.028*glint,wet);
+                }
                 float fog=SAMPLE_TEXTURE2D(_FogMask,sampler_FogMask,i.world.xz/(2*_FogBounds.xy)+.5).r;
                 return half4(lerp(lit,_FogColor.rgb,fog),1);
             }

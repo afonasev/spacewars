@@ -38,7 +38,7 @@ namespace Spacewars.Runtime
             }
             else
             {
-                if(!TerritoryRules.Defensive(kind)&&kind!=PlayableBuildingKind.Factory&&kind!=PlayableBuildingKind.Refinery&&kind!=PlayableBuildingKind.ScientificCenter&&kind!=PlayableBuildingKind.Hangar)return PlayableCommandStatus.InvalidTarget;
+                if(!TerritoryRules.Defensive(kind)&&kind!=PlayableBuildingKind.Factory&&kind!=PlayableBuildingKind.Refinery&&kind!=PlayableBuildingKind.ScientificCenter&&!PlayableUnitRules.Producer(kind))return PlayableCommandStatus.InvalidTarget;
                 if(!buildings.TryGetValue(site.CenterId,out var parent)||parent.Id!=parentId||!parent.Ready||parent.Sale!=null||parent.Owner!=owner||slotId<1)return PlayableCommandStatus.InvalidTarget;
                 foreach(var b in buildings.Values)if(b.SiteId==siteId&&b.SlotId==slotId){message="Slot occupied.";return PlayableCommandStatus.OccupiedPad;}
                 bool defense=TerritoryRules.DefenseSlot(slotId);
@@ -47,14 +47,17 @@ namespace Spacewars.Runtime
                 if(defense&&!site.Site.TryDefenseSlots(profile,out slots))return PlayableCommandStatus.InvalidTarget;
                 var slot=slots.FirstOrDefault(x=>x.Id==slotId);
                 if(slot==null)return PlayableCommandStatus.InvalidTarget;position=slot.Position;
+                if(kind==PlayableBuildingKind.ExperimentalWorkshop)heading=slot.Heading;
             }
             if(kind==PlayableBuildingKind.ScientificCenter&&!buildings.Values.Any(b=>b.Owner==owner&&TerritoryRules.ScienceProducer(b.Kind)&&b.Ready&&b.Health>0&&b.Sale==null)){message="Нужна фабрика или ангар";return PlayableCommandStatus.Rejected;}
             if(kind==PlayableBuildingKind.GaussTower&&!buildings.Values.Any(b=>b.Owner==owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Ready&&b.Health>0&&b.Sale==null)){message="Нужен готовый исследовательский центр";return PlayableCommandStatus.Rejected;}
+            if(kind==PlayableBuildingKind.ExperimentalWorkshop&&!UnitPrerequisite(owner,PlayableEntityKind.Cerberus))
+            {message=PlayableUnitRules.WorkshopRequirement;return PlayableCommandStatus.Rejected;}
             int cost=TerritoryRules.Cost(profile,kind);
             if(!CanAfford(owner,cost)){message="Insufficient credits.";return PlayableCommandStatus.InsufficientCredits;}
             AddCredits(owner,-cost);
             var building=new Building{TermsRevision=profile.Revision,Id=nextId++,Owner=owner,Kind=kind,Position=position,SiteId=siteId,SlotId=slotId,ParentId=parentId,PaidCost=cost,Phase=ConstructionPhase.Pending,Heading=heading};
-            if((kind==PlayableBuildingKind.Factory||kind==PlayableBuildingKind.Hangar||TerritoryRules.Center(kind))&&site.Rallies.TryGetValue(slotId,out var rally)){building.Rally=rally;building.HasRally=true;}
+            if((PlayableUnitRules.Producer(kind)||TerritoryRules.Center(kind))&&site.Rallies.TryGetValue(slotId,out var rally)){building.Rally=rally;building.HasRally=true;}
             buildings.Add(building.Id,building);
             Fact(owner,MatchFactKind.BuildingOrdered,cost,(int)kind,kind.ToString());
             if(slotId==0){site.CenterId=building.Id;site.Locked=owner;}
@@ -99,7 +102,7 @@ namespace Spacewars.Runtime
             if(destroyed)
             {
                 if(b.Kind==PlayableBuildingKind.ScientificCenter)RefundDestroyedResearchQueue(b);
-                if(b.Kind==PlayableBuildingKind.Factory||b.Kind==PlayableBuildingKind.Hangar)
+                if(PlayableUnitRules.Producer(b.Kind))
                     AddCredits(b.Owner,b.Orders.Sum(order=>order.PaidCost));
             }
             if(b.Kind==PlayableBuildingKind.ScientificCenter)InterruptResearchCenter(b.Id);

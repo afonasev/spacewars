@@ -61,7 +61,10 @@ namespace Spacewars.Presentation
                 else if(id.EndsWith(":repair")&&building!=null)
                 {
                     c.Description=building.PrivateState?.Lifecycle?.Repairing==true?"Остановить восстановление здания.":"Восстановить повреждённое здание.";
-                    c.Stats=new[]{"Здоровье: "+N(building.Health)+" / "+N(TerritoryRules.MaximumHealth(p,building))};c.Note=building.PrivateState?.Lifecycle?.Repairing==true||!a.Sector.Enabled?a.Detail:"Восстановление оплачивается по мере ремонта.";
+                    var life=building.PrivateState?.Lifecycle;
+                    string health="Здоровье: "+N(building.Health)+" / "+N(TerritoryRules.MaximumHealth(p,building));
+                    c.Stats=life?.Repairing==true&&!free ? new[]{health,"Осталось оплатить: "+OfflinePadAction.RepairCredits(life.RepairAllocation)+" кр."} : new[]{health};
+                    c.Note=life?.Repairing==true||!a.Sector.Enabled?a.Detail:free?"":"Восстановление оплачивается по мере ремонта.";
                 }
                 else if(id.EndsWith(":sale")&&building!=null)
                 {

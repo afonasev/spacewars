@@ -31,6 +31,32 @@ namespace Spacewars.Tests.PlayMode
             Assert.IsFalse(NativeSilentStartup.HasSilentFlag(new[] { "Game" }));
         }
 
+        [Test]
+        public void MasterVolumeUsesDefaultOnlyWithoutAValidSavedSetting()
+        {
+            const string key = "spacewars.ui.volume";
+            bool hadSetting = PlayerPrefs.HasKey(key);
+            float savedVolume = PlayerPrefs.GetFloat(key);
+            try
+            {
+                PlayerPrefs.DeleteKey(key);
+                Assert.AreEqual(.7f, NativeUserSettings.Volume);
+                Assert.IsFalse(PlayerPrefs.HasKey(key), "Reading the default must not save a preference.");
+
+                foreach (float volume in new[] { 0f, .35f, 1f })
+                {
+                    PlayerPrefs.SetFloat(key, volume);
+                    Assert.AreEqual(volume, NativeUserSettings.Volume);
+                    Assert.AreEqual(volume, PlayerPrefs.GetFloat(key));
+                }
+            }
+            finally
+            {
+                if (hadSetting) PlayerPrefs.SetFloat(key, savedVolume);
+                else PlayerPrefs.DeleteKey(key);
+            }
+        }
+
         [UnityTest]
         public IEnumerator SilentProcessDoesNotCreateProjectAudioSourcesOrMusicChildren()
         {

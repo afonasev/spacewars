@@ -214,7 +214,7 @@ namespace Spacewars.Runtime
                 {
                     if(site.Owner!=o.Owner)return "site not owned";
                     bool defense=TerritoryRules.Defensive(a.BuildingKind);
-                    if(!defense&&a.BuildingKind!=PlayableBuildingKind.Factory&&a.BuildingKind!=PlayableBuildingKind.Refinery&&a.BuildingKind!=PlayableBuildingKind.ScientificCenter&&a.BuildingKind!=PlayableBuildingKind.Hangar)return "unsupported slot building";
+                    if(!defense&&a.BuildingKind!=PlayableBuildingKind.Factory&&a.BuildingKind!=PlayableBuildingKind.Refinery&&a.BuildingKind!=PlayableBuildingKind.ScientificCenter&&!PlayableUnitRules.Producer(a.BuildingKind))return "unsupported slot building";
                     if(TerritoryRules.DefenseSlot(a.SlotId)!=defense||!(defense?site.Site.DefenseSlots(profile):site.Site.Slots).Any(s=>s.Id==a.SlotId))return "slot unavailable";
                     if(a.BuildingKind==PlayableBuildingKind.GaussTower&&!o.Buildings.Any(b=>b.Owner==o.Owner&&b.Kind==PlayableBuildingKind.ScientificCenter&&b.Health>0&&b.Phase==ConstructionPhase.Ready&&b.PrivateState?.Lifecycle?.Selling!=true))return "ready science prerequisite";
                     if(o.Buildings.Any(b=>b.SiteId==a.SiteId&&b.SlotId==a.SlotId))return "slot occupied";
@@ -222,6 +222,8 @@ namespace Spacewars.Runtime
                     if(parent==null||parent.Health<=0||parent.Phase!=ConstructionPhase.Ready||parent.PrivateState==null||parent.PrivateState.Lifecycle?.Selling==true)return "ready live parent prerequisite";
                 }
                 if(a.BuildingKind==PlayableBuildingKind.ScientificCenter&&!TerritoryRules.HasScienceProducer(o.Buildings,o.Owner))return "ready factory or hangar prerequisite";
+                if(a.BuildingKind==PlayableBuildingKind.ExperimentalWorkshop&&!PlayableResearchRules.UpgradedCenterReady(o.Buildings,o.Owner))
+                    return "upgraded scientific center prerequisite";
                 if(site.Contested)return "site contested";
                 return o.Credits<TerritoryRules.Cost(profile,a.BuildingKind)?"insufficient credits":null;
             }
@@ -235,6 +237,8 @@ namespace Spacewars.Runtime
                 {
                     if (!PlayableResearchRules.UpgradedCenterReady(o.Buildings, o.Owner)) return "upgraded scientific center prerequisite";
                     if (HeavyOrderRejection(o, profile, kind) is string rejection) return rejection;
+                    if(PlayableUnitRules.WorkshopSlotsUsed(o.Entities,o.Buildings,o.Owner)>=PlayableUnitRules.WorkshopUnitLimit)
+                        return PlayableUnitRules.WorkshopUnitLimitMessage;
                 }
                 if(descriptor.unlockDependencies.Any(r=>!o.OwnerResearch.Any(q=>q.Kind==r&&q.Complete)))return "production unlock prerequisite";
                 if(kind==PlayableEntityKind.Igla && IglaOrderRejection(o) is string iglaRejection)return iglaRejection;

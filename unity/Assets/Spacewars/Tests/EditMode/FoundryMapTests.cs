@@ -18,7 +18,7 @@ namespace Spacewars.Tests.EditMode
             Assert.NotNull(root);
             var json=System.IO.File.ReadAllText(System.IO.Path.Combine(root.FullName,"unity/Tests/Fixtures/Foundry/captured-seed7-gameplay-profile.json"));
             var data=Newtonsoft.Json.JsonConvert.DeserializeObject<PlayableProfileData>(json);
-            var map=new FoundryMap(new FoundryProfileData());var p=PlayableProfile.Create(data,map);
+            var map=new FoundryMap(new FoundryProfileData { revision=5 });var p=PlayableProfile.Create(data,map);
             Assert.AreEqual(5,map.Revision);Assert.AreEqual(15,p.Navigation.GroupCorridorMaximumExcessPercent);
             Assert.AreEqual(0,data.navigationMaxAccruedCredits);
             var start=new NavPoint(44,96);double radius=PlayableUnitRules.Radius(p,PlayableEntityKind.Explorer);
@@ -129,6 +129,22 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(0,m.SurfaceHeight(new NavPoint(0,0)));Assert.AreEqual(6,m.SurfaceHeight(new NavPoint(77,0)));
             foreach(int side in new[]{-1,1})foreach(int end in new[]{-1,1})Assert.False(m.SupportsSweep(m.Point(side*77,end*90),m.Point(side*77,end*128),p.TankCollisionRadius),"No direct flank-to-rear shortcut");
         }
+        [Test]
+        public void BothOuterRearRoadsExposeAnApproachingUnitToTwoSentries()
+        {
+            var profile = Profile();
+            var map = (FoundryMap)profile.AuthoredMap;
+            foreach (var home in map.Sites(profile).Where(s => s.Kind == PlayableBuildingKind.Headquarters && s.Position.X != 0))
+            {
+                double inward = -Math.Sign(home.Position.X);
+                var approach = new NavPoint(home.Position.X + 15 * inward, home.Position.Z);
+                Assert.That(map.SupportsFootprint(approach, profile.TankCollisionRadius), Is.True);
+                int covering = home.DefenseSlots(profile).Count(pad =>
+                    LayeredNavigationProvider.Distance(approach, pad.Position) <= profile.TurretRange);
+                Assert.That(covering, Is.EqualTo(2), "Rear road at HQ " + home.Id);
+            }
+        }
+
         [Test] public void FullyBuiltEnvelopesAndFactoryExitsKeepAllSitesConnected()
         {
             var p=Profile();TerritoryRules.ValidateArena(p);var m=(FoundryMap)p.AuthoredMap;var sites=m.Sites(p);

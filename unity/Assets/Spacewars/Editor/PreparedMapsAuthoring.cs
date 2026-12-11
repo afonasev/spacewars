@@ -18,6 +18,13 @@ namespace Spacewars.Editor
     {
         public const string Folder="Assets/Spacewars/Content/Resources/PreparedMaps";
         public static readonly string[] Maps={"ThreeCrossings","Foundry","MossHighland","BasaltCrown","WhiteMeridian","CrimsonGrove","AntennaCity","DeafMirror","NullDock","AiTest","Campaign","ProvingGround","ProvingGroundNarrow","ProvingGroundMedium","ProvingGroundWide","Diagnostic","Nereida","ThermalRift"};
+        static readonly Dictionary<string,ThermalRearYards> RiftLayouts=new Dictionary<string,ThermalRearYards>
+        {
+            {"ThermalRift-None",ThermalRearYards.None},
+            {"ThermalRift-West",ThermalRearYards.West},
+            {"ThermalRift-East",ThermalRearYards.East}
+        };
+        static IEnumerable<string> BakeMaps => Maps.Concat(RiftLayouts.Keys);
         const string OverheadStamp = Folder + "/overhead-stamp.txt";
         static bool CanCaptureOverhead => SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
         static string stamp;static PreparedSchema schema;static PlayableProfileData gameplay;static bool baking;static readonly HashSet<string> written=new HashSet<string>();
@@ -50,7 +57,7 @@ namespace Spacewars.Editor
         public static void AbortBake(){PreparedMapCache.BakeWriter=null;PreparedMapCache.BypassReads=false;baking=false;}
         private static IEnumerable<string> ExpectedGroups(bool includeOverhead)
         {
-            foreach (string key in Maps)
+            foreach (string key in BakeMaps)
             {
                 if (key == "Nereida") yield return "Preview-" + key;
 
@@ -80,13 +87,16 @@ namespace Spacewars.Editor
             }
             return PlayableProfile.Create(gameplay,Map(key));
         }
-        public static IPlayableTerrain Map(string key){switch(key){case "ThermalRift":return new ThermalRiftMap();case "ThreeCrossings":return new ThreeCrossingsMap(Data<ThreeCrossingsProfileData>(key+"Profile"));case "Foundry":return new FoundryMap(Data<FoundryProfileData>(key+"Profile"));case "MossHighland":return new MossHighlandMap(Data<MossHighlandProfileData>(key+"Profile"));case "BasaltCrown":return new BasaltCrownMap();case "WhiteMeridian":return new WhiteMeridianMap(Data<WhiteMeridianProfileData>(key+"Profile"));case "CrimsonGrove":return new CrimsonGroveMap(Data<CrimsonGroveProfileData>(key+"Profile"));case "DeafMirror":return new DeafMirrorMap();case "AntennaCity":return new AntennaCityMap(Data<AntennaCityProfileData>(key+"Profile"));case "NullDock":return new NullDockMap(Data<NullDockProfileData>(key+"Profile"));case "AiTest":return new AiTestMap();case "Campaign":return new CampaignOpeningMap();case "ProvingGround":return new ProvingGroundMap();case "ProvingGroundNarrow":return new ProvingGroundMap(ProvingGroundLandscape.Narrow);case "ProvingGroundMedium":return new ProvingGroundMap(ProvingGroundLandscape.Medium);case "ProvingGroundWide":return new ProvingGroundMap(ProvingGroundLandscape.Wide);case "Nereida":return new NereidaMap(NereidaPreview.LoadProfile());default:return null;}}
+        public static IPlayableTerrain Map(string key)
+        {
+            if(RiftLayouts.TryGetValue(key,out var yards))return new ThermalRiftMap().WithRearYards(yards);
+            switch(key){case "ThermalRift":return new ThermalRiftMap();case "ThreeCrossings":return new ThreeCrossingsMap(Data<ThreeCrossingsProfileData>(key+"Profile"));case "Foundry":return new FoundryMap(Data<FoundryProfileData>(key+"Profile"));case "MossHighland":return new MossHighlandMap(Data<MossHighlandProfileData>(key+"Profile"));case "BasaltCrown":return new BasaltCrownMap();case "WhiteMeridian":return new WhiteMeridianMap(Data<WhiteMeridianProfileData>(key+"Profile"));case "CrimsonGrove":return new CrimsonGroveMap(Data<CrimsonGroveProfileData>(key+"Profile"));case "DeafMirror":return new DeafMirrorMap();case "AntennaCity":return new AntennaCityMap(Data<AntennaCityProfileData>(key+"Profile"));case "NullDock":return new NullDockMap(Data<NullDockProfileData>(key+"Profile"));case "AiTest":return new AiTestMap();case "Campaign":return new CampaignOpeningMap();case "ProvingGround":return new ProvingGroundMap();case "ProvingGroundNarrow":return new ProvingGroundMap(ProvingGroundLandscape.Narrow);case "ProvingGroundMedium":return new ProvingGroundMap(ProvingGroundLandscape.Medium);case "ProvingGroundWide":return new ProvingGroundMap(ProvingGroundLandscape.Wide);case "Nereida":return new NereidaMap(NereidaPreview.LoadProfile());default:return null;}}
         [MenuItem("Tools/Spacewars/Prepare map environments")] public static void BakeAll()
         {
             BeginBake();
             try
             {
-                foreach (string key in Maps)
+                foreach (string key in BakeMaps)
                 {
                     var host = new GameObject("Prepare " + key);
                     try

@@ -25,6 +25,82 @@ namespace Spacewars.Tests.EditMode
                 CollectionAssert.AreEqual(new MatchReplayTimeline.MatchReplayFrame.TrailPacker().Pack(histories[i]), packed[i]);
         }
 
+        [Test]
+        public void SavedTimelineForksWithoutDuplicateTicksOrLostTrails()
+        {
+            var map = new CrimsonGroveMap();
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), map);
+            var roster = new[]
+            {
+                new OfflineParticipant("owner-1", 1, 1, OfflineControl.Human),
+                new OfflineParticipant("owner-2", 2, 2, OfflineControl.Ai)
+            };
+            var configuration = map.Configuration(profile, 31, roster);
+            var authority = new PlayableDomain(profile, 1, configuration);
+            try
+            {
+                var metrics = new PlayableRuntimeMetrics(0, 0, 0, 0, 0);
+                PlayableSpectatorFrame Frame(int sequence, int suffix)
+                {
+                    var frame = authority.SpectatorSnapshot(sequence, RuntimeStatus.Running, false, metrics, null, configuration.Seed);
+                    var trail = new PlayableGroundTrail(new NavPoint(suffix, 1), new NavPoint(suffix + 1, 1),
+                        .5, 1, frame.Overview.Tick, PlayableEntityKind.Tank);
+                    return new PlayableSpectatorFrame(frame.Overview.WithFrameTrails(new[] { trail }),
+                        frame.Players.ToArray(), new long[] { 0, suffix });
+                }
+                var first = Frame(1, 1);
+                authority.Step(.1);
+                var seam = Frame(2, 2);
+                authority.Step(.1);
+                var left = Frame(3, 3);
+                var right = Frame(3, 4);
+
+                using var prefix = new MemoryStream();
+                using (var writer = new MatchReplayTimeline.Writer(prefix))
+                {
+                    writer.Append(first);
+                    writer.Append(seam);
+                }
+                byte[] saved = prefix.ToArray();
+
+                foreach (var continuation in new[] { left, right })
+                {
+                    using var bytes = new MemoryStream();
+                    bytes.Write(saved, 0, saved.Length);
+                    using (var writer = new MatchReplayTimeline.Writer(bytes, continueExisting: true))
+                    {
+                        Assert.Throws<System.ArgumentException>(() => writer.Append(seam));
+                        writer.Append(continuation);
+                    }
+
+                    CollectionAssert.AreEqual(saved, bytes.ToArray().Take(saved.Length));
+                    bytes.Position = 0;
+                    using var replay = new MatchReplayTimeline(bytes);
+                    Assert.AreEqual(3, replay.Count);
+                    Assert.AreEqual(seam.Overview.Tick, replay.TickAt(1));
+                    var player = new MatchReplayPlayback(replay, profile, roster);
+                    Assert.AreEqual(0, player.Start);
+                    player.Seek(player.Duration);
+                    Assert.AreEqual(continuation.LossCost(PlayableOwner.Enemy), player.Frame.LossCost(PlayableOwner.Enemy));
+                    Assert.AreEqual(continuation.Overview.GroundTrails[0].From, player.Frame.Overview.GroundTrails[0].From);
+                    player.Seek(0);
+                    Assert.AreEqual(first.Overview.Tick, player.Frame.Overview.Tick);
+                    player.Seek(PlayableRuntime.MatchSecondsAt(seam.Overview.Tick));
+                    Assert.AreEqual(seam.Overview.GroundTrails[0].From, player.Frame.Overview.GroundTrails[0].From);
+                }
+
+                using var continuationOnly = new MemoryStream();
+                using (var writer = new MatchReplayTimeline.Writer(continuationOnly)) writer.Append(seam);
+                continuationOnly.Position = 0;
+                using var partial = new MatchReplayTimeline(continuationOnly);
+                var partialPlayback = new MatchReplayPlayback(partial, profile, roster);
+                Assert.AreEqual(PlayableRuntime.MatchSecondsAt(seam.Overview.Tick), partialPlayback.Position);
+                partialPlayback.Seek(0);
+                Assert.AreEqual(partialPlayback.Start, partialPlayback.Position);
+            }
+            finally { authority.Navigation.DestroyNavigationAuthority(); }
+        }
+
         [TestCase(2, false)]
         [TestCase(8, false)]
         [TestCase(8, true)]
@@ -136,6 +212,63 @@ namespace Spacewars.Tests.EditMode
             {
                 authority.DestroyOwnedNavigation();
             }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void CombatBetweenWorldFramesUsesRecordedTicksAndPerspective(bool hasCombatTrack)
+        {
+            var map = new CrimsonGroveMap();
+            var profile = PlayableProfile.Create(PlayableProfile.Default.CopyData(), map);
+            var roster = Enumerable.Range(0, 8).Select(i =>
+                new OfflineParticipant("owner-" + i, i + 1, i % 2 + 1, OfflineControl.Ai)).ToArray();
+            var config = map.Configuration(profile, 31, roster);
+            var domain = new PlayableDomain(profile, 1, config);
+            try
+            {
+                var first = domain.SpectatorSnapshot(1, RuntimeStatus.Running, false,
+                    new PlayableRuntimeMetrics(0,0,0,0,0), null, config.Seed);
+                var shot = new PlayableProjectileSnapshot(217, 2, 4, new NavPoint(3, 5));
+                var shots = new[]{shot};
+                var sound = new PlayableSoundEvent(31, 7, PlayableSoundKind.Shot, shot.Position, shot.Kind, unitId:2);
+                var sounds = new[]{sound};
+                var hidden = first.Players.ToArray();
+                hidden[0] = hidden[0].WithReplayCombat(7, sounds, shots, hidden[0].Impacts);
+                var combat = ReplayCombatSample.Capture(7, shots, System.Array.Empty<PlayableImpactSnapshot>(), sounds, hidden);
+                PlayableSnapshot End(PlayableSnapshot v, bool visible) =>
+                    v.WithReplayCombat(30, visible ? sounds : v.Sounds, v.Projectiles, v.Impacts);
+                var end = new PlayableSpectatorFrame(End(first.Overview, true),
+                    first.Players.Select((v,i) => End(v, i == 0)).ToArray());
+                using var stream = new MemoryStream();
+                using (var writer = new MatchReplayTimeline.Writer(stream))
+                {
+                    writer.Append(first);
+                    writer.Append(end, hasCombatTrack ? new[]{combat} : null);
+                }
+                stream.Position = 0;
+                using var timeline = new MatchReplayTimeline(stream);
+                var playback = new MatchReplayPlayback(timeline, profile, roster);
+                playback.Seek(PlayableRuntime.MatchSecondsAt(6));
+                Assert.That(playback.PresentationView.Sounds.Any(e => e.Id == sound.Id), Is.False);
+                playback.Advance(PlayableRuntime.MatchSecondsAt(1));
+                var observed = playback.PresentationView;
+                Assert.That(observed.Tick, Is.EqualTo(7));
+                Assert.That(observed.Sounds.Single(e => e.Id == sound.Id).Tick, Is.EqualTo(7));
+                Assert.That(observed.Projectiles.Any(p => p.Id == shot.Id), Is.EqualTo(hasCombatTrack));
+                playback.SetPaused(true);
+                playback.Advance(.4);
+                Assert.That(playback.PresentationView, Is.SameAs(observed));
+                playback.SelectPerspective(PlayableOwner.Enemy);
+                Assert.That(playback.PresentationView.Sounds.Any(e => e.Id == sound.Id), Is.False);
+                Assert.That(playback.PresentationView.Projectiles.Any(p => p.Id == shot.Id), Is.False);
+                playback.SelectPerspective(PlayableOwner.Player);
+                Assert.That(playback.PresentationView.Sounds.Single(e => e.Id == sound.Id).Tick, Is.EqualTo(7));
+                playback.Seek(PlayableRuntime.MatchSecondsAt(8));
+                Assert.That(playback.PresentationView.Projectiles.Any(p => p.Id == shot.Id), Is.False);
+                playback.Seek(PlayableRuntime.MatchSecondsAt(6));
+                Assert.That(playback.PresentationView.Sounds.Any(e => e.Id == sound.Id), Is.False);
+            }
+            finally { domain.DestroyOwnedNavigation(); }
         }
 
         private sealed class DelayedReplayStream : MemoryStream

@@ -9,7 +9,8 @@ namespace Spacewars.Simulation
     {
         public const string DisplayName = "Море Молчания (8)";
         public string Id => "deaf-mirror-v1";
-        public int Revision => 2;
+        public const int PreviousHeadquartersRevision = 2;
+        public int Revision { get; }
         public double HalfExtent => 224;
         public double DirectFireHeight => 1;
         public int SurfaceSemanticsVersion => 1;
@@ -35,8 +36,9 @@ namespace Spacewars.Simulation
             return height==0?box:new NavObstacle(box.Footprint,0,height);
         }
 
-        public DeafMirrorMap()
+        public DeafMirrorMap(bool previousHeadquarters = false)
         {
+            Revision = previousHeadquarters ? PreviousHeadquartersRevision : PreviousHeadquartersRevision + 1;
             // Cross sections (plan x, north bank, south bank). A deck exactly replaces
             // one slice of the void; its usable width is the distance between the cuts.
             int[,] main={{40,220,220},{258,220,220},{300,197,225},{345,205,239},{397,192,230},
@@ -174,8 +176,10 @@ namespace Spacewars.Simulation
         }
         public TerritorySite[] Sites(PlayableProfile profile){
             var sites=new List<TerritorySite>();
-            void Add(PlayableBuildingKind kind,NavPoint p)=>sites.Add(new TerritorySite(sites.Count+1,kind,p,profile));
-            for(int i=0;i<8;i++)Add(PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i));
+            void Add(PlayableBuildingKind kind,NavPoint p,double phase=0) => sites.Add(new TerritorySite(sites.Count+1,kind,p,profile,phase));
+            for(int i=0;i<8;i++)
+                Add(PlayableBuildingKind.Headquarters,Headquarters((PlayableOwner)i),
+                    Revision > PreviousHeadquartersRevision && i >= 4 ? Math.PI/5 : 0);
             foreach(var p in new[]{(209,211),(209,489),(435,413)})foreach(bool rotate in new[]{false,true})
                 Add(PlayableBuildingKind.Outpost,Point(p.Item1,p.Item2,rotate));
             foreach(int x in new[]{175,1025})foreach(int y in Rows)Add(PlayableBuildingKind.Mine,Plan(x,y));

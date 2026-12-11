@@ -6,7 +6,7 @@ namespace Spacewars.Input
     [Serializable] public sealed class NativeLocalInputProfile
     {
         public float deadzone,cursorSpeed,mapCursorSpeed,cameraSpeed,zoomSpeed,rotationSpeed,holdMs,holdFeedbackDelayMs,selectAllHoldMs,selectionGrowth,cursorRadius,cursorWidth,doubleTapMs,cameraDefaultZoom,cameraMinZoom,cameraMaxZoom,radialDeadzone,radialRadius,basePageSize,controlGroupFocusRadius,cursorRecenterIdleMs;
-        public float mouseUnitPickPaddingPixels;
+        public float mouseUnitPickPaddingPixels,rbDoubleTapMs;
         private const int RadialHoldMultiplier = 2;
         public double RadialHoldMs => RadialHoldMultiplier * holdMs;
         public double RadialHoldFeedbackDelayMs => RadialHoldMultiplier * holdFeedbackDelayMs;
@@ -22,6 +22,7 @@ namespace Spacewars.Input
             if(mapCursorSpeed<=0||!Array.Exists(metadata,f=>f.path=="system.gamepad.mapCursorSpeed"))throw new ArgumentException("Missing tactical map cursor speed metadata.");
             if(rotationSpeed<=0||!Array.Exists(metadata,f=>f.path=="system.gamepad.rotationSpeed"))throw new ArgumentException("Missing camera rotation speed metadata.");
             if(doubleTapMs<=0)throw new ArgumentException("Missing source double-tap timing.");
+            if(!float.IsFinite(rbDoubleTapMs)||rbDoubleTapMs<=0)throw new ArgumentException("Invalid RB double-tap timing.");
             if (!float.IsFinite(mouseUnitPickPaddingPixels) || mouseUnitPickPaddingPixels <= 0)
                 throw new ArgumentException("Invalid mouse unit pick padding.");
             if(holdFeedbackDelayMs<0||holdFeedbackDelayMs>=holdMs||!Array.Exists(metadata,f=>f.path=="system.gamepad.holdFeedbackDelayMs"))throw new ArgumentException("Invalid hold feedback delay metadata.");
@@ -80,11 +81,14 @@ namespace Spacewars.Input
             {bool rally=Mode=="rallyTarget"||Mode=="rallyMap";if(rally)add("cancelRally");else if(Mode=="buildingWheel")add("deselect");SetMode(rally?"buildingWheel":"world");return intents;}
             if(pressed(4)&&(Mode=="rallyTarget"||Mode=="rallyMap"))
             {add("sharedRally");SetMode("buildingWheel");return intents;}
-            if(rbTapAt.HasValue&&now-rbTapAt.Value>profile.doubleTapMs)
+            if(rbTapAt.HasValue)
             {
-                rbTapAt=null;
-                // The first tap already changed selection. Only a confirmed single tap can move the camera.
-                add("focusCycledGroup");
+                double elapsed=now-rbTapAt.Value;
+                if(elapsed>profile.rbDoubleTapMs||elapsed==profile.rbDoubleTapMs&&!pressed(32))
+                {
+                    rbTapAt=null;
+                    add("cycleGroup");
+                }
             }
             bool AuxiliaryA()=>AuxiliaryWheelVisible&&!GroupEdited&&
                 (!gestures.TryGetValue(32,out var group)||group.GroupEdit==null);
@@ -103,7 +107,14 @@ namespace Spacewars.Input
                     if((bit==2||bit==256)&&!WorldOrMap())continue;
                     var started=new Gesture{Since=now,Mode=Mode,Ground=ground,Sector=sector?.Copy()};gestures[bit]=started;
                     if(bit==4&&building!=0){started.Building=building;started.RepeatSector=repeatSector;add("buildingXStart");}
-                    if(bit==32){started.DoubleTap=rbTapAt.HasValue;rbTapAt=null;Mode="groupWheel";gestures.Clear();gestures[32]=started;}
+                    if(bit==32)
+                    {
+                        started.DoubleTap=rbTapAt.HasValue;
+                        rbTapAt=null;
+                        Mode="groupWheel";
+                        gestures.Clear();
+                        gestures[32]=started;
+                    }
                 }
                 if(!gestures.TryGetValue(bit,out var gesture))continue;
                 if(bit==32)
@@ -146,7 +157,7 @@ namespace Spacewars.Input
                         // This release is already a neutral sample. Do not require an
                         // extra idle frame before the fastest second RB press.
                         Blocked=mask!=0;
-                        if(tap){if(doubleTap)add("selectAllArmy");else{add("cycleGroup");rbTapAt=now;}}
+                        if(tap){if(doubleTap)add("selectAllArmy");else rbTapAt=now;}
                         return intents;
                     }
                     continue;

@@ -22,12 +22,9 @@ namespace Spacewars.Presentation
                 nativeMainMenu.ScreenRoot.style.display = DisplayStyle.None;
             var page = replayScreen = LobbyPage("replays");
             var back = MatchBack("Главное меню", "replay-back", CloseReplayLibrary, withIcon: true);
-            var heading = ReplayRow();
-            heading.Add(back);
-            var title = LobbyText("Повторы", 28);
-            title.style.marginLeft = 16;
-            heading.Add(title);
-            page.Add(heading);
+            var title = LobbyText("Повторы", 42);
+            title.style.unityFontStyleAndWeight = FontStyle.Bold;
+            page.Add(title);
 
             var columns = ReplayRow();
             columns.style.alignItems = Align.Stretch;
@@ -53,8 +50,14 @@ namespace Spacewars.Presentation
             var records = new ScrollView(ScrollViewMode.Vertical);
             records.style.flexGrow = 1;
             left.Add(records);
+            var footer = MatchMenuActions();
+            footer.style.justifyContent = Justify.SpaceBetween;
+            footer.Add(back);
             var actions = MatchMenuActions();
-            page.Add(actions);
+            actions.style.marginTop = 0;
+            actions.style.maxWidth = Length.Percent(100);
+            footer.Add(actions);
+            page.Add(footer);
 
             var focus = back;
             try
@@ -127,7 +130,8 @@ namespace Spacewars.Presentation
             ReplayTicket pending)
         {
             var match = entry.Match;
-            details.Add(LobbyText(match.MapName, 18));
+            details.Add(LobbyText(entry.Title, 20));
+            if (entry.Title != match.MapName) details.Add(LobbyText(match.MapName, 16, Muted));
             var map = ReplayMap(match);
             if (map != null)
             {
@@ -231,8 +235,7 @@ namespace Spacewars.Presentation
             selectedReplay = null;
             if (nativeMainMenu?.ScreenRoot != null)
             {
-                nativeMainMenu.ScreenRoot.style.display = DisplayStyle.Flex;
-                menuNavigation.SetScope(nativeMainMenu.ScreenRoot, null, nativeMainMenu.ScreenRoot.Q<Button>("main-replays"));
+                nativeMainMenu.RestoreFocus(nativeMainMenu.ScreenRoot.Q<Button>("main-replays"));
             }
             else ShowMainMenu();
         }
@@ -256,7 +259,7 @@ namespace Spacewars.Presentation
                 if (choice == null) return null;
                 ConfigureLanMap(options, choice);
             }
-            var terrain = CreateLobbyTerrain(options);
+            var terrain = CreateLobbyTerrain(options,recording.MapRevision);
             return terrain.Id == recording.MapId &&
                 terrain.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture) == recording.MapRevision
                 ? PlayableProfile.Create(recording.Balance, terrain, recording.ProfileLabel) : null;

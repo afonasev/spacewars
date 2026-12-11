@@ -86,13 +86,17 @@ namespace Spacewars.Presentation
             productionIdleApplied=false;
             productionFactory=factory?.Id??0;
             productionSlots[0].Button.parent.style.display=factory==null?DisplayStyle.None:DisplayStyle.Flex;
-            tankButton.style.display=factory==null||factory.Kind==PlayableBuildingKind.Hangar?DisplayStyle.None:DisplayStyle.Flex;explorerButton.style.display=tankButton.style.display;iglaButton.style.display=cerberusButton.style.display=shkvalButton.style.display=tankButton.style.display;
-            hawkButton.style.display=factory?.Kind==PlayableBuildingKind.Hangar?DisplayStyle.Flex:DisplayStyle.None;
 
-            leviathanButton.style.display=skatButton.style.display=hawkButton.style.display;
+
+
+
             queueLabel.style.display=factory==null?DisplayStyle.None:DisplayStyle.Flex;
             var state=factory?.PrivateState;
-            foreach(var item in new[]{(hawkButton,PlayableEntityKind.Hawk),(skatButton,PlayableEntityKind.Skat),(leviathanButton,PlayableEntityKind.Leviathan),(tankButton,PlayableEntityKind.Tank),(explorerButton,PlayableEntityKind.Explorer),(cerberusButton,PlayableEntityKind.Cerberus),(iglaButton,PlayableEntityKind.Igla),(shkvalButton,PlayableEntityKind.Shkval)})item.Item1.tooltip=PlayableMenuDescriptions.Unit(profile,item.Item2,view.OwnerResearch,freeEconomy:provingGround!=null,healthMultiplier:view.OwnerHealthMultiplier)+"\nЛКМ — разовый заказ. ПКМ — повтор.";
+            foreach(var item in new[]{(hawkButton,PlayableEntityKind.Hawk),(skatButton,PlayableEntityKind.Skat),(leviathanButton,PlayableEntityKind.Leviathan),(tankButton,PlayableEntityKind.Tank),(explorerButton,PlayableEntityKind.Explorer),(cerberusButton,PlayableEntityKind.Cerberus),(iglaButton,PlayableEntityKind.Igla),(shkvalButton,PlayableEntityKind.Shkval)})
+            {
+                item.Item1.style.display=factory!=null&&PlayableUnitRules.Produces(factory.Kind,item.Item2)?DisplayStyle.Flex:DisplayStyle.None;
+                item.Item1.tooltip=PlayableMenuDescriptions.Unit(profile,item.Item2,view.OwnerResearch,freeEconomy:provingGround!=null,healthMultiplier:view.OwnerHealthMultiplier)+"\nЛКМ — разовый заказ. ПКМ — повтор.";
+            }
             bool enabled=!spectatorMode&&factory!=null&&!factory.SystemsDisabled&&factory.Phase==ConstructionPhase.Ready&&state?.Lifecycle?.Selling!=true&&view.Outcome==PlayableMatchOutcome.Playing&&!paused&&!restarting;
             hawkButton.SetEnabled(enabled);hawkButton.text="Ястреб · "+(provingGround!=null?"бесплатно":profile.HawkCreditCost.ToString())+(state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Hawk?" · Повтор ВКЛ":"");
             bool shkvalReady=OfflinePadWorldActions.ShkvalAvailable(view);
@@ -109,11 +113,11 @@ namespace Spacewars.Presentation
             bool repeatCruiser=state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Leviathan;
             leviathanButton.SetEnabled(enabled&&(tierThreeReady||repeatCruiser));
             leviathanButton.text="Левиафан · "+(provingGround!=null?"бесплатно":profile.LeviathanCost.ToString())+(repeatCruiser?" · Повтор ВКЛ":"");
-            if(!tierThreeReady)leviathanButton.tooltip+="\nНужен готовый улучшенный Научный центр";
+            if(!tierThreeReady)leviathanButton.tooltip+="\n"+PlayableUnitRules.WorkshopRequirement;
             bool repeatCerberus=state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Cerberus;
             cerberusButton.SetEnabled(enabled&&(tierThreeReady||repeatCerberus));
             cerberusButton.text="Цербер · "+(provingGround!=null?"бесплатно":profile.CerberusCreditCost.ToString())+(repeatCerberus?" · Повтор ВКЛ":"");
-            if(!tierThreeReady)cerberusButton.tooltip+="\nНужен готовый улучшенный Научный центр";
+            if(!tierThreeReady)cerberusButton.tooltip+="\n"+PlayableUnitRules.WorkshopRequirement;
             shkvalButton.SetEnabled(enabled&&(shkvalReady||state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Shkval));
             if(!shkvalReady)shkvalButton.tooltip+="\nНужен готовый собственный Научный центр";shkvalButton.text="Шквал · "+(provingGround!=null?"бесплатно":profile.ShkvalCreditCost.ToString())+(state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Shkval?" · Повтор ВКЛ":"");
             explorerButton.SetEnabled(enabled);explorerButton.text="Исследователь · "+(provingGround!=null?"бесплатно":profile.ExplorerCreditCost.ToString())+(state?.Repeat==true&&state.RepeatKind==PlayableEntityKind.Explorer?" · Повтор ВКЛ":"");
@@ -142,7 +146,7 @@ namespace Spacewars.Presentation
                 slot.Button.text=order==null?"—":order.Active?(int)(order.Progress*100)+"%":"Ждёт";
                 slot.Button.tooltip=spectatorMode||factory?.SystemsDisabled==true?(order==null?"Свободный слот":ProductionName(order)+" · осталось "+System.Math.Ceiling(order.Remaining)+" с"):order==null?"Свободный слот":ProductionName(order)+" · отменить заказ №"+order.Id+" · осталось "+System.Math.Ceiling(order.Remaining)+" с"+(provingGround!=null?"":" · возврат "+(int)(order.PaidCost*(order.IsUpgrade?1:profile.UnitCancellationRefundRatio)));
                 if(order!=null&&!order.IsUpgrade)slot.Button.tooltip=PlayableMenuDescriptions.Unit(profile,order.Kind,view.OwnerResearch,freeEconomy:provingGround!=null,healthMultiplier:view.OwnerHealthMultiplier)+"\n\n"+slot.Button.tooltip;
-                OrbitalPrecision.QueueCard(slot.Button,order==null?(factory?.Kind==PlayableBuildingKind.Hangar?"hawk":"tank"):order.IsUpgrade?OrbitalPrecision.BuildingArtwork(factory.Kind,true):RadialActionPresentation.UnitArtwork(order.Kind,RadialActionPresentation.Upgraded(order.Kind,view.OwnerResearch)),order?.Active==true?order.Progress:-1,order!=null,order?.IsUpgrade!=true&&state?.Repeat==true&&state.RepeatKind==order?.Kind,order==null?null:ProductionName(order),order?.Active==true?System.Math.Ceiling(order.Remaining)+" с · "+(int)(order.Progress*100)+"%":null);
+                OrbitalPrecision.QueueCard(slot.Button,order==null?(factory?.Kind==PlayableBuildingKind.Hangar?"hawk":"tank"):order.IsUpgrade?OrbitalPrecision.BuildingArtwork(factory.Kind,true):RadialActionPresentation.UnitArtwork(order.Kind,RadialActionPresentation.Upgraded(order.Kind,view.OwnerResearch)),order?.Active==true?order.Progress:-1,order!=null,order?.IsUpgrade!=true&&state?.Repeat==true&&state.RepeatKind==order?.Kind,order==null?null:ProductionName(order),order?.Active==true?System.Math.Ceiling(order.Remaining)+" с · "+(int)(order.Progress*100)+"%":null,compact:UseDesktopConsole && !battleDismissed && desktopGrid != null);
                 if(order?.IsUpgrade==true)slot.Button.tooltip+="\n"+(order.BlockedReason??"Ускоряет следующее производство");
                 if(order?.Active==true)slot.Button.text+="\n"+System.Math.Ceiling(order.Remaining)+"с";
             }

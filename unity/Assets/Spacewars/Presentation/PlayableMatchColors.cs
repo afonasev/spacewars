@@ -28,7 +28,10 @@ namespace Spacewars.Presentation
         private long relationshipGeneration = -1;
         private double? tacticalRtStarted;
         private bool tacticalRtConsumed;
+        private VisualElement tacticalColorsFrame;
         private Button tacticalColorsToggle;
+        private Label tacticalColorsCaption;
+        private VisualElement tacticalColorsTrigger;
 
         private bool UsesRelationshipColors => relationshipColors != null &&
             view?.Generation == relationshipGeneration && !inLobby && !spectatorMode;
@@ -55,22 +58,25 @@ namespace Spacewars.Presentation
 
         private void CreateTacticalColorsControl()
         {
-            tacticalColorsToggle = Button("", ToggleMatchColors);
-            tacticalColorsToggle.name = "tactical-colors-toggle";
-            tacticalColorsToggle.focusable = false;
-            tacticalColorsToggle.style.position = Position.Absolute;
-            tacticalColorsToggle.style.left = TacticalInset;
-            tacticalColorsToggle.style.height = TacticalToggleHeight;
-            tacticalColorsToggle.style.fontSize = 12;
-            tacticalOverlay.Add(tacticalColorsToggle);
+            tacticalColorsFrame = CreateTacticalControlFrame("tactical-colors-frame");
+            tacticalColorsFrame.style.left = TacticalInset;
+            tacticalColorsFrame.style.height = TacticalToggleHeight +
+                tacticalColorsFrame.style.borderTopWidth.value + tacticalColorsFrame.style.borderBottomWidth.value;
+            tacticalColorsToggle = CreateTacticalToggle("tactical-colors-toggle", ToggleMatchColors, true,
+                out tacticalColorsCaption, out tacticalColorsTrigger);
+            tacticalColorsFrame.Add(tacticalColorsToggle);
+            tacticalOverlay.Add(tacticalColorsFrame);
         }
 
-        private void SyncTacticalColorsControl()
+        private void SyncTacticalColorsControl(bool active, bool rosterOnly)
         {
-            tacticalColorsToggle.style.display = TacticalTeamActive ? DisplayStyle.Flex : DisplayStyle.None;
-            tacticalColorsToggle.style.top = NativeDevicePreferences.ShowFps || NativeDevicePreferences.ShowTps || NativeDevicePreferences.ShowPing && InNetworkMatch ?  36 : TacticalInset;
-            tacticalColorsToggle.text = UsesRelationshipColors ? "Цвета: стороны" : "Цвета: игроки";
-            if (battleController) tacticalColorsToggle.text += " · удерж. RT";
+            var parent = rosterOnly ? tacticalTeamHeader : tacticalColorsFrame;
+            if (tacticalColorsToggle.parent != parent) parent.Insert(0, tacticalColorsToggle);
+            tacticalColorsFrame.style.display = active && !rosterOnly ? DisplayStyle.Flex : DisplayStyle.None;
+            tacticalColorsFrame.style.top = NativeDevicePreferences.ShowFps || NativeDevicePreferences.ShowTps ||
+                NativeDevicePreferences.ShowPing && InNetworkMatch ? 36 : TacticalInset;
+            tacticalColorsCaption.text = UsesRelationshipColors ? "Цвета: стороны" : "Цвета: игроки";
+            tacticalColorsTrigger.style.display = ShowTacticalTrigger ? DisplayStyle.Flex : DisplayStyle.None;
             tacticalColorsToggle.tooltip = UsesRelationshipColors
                 ? "Свои — синие, союзники — жёлтые, враги — красные. Вернуть цвета игроков."
                 : "Включить цвета своих, союзников и врагов.";

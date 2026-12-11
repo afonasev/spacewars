@@ -53,9 +53,11 @@ namespace Spacewars.Runtime
         private bool beginCompression;
         internal int Segments => next;
 
-        internal TrailJournal(int blockSeconds = DefaultBlockSeconds)
+        internal TrailJournal(int blockSeconds = DefaultBlockSeconds, int firstSegment = 0)
         {
             if (blockSeconds < 1 || blockSeconds > 180) throw new ArgumentOutOfRangeException(nameof(blockSeconds));
+            if (firstSegment < 0) throw new ArgumentOutOfRangeException(nameof(firstSegment));
+            next = firstSegment;
             blockTicks = blockSeconds * 30;
             blockTick = -blockTicks;
         }

@@ -8,6 +8,7 @@ namespace Spacewars.Runtime
     internal interface ILanRoomConnection : IDisposable
     {
         bool Closed { get; }
+        bool CanQueueFrame { get; }
         IPEndPoint Remote { get; }
         bool TrySend(byte[] message, bool replaceable = false);
         void Pump(Action<byte[]> receive);
@@ -36,6 +37,7 @@ namespace Spacewars.Runtime
         }
 
         public bool Closed { get; private set; }
+        public bool CanQueueFrame => !Closed && newestFrame == null;
         public IPEndPoint Remote => (IPEndPoint)socket.RemoteEndPoint;
 
         internal static LanRoomConnection Connect(IPEndPoint endpoint)

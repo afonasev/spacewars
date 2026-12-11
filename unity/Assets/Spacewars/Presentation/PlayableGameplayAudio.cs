@@ -28,7 +28,7 @@ namespace Spacewars.Presentation
                 if(gameplayAudio.Speech?.FarewellPlaying(Time.unscaledTimeAsDouble)==true)
                     gameplayAudio.Speech.ResetSpeech();
             }
-            bool active=!inLobby&&!preparing&&!returningToLobby&&!restarting&&!quitting&&!paused&&(RemoteMatch||runtime!=null&&!runtime.IsStopped&&runtime.Result==null)&&view!=null&&!view.Paused&&string.IsNullOrEmpty(view.Failure);
+            bool active=!inLobby&&!preparing&&!returningToLobby&&!restarting&&!quitting&&!paused&&(replayPlayback!=null||RemoteMatch||runtime!=null&&!runtime.IsStopped&&runtime.Result==null)&&view!=null&&!view.Paused&&string.IsNullOrEmpty(view.Failure);
             audioScreens.Clear();
             if(active)
             {

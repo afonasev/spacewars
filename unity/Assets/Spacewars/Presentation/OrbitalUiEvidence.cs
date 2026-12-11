@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using Spacewars.Simulation;
+using Spacewars.Runtime;
 using UnityEngine.UIElements;
 
 namespace Spacewars.Presentation
@@ -15,6 +16,7 @@ namespace Spacewars.Presentation
         private IEnumerator CaptureOrbitalUiEvidence()
         {
             Directory.CreateDirectory(orbitalEvidence);AudioListener.volume=0;
+            replayLibrary = new MatchReplayLibrary(Path.Combine(orbitalEvidence, "replays"));
             IEnumerator Frame(string filename)
             {
                 yield return new WaitForSecondsRealtime(.4f);
@@ -34,9 +36,22 @@ namespace Spacewars.Presentation
             }
             Activate(nativeMainMenu.ScreenRoot,"main-settings");yield return Frame("02-main-settings.png");menuNavigation.Back();
             Activate(nativeMainMenu.ScreenRoot,"main-laboratory");yield return Frame("03-main-laboratory.png");
-            childMenu.Q<TextField>("lab-name").Focus();menuNavigation.Activate();yield return Frame("03b-keyboard.png");menuNavigation.Back();menuNavigation.Back();
-            Activate(nativeMainMenu.ScreenRoot,"main-play");yield return new WaitForSecondsRealtime(1);yield return Frame("04-lobby.png");
+            Activate(childMenu, "lab-copy");
+            yield return null;
+            menuNavigation.UseGamepad();
+            menuNavigation.Scope.Q<TextField>("lab-name").Focus();
+            menuNavigation.Activate();
+            yield return Frame("03b-keyboard.png");
+            menuNavigation.Back(); // keyboard
+            menuNavigation.Back(); // name dialog
+            menuNavigation.Back(); // laboratory
+            menuNavigation.UseKeyboardMouse();
+            Activate(nativeMainMenu.ScreenRoot,"main-play");
+            yield return new WaitForSecondsRealtime(1);
+            yield return Frame("04-lobby.png");
             launchButton.Focus();menuNavigation.Activate();
+            yield return new WaitForEndOfFrame();
+            if (preparing) ScreenCapture.CaptureScreenshot(Path.Combine(orbitalEvidence, "04a-loading.png"));
             float deadline=Time.realtimeSinceStartup+30;while((preparing||inLobby)&&Time.realtimeSinceStartup<deadline)yield return null;
             if(inLobby||runtime==null)throw new InvalidOperationException("Match did not start.");
             yield return new WaitForSecondsRealtime(2);
@@ -67,6 +82,7 @@ namespace Spacewars.Presentation
             long tick=runtime.Latest.Tick;yield return Frame("05-pause.png");
             OpenPauseSettings();yield return Frame("06-pause-settings.png");menuNavigation.Back();
             if(!paused||runtime.Latest.Tick!=tick)throw new InvalidOperationException("Settings resumed the match.");
+            string profileId=runtime.Latest.ProfileId;
             int applied=runtime.Latest.ProfileRevision;OpenLaboratory();
             if(childMenu!=null||runtime.Latest.ProfileRevision!=applied||runtime.Latest.Tick!=tick)throw new InvalidOperationException("Lab must be unavailable during a paused match.");
             yield return Frame("07-match-lab-blocked.png");
@@ -74,12 +90,18 @@ namespace Spacewars.Presentation
             Submit(Spacewars.Simulation.PlayableCommandKind.SellBuilding,new[]{headquarters});
             deadline=Time.realtimeSinceStartup+15;while(runtime.Latest.Outcome==Spacewars.Simulation.PlayableMatchOutcome.Playing&&Time.realtimeSinceStartup<deadline)yield return null;
             if(runtime.Latest.Outcome==Spacewars.Simulation.PlayableMatchOutcome.Playing)throw new InvalidOperationException("Selling the last HQ did not end the match.");
-            yield return Frame("09-result.png");long oldGeneration=generation;modalRestartButton.Focus();menuNavigation.Activate();
+            deadline=Time.realtimeSinceStartup+15;
+            while(!ResultsVisible && Time.realtimeSinceStartup<deadline) yield return null;
+            if(!ResultsVisible) throw new InvalidOperationException("Results did not open.");
+            yield return Frame("09-result.png");
+            Activate(postMatch.Root, "result-tab-1");yield return Frame("09b-graphs.png");
+            Activate(postMatch.Root, "result-tab-2");yield return Frame("09c-log.png");
+            long oldGeneration=generation;Activate(postMatch.Root, "result-repeat");
             deadline=Time.realtimeSinceStartup+15;while(generation==oldGeneration&&Time.realtimeSinceStartup<deadline)yield return null;
             if(generation==oldGeneration||runtime.Latest.Outcome!=Spacewars.Simulation.PlayableMatchOutcome.Playing)throw new InvalidOperationException("Result restart did not create a new match.");
             yield return Frame("10-restarted-match.png");Pause(true);ReturnToMainMenu();yield return new WaitForSecondsRealtime(1);yield return Frame("11-return-main.png");
             if(runtime!=null||nativeMainMenu==null||!inLobby)throw new InvalidOperationException("Return to main failed.");
-            File.WriteAllText(Path.Combine(orbitalEvidence,"smoke.json"),"{\"result\":\"passed\",\"applied_revision\":"+applied+",\"physical_gamepad\":false,\"scope\":\"main/settings/lab/lobby/match/pause/settings/lab blocked during match/pause preservation/result/restart/return main\"}");
+            File.WriteAllText(Path.Combine(orbitalEvidence,"smoke.json"),"{\"result\":\"passed\",\"profile_id\":\""+profileId+"\",\"applied_revision\":"+applied+",\"physical_gamepad\":false,\"scope\":\"main/settings/lab/lobby/match/pause/settings/lab blocked during match/pause preservation/result/restart/return main\"}");
             Debug.Log("ORBITAL_PLAYER_SMOKE_PASS");Application.Quit();
         }
     }

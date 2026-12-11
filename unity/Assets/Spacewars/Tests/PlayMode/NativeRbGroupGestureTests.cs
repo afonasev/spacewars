@@ -142,10 +142,20 @@ public sealed class NativeRbGroupGestureTests
     {var slot=Slot(false);double start=OpenRb(slot);Assert.IsEmpty(Step(start,36,slot));Assert.IsEmpty(Step(start+40,32,slot));Assert.IsEmpty(Step(start+50,0,slot));}
     [Test] public void NeutralSingleAndDoubleRbStillCycleAndSelectArmy()
     {
-        Step(10,32);CollectionAssert.AreEqual(new[]{"cycleGroup"},Step(20,0));Assert.IsEmpty(Step(20+p.doubleTapMs,0));
-        CollectionAssert.AreEqual(new[]{"focusCycledGroup"},Step(20+p.doubleTapMs+1,0));
-        Assert.IsEmpty(Step(20+p.doubleTapMs+2,0));
-        Setup();Step(10,32);Step(20,0);Step(21,0);Step(100,32);CollectionAssert.AreEqual(new[]{"selectAllArmy"},Step(110,0));Step(111,0);Assert.IsEmpty(Step(1000,0));
+        Assert.IsEmpty(Step(10,32));
+        Assert.IsEmpty(Step(20,0));
+        Assert.IsEmpty(Step(20+p.rbDoubleTapMs-1,0));
+        CollectionAssert.AreEqual(new[]{"cycleGroup"},Step(20+p.rbDoubleTapMs,0));
+        Assert.IsEmpty(Step(21+p.rbDoubleTapMs,0));
+
+        Setup();
+        Assert.IsEmpty(Step(10,32));
+        Assert.IsEmpty(Step(20,0));
+        double second=20+p.rbDoubleTapMs;
+        Assert.IsEmpty(Step(second,32));
+        Assert.IsEmpty(Step(second+40,32));
+        CollectionAssert.AreEqual(new[]{"selectAllArmy"},Step(second+41,0));
+        Assert.IsEmpty(Step(second+1000,0));
     }
     [Test] public void XBeforeTheWheelOpensCancelsDoubleTapWithoutEditingAHiddenGroup()
     {
@@ -191,14 +201,39 @@ public sealed class NativeRbGroupGestureTests
         Assert.IsEmpty(Step(start+p.RadialHoldMs+2,32,slot));
         Assert.IsEmpty(Step(start+p.RadialHoldMs+3,0,slot));
     }
-    [Test] public void RtIsInertIncludingPendingSingleRb()
-    {Assert.IsEmpty(Step(10,128));Assert.AreEqual("world",g.Mode);Step(11,0);Step(20,32);Step(30,0);Step(31,0);Assert.IsEmpty(Step(40,128));CollectionAssert.AreEqual(new[]{"focusCycledGroup"},Step(31+p.doubleTapMs,128));}
-    [TestCase(32,"cycleGroup","selectAllArmy")][TestCase(64,"cycleBase","cycleBase")]
+    [TestCase(2f, false)]
+    [TestCase(2.01f, true)]
+    public void CameraStartsOnFirstFrameAndSnapsOnlyBeyondTwoScreens(float screens,bool snap)
+    {
+        var cameraObject=new GameObject("group camera");
+        try
+        {
+            var camera=cameraObject.AddComponent<Camera>();
+            camera.orthographic=true;
+            camera.orthographicSize=12;
+            camera.aspect=.75f;
+            camera.transform.rotation=Quaternion.Euler(55,30,0);
+            var offset=camera.transform.right*(2*camera.orthographicSize*camera.aspect*screens);
+            var pan=new PadGroupCameraPan();
+            pan.Start(camera,Vector3.zero,offset);
+            var first=pan.Advance(1f/60);
+            Assert.Greater(first.magnitude,0);
+            if(snap)Assert.That(Vector3.Distance(offset,first),Is.LessThan(.0001f));
+            else Assert.Less(first.magnitude,offset.magnitude);
+            Assert.That(Vector3.Distance(offset,first+pan.Advance(.2f)),Is.LessThan(.0001f));
+            Assert.AreEqual(Vector3.zero,pan.Advance(.2f));
+        }
+        finally { Object.DestroyImmediate(cameraObject); }
+    }
+    [Test] public void RtIsInertDuringRbDoubleTapWindow()
+    {Assert.IsEmpty(Step(10,128));Assert.AreEqual("world",g.Mode);Step(11,0);Assert.IsEmpty(Step(20,32|128));
+     Step(30,128);Assert.IsEmpty(Step(40,32|128));CollectionAssert.AreEqual(new[]{"selectAllArmy"},Step(50,128));}
+    [TestCase(32,null,"selectAllArmy")][TestCase(64,"cycleBase","cycleBase")]
     public void ShortAndDoubleBumpersNeverRevealEvenWithStickSector(int bit,string first,string second)
     {
         Assert.IsEmpty(Step(10,bit));Assert.False(g.AuxiliaryWheelVisible);
         Assert.IsEmpty(Step(11,bit,Slot()));Assert.False(g.AuxiliaryWheelVisible);
-        CollectionAssert.AreEqual(new[]{first},Step(20,0,Slot()));Assert.False(g.AuxiliaryWheelVisible);
+        CollectionAssert.AreEqual(first==null?System.Array.Empty<string>():new[]{first},Step(20,0,Slot()));Assert.False(g.AuxiliaryWheelVisible);
         Assert.IsEmpty(Step(100,bit,Slot()));Assert.False(g.AuxiliaryWheelVisible);
         CollectionAssert.AreEqual(new[]{second},Step(110,0,Slot()));Assert.False(g.AuxiliaryWheelVisible);
         Step(111,0);Assert.IsEmpty(Step(1000,0));Assert.False(g.AuxiliaryWheelVisible);
@@ -216,9 +251,10 @@ public sealed class NativeRbGroupGestureTests
     }
     [Test] public void HoldingSecondRbRevealsWheelWithoutSelectingArmy()
     {
-        Step(10,32);CollectionAssert.AreEqual(new[]{"cycleGroup"},Step(20,0));Step(21,0);Step(100,32);
+        Assert.IsEmpty(Step(10,32));Assert.IsEmpty(Step(20,0));Step(21,0);Assert.IsEmpty(Step(100,32));
         Assert.IsEmpty(Step(100+p.RadialHoldMs,32));Assert.True(g.AuxiliaryWheelVisible);
         Assert.IsEmpty(Step(101+p.RadialHoldMs,0));Assert.False(g.AuxiliaryWheelVisible);
+        Assert.IsEmpty(Step(101+p.RadialHoldMs+p.rbDoubleTapMs,0));
     }
     [Test] public void FocusLossCancelsPendingAAndRequiresNeutral()
     {
@@ -277,5 +313,5 @@ public sealed class NativeRbGroupGestureTests
         Assert.IsEmpty(groups.Members(1,units));
     }
     [Test] public void OtherSeatDoesNotShareRbOrGroupState()
-    {var other=new OfflinePadGestures();other.Step(0,0,true,true,p);Step(10,32);Step(20,0);other.Step(30,32,true,true,p);CollectionAssert.AreEqual(new[]{"cycleGroup"},other.Step(40,0,true,true,p));}
+    {var other=new OfflinePadGestures();other.Step(0,0,true,true,p);Step(10,32);Step(20,0);other.Step(30,32,true,true,p);Assert.IsEmpty(other.Step(40,0,true,true,p));CollectionAssert.AreEqual(new[]{"cycleGroup"},other.Step(40+p.rbDoubleTapMs,0,true,true,p));}
 }

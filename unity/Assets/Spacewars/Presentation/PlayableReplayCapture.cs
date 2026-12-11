@@ -36,18 +36,26 @@ namespace Spacewars.Presentation
         private MatchReplayLibrary LocalReplays => replayLibrary ??=
             new MatchReplayLibrary(Path.Combine(Application.persistentDataPath, "Replays"));
 
-        private void StartLocalReplayCapture(PlayableRuntime match)
+        private void StartLocalReplayCapture(PlayableRuntime match, FileStream replayPrefix = null)
         {
             localReplaySave = null;
 #if UNITY_EDITOR
-            if (Application.isBatchMode && replayLibrary == null) return;
+            if (Application.isBatchMode && replayLibrary == null && replayPrefix == null) return;
 #endif
-            if (RemoteMatch || matchSetup == null || match.IsStopped) return;
+            if (RemoteMatch || matchSetup == null || match.IsStopped)
+            {
+                replayPrefix?.Dispose();
+                return;
+            }
             var config = match.MatchConfiguration;
             var lobby = match.LobbyConfiguration;
             var matchProfile = config?.Profile;
             var terrain = matchProfile?.AuthoredMap;
-            if (terrain == null || lobby?.Participants?.Count != config.Roster.Count) return;
+            if (terrain == null || lobby?.Participants?.Count != config.Roster.Count)
+            {
+                replayPrefix?.Dispose();
+                return;
+            }
 
             var replay = new MatchReplayLibrary.Recording
             {
@@ -79,7 +87,7 @@ namespace Spacewars.Presentation
             var save = new LocalReplaySave(replay, network);
             string temporary = Application.temporaryCachePath;
             MatchReplayCapture capture = null;
-            FileStream stream = null;
+            FileStream stream = replayPrefix;
             InternetReplayUpload upload = null;
             ReplayUploadOutbox outbox = null;
             try
@@ -90,7 +98,7 @@ namespace Spacewars.Presentation
                     stream = outbox.OpenWrite();
                     if (network.Lan == null) upload = outbox.OpenUpload(network.Internet);
                 }
-                else stream = ReplayFiles.Spool(Application.temporaryCachePath);
+                else stream ??= ReplayFiles.Spool(Application.temporaryCachePath);
                 var live = network?.Lan?.Begin(stream, replay, network);
                 Action<long> publish = upload != null ? upload.Publish : live != null ? live.Publish : null;
                 capture = new MatchReplayCapture(stream, (recording, lastTick, result) =>
@@ -122,7 +130,7 @@ namespace Spacewars.Presentation
                     {
                         replay.Statistics = LanMatchResult.Project(match.Generation, result);
                         upload?.Checkpoint(replay);
-                    }));
+                    }), hasPrefix: replayPrefix != null);
                 match.BindReplayCapture(capture);
                 replayWrites.RemoveAll(task => task.IsCompleted);
                 save.Completion = capture.Completion;

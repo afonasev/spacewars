@@ -269,6 +269,8 @@ namespace Spacewars.Simulation
         public double healthBarOutlineWidth=.015, buildingSelectionPadding=.35, buildingSelectionWidth=.10;
         // ring-hangar-v1 defaults also initialize profiles saved before this building existed.
         public int hangarHealth = 250;
+        public int workshopHealth = 400, workshopBuildSeconds = 30, workshopCreditCost = 400;
+        public double workshopVisionRange = 12;
         public int hangarBuildSeconds = 15;
         public int hangarCreditCost = 300;
         // producer-upgrades-v1: independent of construction after initial defaults.
@@ -840,6 +842,10 @@ public double HawkMissileSpeed {get; private set;}
 public double HawkMissileTurn {get; private set;}
 public double HawkMissileRadius {get; private set;}
         public int HangarHealth {get; private set;}
+        public int WorkshopHealth { get; private set; }
+        public int WorkshopBuildSeconds { get; private set; }
+        public int WorkshopCreditCost { get; private set; }
+        public double WorkshopVisionRange { get; private set; }
         public int HangarBuildSeconds {get; private set;}
         public int HangarCreditCost {get; private set;}
         public double HangarVisionRange {get; private set;}
@@ -1177,6 +1183,10 @@ HawkMissileSpeed=data.hawkMissileSpeed;
 HawkMissileTurn=data.hawkMissileTurn;
 HawkMissileRadius=data.hawkMissileRadius;
             HangarHealth=data.hangarHealth;
+            WorkshopHealth=data.workshopHealth;
+            WorkshopBuildSeconds=data.workshopBuildSeconds;
+            WorkshopCreditCost=data.workshopCreditCost;
+            WorkshopVisionRange=data.workshopVisionRange;
             HangarBuildSeconds=data.hangarBuildSeconds;
             HangarCreditCost=data.hangarCreditCost;
             HangarVisionRange=data.hangarVisionRange;
@@ -1673,6 +1683,10 @@ HawkMissileRadius=data.hawkMissileRadius;
             new PlayableProfileField("presentation.selectionRing.width","Selection ring","Ring width","Width of the green ground circle.","m",.01,.2,.005,p=>p.selectionRingWidth,nameof(PlayableProfileData.selectionRingWidth)),
             new PlayableProfileField("presentation.selectionRing.lift","Selection ring","Surface lift","Avoids depth flicker against the terrain.","m",.01,.15,.005,p=>p.selectionRingLift,nameof(PlayableProfileData.selectionRingLift)),
             new PlayableProfileField("presentation.selectionRing.hawkRadius","Selection ring","Радиус круга Ястреба","Размер круга выбранного вертолёта без общей окантовки; не меняет габариты или выбор юнита.","m",.1,3,.05,p=>p.hawkSelectionRadius,nameof(PlayableProfileData.hawkSelectionRadius)),
+            new PlayableProfileField("workshop.workshopHealth","Здания · Экспериментальный цех","Здоровье","Максимальное здоровье цеха.","HP",1,10000,1,p=>p.workshopHealth,nameof(PlayableProfileData.workshopHealth)),
+            new PlayableProfileField("workshop.workshopBuildSeconds","Здания · Экспериментальный цех","Время строительства","Длительность строительства цеха.","s",1,300,1,p=>p.workshopBuildSeconds,nameof(PlayableProfileData.workshopBuildSeconds)),
+            new PlayableProfileField("workshop.workshopCreditCost","Здания · Экспериментальный цех","Цена","Стоимость заказа цеха.","credits",0,100000,1,p=>p.workshopCreditCost,nameof(PlayableProfileData.workshopCreditCost)),
+            new PlayableProfileField("workshop.workshopVisionRange","Здания · Экспериментальный цех","Обзор","Радиус обзора готового цеха.","m",1,50,1,p=>p.workshopVisionRange,nameof(PlayableProfileData.workshopVisionRange)),
             new PlayableProfileField("hangar.hangarHealth","Здания · Ангар","Здоровье","Максимальное здоровье ангара.","HP",1,10000,1,p=>p.hangarHealth,nameof(PlayableProfileData.hangarHealth)),
             new PlayableProfileField("hangar.hangarBuildSeconds","Здания · Ангар","Время строительства","Длительность строительства ангара.","s",1,300,1,p=>p.hangarBuildSeconds,nameof(PlayableProfileData.hangarBuildSeconds)),
             new PlayableProfileField("hangar.hangarCreditCost","Здания · Ангар","Цена","Стоимость заказа ангара.","credits",0,100000,1,p=>p.hangarCreditCost,nameof(PlayableProfileData.hangarCreditCost)),

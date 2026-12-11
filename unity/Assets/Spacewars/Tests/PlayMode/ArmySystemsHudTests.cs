@@ -19,7 +19,7 @@ public sealed class ArmySystemsHudTests
     T Get<T>(string name)=>(T)typeof(PlayableBootstrap).GetField(name,F).GetValue(hud);
     void Set(string name,object value)=>typeof(PlayableBootstrap).GetField(name,F).SetValue(hud,value);
     void Call(string name,params object[] args)=>typeof(PlayableBootstrap).GetMethods(F).Single(m=>m.Name==name&&m.GetParameters().Length==args.Length).Invoke(hud,args);
-    [SetUp] public void Setup(){host=new GameObject("army research HUD");hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;p=PlayableProfile.Default;Set("profile",p);Call("CreateHud");}
+    [SetUp] public void Setup(){host=new GameObject("army research HUD");hud=host.AddComponent<PlayableBootstrap>();hud.enabled=false;p=PlayableProfile.Default;Set("battleController",true);Set("profile",p);Call("CreateHud");}
     [TearDown] public void Cleanup(){Get<PlayableRuntime>("runtime")?.RequestStop();UnityEngine.Object.DestroyImmediate(host);}
     PlayableBuildingSnapshot Show(PlayableResearchOrderSnapshot[] orders=null,bool enemy=false)
     {

@@ -22,6 +22,7 @@ DEPENDENCIES = {
     'tools/check_qa.py': QA_TESTS,
     'tools/release_qa_cases.py': QA_TESTS,
     'tools/qa/split_scale_report.py': {'tools.test_split_scale_report'},
+    'tools/qa/split_screen_report.py': {'tools.test_route_performance_qa'},
     'tools/qa_project_settings.py': QA_TESTS,
     'tools/unity.sh': {'tools.test_native_qa', 'tools.test_unity_quiet'},
     'Makefile': {'tools.test_local_workflow'},
@@ -35,8 +36,16 @@ def select(paths, root=ROOT):
     modules = set()
     decision_lab = False
     recast_native = False
+    internet_service = False
+    telemetry_service = False
     for name in paths:
         modules.update(DEPENDENCIES.get(name, ()))
+        if name.startswith('services/native-internet/'):
+            internet_service = True
+        if name.startswith('tools/telemetry/') or name == 'services/native-internet/replay_archive.py':
+            telemetry_service = True
+        if name in ('.github/workflows/tooling.yml', 'tools/select_tooling_tests.py'):
+            internet_service = telemetry_service = True
         if name.startswith('unity/Assets/Spacewars/Plugins/'):
             modules.update(PLUGIN_TESTS)
         if (name.startswith('native/recast/') or name in (
@@ -53,7 +62,13 @@ def select(paths, root=ROOT):
                              'unity/Assets/Spacewars/Simulation/')) or
                 name in ('.github/workflows/tooling.yml', 'tools/select_tooling_tests.py')):
             decision_lab = True
-    return {'modules': sorted(modules), 'decision_lab': decision_lab, 'recast_native': recast_native}
+    return {
+        'modules': sorted(modules),
+        'decision_lab': decision_lab,
+        'recast_native': recast_native,
+        'internet_service': internet_service,
+        'telemetry_service': telemetry_service,
+    }
 
 
 def main():
@@ -69,6 +84,8 @@ def main():
             output.write('modules=' + ' '.join(result['modules']) + '\n')
             output.write('decision_lab=' + str(result['decision_lab']).lower() + '\n')
             output.write('recast_native=' + str(result['recast_native']).lower() + '\n')
+            output.write('internet_service=' + str(result['internet_service']).lower() + '\n')
+            output.write('telemetry_service=' + str(result['telemetry_service']).lower() + '\n')
     print(json.dumps(result, indent=2))
 
 

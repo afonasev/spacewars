@@ -36,7 +36,7 @@ namespace Spacewars.Presentation
         {
             if(currentMatch!=null)throw new InvalidOperationException("Лаборатория недоступна в активном матче.");
             this.navigation=navigation;this.store=store;this.closed=closed;this.openProvingGround=openProvingGround;
-            Page=OrbitalTheme.Screen(root,"laboratory-screen");var card=OrbitalTheme.Card(Page);card.AddToClassList("orbital-lab-card");
+            Page=OrbitalTheme.Screen(root,"laboratory-screen");Page.AddToClassList("laboratory-command-post");CommandPostBackdrop.Apply(Page,.24f);var card=OrbitalTheme.Card(Page);card.AddToClassList("orbital-lab-card");
             var title=OrbitalTheme.Text("ЛАБОРАТОРИЯ ГЕЙМДИЗАЙНА","orbital-title");card.Add(title);
             status=OrbitalTheme.Text("","orbital-muted");status.name="lab-status";card.Add(status);
             var controls=new VisualElement(){name="lab-controls"};controls.AddToClassList("lab-controls");card.Add(controls);

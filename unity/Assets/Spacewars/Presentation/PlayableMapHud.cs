@@ -37,7 +37,7 @@ namespace Spacewars.Presentation
             mapFrame.style.backgroundColor=new Color(.025f,.05f,.065f,1);mapFrame.style.paddingLeft=mapFrame.style.paddingRight=mapFrame.style.paddingTop=mapFrame.style.paddingBottom=8;
             mapFrame.style.borderLeftWidth=mapFrame.style.borderRightWidth=mapFrame.style.borderTopWidth=mapFrame.style.borderBottomWidth=2;
             var mapEdge=new Color(Cyan.r,Cyan.g,Cyan.b,1);mapFrame.style.borderLeftColor=mapFrame.style.borderRightColor=mapFrame.style.borderTopColor=mapFrame.style.borderBottomColor=mapEdge;tacticalOverlay.Add(mapFrame);
-            tacticalMap=new PlayableMapSurface(profile,null){SignalPaint=SignalMapAuthorPaint,OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?MatchMapPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};mapFrame.Add(tacticalMap);CreateTacticalTeam();CreateTacticalColorsControl();
+            tacticalMap=new PlayableMapSurface(profile,null,tactical:true){SignalPaint=SignalMapAuthorPaint,OwnerPaint=owner=>matchSetup!=null||campaignConfiguration!=null?MatchMapPaint(owner):owner==LocalOwner?new Color(.19f,.72f,.77f):owner==PlayableOwner.Enemy?new Color(.93f,.34f,.23f):Color.white};mapFrame.Add(tacticalMap);CreateTacticalTeam();CreateTacticalColorsControl();
             BindTacticalMap();
             tacticalOverlay.RegisterCallback<GeometryChangedEvent>(_=>LayoutTacticalMap());
         }
@@ -83,7 +83,7 @@ namespace Spacewars.Presentation
         {
             if(root?.panel==null)return 0;var point=GlobalPanelPoint(screen);
             if(mapOpen)return !TacticalRosterOnly&&tacticalMap.worldBound.Contains(point)&&
-                !(TacticalTeamActive&&tacticalColorsToggle.worldBound.Contains(point))?2:3;
+                !(TacticalTeamActive&&tacticalColorsFrame.worldBound.Contains(point))?2:3;
             return CompactInputMap.worldBound.Contains(point)?1:0;
         }
         private NavPoint MapGround(int kind,Vector2 screen){var surface=kind==2?tacticalMap:CompactInputMap;return surface.Ground(surface.WorldToLocal(GlobalPanelPoint(screen)));}

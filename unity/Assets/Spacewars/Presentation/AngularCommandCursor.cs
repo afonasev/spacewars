@@ -10,6 +10,9 @@ namespace Spacewars.Presentation
         public static readonly Vector2 Hotspot=new Vector2(3,2);
         private readonly Texture2D normal=Create(false),attack=Create(true);
         private bool? red;
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+        internal bool AttackVisible => red == true;
+#endif
         public void Set(bool hostile)
         {
             if(red==hostile)return;red=hostile;

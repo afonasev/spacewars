@@ -12,7 +12,8 @@ namespace Spacewars.Presentation
         Texture2D riftRoadMask;
 
         // Centre lines on the east bank. The service road mirrors across the pass.
-        static readonly RiftRoadSegment[] RiftRoadSegments = BuildRiftRoadSegments();
+        static readonly RiftRoadSegment[] FullBankRoads = BuildRiftRoadSegments(true);
+        static readonly RiftRoadSegment[] SoloBankRoads = BuildRiftRoadSegments(false);
 
         readonly struct RiftRoadSegment
         {
@@ -38,7 +39,7 @@ namespace Spacewars.Presentation
             }
         }
 
-        static RiftRoadSegment[] BuildRiftRoadSegments()
+        static RiftRoadSegment[] BuildRiftRoadSegments(bool rearYard)
         {
             var segments = new List<RiftRoadSegment>();
             void Road(params Vector2[] knots)
@@ -69,10 +70,17 @@ namespace Spacewars.Presentation
                 Line(knots[knots.Length-1]);
             }
 
-            Road(new(45,85),new(56,83),new(74,83),new(80,79),new(80,56),
-                new(74,51),new(65,49),new(65,23),new(61,14),new(45,13),new(0,13));
-            Road(new(65,62),new(80,62));
-            Road(new(61,14),new(68,6),new(68,-18),new(58,-29),new(40,-36),new(19,-40),new(0,-40));
+            var highway=new List<Vector2>();
+            if(rearYard)
+            {
+                highway.AddRange(new Vector2[]{new(45,85),new(56,83),new(74,83),new(80,79)});
+                Road(new(65,62),new(80,62));
+            }
+            else highway.AddRange(new Vector2[]{new(65,62),new(80,62)});
+            highway.AddRange(new Vector2[]{new(80,56),new(74,51),new(65,49),new(65,23),new(61,18),
+                new(45,21),new(33,18),new(24,17),new(0,17)});
+            Road(highway.ToArray());
+            Road(new(61,18),new(68,6),new(68,-18),new(58,-29),new(40,-36),new(19,-40),new(0,-40));
             Road(new(68,6),new(75,5));
             Road(new(68,-18),new(75,-24),new(70,-40),new(57,-52),new(57,-68),new(46,-72),
                 new(29,-72.5f),new(13,-72.5f),new(0,-72));
@@ -81,10 +89,10 @@ namespace Spacewars.Presentation
             return segments.ToArray();
         }
 
-        internal static bool ThermalRoadAt(NavPoint point)
+        internal static bool ThermalRoadAt(ThermalRiftMap map,NavPoint point)
         {
             var p = new Vector2((float)System.Math.Abs(point.X),(float)point.Z);
-            foreach (var segment in RiftRoadSegments)
+            foreach (var segment in map.HasRearYard(point.X) ? FullBankRoads : SoloBankRoads)
                 if (p.x>=segment.Min.x && p.x<=segment.Max.x && p.y>=segment.Min.y && p.y<=segment.Max.y &&
                     segment.DistanceSquared(p,out _,out _) <= RiftRoadHalfWidth*RiftRoadHalfWidth) return true;
             return false;
@@ -92,25 +100,26 @@ namespace Spacewars.Presentation
 
         // Paint directly onto the terrain so the same ribbon follows every grade and all junctions.
         // R = distance to the centre line, GB = longitudinal joint phase, A = signed side.
-        static Texture2D MakeRiftRoadMask(float extent)
+        static Texture2D MakeRiftRoadMask(ThermalRiftMap map)
         {
             const int size=1024;
             int half=size/2;
-            float metresPerPixel=2*extent/size, reach=RiftRoadHalfWidth+RiftRoadShoulder;
-            var pixels=new Color32[half*size];
-            var nearest=new float[half*size];
+            float metresPerPixel=2*(float)map.HalfExtent/size, reach=RiftRoadHalfWidth+RiftRoadShoulder;
+            var pixels=new Color32[size*size];
+            var nearest=new float[size*size];
             System.Array.Fill(nearest,float.PositiveInfinity);
-            foreach (var segment in RiftRoadSegments)
+            foreach (int side in new[]{-1,1})
+            foreach (var segment in map.HasRearYard(side) ? FullBankRoads : SoloBankRoads)
             {
                 int x0=Mathf.Clamp(Mathf.FloorToInt(segment.Min.x/metresPerPixel),0,half-1);
                 int x1=Mathf.Clamp(Mathf.CeilToInt(segment.Max.x/metresPerPixel),0,half-1);
-                int z0=Mathf.Clamp(Mathf.FloorToInt((segment.Min.y+extent)/metresPerPixel),0,size-1);
-                int z1=Mathf.Clamp(Mathf.CeilToInt((segment.Max.y+extent)/metresPerPixel),0,size-1);
+                int z0=Mathf.Clamp(Mathf.FloorToInt((segment.Min.y+(float)map.HalfExtent)/metresPerPixel),0,size-1);
+                int z1=Mathf.Clamp(Mathf.CeilToInt((segment.Max.y+(float)map.HalfExtent)/metresPerPixel),0,size-1);
                 for (int z=z0;z<=z1;z++) for (int x=x0;x<=x1;x++)
                 {
-                    var point=new Vector2((x+.5f)*metresPerPixel,(z+.5f)*metresPerPixel-extent);
+                    var point=new Vector2((x+.5f)*metresPerPixel,(z+.5f)*metresPerPixel-(float)map.HalfExtent);
                     float d2=segment.DistanceSquared(point,out float along,out float across);
-                    int index=z*half+x;
+                    int index=z*size+(side<0 ? half-1-x : half+x);
                     if (d2>=nearest[index] || d2>=reach*reach) continue;
                     nearest[index]=d2;
                     float phase=(segment.Run+along)*(2*Mathf.PI/RiftRoadJointPitch);
@@ -119,7 +128,7 @@ namespace Spacewars.Presentation
                     pixels[index]=c;
                 }
             }
-            var texture=new Texture2D(half,size,TextureFormat.RGBA32,false,true)
+            var texture=new Texture2D(size,size,TextureFormat.RGBA32,false,true)
                 {name="Thermal Rift road coverage",wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
             texture.SetPixels32(pixels);
             texture.Apply(false);
@@ -144,7 +153,7 @@ namespace Spacewars.Presentation
         void CreateRiftYards(ThermalRiftMap map)
         {
             var meshes=new Dictionary<PlayableBuildingKind,Mesh>();
-            foreach (var site in map.Sites(profile))
+            foreach (var site in map.PavedSites(profile))
             {
                 if (site.Kind==PlayableBuildingKind.RelayTower) continue;
                 if (!meshes.TryGetValue(site.Kind,out var mesh))

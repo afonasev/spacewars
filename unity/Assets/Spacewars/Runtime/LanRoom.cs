@@ -10,7 +10,7 @@ using Spacewars.Simulation;
 
 namespace Spacewars.Runtime
 {
-    internal enum LanMessage : byte { Join=1, Room, Reject, Start, Ready, Frame, Command, Receipt, Closed, EditSeat, FrameBundle, Result, Lobby, Surrender, Return, RoutePart, RoutePartReceipt, Pause, PauseState, Heartbeat, Resume, Resumed, Chat, AiChat, DirectDirectory, RouteOffer, HostPing, HostPong, SurrenderResult, PasswordChallenge, BattleMarksReceived, SpectatorFrame, LeaveSpectator }
+    internal enum LanMessage : byte { Join=1, Room, Reject, Start, Ready, Frame, Command, Receipt, Closed, EditSeat, FrameBundle, Result, Lobby, Surrender, Return, RoutePart, RoutePartReceipt, Pause, PauseState, Heartbeat, Resume, Resumed, Chat, AiChat, DirectDirectory, RouteOffer, HostPing, HostPong, SurrenderResult, PasswordChallenge, BattleMarksReceived, SpectatorFrame, LeaveSpectator, FrameBaselineReceived }
 
     internal sealed class LanAnnouncement
     {
@@ -27,6 +27,7 @@ namespace Spacewars.Runtime
         public bool Domination;
         public string[] Players;
         public LanLobbySeat[] Roster;
+        public ThermalRearYards? RiftRearYards;
     }
 
     internal sealed class LanLobbySeat
@@ -61,6 +62,7 @@ namespace Spacewars.Runtime
         public int[] Seats, Controls;
         public string ProfileId, MapId, MapKey;
         public int ProfileRevision;
+        public ThermalRearYards? RiftRearYards;
         public LanStartSeat[] Roster;
         public bool Domination;
         public Guid ReplayId;
@@ -214,6 +216,8 @@ namespace Spacewars.Runtime
         private readonly LanSeatRoster roster;
         private const string HostDevice = "host";
         private string mapKey;
+        private int? riftPreviewSeed;
+        private int RiftSeed => riftPreviewSeed ??= setup.ResolveSeed();
         private double halfExtent;
         private readonly LanAnnouncement announcement;
         private readonly string roomPassword;
@@ -251,6 +255,14 @@ namespace Spacewars.Runtime
         internal bool HostRouteSearchForEvidence;
 #endif
 
+        private sealed class EncodedFrame
+        {
+            internal byte[] Bytes;
+            internal LanMessage Kind;
+            internal LanFrameBaseline[] Offered;
+        }
+
+        private readonly LanFrameWork<byte[]> observerWork = new();
         private sealed class Peer
         {
             internal ILanRoomConnection Link;
@@ -264,7 +276,18 @@ namespace Spacewars.Runtime
             internal readonly Dictionary<int, LanCommandAdmission> Commands = new Dictionary<int, LanCommandAdmission>();
             internal readonly Dictionary<long, LanRouteOffer> RouteOffers = new Dictionary<long, LanRouteOffer>();
             internal readonly Dictionary<int, LanMarkReceipt> MarkReceipts = new Dictionary<int, LanMarkReceipt>();
+            internal readonly LanFrameWork<EncodedFrame> Frames = new();
+            internal LanFrameBaseline[] Baseline, Offered;
+            internal double OfferAgain;
             internal bool Ready, Rejecting, Excluded;
+
+            internal void ResetFrames()
+            {
+                Frames.Reset();
+                Offered = Baseline = null;
+                OfferAgain = 0;
+                MarkReceipts.Clear();
+            }
             internal string PasswordNonce;
             internal readonly HashSet<int> DeliveredSurrenders = new();
             internal readonly HashSet<int> DeliveredDepartures = new();
@@ -324,6 +347,11 @@ namespace Spacewars.Runtime
             get
             {
                 var copy = setup.Copy();
+                if (copy.ThermalRift)
+                {
+                    copy.ExplicitSeed = RiftSeed;
+                    copy.HasExplicitSeed = true;
+                }
                 copy.NetworkObservers = roster.Members.Any(row => row.Player.Team == 0);
                 return copy;
             }
@@ -643,6 +671,7 @@ namespace Spacewars.Runtime
                     HostSeat = Array.FindIndex(ordered, seat => seat.Device == HostDevice && seat.LocalControl == 0),
                     Seats = peer.Seats, Controls = peer.Seats.Select(i => ordered[i].LocalControl).ToArray(),
                     ProfileId = profile.ProfileId, ProfileRevision = profile.Revision, MapId = profile.AuthoredMap.Id,
+                    RiftRearYards = (profile.AuthoredMap as ThermalRiftMap)?.RearYards,
                     MapKey = mapKey, Roster = finalRoster, Domination = finalSetup.Domination,
                     ReplayId = replay?.Id ?? Guid.Empty, ReplayToken = replay?.For(peer.Membership),
                     ReplayPin = replay?.Lan?.Pin, ReplayPort = replay?.Lan?.Port ?? 0 });
@@ -809,6 +838,27 @@ namespace Spacewars.Runtime
                     peer.NextAiChat = message.Id;
                 }
             }
+            foreach (var peer in peers)
+            {
+                if (peer.Link == null || peer.Link.Closed) continue;
+                peer.Frames.Pump(result =>
+                {
+                    if (!peer.Link.TrySend(result.Bytes, replaceable: true)) { peer.Link.Dispose(); return; }
+                    if (result.Offered != null)
+                    {
+                        peer.Offered = result.Offered;
+                        peer.OfferAgain = now + LostAfterSeconds;
+                    }
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                    PacketSentForEvidence?.Invoke(result.Kind, result.Bytes);
+#endif
+                }, () => peer.Link.CanQueueFrame);
+            }
+            observerWork.Pump(bytes =>
+            {
+                foreach (var observer in peers.Where(p => p.Membership != null && p.Seats?.Length == 0 && !p.Link.Closed))
+                    if (!observer.Link.TrySend(bytes, replaceable: true)) observer.Link.Dispose();
+            }, () => true);
             if (now < nextFrame || current.Sequence == lastFrameSequence && (runtime.NetworkObserverFrame?.Overview.Sequence ?? -1) == observerSequence) return;
             lastFrameSequence = current.Sequence;
             // Retain the clock phase when a Unity frame arrives a few milliseconds late.
@@ -820,33 +870,52 @@ namespace Spacewars.Runtime
                 var observers = peers.Where(p => p.Membership != null && p.Seats?.Length == 0 && !p.Link.Closed).ToArray();
                 if (observers.Length > 0)
                 {
-                    var projection = MatchReplayTimeline.MatchReplayFrame.Project(observerFrame, compact: true);
-                    foreach (var view in projection.Players.Append(projection.Overview))
+                    var cameras = observerFrame.Players.Select(row => runtime.BotCameraFocus(row.OwnerId))
+                        .Where(activity => activity != null).ToArray();
+                    observerWork.Offer(() =>
                     {
-                        view.Signals = Array.Empty<PlayableTeamSignal>();
-                        view.AlliedOrders = Array.Empty<PlayableAlliedOrder>();
-                    }
-                    projection.CameraActivities = projection.Players.Select(row => runtime.BotCameraFocus(row.OwnerId)).Where(activity => activity != null).ToArray();
-                    var packet = LanPacket.Encode(LanMessage.SpectatorFrame, projection);
-                    foreach (var observer in observers)
-                        if (!observer.Link.TrySend(packet, replaceable: true)) observer.Link.Dispose();
+                        var projection = MatchReplayTimeline.MatchReplayFrame.Project(observerFrame, compact: true);
+                        foreach (var view in projection.Players.Append(projection.Overview))
+                        {
+                            view.Signals = Array.Empty<PlayableTeamSignal>();
+                            view.AlliedOrders = Array.Empty<PlayableAlliedOrder>();
+                        }
+                        projection.CameraActivities = cameras;
+                        return LanPacket.Encode(LanMessage.SpectatorFrame, projection);
+                    });
                 }
                 observerSequence = observerFrame.Overview.Sequence;
             }
             foreach (var peer in peers.Where(p => p.Commands.Count > 0 && !p.Link.Closed))
             {
-                var frames = peer.Seats.Select(index =>
+                var seats = peer.Seats;
+                var histories = motionHistories;
+                var receipts = seats.Select(index =>
                 {
-                    var view = current.Views[OwnerId(index)];
-                    var packet = LanOwnerFrame.Project(view);
-                    if (!peer.MarkReceipts.TryGetValue(index,out var receipt))
-                        peer.MarkReceipts.Add(index,receipt = new LanMarkReceipt());
-                    receipt.Prepare(packet);
-                    packet.Motion = motionHistories[view.OwnerId].Project(view);
-                    return packet;
+                    if (!peer.MarkReceipts.TryGetValue(index, out var receipt))
+                        peer.MarkReceipts.Add(index, receipt = new LanMarkReceipt());
+                    return receipt;
                 }).ToArray();
-                if (frames.Length == 1) Send(peer, LanMessage.Frame, frames[0], replaceable: true);
-                else Send(peer, LanMessage.FrameBundle, new LanFrameBundle { Views = frames }, replaceable: true);
+                var baseline = peer.Baseline;
+                bool offer = now >= peer.OfferAgain;
+                peer.Frames.Offer(() =>
+                {
+                    var frames = new LanOwnerFrame[seats.Length];
+                    var offered = offer ? new LanFrameBaseline[seats.Length] : null;
+                    for (int i = 0; i < seats.Length; i++)
+                    {
+                        var view = current.Views[OwnerId(seats[i])];
+                        var frame = LanOwnerFrame.Project(view);
+                        lock (receipts[i]) receipts[i].Prepare(frame);
+                        frame.Motion = histories[view.OwnerId].Project(view);
+                        if (offer) offered[i] = new LanFrameBaseline(frame);
+                        frames[i] = LanFrameDelta.Encode(frame, baseline?[i]);
+                        frames[i].OfferBaseline = offer;
+                    }
+                    var kind = frames.Length == 1 ? LanMessage.Frame : LanMessage.FrameBundle;
+                    object body = frames.Length == 1 ? frames[0] : new LanFrameBundle { Views = frames };
+                    return new EncodedFrame { Kind = kind, Bytes = LanPacket.Encode(kind, body, internet != null), Offered = offered };
+                });
             }
         }
 
@@ -883,10 +952,20 @@ namespace Spacewars.Runtime
                             SetPause(pause.Seat, pause.Value, now, roster.Spectator(peer.Membership)?.Player.Name);
                         }
                         break;
+                    case LanMessage.FrameBaselineReceived when peer.Membership != null:
+                        var baselineAck = LanPacket.Decode<LanMatchAction>(data);
+                        if (peer.Offered != null && baselineAck.Generation == runtime?.Generation &&
+                            peer.Offered[0].Frame.Sequence == baselineAck.Sequence)
+                        {
+                            peer.Baseline = peer.Offered;
+                            peer.Offered = null;
+                            peer.OfferAgain = now + FrameInterval;
+                        }
+                        break;
                     case LanMessage.BattleMarksReceived when peer.Membership != null:
                         var marksAck = LanPacket.Decode<LanMatchAction>(data);
                         if (marksAck.Generation == runtime?.Generation && peer.MarkReceipts.TryGetValue(marksAck.Seat,out var marksReceipt))
-                            marksReceipt.Acknowledge(marksAck.Sequence);
+                            lock (marksReceipt) marksReceipt.Acknowledge(marksAck.Sequence);
                         break;
                     case LanMessage.Ready when peer.Membership != null && runtime != null && data.Length == 1:
                         peer.Ready = true;
@@ -1081,7 +1160,7 @@ namespace Spacewars.Runtime
                 Reject(fresh, new LanRejection { Reason = "Место возврата недоступно." });
                 return;
             }
-            previous.MarkReceipts.Clear();
+            previous.ResetFrames();
             previous.Link = fresh.Link;
             previous.LastSeen = fresh.LastSeen;
             previous.Ready = false;
@@ -1183,6 +1262,7 @@ namespace Spacewars.Runtime
             return new LanRoomState
             {
                 Name = Name, Map = announcement.Map, MapKey = mapKey, Domination = setup.Domination, Capacity = Capacity, Revision = roster.Revision,
+                RiftRearYards = setup.ThermalRift ? ThermalRiftMap.RearYardsForTeams(setup.Participants.Select(p => p.Team), RiftSeed) : (ThermalRearYards?)null,
                 ResumeSecret = device == HostDevice ? null : device,
                 InternetDevice = internet != null ? peers.FirstOrDefault(peer => peer.Membership == device)?.Device ?? 0 : 0,
                 Seat = Array.FindIndex(seats, seat => seat.Device == device), Error = error,
@@ -1204,6 +1284,7 @@ namespace Spacewars.Runtime
             routeInbox = null;
             runtime.BindLanAirRoutes(null);
             runtime.BindLanMotion(null);
+            observerWork.Reset();
             motionHistories = null;
             airRouteInbox = null;
             runtime = null;
@@ -1216,6 +1297,7 @@ namespace Spacewars.Runtime
                 peer.DeliveredSurrenders.Clear();
                 peer.DeliveredDepartures.Clear();
             }
+            riftPreviewSeed = null;
             hostPrepared = admitted = resultSent = ReturnRequested = false;
             effectivePause = true;
             manualSeat = null;
@@ -1228,7 +1310,7 @@ namespace Spacewars.Runtime
                 roster.Remove(seat.Id, seat.Device, false);
             foreach (var peer in peers)
             {
-                peer.MarkReceipts.Clear();
+                peer.ResetFrames();
                 peer.Commands.Clear();
                 peer.RouteOffers.Clear();
                 peer.Ready = false;
@@ -1244,6 +1326,8 @@ namespace Spacewars.Runtime
 
         public void Dispose()
         {
+            observerWork.Reset();
+            foreach (var peer in peers) peer.ResetFrames();
             runtime?.BindLanAirRoutes(null);
             foreach (var peer in peers)
             {
@@ -1289,6 +1373,30 @@ namespace Spacewars.Runtime
         private long pauseSequence, chatSequence, lastChat;
         private readonly Queue<LanChatLine> chat = new Queue<LanChatLine>();
         private readonly Queue<AiCommunication> aiChat = new Queue<AiCommunication>();
+        private sealed class DecodedFrame
+        {
+            internal LanOwnerFrame[] Players;
+            internal MatchReplayTimeline.MatchReplayFrame Observer;
+            internal PlayableSpectatorFrame SpectatorView;
+            internal LanOwnerFrame[] Base;
+            internal bool[] AckMarks;
+        }
+
+        private readonly LanFrameWork<DecodedFrame> decode = new();
+        private readonly List<LanOwnerFrame[]> offers = new();
+        private LanOwnerFrame[] activeBaseline;
+        internal Func<LanOwnerFrame, PlayableSnapshot> PreparePlayer;
+        internal Func<MatchReplayTimeline.MatchReplayFrame, PlayableSpectatorFrame> PrepareObserver;
+        internal PlayableSpectatorFrame PreparedObserver { get; private set; }
+
+        private void ResetFrameInput()
+        {
+            decode.Reset();
+            pendingPlayerData = null;
+            offers.Clear();
+            activeBaseline = null;
+            PreparedObserver = null;
+        }
         private bool reconnecting, resumed, explicitlyClosed;
         private bool refreshFrame;
         internal double? LostAt { get; private set; }
@@ -1436,6 +1544,7 @@ namespace Spacewars.Runtime
             if (!CanReconnect || string.IsNullOrEmpty(Room?.ResumeSecret)) return false;
             link = internet == null ? LanRoomConnection.Connect(discovered ?? endpoint) : internet.Connect(roomId, resume: true);
             seen = clock.Elapsed.TotalSeconds;
+            ResetFrameInput();
             ResetHostPing();
             reconnecting = true;
             resumed = false;
@@ -1559,6 +1668,12 @@ namespace Spacewars.Runtime
         {
             double now = clock.Elapsed.TotalSeconds;
             link.Pump(data => { seen = now; Receive(data); });
+            QueuePlayerDecode();
+            try { decode.Pump(ApplyDecoded, () => !link.Closed && Start != null); }
+            catch (Exception error) when (error is JsonException or FormatException or InvalidDataException or ArgumentException)
+            {
+                link.Dispose();
+            }
             if (!link.Closed && now - seen >= LanRoomHost.LostAfterSeconds) link.Dispose();
             if (!link.Closed && Room != null && now >= nextHeartbeat)
             {
@@ -1606,19 +1721,15 @@ namespace Spacewars.Runtime
                         // A replaceable frame may follow the reliable return-to-lobby message.
                         break;
                     case LanMessage.SpectatorFrame when Start?.Spectator == true:
-                        var observer = LanPacket.Decode<MatchReplayTimeline.MatchReplayFrame>(data);
-                        if (observer.Overview?.Generation == Start.Generation &&
-                            (ObserverFrame == null || observer.Overview.Sequence > ObserverFrame.Overview.Sequence || resumed))
+                        var prepareObserver = PrepareObserver;
+                        decode.Offer(() =>
                         {
-                            ObserverFrame = observer;
-                            FinishReconnect();
-                        }
+                            var observer = LanPacket.Decode<MatchReplayTimeline.MatchReplayFrame>(data);
+                            return new DecodedFrame { Observer = observer, SpectatorView = prepareObserver?.Invoke(observer) };
+                        });
                         break;
-                    case LanMessage.Frame when Start != null && !Start.Spectator:
-                        SetFrames(new[]{LanPacket.Decode<LanOwnerFrame>(data)});
-                        break;
-                    case LanMessage.FrameBundle when Start != null && !Start.Spectator:
-                        SetFrames(LanPacket.Decode<LanFrameBundle>(data).Views);
+                    case LanMessage.Frame or LanMessage.FrameBundle when Start != null && !Start.Spectator:
+                        OfferPlayerFrame(data);
                         break;
                     case LanMessage.RouteOffer when Start != null:
                         var binding = LanPacket.Decode<LanRouteBinding>(data);
@@ -1690,6 +1801,9 @@ namespace Spacewars.Runtime
                     case LanMessage.Lobby when Start != null:
                         Room = LanPacket.Decode<LanRoomState>(data);
                         Start = null;
+                        ResetFrameInput();
+                        PreparePlayer = null;
+                        PrepareObserver = null;
                         ObserverFrame = null;
                         Frames = null;
                         Result = null;
@@ -1728,30 +1842,89 @@ namespace Spacewars.Runtime
             start.Generation > 0 && start.Seat == -1 && start.Seats?.Length == 0 && start.Controls?.Length == 0 &&
             start.Roster != null && start.Roster.Length >= 2 && start.Roster.Length <= 8;
 
-        private void SetFrames(LanOwnerFrame[] supplied)
+        private void OfferPlayerFrame(byte[] data)
         {
-            if (supplied == null || supplied.Length != Start.Seats.Length || supplied.Any(frame => frame == null)) return;
-            var frames = supplied.OrderBy(frame => frame.Owner).ToArray();
-            for (int i = 0; i < frames.Length; i++)
-                if (frames[i].Generation != Start.Generation || (int)frames[i].Owner != Start.Seats[i] ||
-                    frames[i].OwnerId != LanRoomHost.OwnerId(Start.Seats[i]) || frames[i].Tick != frames[0].Tick ||
-                    frames[i].Sequence != frames[0].Sequence || frames[i].Paused != frames[0].Paused) return;
-            if (Frame != null && frames[0].Sequence <= Frame.Sequence && !(refreshFrame && resumed)) return;
-            for (int i = 0; i < frames.Length; ++i)
+            // Capture the baseline set when the job starts, after any preceding
+            // completed frame has published its acknowledgement on the room thread.
+            pendingPlayerData = data;
+        }
+
+        private byte[] pendingPlayerData;
+
+        private void QueuePlayerDecode()
+        {
+            if (pendingPlayerData == null) return;
+            var data = pendingPlayerData;
+            pendingPlayerData = null;
+            var start = Start;
+            var previous = Frames;
+            var bases = offers.Append(activeBaseline).Where(row => row != null).ToArray();
+            var prepare = PreparePlayer;
+            decode.Offer(() =>
             {
-                var frame = frames[i];
-                if (frame.MarkVersion <= 0) continue;
-                if (frame.BattleMarks == null)
+                var supplied = LanPacket.Kind(data) == LanMessage.Frame ?
+                    new[] { LanPacket.Decode<LanOwnerFrame>(data) } : LanPacket.Decode<LanFrameBundle>(data).Views;
+                if (supplied == null || supplied.Length != start.Seats.Length || supplied.Any(row => row == null)) return null;
+                var frames = supplied.OrderBy(row => row.Owner).ToArray();
+                var result = new DecodedFrame { Players = frames, AckMarks = new bool[frames.Length] };
+                for (int i = 0; i < frames.Length; i++)
                 {
-                    if (Frames == null || Frames[i].Generation != frame.Generation || Frames[i].MarkVersion != frame.MarkVersion) return;
-                    frame.ReuseBattleMarks(Frames[i]);
+                    var frame = frames[i];
+                    if (frame.Generation != start.Generation || (int)frame.Owner != start.Seats[i] ||
+                        frame.OwnerId != LanRoomHost.OwnerId(start.Seats[i]) || frame.Tick != frames[0].Tick ||
+                        frame.Sequence != frames[0].Sequence || frame.Paused != frames[0].Paused) return null;
+                    if (frame.Delta != null)
+                    {
+                        var sequence = frame.Delta.BaseSequence;
+                        var basis = sequence.HasValue ? bases.FirstOrDefault(row => row[i].Sequence == sequence) : null;
+                        frame.Delta.Restore(frame, basis?[i]);
+                        result.Base = basis;
+                    }
+                    var prior = previous?[i];
+                    if (prior?.Generation == frame.Generation)
+                        MatchReplayTimeline.MatchReplayFrame.ReuseTrails(frame.GroundTrails, prior.GroundTrails);
+                    if (frame.MarkVersion > 0)
+                    {
+                        if (frame.BattleMarks != null) result.AckMarks[i] = true;
+                        else if (prior?.Generation == frame.Generation && prior.MarkVersion == frame.MarkVersion)
+                            frame.ReuseBattleMarks(prior);
+                        else return null;
+                    }
+                    frame.Prepared = prepare?.Invoke(frame);
                 }
-                // A full payload means the host still needs an acknowledgement. Retry if the send queue was full.
-                else
-                    link.TrySend(LanPacket.Encode(LanMessage.BattleMarksReceived, new LanMatchAction {
-                        Seat=(int)frame.Owner,Generation=frame.Generation,Sequence=frame.MarkVersion }));
+                return result;
+            });
+        }
+
+        private void ApplyDecoded(DecodedFrame result)
+        {
+            if (result == null || Start == null) return;
+            if (result.Observer != null)
+            {
+                var observer = result.Observer;
+                if (!Start.Spectator || observer.Overview?.Generation != Start.Generation ||
+                    ObserverFrame != null && observer.Overview.Sequence <= ObserverFrame.Overview.Sequence && !resumed) return;
+                ObserverFrame = observer;
+                PreparedObserver = result.SpectatorView;
             }
-            Frames = frames;
+            else
+            {
+                var frames = result.Players;
+                if (frames[0].Generation != Start.Generation || Frame != null && frames[0].Sequence <= Frame.Sequence &&
+                    !(refreshFrame && resumed)) return;
+                for (int i = 0; i < frames.Length; ++i)
+                    if (result.AckMarks[i]) link.TrySend(LanPacket.Encode(LanMessage.BattleMarksReceived, new LanMatchAction {
+                        Seat = (int)frames[i].Owner, Generation = frames[i].Generation, Sequence = frames[i].MarkVersion }));
+                Frames = frames;
+                activeBaseline = result.Base;
+                if (frames[0].OfferBaseline)
+                {
+                    offers.Add(frames);
+                    if (offers.Count > 4) offers.RemoveAt(0);
+                    link.TrySend(LanPacket.Encode(LanMessage.FrameBaselineReceived, new LanMatchAction {
+                        Generation = frames[0].Generation, Sequence = frames[0].Sequence }));
+                }
+            }
             FinishReconnect();
         }
 
@@ -1771,6 +1944,6 @@ namespace Spacewars.Runtime
 #if UNITY_EDITOR || UNITY_INCLUDE_TESTS || DEVELOPMENT_BUILD
         internal void DropLinkForTests() => link.Dispose();
 #endif
-        public void Dispose() { link.Dispose(); communications?.Dispose(); direct?.Dispose(); routePlanning.Dispose(); }
+        public void Dispose() { ResetFrameInput(); link.Dispose(); communications?.Dispose(); direct?.Dispose(); routePlanning.Dispose(); }
     }
 }

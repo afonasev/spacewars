@@ -11,7 +11,22 @@ namespace Spacewars.Presentation
         public const string HideDistantHealthKey="spacewars.ui.hideDistantHealth";
         public static bool HideDistantHealth { get=>PlayerPrefs.GetInt(HideDistantHealthKey,1)!=0; set {NativePreferenceWriter.SetInt(HideDistantHealthKey,value?1:0);} }
         public static bool AlwaysHealth { get=>PlayerPrefs.GetInt("spacewars.ui.alwaysHealth",1)!=0; set {NativePreferenceWriter.SetInt("spacewars.ui.alwaysHealth",value?1:0);} }
-        public static float Volume { get {float value=PlayerPrefs.GetFloat("spacewars.ui.volume",0);return float.IsNaN(value)||float.IsInfinity(value)?0:Mathf.Clamp01(value);} set {if(NativeSilentStartup.IsSilent)return;NativePreferenceWriter.SetFloat("spacewars.ui.volume",Mathf.Clamp01(value));AudioListener.volume=Mathf.Clamp01(value);} }
+        private const float DefaultVolume = .7f;
+        public static float Volume
+        {
+            get
+            {
+                float value = PlayerPrefs.GetFloat("spacewars.ui.volume", DefaultVolume);
+                return float.IsNaN(value) || float.IsInfinity(value) ? DefaultVolume : Mathf.Clamp01(value);
+            }
+            set
+            {
+                if (NativeSilentStartup.IsSilent) return;
+                float gain = Mathf.Clamp01(value);
+                NativePreferenceWriter.SetFloat("spacewars.ui.volume", gain);
+                AudioListener.volume = gain;
+            }
+        }
     }
     public static class NativeDisplaySettings
     {
@@ -28,7 +43,7 @@ namespace Spacewars.Presentation
         }
         public static bool VSync
         {
-            get=>PlayerPrefs.GetInt(Prefix+"vsync",0)!=0;
+            get=>PlayerPrefs.GetInt(Prefix+"vsync",1)!=0;
             set {NativePreferenceWriter.SetInt(Prefix+"vsync",value?1:0);ApplyVSync();}
         }
         public static Vector2Int SavedResolution=>new Vector2Int(PlayerPrefs.GetInt(Prefix+"width",0),PlayerPrefs.GetInt(Prefix+"height",0));
@@ -74,6 +89,9 @@ namespace Spacewars.Presentation
     public static class NativeSettingsView
     {
         public static VisualElement Open(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls=null)
-            =>new NativeSettingsPage(root,navigation,closed,controls??new NativeLocalControlSettings()).Page;
+            =>Open(root,navigation,closed,controls,false);
+
+        public static VisualElement Open(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls,bool inMatch)
+            =>new NativeSettingsPage(root,navigation,closed,controls??new NativeLocalControlSettings(),inMatch).Page;
     }
 }

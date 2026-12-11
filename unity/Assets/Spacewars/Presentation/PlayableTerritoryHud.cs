@@ -10,8 +10,12 @@ namespace Spacewars.Presentation
     {
         private static string BuildingName(PlayableBuildingKind kind)
         {
-            switch(kind){case PlayableBuildingKind.GaussTower:return "ГАУСС-БАШНЯ";case PlayableBuildingKind.RepairTower:return "РЕМОНТНАЯ ВЫШКА";case PlayableBuildingKind.SentryTurret:return "ПУЛЕМЁТНАЯ ТУРЕЛЬ";case PlayableBuildingKind.Hangar:return "АНГАР";case PlayableBuildingKind.ScientificCenter:return "НАУЧНЫЙ ЦЕНТР";case PlayableBuildingKind.Headquarters:return "ШТАБ";case PlayableBuildingKind.Outpost:return "ФОРПОСТ";case PlayableBuildingKind.RelayTower:return "ВЫШКА СВЯЗИ";case PlayableBuildingKind.Mine:return "ШАХТА";case PlayableBuildingKind.Factory:return "ФАБРИКА";default:return "ПЕРЕРАБОТКА";}
+            switch(kind){case PlayableBuildingKind.ExperimentalWorkshop:return "Экспериментальный цех";case PlayableBuildingKind.GaussTower:return "ГАУСС-БАШНЯ";case PlayableBuildingKind.RepairTower:return "РЕМОНТНАЯ ВЫШКА";case PlayableBuildingKind.SentryTurret:return "ПУЛЕМЁТНАЯ ТУРЕЛЬ";case PlayableBuildingKind.Hangar:return "АНГАР";case PlayableBuildingKind.ScientificCenter:return "НАУЧНЫЙ ЦЕНТР";case PlayableBuildingKind.Headquarters:return "ШТАБ";case PlayableBuildingKind.Outpost:return "ФОРПОСТ";case PlayableBuildingKind.RelayTower:return "ВЫШКА СВЯЗИ";case PlayableBuildingKind.Mine:return "ШАХТА";case PlayableBuildingKind.Factory:return "ФАБРИКА";default:return "ПЕРЕРАБОТКА";}
         }
+        private static string BuildingDisplayName(PlayableBuildingSnapshot building) =>
+            building.Kind==PlayableBuildingKind.ScientificCenter&&building.ScientificCenterUpgraded
+                ?PlayableResearchRules.UpgradedCenterName:BuildingName(building.Kind);
+
         private TerritorySite PickVisibleRelay(Ray ray,double surfaceDistance)
         {
             var relay=world.PickRelay(view,ray,surfaceDistance);
@@ -78,6 +82,9 @@ namespace Spacewars.Presentation
             if(!scienceReady&&(ordinary&&defense||refreshHiddenHud))buildGauss.tooltip+=" · Нужен научный центр";
             ConfigureBuild(buildRepairTower,PlayableBuildingKind.RepairTower,ordinary&&defense,active&&owned&&request==null);
             ConfigureBuild(buildTurret,PlayableBuildingKind.SentryTurret,ordinary&&defense,active&&owned&&request==null);
+            bool tierThree=OfflinePadWorldActions.TierThreeAvailable(view);
+            ConfigureBuild(buildWorkshop,PlayableBuildingKind.ExperimentalWorkshop,ordinary&&!defense,active&&owned&&request==null&&tierThree,
+                tierThree?null:PlayableUnitRules.WorkshopRequirement);
             ConfigureBuild(buildHangar,PlayableBuildingKind.Hangar,ordinary&&!defense,active&&owned&&request==null);
             ConfigureBuild(buildFactory,PlayableBuildingKind.Factory,ordinary&&!defense,active&&owned&&request==null);
             ConfigureBuild(buildScience,PlayableBuildingKind.ScientificCenter,ordinary&&!defense,active&&owned&&request==null);
@@ -89,7 +96,7 @@ namespace Spacewars.Presentation
             cancelBuilding.SetEnabled(active);
             if(request!=null&&request.Phase==ConstructionPhase.Pending)notice=request.BlockedReason??"Ожидает свободной площадки";
         }
-        private void ConfigureBuild(Button button,PlayableBuildingKind kind,bool show,bool valid)
+        private void ConfigureBuild(Button button,PlayableBuildingKind kind,bool show,bool valid,string prerequisite=null)
         {
             button.style.display=show?DisplayStyle.Flex:DisplayStyle.None;
             if(!show&&!valid&&!refreshHiddenHud)
@@ -102,7 +109,7 @@ namespace Spacewars.Presentation
             if(!show&&!refreshHiddenHud)return;
             double seconds=provingGround!=null?profile.ProvingGroundActionSeconds:TerritoryRules.Duration(profile,kind);
             button.text="⬡ "+BuildingName(kind)+(provingGround!=null?" · бесплатно":" · "+cost);
-            button.tooltip=(provingGround!=null?BuildingName(kind)+" · бесплатно · "+seconds+" с":PlayableMenuDescriptions.Building(profile,kind,maxHealth:PlayableMenuDescriptions.PlannedBuildingHealth(profile,kind,view)))+(provingGround==null&&view.Credits<cost?" · Недостаточно кредитов":!valid?" · Нужна свободная собственная площадка":"");
+            button.tooltip=(provingGround!=null?BuildingName(kind)+" · бесплатно · "+seconds+" с":PlayableMenuDescriptions.Building(profile,kind,maxHealth:PlayableMenuDescriptions.PlannedBuildingHealth(profile,kind,view)))+(provingGround==null&&view.Credits<cost?" · Недостаточно кредитов":!valid?" · "+(prerequisite??"Нужна свободная собственная площадка"):"");
         }
     }
 }

@@ -54,6 +54,19 @@ namespace Spacewars.Tests.EditMode
             Assert.AreEqual(expected,tank.MaxHealth);
             Assert.AreEqual(expected*.4,tank.ExactHealth.Value,1e-9);
         }
+        [Test] public void WorkshopLimitRejectsCaptureWithoutSpendingTheAbility()
+        {
+            var point=NearHome;
+            for(int i=0;i<PlayableUnitRules.WorkshopUnitLimit;i++)
+                Spawn(PlayableOwner.Player,new NavPoint(point.X-i*3,point.Z+5),PlayableEntityKind.Leviathan);
+            int enemy=Spawn(PlayableOwner.Enemy,point,PlayableEntityKind.Cerberus);
+            Hurt(enemy);
+            Assert.AreEqual(PlayableCommandStatus.Rejected,Send(PlayableCommandKind.UseOrbital,enemy));
+            Assert.Zero(View().Orbital.CommonRemaining);
+            Assert.Zero(View().Orbital.Abilities[0].Remaining);
+            Assert.AreEqual(PlayableOwner.Enemy,View().Entities.Single(e=>e.Id==enemy).Owner);
+        }
+
         [Test] public void ThirdBasicChoicePreservesOtherIdsAndRestoresCooldown()
         {
             var state=new OrbitalEscalationState();var data=profile.CopyData();state.Damage(250,data);CollectionAssert.AreEqual(new[]{1,2,8},state.Options());Assert.True(state.Choose(8));Assert.True(state.Use(8,data));

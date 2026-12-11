@@ -19,7 +19,20 @@ namespace Spacewars.Tests.EditMode
             try{
                 var locations=((INavArrivalPointTerrain)map).ArrivalLocations;var index=typeof(TerrainLocations).GetField("edgeIndex",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(locations);var edgeCount=((Array)typeof(TerrainLocations).GetField("edges",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(locations)).Length;var entries=index.GetType().GetProperty("Entries",BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public).GetValue(index);
                 TestContext.WriteLine("Q4_TRACE_BOUND edges="+edgeCount+" indexedEntries="+entries+" scratch="+locations.TraceScratchBound+" cache="+locations.FootprintCacheRetainedBytes);
-                var actor=source.Crowd.Add(51,new NavPoint(35.2,43.2),.58,7,7.5);var route=new[]{new NavPoint(34.5,43.2),new NavPoint(29.5,43.2),new NavPoint(11.2,43.2),new NavPoint(11.2,42.4),new NavPoint(8,42.4),new NavPoint(-28.8,42.4),new NavPoint(-28.8,43.2),new NavPoint(-35.2,43.2),new NavPoint(-43.08,46)};Assert.True(source.Crowd.SetRoute(actor.Id,route.Last(),route));var bytes=Bytes(source);cold=new NavigationSession(1,geometry,p.Navigation,terrain:map);
+                // Use the ramp and bridge centerlines to clear the hull reserve at the bridge mouth.
+                double rampZ = map.BaseCoordinate;
+                double bridgeZ = map.CrossingZ;
+                var actor = source.Crowd.Add(51, new NavPoint(35.2, rampZ), .58, 7, 7.5);
+                var route = new[]
+                {
+                    new NavPoint(34.5, rampZ), new NavPoint(29.5, rampZ), new NavPoint(20, rampZ),
+                    new NavPoint(14, bridgeZ), new NavPoint(map.RiverHalfWidth, bridgeZ), new NavPoint(0, bridgeZ),
+                    new NavPoint(-20, bridgeZ), new NavPoint(-26, rampZ), new NavPoint(-29.5, rampZ),
+                    new NavPoint(-34.5, rampZ), new NavPoint(-43.08, rampZ)
+                };
+                Assert.True(source.Crowd.SetRoute(actor.Id, route.Last(), route), "The saved route crosses the north bridge between the two ramps.");
+                var bytes = Bytes(source);
+                cold = new NavigationSession(1, geometry, p.Navigation, terrain: map);
                 var crowd=new NavCrowd(geometry,p.Navigation,map);crowd.Add(1,new NavPoint(-35.2,-43.2),.58,7,7.5);Assert.True(crowd.SetRoute(1,new NavPoint(-29.5,-43.2),new[]{new NavPoint(-29.5,-43.2)}));var end=new NavPoint(-32,-43.2);bool expected=((INavMotionClearance)crowd).ClearMotion(0,end);Assert.True(expected);
                 TerrainLocations.IndexedCutCandidateForTests=owner=>{if(Thread.CurrentThread.ManagedThreadId!=restoreThread||Interlocked.CompareExchange(ref paused,1,0)!=0)return;entered.Set();if(!resume.Wait(10000))throw new TimeoutException("bounded test-only first-query barrier");};
                 thread=new Thread(()=>{restoreThread=Thread.CurrentThread.ManagedThreadId;try{cold.RestoreState(WorldWire.Unpack(bytes,WorldWire.ReadNavigationSessionState));}catch(Exception e){error=e;}});thread.Start();Assert.True(entered.Wait(15000),"actual current cold surface validation is paused inside its first candidate enumeration");

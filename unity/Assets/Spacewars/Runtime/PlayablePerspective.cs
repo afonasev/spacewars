@@ -273,30 +273,14 @@ namespace Spacewars.Runtime
                 if(share&&projectionBatch.Buildings.TryGetValue(buildingKey,out var sharedBuilding)){bs.AddShared(sharedBuilding);continue;}
                 double duration=TerritoryRules.Duration(Terms(b.TermsRevision),b.Kind);
                 AddBuilding(bs,b.Id,b.Owner,b.Kind,b.Position,(int)Math.Ceiling(b.Health),b.Ready?1:b.Build/duration,
-                    own?b.Queue:0,own?b.ProductionProgress:0,own?b.Rally:default(NavPoint),b.SiteId,b.SlotId,b.ParentId,b.Phase,own?b.BlockedReason:null,b.Heading,own,own?ProductionSnapshot(b):null,own&&b.RepeatTank,own?LifecycleSnapshot(b):null,own?UpgradeSnapshot(b):null,b.Upgrade?.Complete==true,own?b.RepeatKind:PlayableEntityKind.Tank,b.Kind==PlayableBuildingKind.ScientificCenter&&own?ResearchSnapshot(b.Owner):null,own&&b.HasRally,own?PendingRally(b.Id):null,rallySurface:own?RallySurface(b):null,pendingRallySurface:own?PendingRallySurface(b.Id):null,exactHealth:own?b.Health:(double?)null,launchPhase:b.LaunchPhase,launchTime:b.LaunchTime,launchKind:StagedUnitKind(b),launchUpgraded:b.Kind==PlayableBuildingKind.Hangar?HawkSalvo(b.Owner):FactoryStagedUpgraded(b),maxHealth:BuildingMaximumHealth(b.Owner,b.Kind),turret:TurretSnapshot(b,fullOverview?(PlayableOwner?)null:owner),healing:RepairTowerSnapshot(b,fullOverview?(PlayableOwner?)null:owner),scientificCenterUpgraded:CenterUpgraded(b.Id),producerUpgraded:b.ProducerUpgrade?.Complete==true,systemFailureRemaining:SystemFailureRemaining(b.Id),boostRemaining:BoostRemaining(b.Id),boostRepairing:allied&&b.Repair!=null,boostWorkRemaining:allied?BoostWorkRemaining(b):null,boostWearDamage:own&&boostWear.Contains(b.Id),boostSelling:allied&&b.Sale!=null,concreteLevel:ConcreteLevel(b.Owner),
+                    own?b.Queue:0,own?b.ProductionProgress:0,own?b.Rally:default(NavPoint),b.SiteId,b.SlotId,b.ParentId,b.Phase,own?b.BlockedReason:null,b.Heading,own,own?ProductionSnapshot(b):null,own&&b.RepeatTank,own?LifecycleSnapshot(b):null,own?UpgradeSnapshot(b):null,b.Upgrade?.Complete==true,own?b.RepeatKind:PlayableEntityKind.Tank,b.Kind==PlayableBuildingKind.ScientificCenter&&own?ResearchSnapshot(b.Owner):null,own&&b.HasRally,own?PendingRally(b.Id):null,rallySurface:own?RallySurface(b):null,pendingRallySurface:own?PendingRallySurface(b.Id):null,exactHealth:own?b.Health:(double?)null,launchPhase:b.LaunchPhase,launchTime:b.Kind==PlayableBuildingKind.ExperimentalWorkshop&&b.LaunchPhase==0?b.ProductionProgress:b.LaunchTime,launchKind:StagedUnitKind(b),launchUpgraded:b.Kind==PlayableBuildingKind.Hangar?HawkSalvo(b.Owner):FactoryStagedUpgraded(b),maxHealth:BuildingMaximumHealth(b.Owner,b.Kind),turret:TurretSnapshot(b,fullOverview?(PlayableOwner?)null:owner),healing:RepairTowerSnapshot(b,fullOverview?(PlayableOwner?)null:owner),scientificCenterUpgraded:CenterUpgraded(b.Id),producerUpgraded:b.ProducerUpgrade?.Complete==true,systemFailureRemaining:SystemFailureRemaining(b.Id),boostRemaining:BoostRemaining(b.Id),boostRepairing:allied&&b.Repair!=null,boostWorkRemaining:allied?BoostWorkRemaining(b):null,boostWearDamage:own&&boostWear.Contains(b.Id),boostSelling:allied&&b.Sale!=null,concreteLevel:ConcreteLevel(b.Owner),
                     weaponSystemsLevel:TerritoryRules.ArmedDefense(b.Kind)?ArmySystemsLevel(b.Owner,true):0);
                 if(share)projectionBatch.Buildings.Add(buildingKey,(bs,bs.CapturedCount-1));
             }
             }
             PerformanceProfile.Add(ProfileWork.SnapshotBuildings,bs.CapturedCount);
             using var envelopeMeasured=PerformanceProfile.Measure(ProfileStage.SnapshotEnvelope);
-            var ps=new List<PlayableProjectileSnapshot>();
-            // Every projected building is owned, currently visible, or part of
-            // the full overview. Remembered buildings live only in the vision.
-
-            foreach(var p in projectiles)
-            {
-                bool visible=fullOverview||p.Faction==owner||v.IsVisible(p.Position);
-                var r=p.Rocket;bool markerVisible=r!=null&&!r.BuildingTarget&&(fullOverview||p.Faction==owner||v.IsVisible(r.Predicted.Point.Ground));
-                if(!visible&&!markerVisible)continue;
-                int source=visible&&endpoints.Contains(p.Owner)?p.Owner:0;
-                int target=visible&&endpoints.Contains(p.Target)?p.Target:0;
-                if(r==null){ps.Add(new PlayableProjectileSnapshot(p.Id,source,target,p.Position,p.Kind,Math.Atan2(p.DirectionZ,p.DirectionX),height:p.Height,pitch:p.Spatial?Math.Atan2(p.Hawk?.Direction.Y??p.DirectionY,Math.Sqrt(Math.Pow(p.Hawk?.Direction.X??p.DirectionX,2)+Math.Pow(p.Hawk?.Direction.Z??p.DirectionZ,2))):Math.Atan(p.VerticalSlope),faction:p.Faction,directLaunchTick:source!=0?p.DirectLaunchTick:null,directBarrel:source!=0?p.DirectBarrel:0,rocket:p.Hawk!=null));continue;}
-                double u=r.Elapsed/r.Flight.Duration;var point=r.Flight.Point(u);var tangent=r.Flight.Tangent(u);
-                double progress=Math.Min(1,u/Math.Max(1e-5,r.Predicted.Progress));
-                var marker=markerVisible?new PlayableImpactMarker(r.Predicted.Point.Ground,r.MarkerStartRadius+(r.BlastRadius-r.MarkerStartRadius)*progress,r.MarkerOpacity,progress):null;
-                ps.Add(new PlayableProjectileSnapshot(p.Id,source,target,visible?p.Position:default(NavPoint),p.Kind,visible?Math.Atan2(tangent.Z,tangent.X):0,visible?point.Y:0,visible?Math.Atan2(tangent.Y,Math.Sqrt(tangent.X*tangent.X+tangent.Z*tangent.Z)):0,p.Faction,r.Elapsed,visible,marker,visible&&r.Launch!=null&&(p.Faction==owner||source!=0&&v.IsVisible(r.Launch.Ground.Ground))?r.Launch:null));
-            }
+            var ps = ProjectProjectiles(owner, v, fullOverview, endpoints);
             var publicMeasured=PerformanceProfile.Measure(ProfileStage.SnapshotPublic);
             var allSites=projectionBatch==null?SiteSnapshots():(projectionBatch.Sites??(projectionBatch.Sites=SiteSnapshots()));
             // Public map markers get owner only. World actions and AI keep the sight-filtered sites.
@@ -359,14 +343,14 @@ namespace Spacewars.Runtime
             using var payloadMeasured=PerformanceProfile.Measure(ProfileStage.SnapshotPayload);
 #if UNITY_INCLUDE_TESTS
             var result = new PlayableSnapshot(profile.ProfileId,profile.Revision,navigation.Generation,seed,sequence,Tick,status,paused,Outcome,
-                (int)Math.Floor(Balance(owner)),projectileGeometry,deferRows?Array.Empty<PlayableEntitySnapshot>():es.ToArray(),deferRows?Array.Empty<PlayableBuildingSnapshot>():bs.ToArray(),ps.ToArray(),metrics,failure,liveSites,
+                (int)Math.Floor(Balance(owner)),projectileGeometry,deferRows?Array.Empty<PlayableEntitySnapshot>():es.ToArray(),deferRows?Array.Empty<PlayableBuildingSnapshot>():bs.ToArray(),ps,metrics,failure,liveSites,
                 Income(owner)/profile.IncomePeriodSeconds,information,discovered,SnapshotValueForTests("Population",()=>ProjectionPopulation(owner)),impacts.Where(p=>(fullOverview||(p.VisibleMask&(1<<(int)owner))!=0)&&v.IsVisible(p.Point.Ground)).Select(p=>new PlayableImpactSnapshot(p.Id,p.Owner,p.Point,p.Radius,p.Tick,fullOverview?255:1<<(int)owner)).ToArray(),researchAvailability:SnapshotValueForTests("ResearchAvailability",()=>ResearchAvailability(owner)),ownerResearch:SnapshotValueForTests("ResearchSnapshot",()=>ResearchSnapshot(owner)),publicScoutObjectives:objectives,
                 ownCenterDamage:centerDamage.Values.Where(d=>d.Owner==owner&&damagedCenters.Contains(d.CenterId)&&visibleAttackers.Contains(d.AttackerId)).OrderBy(d=>d.CenterId).ThenBy(d=>d.AttackerId).Select(d=>d.Copy()).ToArray(),
                 routeProofs:deferReviewRoutes?null:SnapshotValueForTests("Routes",()=>ProjectRoutesIncludingTerritory(owner,routeRequests,v,es,bs,armyState,expansionRoutes||readyRoutesOnly,readyRoutesOnly,territorialPositions,victoryOutposts,rejectedRelayApproach)),
                 artillerySupport:ProjectArtillery(owner,v,es,bs,armyState),owner:owner,exactCredits:Balance(owner),ownerId:offline==null?null:offline.Roster[(int)owner].Id,team:TeamOf(owner),participants:offline?.Roster.ToArray(),activeProfile:profile,publicSites:publicSites,mapRelayControl:mapRelayControl,relayTransferRecipients:relayRecipients,relayRecipientIncome:relayIncome,domination:DominationSnapshot(),homeSiteId:HomeSite(owner),ownerEliminated:eliminated.Contains(owner),settledIncome:SettledIncome(owner),mission:owner==PlayableOwner.Player?CampaignProjection():null,intelEnvelopes:PublicIntelEnvelopes(),groundTrails:expansionRoutes||deferGroundTrails?null:ProjectionGroundTrails(fullOverview?null:information),sounds:expansionRoutes?null:Sounds(fullOverview?(PlayableOwner?)null:owner),incomeEvents:expansionRoutes||fullOverview?null:IncomeEvents(owner),wrecks:WreckSnapshots(fullOverview?(PlayableOwner?)null:owner),buildingDestructions:BuildingDestructions(fullOverview?(PlayableOwner?)null:owner)).WithPresentation(MineSnapshots(fullOverview?null:information),expansionRoutes?Array.Empty<OrbitalMineBlastSnapshot>():MineBlastSnapshots(fullOverview?null:information),OrbitalView(owner),TeamOrbitalScans(owner),expansionRoutes?OrbitalDrawView.Empty:CaptureScanView(information),teamSignals&&!expansionRoutes&&!fullOverview?ProjectTeamSignals(owner):null,expansionRoutes?null:MatchEvents(fullOverview?(PlayableOwner?)null:owner)).WithAlliedOrders(teamSignals&&!expansionRoutes&&!fullOverview?ProjectAlliedOrders(owner):null);
 #else
             var result = new PlayableSnapshot(profile.ProfileId,profile.Revision,navigation.Generation,seed,sequence,Tick,status,paused,Outcome,
-                (int)Math.Floor(Balance(owner)),projectileGeometry,deferRows?Array.Empty<PlayableEntitySnapshot>():es.ToArray(),deferRows?Array.Empty<PlayableBuildingSnapshot>():bs.ToArray(),ps.ToArray(),metrics,failure,liveSites,
+                (int)Math.Floor(Balance(owner)),projectileGeometry,deferRows?Array.Empty<PlayableEntitySnapshot>():es.ToArray(),deferRows?Array.Empty<PlayableBuildingSnapshot>():bs.ToArray(),ps,metrics,failure,liveSites,
                 Income(owner)/profile.IncomePeriodSeconds,information,discovered,ProjectionPopulation(owner),impacts.Where(p=>(fullOverview||(p.VisibleMask&(1<<(int)owner))!=0)&&v.IsVisible(p.Point.Ground)).Select(p=>new PlayableImpactSnapshot(p.Id,p.Owner,p.Point,p.Radius,p.Tick,fullOverview?255:1<<(int)owner)).ToArray(),researchAvailability:ResearchAvailability(owner),ownerResearch:ResearchSnapshot(owner),publicScoutObjectives:objectives,
                 ownCenterDamage:centerDamage.Values.Where(d=>d.Owner==owner&&damagedCenters.Contains(d.CenterId)&&visibleAttackers.Contains(d.AttackerId)).OrderBy(d=>d.CenterId).ThenBy(d=>d.AttackerId).Select(d=>d.Copy()).ToArray(),
                 routeProofs:deferReviewRoutes?null:ProjectRoutesIncludingTerritory(owner,routeRequests,v,es,bs,armyState,expansionRoutes||readyRoutesOnly,readyRoutesOnly,territorialPositions,victoryOutposts,rejectedRelayApproach),
@@ -480,6 +464,43 @@ namespace Spacewars.Runtime
             if(overviewVision==null){overviewVision=new PlayableVision(-1,profile.ArenaHalfExtent,profile.ArenaHalfExtent,profile.VisionCellSize,profile.FogEdgeFeather);overviewVision.Refresh(new[]{new VisionSource(default(NavPoint),profile.ArenaHalfExtent*3)},Array.Empty<KnownBuilding>());}
             return overviewVision;
         }
+        private PlayableProjectileSnapshot[] ProjectProjectiles(PlayableOwner owner, PlayableVision v, bool fullOverview, HashSet<int> endpoints)
+        {
+            // The replay overview between world frames has no need to project unit or building rows.
+            bool HasEndpoint(int id) => endpoints != null ? endpoints.Contains(id) :
+                buildings.ContainsKey(id) || units.ContainsKey(id) && TryActor(id, out _);
+            if (projectiles.Count == 0) return Array.Empty<PlayableProjectileSnapshot>();
+            var ps=new List<PlayableProjectileSnapshot>(projectiles.Count);
+            // Every projected building is owned, currently visible, or part of
+            // the full overview. Remembered buildings live only in the vision.
+
+            foreach(var p in projectiles)
+            {
+                bool visible=fullOverview||p.Faction==owner||v.IsVisible(p.Position);
+                var r=p.Rocket;bool markerVisible=r!=null&&!r.BuildingTarget&&(fullOverview||p.Faction==owner||v.IsVisible(r.Predicted.Point.Ground));
+                if(!visible&&!markerVisible)continue;
+                int source=visible&&HasEndpoint(p.Owner)?p.Owner:0;
+                int target=visible&&HasEndpoint(p.Target)?p.Target:0;
+                if(r==null){ps.Add(new PlayableProjectileSnapshot(p.Id,source,target,p.Position,p.Kind,Math.Atan2(p.DirectionZ,p.DirectionX),height:p.Height,pitch:p.Spatial?Math.Atan2(p.Hawk?.Direction.Y??p.DirectionY,Math.Sqrt(Math.Pow(p.Hawk?.Direction.X??p.DirectionX,2)+Math.Pow(p.Hawk?.Direction.Z??p.DirectionZ,2))):Math.Atan(p.VerticalSlope),faction:p.Faction,directLaunchTick:source!=0?p.DirectLaunchTick:null,directBarrel:source!=0?p.DirectBarrel:0,rocket:p.Hawk!=null));continue;}
+                double u=r.Elapsed/r.Flight.Duration;var point=r.Flight.Point(u);var tangent=r.Flight.Tangent(u);
+                double progress=Math.Min(1,u/Math.Max(1e-5,r.Predicted.Progress));
+                var marker=markerVisible?new PlayableImpactMarker(r.Predicted.Point.Ground,r.MarkerStartRadius+(r.BlastRadius-r.MarkerStartRadius)*progress,r.MarkerOpacity,progress):null;
+                ps.Add(new PlayableProjectileSnapshot(p.Id,source,target,visible?p.Position:default(NavPoint),p.Kind,visible?Math.Atan2(tangent.Z,tangent.X):0,visible?point.Y:0,visible?Math.Atan2(tangent.Y,Math.Sqrt(tangent.X*tangent.X+tangent.Z*tangent.Z)):0,p.Faction,r.Elapsed,visible,marker,visible&&r.Launch!=null&&(p.Faction==owner||source!=0&&v.IsVisible(r.Launch.Ground.Ground))?r.Launch:null));
+            }
+            return ps.ToArray();
+        }
+
+        internal bool HasReplayCombat => projectiles.Count != 0 || impacts.Count != 0 || lastSoundTick == Tick;
+
+        internal PlayableProjectileSnapshot[] ReplayOverviewProjectiles() =>
+            ProjectProjectiles(PlayableOwner.Player, FullOverviewVision(), true, null);
+
+        internal PlayableImpactSnapshot[] ReplayOverviewImpacts() => impacts.Select(p =>
+            new PlayableImpactSnapshot(p.Id,p.Owner,p.Point,p.Radius,p.Tick,255)).ToArray();
+
+        internal PlayableSoundEvent[] ReplayNewSounds() => soundJournal.Where(row => row.Event.Tick == Tick)
+            .Select(row => row.Event).ToArray();
+
         internal PlayableGroundTrail[] CapturePresentationTrails()
             =>groundTrails.CaptureHistory(Tick,profile.GroundTrailLifetimeTicks);
 

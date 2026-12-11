@@ -10,13 +10,13 @@ namespace Spacewars.Presentation
     // A fixture either sweeps on the match clock or follows a defense tower’s yaw.
     public sealed class BuildingFloodlights : MonoBehaviour
     {
-        [Serializable] private class Placement
+        [Serializable] internal class Placement
         {
             public Vector3 mount;
             public float scale, intensity, range;
         }
 
-        [Serializable] private sealed class Profile : Placement
+        [Serializable] internal sealed class Profile : Placement
         {
             public Vector3 lens;
             public float pitch, yaw, sweep, holdSeconds, turnSeconds;
@@ -62,10 +62,30 @@ namespace Spacewars.Presentation
         private readonly float[] bearings = { float.NaN, float.NaN };
         private bool powered;
 
+        internal static Profile HeadquartersProfile => profile ??=
+            JsonUtility.FromJson<Profile>(Resources.Load<TextAsset>("HeadquartersFloodlights").text);
+
+        // The menu and the world fixtures use the same bearings and dwell intervals.
+        internal static float SweepBearing(int buildingId, int side, double seconds)
+        {
+            var settings = HeadquartersProfile;
+            double interval = settings.turnSeconds + settings.holdSeconds * (side == 0 ? 1 : 1.28);
+            double phase = seconds + (uint)buildingId % 7 + side * interval * .61;
+            long step = (long)Math.Floor(phase / interval);
+            float t = Mathf.SmoothStep(0, 1, (float)((phase - step * interval) / settings.turnSeconds));
+            float direction = (step & 1) == 0 ? 1 : -1;
+            return settings.yaw + direction * settings.sweep * (2 * t - 1);
+        }
+
+        internal static Quaternion HeadRotation(int index, float bearing) =>
+            Quaternion.Euler(0, (index == 0 ? -1 : 1) * bearing, 0);
+
+        internal static MeshFilter CloseHead => Resources.Load<GameObject>("StyleA/hq-floodlight")
+            .GetComponentsInChildren<MeshFilter>(true).Single(filter => filter.name == "FloodlightClose");
+
         private void LoadAssets()
         {
-            if (profile == null)
-                profile = JsonUtility.FromJson<Profile>(Resources.Load<TextAsset>("HeadquartersFloodlights").text);
+            _ = HeadquartersProfile;
             if (meshes == null || !meshes[0])
             {
                 var asset = Resources.Load<GameObject>("StyleA/hq-floodlight");
@@ -151,16 +171,10 @@ namespace Spacewars.Presentation
                 if (tier != currentTier) heads[i].sharedMesh = meshes[tier];
                 if (!powered && beams[i].enabled) beams[i].enabled = false;
                 if (!sweeping) continue;
-                // Independent intervals and phase keep both beams from moving in lockstep.
-                double interval = profile.turnSeconds + profile.holdSeconds * (i == 0 ? 1 : 1.28);
-                double phase = seconds + (uint)buildingId % 7 + i * interval * .61;
-                long step = (long)Math.Floor(phase / interval);
-                float t = Mathf.SmoothStep(0, 1, Mathf.Clamp01((float)((phase - step * interval) / profile.turnSeconds)));
-                float direction = (step & 1) == 0 ? 1 : -1;
-                float bearing = profile.yaw + direction * profile.sweep * (2 * t - 1);
+                float bearing = SweepBearing(buildingId, i, seconds);
                 if (bearings[i] != bearing)
                 {
-                    heads[i].transform.localRotation = Quaternion.Euler(0, (i == 0 ? -1 : 1) * bearing, 0);
+                    heads[i].transform.localRotation = HeadRotation(i, bearing);
                     bearings[i] = bearing;
                 }
             }

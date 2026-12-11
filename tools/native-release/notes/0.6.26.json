@@ -1,0 +1,399 @@
+{
+  "schema": 2,
+  "baseline": "v0.6.25",
+  "balance_reviewed": true,
+  "entries": [
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "Главное меню, настройки, выбор матча и загрузка оформлены в стиле командного поста в сумерках.",
+      "en": "The main menu, settings, match selection, and loading screens share the command post’s dusk setting.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.26-menu.png",
+          "source_commit": "621b677f644fafd841db1968be0279d38cd6871c",
+          "ru": "Главное меню",
+          "en": "Main menu"
+        },
+        {
+          "path": "tools/native-release/notes/media/0.6.26-loading.png",
+          "source_commit": "621b677f644fafd841db1968be0279d38cd6871c",
+          "ru": "Загрузка матча",
+          "en": "Match loading"
+        }
+      ]
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "На экране паузы и в результатах за панелями остаётся видно поле боя.",
+      "en": "The battlefield stays visible behind the pause and results panels.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.26-pause.png",
+          "source_commit": "621b677f644fafd841db1968be0279d38cd6871c",
+          "ru": "Пауза в матче",
+          "en": "Match pause"
+        }
+      ]
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В лобби предпросмотр показывает карту целиком.",
+      "en": "The lobby preview shows the entire map."
+    },
+    {
+      "category_ru": "Интерфейс",
+      "category_en": "Interface",
+      "ru": "В окне тактической карты и списка участников переключение вида и цветов команд доступно в общей панели.",
+      "en": "The tactical map and roster share controls for switching views and team colors."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Для клавиатуры и мыши появилась компактная панель с тремя рядами команд. Назначенные геймпады сохраняют круговое меню.",
+      "en": "Keyboard and mouse players get a compact three-row command grid. Controller seats keep the radial menu.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.26-command-grid.png",
+          "source_commit": "e4068fa418442d597d58dcfc46c57086e7f3ca64",
+          "ru": "Панели мыши и геймпада в одном матче",
+          "en": "Mouse and controller interfaces in the same match"
+        }
+      ]
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "В подсказке ремонта видны расчёт для выбранного здания и остаток к оплате во время работ.",
+      "en": "The repair tooltip shows a quote for the selected building and the amount still owed during repairs."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Тактическая карта позволяет назначить точку сбора производящих зданий.",
+      "en": "The tactical map can set rally points for production buildings."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Номера и линии очереди приказов показывают связь с каждым юнитом после добавления приказа.",
+      "en": "Order queue numbers and lines briefly show each unit’s queued order."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "При нажатии RB камера фокусируется на контрольной группе с учётом высоты местности.",
+      "en": "Pressing RB focuses the camera on the control group at its terrain elevation."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Наземные группы точнее сохраняют рассчитанный подход при переходе между поверхностями.",
+      "en": "Ground groups preserve their calculated approach across terrain seams."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Включённый автозаказ снова выделяется янтарной заливкой в круговом меню.",
+      "en": "Active auto-orders again show an amber fill in the radial menu."
+    },
+    {
+      "category_ru": "Бой и управление",
+      "category_en": "Combat and controls",
+      "ru": "Выбранную способность эскалации можно заменить.",
+      "en": "A selected escalation ability can be replaced."
+    },
+    {
+      "category_ru": "Матчи и повторы",
+      "category_en": "Matches and replays",
+      "ru": "Локальные матчи можно сохранять в слоты, переименовывать и продолжать из меню.",
+      "en": "Local matches can be saved to slots, renamed, and resumed from the menu.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.26-saves.png",
+          "source_commit": "621b677f644fafd841db1968be0279d38cd6871c",
+          "ru": "Список локальных сохранений",
+          "en": "Local save library"
+        }
+      ]
+    },
+    {
+      "category_ru": "Матчи и повторы",
+      "category_en": "Matches and replays",
+      "ru": "При загрузке сохранения запись повтора продолжается с начала исходного матча.",
+      "en": "Loading a save continues the replay from the beginning of the original match."
+    },
+    {
+      "category_ru": "Матчи и повторы",
+      "category_en": "Matches and replays",
+      "ru": "В разреженных повторах выстрелы и попадания воспроизводятся на записанных тиках.",
+      "en": "Sparse replays show shots and impacts on their recorded ticks."
+    },
+    {
+      "category_ru": "Матчи и повторы",
+      "category_en": "Matches and replays",
+      "ru": "Сетевые матчи формируют заменяемые кадры вне потока отрисовки.",
+      "en": "Online matches prepare replaceable frames away from the render thread."
+    },
+  {
+    "category_ru": "Матчи и повторы",
+    "category_en": "Matches and replays",
+    "ru": "Наземные юниты продолжают путь к новым препятствиям и перестраивают маршрут при приближении. Танк больше не возвращается к уже пройденному повороту.",
+    "en": "Ground units keep moving toward newly built obstacles and replan as they get closer. Tanks no longer turn back toward a corner they have already passed."
+  },
+  {
+    "category_ru": "Карты",
+    "category_en": "Maps",
+    "ru": "Фон миникарты Города антенн совпадает при загрузке из пакета и при создании в матче.",
+    "en": "Antenna City uses the same minimap background when loaded from the packaged map or generated in a match.",
+    "images": [
+      {
+        "path": "tools/native-release/notes/media/0.6.26-antenna-minimap.png",
+        "source_commit": "a8d32c0ba64465eaa719ec0430511319bf678a67",
+        "ru": "Фон миникарты Города антенн",
+        "en": "Antenna City minimap background"
+      }
+    ]
+  },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На «Термическом разломе» сузили северный проход и прикрыли выходы форпостами.",
+      "en": "Thermal Rift’s north pass is narrower and its exits are covered by outposts."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На картах с пятью площадками на штаб развернули стартовые базы с учётом доступных наземных подходов.",
+      "en": "On maps with five slots per headquarters, starting bases were rotated to account for ground approaches."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "В вариантах «Термического разлома» с одиночным берегом убрали неиспользуемые тыловые площадки и подъезды.",
+      "en": "Thermal Rift removes unused rear building sites and roads on banks with one player."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На выходах из прохода «Термического разлома» появились скальные пласты. Под западным проходом виден выход пара.",
+      "en": "Fractured slate beds flank the Thermal Rift pass. Steam vents below its western side.",
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.26-rift.png",
+          "source_commit": "a60fcadf701c74cf23fe2f4a3dbaee7cc13c61f2",
+          "ru": "Скальные пласты западного прохода",
+          "en": "Slate at the western pass"
+        }
+      ]
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На «Термическом разломе» турбины получили отделку из матового графита.",
+      "en": "Thermal Rift’s turbines now have a frosted graphite finish."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "К восточной турбине «Термического разлома» добавили трубный коллектор.",
+      "en": "A pipe collector was added to Thermal Rift’s eastern turbine."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "На теплообменнике «Термического разлома» появились парные сервисные двери.",
+      "en": "Thermal Rift’s heat exchanger has paired service doors."
+    },
+    {
+      "category_ru": "Карты",
+      "category_en": "Maps",
+      "ru": "Снежные выступы и примыкания пандусов к скалам на «Термическом разломе» стали сплошными.",
+      "en": "Thermal Rift closes gaps in snow caps and ramp-to-cliff seams."
+    },
+    {
+      "category_ru": "Баланс · здания",
+      "category_en": "Balance · buildings",
+      "ru": "Производство «Цербера» и «Левиафана» перенесено в экспериментальный цех.",
+      "en": "The Experimental Workshop now produces the Cerberus and Leviathan.",
+      "highlight": true,
+      "images": [
+        {
+          "path": "tools/native-release/notes/media/0.6.26-workshop.png",
+          "source_commit": "ae144f642f991e27ce4efc2e52382902984acd5b",
+          "ru": "Два заказа в экспериментальном цехе",
+          "en": "Two orders in the Experimental Workshop"
+        }
+      ],
+      "balance": {
+        "before": {
+          "ru": "«Цербер» выпускался на фабрике, «Левиафан» — в ангаре.",
+          "en": "The Factory produced the Cerberus and the Hangar produced the Leviathan."
+        },
+        "after": {
+          "ru": "Оба юнита выпускает цех, доступный после улучшения собственного научного центра.",
+          "en": "Both units come from the Workshop, unlocked by upgrading your Scientific Center."
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · здания",
+      "category_en": "Balance · buildings",
+      "ru": "Экспериментальный цех — здоровье",
+      "en": "Experimental Workshop health",
+      "balance": {
+        "before": null,
+        "after": 400,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · здания",
+      "category_en": "Balance · buildings",
+      "ru": "Экспериментальный цех — стоимость",
+      "en": "Experimental Workshop cost",
+      "balance": {
+        "before": null,
+        "after": 400,
+        "unit": {
+          "ru": "кредитов",
+          "en": "credits"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · здания",
+      "category_en": "Balance · buildings",
+      "ru": "Экспериментальный цех — время строительства",
+      "en": "Experimental Workshop construction time",
+      "balance": {
+        "before": null,
+        "after": 30,
+        "unit": {
+          "ru": "с",
+          "en": "s"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "На экспериментальную технику действует общий предел живых машин и оплаченных заказов.",
+      "en": "Experimental units share a cap across living units and paid orders.",
+      "balance": {
+        "before": {
+          "ru": "Общего предела для обоих типов не было.",
+          "en": "The two types had no shared cap."
+        },
+        "after": {
+          "ru": "До четырёх «Церберов» и «Левиафанов» суммарно на игрока.",
+          "en": "Up to four Cerberus and Leviathan units combined per player."
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "«Цербер» — здоровье",
+      "en": "Cerberus health",
+      "balance": {
+        "before": 400,
+        "after": 500,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "«Цербер» — урон плазмы",
+      "en": "Cerberus plasma damage",
+      "balance": {
+        "before": 16,
+        "after": 18,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "«Левиафан» — здоровье",
+      "en": "Leviathan health",
+      "balance": {
+        "before": 350,
+        "after": 400,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "«Левиафан» — урон снаряда",
+      "en": "Leviathan shell damage",
+      "balance": {
+        "before": 18,
+        "after": 20,
+        "unit": {
+          "ru": "ОЗ",
+          "en": "HP"
+        }
+      }
+    },
+    {
+      "category_ru": "Баланс · юниты",
+      "category_en": "Balance · units",
+      "ru": "«Левиафан» — занимаемый лимит армии",
+      "en": "Leviathan army capacity cost",
+      "balance": {
+        "before": 8,
+        "after": 10,
+        "unit": {
+          "ru": "ед. лимита",
+          "en": "capacity"
+        }
+      }
+    },
+    {
+      "category_ru": "Запуск и настройки",
+      "category_en": "Startup and settings",
+      "ru": "Громкость по умолчанию",
+      "en": "Default master volume",
+      "balance": {
+        "before": 0,
+        "after": 70,
+        "unit": {
+          "ru": "%",
+          "en": "%"
+        }
+      }
+    },
+    {
+      "category_ru": "Запуск и настройки",
+      "category_en": "Startup and settings",
+      "ru": "Новые настройки графики по умолчанию ориентированы на высокое качество.",
+      "en": "New graphics settings default to high quality."
+    },
+    {
+      "category_ru": "Запуск и настройки",
+      "category_en": "Startup and settings",
+      "ru": "В лаунчере обновлена панорама. На Windows окно учитывает масштаб монитора.",
+      "en": "The launcher has a revised panorama, and its Windows UI follows the monitor’s DPI."
+    }
+  ]
+}

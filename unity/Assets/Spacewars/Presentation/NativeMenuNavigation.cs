@@ -251,7 +251,13 @@ namespace Spacewars.Presentation
             if(scope!=null)
             {
                 foreach(var glyph in scope.Query<NativeControllerGlyph>(name:"menu-pad-glyph").ToList())glyph.RemoveFromHierarchy();
-                foreach(var glyph in scope.Query<NativeControllerGlyph>().ToList())glyph.SetMenuVisibility(show,pad);
+                var focused = root.focusController?.focusedElement as VisualElement;
+                foreach(var glyph in scope.Query<NativeControllerGlyph>().ToList())
+                {
+                    bool glyphVisible = show;
+                    if (glyph.name == "match-confirm-glyph") glyphVisible &= glyph.parent == focused;
+                    glyph.SetMenuVisibility(glyphVisible,pad);
+                }
                 if(show)foreach(var button in scope.Query<Button>().ToList())
                 {
                     if(!Visible(button)||button.Q<NativeControllerGlyph>()!=null)continue;

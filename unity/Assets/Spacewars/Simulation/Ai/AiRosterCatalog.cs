@@ -20,7 +20,7 @@ namespace Spacewars.Simulation.Ai
     public sealed class AiRosterCatalog
     {
         private static AiRosterDescriptorData Cruiser()=>new AiRosterDescriptorData {
-            kind=PlayableEntityKind.Leviathan, mobility=AiMobilityClass.Aircraft, producer=PlayableBuildingKind.Hangar,
+            kind=PlayableEntityKind.Leviathan, mobility=AiMobilityClass.Aircraft, producer=PlayableBuildingKind.ExperimentalWorkshop,
             targetTags=new[]{"ground","building"}, unlockDependencies=Array.Empty<PlayableResearchKind>(), productionCommand=PlayableCommandKind.QueueLeviathan, lineWeight=1};
         private readonly AiRosterDescriptorData[] descriptors;
         public string Hash {get;}
@@ -42,7 +42,7 @@ namespace Spacewars.Simulation.Ai
                 productionCommand=PlayableCommandKind.QueueSkat,mobility=AiMobilityClass.Aircraft,
                 targetTags=new[]{"repair"},unlockDependencies=Array.Empty<PlayableResearchKind>()}});
         private static AiRosterDescriptorData Descriptor(PlayableEntityKind kind,double recon,double line,double support,double scouting,AiMobilityClass mobility,PlayableCommandKind command)=>new AiRosterDescriptorData{
-            kind=kind,reconWeight=recon,lineWeight=line,supportWeight=support,scoutingUtility=scouting,mobility=mobility,producer=PlayableBuildingKind.Factory,
+            kind=kind,reconWeight=recon,lineWeight=line,supportWeight=support,scoutingUtility=scouting,mobility=mobility,producer=PlayableUnitRules.ProducerFor(kind),
             productionCommand=command,targetTags=kind==PlayableEntityKind.Explorer?new[]{"air","ground","building"}:new[]{"ground","building"},unlockDependencies=new PlayableResearchKind[0]};
         public static IReadOnlyList<AiProfileField> Metadata {get;}=Array.AsReadOnly(Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().Where(k=>PlayableUnitRules.Supported(k)&&k!=PlayableEntityKind.Leviathan&&k!=PlayableEntityKind.Cerberus&&k!=PlayableEntityKind.Igla).SelectMany(kind=>
             new[]{"reconWeight","lineWeight","supportWeight","scoutingUtility"}.Select(role=>new AiProfileField("roster."+kind+"."+role,"ИИ / Роли",kind+" / "+role,
@@ -59,6 +59,9 @@ namespace Spacewars.Simulation.Ai
                 list.Add(new AiRosterDescriptorData { kind=PlayableEntityKind.Breacher, mobility=AiMobilityClass.GroundVehicle,
                     targetTags=new[]{"ground","building"}, unlockDependencies=Array.Empty<PlayableResearchKind>(),
                     exclusionReason="Proving ground prototype" });
+            foreach(var entry in list.Where(d=>PlayableUnitRules.RequiresTierThree(d.kind)))
+                if(entry.producer==(PlayableUnitRules.Aircraft(entry.kind)?PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory))
+                    entry.producer=PlayableBuildingKind.ExperimentalWorkshop;
             descriptors=list.OrderBy(d=>(int)d.kind).ToArray();
             if(descriptors.Select(d=>d.kind).Distinct().Count()!=descriptors.Length||!descriptors.Select(d=>d.kind).SequenceEqual(Enum.GetValues(typeof(PlayableEntityKind)).Cast<PlayableEntityKind>().OrderBy(k=>(int)k)))throw new ArgumentException("Every playable kind needs one descriptor or documented exclusion.");
             foreach(var d in descriptors)
@@ -66,7 +69,7 @@ namespace Spacewars.Simulation.Ai
                 if(!Enum.IsDefined(typeof(AiMobilityClass),d.mobility)||d.targetTags==null||d.targetTags.Length==0||d.targetTags.Any(string.IsNullOrWhiteSpace)||d.targetTags.Distinct().Count()!=d.targetTags.Length||d.unlockDependencies==null||d.unlockDependencies.Distinct().Count()!=d.unlockDependencies.Length||d.unlockDependencies.Any(r=>!Enum.IsDefined(typeof(PlayableResearchKind),r)))throw new ArgumentException("Invalid roster metadata.");
                 var weights=new[]{d.reconWeight,d.lineWeight,d.supportWeight,d.scoutingUtility};
                 int i=0;foreach(var field in Metadata.Where(f=>f.Path.StartsWith("roster."+d.kind+".")))field.Validate(weights[i++]);
-                if(string.IsNullOrWhiteSpace(d.exclusionReason)&&(!PlayableUnitRules.Supported(d.kind)||d.reconWeight+d.lineWeight+d.supportWeight<=0||d.producer!=(PlayableUnitRules.Aircraft(d.kind)?PlayableBuildingKind.Hangar:PlayableBuildingKind.Factory)||d.productionCommand!=Command(d.kind)))throw new ArgumentException("Missing role or production adapter.");
+                if(string.IsNullOrWhiteSpace(d.exclusionReason)&&(!PlayableUnitRules.Supported(d.kind)||d.reconWeight+d.lineWeight+d.supportWeight<=0||d.producer!=PlayableUnitRules.ProducerFor(d.kind)||d.productionCommand!=Command(d.kind)))throw new ArgumentException("Missing role or production adapter.");
             }
             Hash=AiProfile.Digest(string.Join("\n",descriptors.Where(d=>PlayableUnitRules.Supported(d.kind)).Select(d=>d.kind+"|"+d.mobility+"|"+d.producer+"|"+d.productionCommand+"|"+string.Join(",",d.targetTags.OrderBy(t=>t,StringComparer.Ordinal))+"|"+string.Join(",",d.unlockDependencies.OrderBy(r=>(int)r))+"|"+(d.exclusionReason??"")+"|"+string.Join(",",new[]{d.reconWeight,d.lineWeight,d.supportWeight,d.scoutingUtility}.Select(x=>x.ToString("R",CultureInfo.InvariantCulture))))));
         }

@@ -21,9 +21,32 @@ public sealed partial class AntennaCityPreparedTests
     static string Fingerprint(PlayableWorld world)
     {
         var material=(Material)typeof(PlayableWorld).GetField("material",Flags).GetValue(world);
-        var scene=PreparedSceneCodec.Capture(world.GraphicsRoot,material,world.Fog.Texture);
-        var n=scene.nodes[0];n.name="$root";n.position=Vector3.zero;n.rotation=Quaternion.identity;n.scale=Vector3.one;n.layer=0;n.active=true;
-        return PreparedMapCache.Hash(PreparedSceneCodec.Encode("city-equivalence",scene));
+        // The live graphics settings add this probe after prepared terrain is loaded.
+        // Leave the entire static hierarchy in the fingerprint.
+        var reflection=world.GraphicsRoot.GetComponentInChildren<BattlefieldReflection>(true);
+        var probe=reflection?reflection.transform:null;
+        int sibling=0;
+        if(probe)
+        {
+            Assert.AreEqual(world.GraphicsRoot,probe.parent);
+            Assert.AreEqual(0,probe.childCount);
+            sibling=probe.GetSiblingIndex();
+            probe.SetParent(null,false);
+        }
+        try
+        {
+            var scene=PreparedSceneCodec.Capture(world.GraphicsRoot,material,world.Fog.Texture);
+            var n=scene.nodes[0];n.name="$root";n.position=Vector3.zero;n.rotation=Quaternion.identity;n.scale=Vector3.one;n.layer=0;n.active=true;
+            return PreparedMapCache.Hash(PreparedSceneCodec.Encode("city-equivalence",scene));
+        }
+        finally
+        {
+            if(probe)
+            {
+                probe.SetParent(world.GraphicsRoot,false);
+                probe.SetSiblingIndex(sibling);
+            }
+        }
     }
     static void Shot(PlayableBootstrap app,string path,float size,Vector3 offset,Vector3? target=null,int forcedLod=-1,bool? reveal=true)
     {

@@ -14,19 +14,22 @@ namespace Spacewars.Presentation
         private readonly NativeMenuNavigation nav;
         private readonly Action closed;
         private readonly NativeLocalControlSettings controls;
+        private readonly bool inMatch;
         private readonly ScrollView scroll;
         private string section="Видео";
         private Slider editingSlider;
         private readonly Dictionary<string,Button> tabs=new Dictionary<string,Button>();
         private readonly Dictionary<string,Vector2> offsets=new Dictionary<string,Vector2>();
-        private readonly Label status,help,editHint;
+        private readonly Label status,editHint;
         private readonly Dictionary<string,VisualElement> groups=new Dictionary<string,VisualElement>();
         private static readonly string[] Sections={"Видео","Звук","Управление","Интерфейс"};
-        public NativeSettingsPage(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls)
+        public NativeSettingsPage(VisualElement root,NativeMenuNavigation navigation,Action closed,NativeLocalControlSettings controls,bool inMatch=false)
         {
-            this.root=root;nav=navigation;this.closed=closed;this.controls=controls;
-            Page=OrbitalTheme.Screen(root,"settings-screen");Page.userData=this;card=OrbitalTheme.Card(Page);card.AddToClassList("orbital-settings-card");
-            card.Add(OrbitalTheme.Text("НАСТРОЙКИ","orbital-title"));
+            this.root=root;nav=navigation;this.closed=closed;this.controls=controls;this.inMatch=inMatch;
+            Page=OrbitalTheme.Screen(root,"settings-screen");Page.userData=this;Page.AddToClassList("settings-horizontal");Page.AddToClassList(inMatch?"settings-in-match":"settings-command-post");
+            if(!inMatch)CommandPostBackdrop.ApplyReadingShade(Page);
+            card=OrbitalTheme.Card(Page);card.AddToClassList("orbital-settings-card");
+            card.Add(OrbitalTheme.Text("Настройки","orbital-title"));
             Page.RegisterCallback<GeometryChangedEvent>(evt=>
                 Page.EnableInClassList("settings-compact",evt.newRect.height<540||evt.newRect.width<700));
             var body=new VisualElement(){name="settings-body"};card.Add(body);
@@ -38,12 +41,12 @@ namespace Spacewars.Presentation
                 tab.AddToClassList("settings-tab");rail.Add(tab);tabs.Add(name,tab);
             }
             scroll=new ScrollView(ScrollViewMode.Vertical){name="settings-scroll",horizontalScrollerVisibility=ScrollerVisibility.Hidden,verticalScrollerVisibility=ScrollerVisibility.Auto};scroll.AddToClassList("settings-scroll");scroll.style.minHeight=0;scroll.style.flexShrink=1;body.Add(scroll);content=scroll.contentContainer;
-            help=OrbitalTheme.Text("Выберите настройку, чтобы увидеть, на что она влияет.","orbital-muted");help.name="settings-help";help.style.whiteSpace=WhiteSpace.Normal;card.Add(help);
-            editHint=OrbitalTheme.Text("","settings-edit-hint");card.Add(editHint);
+            editHint = OrbitalTheme.Text("", "settings-edit-hint");
+            editHint.pickingMode = PickingMode.Ignore;
             status=OrbitalTheme.Text("Изменения применяются автоматически.","orbital-muted");status.name="settings-status";status.style.whiteSpace=WhiteSpace.Normal;card.Add(status);
             actions=new VisualElement(){name="settings-actions"};card.Add(actions);
-            actions.Add(MenuAction("Сбросить все настройки",Reset,"settings-reset-all"));
             actions.Add(MenuAction("Назад",Back,"settings-back"));
+            actions.Add(MenuAction("Сбросить все настройки",Reset,"settings-reset-all"));
             Action<string> failed=message=>status.text=message;
             Page.RegisterCallback<AttachToPanelEvent>(_=>NativePreferenceWriter.Failed+=failed);
             Page.RegisterCallback<DetachFromPanelEvent>(_=>NativePreferenceWriter.Failed-=failed);
@@ -58,12 +61,20 @@ namespace Spacewars.Presentation
             Page.RegisterCallback<DetachFromPanelEvent>(_=>EndEditing());
             Build();nav.SetScope(Page,Back,Page.Q("settings-resolution"));
         }
-        private static Button MenuAction(string title,Action action,string name)
+        private Button MenuAction(string title,Action action,string name)
         {
             var button=OrbitalTheme.Action("",action,name);
             button.tooltip=title;
             button.AddToClassList("settings-action");
             button.Add(new Label(title){name="settings-action-caption",pickingMode=PickingMode.Ignore});
+            string glyph=name.EndsWith("reset-all",StringComparison.Ordinal)?"Y":
+                name.EndsWith("-back",StringComparison.Ordinal)||name.EndsWith("-cancel",StringComparison.Ordinal)?"B":
+                name.EndsWith("-accept",StringComparison.Ordinal)||name.StartsWith("settings-tab-",StringComparison.Ordinal)||name=="settings-controls"?"A":null;
+            if(glyph!=null)
+            {
+                var hint=new NativeControllerGlyph(glyph,()=>nav.CurrentGamepad,false){name=glyph=="A"?"settings-controller-glyph":"menu-pad-glyph"};
+                hint.AttachToButton(button);
+            }
             return button;
         }
         bool INativeMenuScope.IncludesControl(VisualElement control)=>control.GetFirstAncestorOfType<Scroller>()==null;
@@ -90,12 +101,20 @@ namespace Spacewars.Presentation
             if(direction.x!=0)
             {
                 if(currentColumn==actions)next=column.ElementAtOrDefault(index+(direction.x>0?1:-1));
-                else if(currentColumn==rail&&direction.x>0)next=all.FirstOrDefault(content.Contains);
+                else if(currentColumn==rail)next=column.ElementAtOrDefault(index+(direction.x>0?1:-1));
                 else if(currentColumn==content&&direction.x<0)next=tabs[section];
             }
             else if(direction.y!=0)
             {
-                if(currentColumn==actions)
+                if(currentColumn==rail)
+                {
+                    if(direction.y<0)next=all.FirstOrDefault(content.Contains);
+                }
+                else if(currentColumn==content&&direction.y>0)
+                {
+                    next=column.ElementAtOrDefault(index-1)??(index==0?tabs[section]:null);
+                }
+                else if(currentColumn==actions)
                 {
                     if(direction.y>0)next=all.LastOrDefault(content.Contains)??tabs[section];
                 }
@@ -116,7 +135,9 @@ namespace Spacewars.Presentation
             {
                 editingSlider=slider;
                 slider.AddToClassList("settings-editing");
+                slider.parent.Add(editHint);
                 UpdateEditHint();
+                scroll.ScrollTo(slider.parent);
             }
             return true;
         }
@@ -138,11 +159,11 @@ namespace Spacewars.Presentation
             if(editingSlider==null)return;
             editingSlider.RemoveFromClassList("settings-editing");
             editingSlider=null;
-            UpdateEditHint();
+            editHint.RemoveFromHierarchy();
         }
         private void UpdateEditHint()
         {
-            if(editingSlider==null){editHint.text="";return;}
+            if(editingSlider==null)return;
             var done = nav.UsingGamepad
                 ? NativeControllerGlyph.Symbol("B",nav.CurrentGamepad)+" К разделам"
                 : "Esc Готово";
@@ -179,7 +200,6 @@ namespace Spacewars.Presentation
             Heading(screen,"Частота кадров");
             Toggle(screen,"Вертикальная синхронизация","settings-vsync",NativeDisplaySettings.VSync,v=>NativeDisplaySettings.VSync=v);
             var limits=new[]{0,-1,30,60,120,144,240};var fps=new DropdownField("Ограничение FPS",new List<string>{"По профилю","Без ограничения","30 FPS","60 FPS","120 FPS","144 FPS","240 FPS"},Array.IndexOf(limits,NativeDevicePreferences.FrameLimit)){name="settings-fps-limit"};fps.RegisterValueChangedCallback(_=>Run(()=>NativeDevicePreferences.FrameLimit=limits[fps.index]));screen.Add(fps);
-            screen.Add(OrbitalTheme.Text("При включённом VSync частоту определяет экран; ограничитель FPS может не действовать.","orbital-muted"));
             Heading(screen,"Качество изображения");
             Toggle(screen,"Тени","settings-shadows",NativeDisplaySettings.Shadows,v=>NativeDisplaySettings.Shadows=v);
             var quality=new VisualElement();screen.Add(quality);
@@ -200,7 +220,7 @@ namespace Spacewars.Presentation
             Heading(input,"Геймпад");controls.AddSliders(input);
             Slider(input,"Мёртвая зона стиков","settings-deadzone",0,.5f,NativeDevicePreferences.Deadzone,"%",v=>NativeDevicePreferences.Deadzone=v,100);
             Toggle(input,"Инверсия камеры · X","settings-invert-x",NativeDevicePreferences.InvertX,v=>NativeDevicePreferences.InvertX=v);Toggle(input,"Инверсия камеры · Y","settings-invert-y",NativeDevicePreferences.InvertY,v=>NativeDevicePreferences.InvertY=v);
-            input.Add(MenuAction("Схема управления",()=>{Page.style.display=DisplayStyle.None;NativeControlsHelp.Open(root,nav,()=>{Page.style.display=DisplayStyle.Flex;nav.SetScope(Page,Back,Page.Q("settings-controls"));});},"settings-controls"));
+            input.Add(MenuAction("Схема управления",()=>{Page.style.display=DisplayStyle.None;NativeControlsHelp.Open(root,nav,()=>{Page.style.display=DisplayStyle.Flex;nav.SetScope(Page,Back,Page.Q("settings-controls"));},inMatch);},"settings-controls"));
             var ui=groups["Интерфейс"];
             Heading(ui,"Внешний вид");
             Slider(ui,"Масштаб интерфейса","settings-ui-scale",1,1.25f,NativeDevicePreferences.UiScale,"%",v=>NativeDevicePreferences.UiScale=v,100);
@@ -214,29 +234,48 @@ namespace Spacewars.Presentation
             Toggle(ui,"Счётчик PING","settings-show-ping",NativeDevicePreferences.ShowPing,v=>NativeDevicePreferences.ShowPing=v);
             Heading(ui,"Конфиденциальность");
             Toggle(ui,"Телеметрия","settings-telemetry",NativeTelemetry.Enabled,NativeTelemetry.SetEnabled);
-            foreach(var group in groups.Values)BindHints(group);
+            foreach (var group in groups.Values) AddFieldHelp(group);
             ShowSection();
         }
-        private void BindHints(VisualElement group)
+        private void AddFieldHelp(VisualElement group)
         {
-            foreach(var field in group.Query<VisualElement>().ToList().Where(e=>e is Toggle||e is Slider||e is DropdownField)){
-                if(!SettingHints.TryGetValue(field.name,out var text))throw new InvalidOperationException("Missing setting explanation: "+field.name);
-                field.tooltip=text;
-                field.RegisterCallback<PointerEnterEvent>(_=>help.text=text);
-                field.RegisterCallback<FocusInEvent>(_=>help.text=text);
-                if(field is Slider slider)
-                    slider.RegisterCallback<FocusOutEvent>(_=>{if(editingSlider==slider)EndEditing();});
+            foreach (var field in group.Query<VisualElement>().ToList().Where(e => e is Toggle || e is Slider || e is DropdownField))
+            {
+                if (!SettingHints.TryGetValue(field.name, out var text))
+                    throw new InvalidOperationException("Missing setting explanation: " + field.name);
+
+                var parent = field.parent;
+                int index = parent.IndexOf(field);
+                var valueLabel = field is Slider && index + 1 < parent.childCount
+                    ? parent[index + 1] as Label
+                    : null;
+                var row = new VisualElement();
+                row.AddToClassList("settings-field");
+                parent.Insert(index, row);
+                row.Add(field);
+                if (valueLabel?.ClassListContains("settings-value") == true)
+                    row.Add(valueLabel);
+
+                field.tooltip = text;
+                var note = OrbitalTheme.Text(text, "settings-field-help");
+                note.name = field.name + "-help";
+                note.pickingMode = PickingMode.Ignore;
+                row.Add(note);
+
+                field.RegisterCallback<FocusInEvent>(_ => scroll.ScrollTo(row));
+                if (field is Slider slider)
+                    slider.RegisterCallback<FocusOutEvent>(_ => { if (editingSlider == slider) EndEditing(); });
             }
         }
         private static readonly Dictionary<string,string> SettingHints=new Dictionary<string,string>{
             {"settings-telemetry",NativeTelemetry.Hint},
-            {"settings-resolution","Разрешение всего окна. Меньше пикселей — ниже нагрузка на GPU, но менее чёткие сцена и интерфейс. Применяется ко всем локальным экранам; новый режим нужно подтвердить."},
-            {"settings-fullscreen","Разворачивает игру на весь дисплей. Само по себе не снижает сложность сцены; для FPS также важны выбранное разрешение и Render Scale."},
-            {"settings-vsync","Согласует кадры с частотой дисплея и убирает разрывы изображения. Может ограничить FPS и увеличить задержку ввода; скорость симуляции не меняется."},
-            {"settings-fps-limit","Ограничивает частоту отрисовки и расход GPU. «Без ограничения» полезно для замеров; VSync может задать более низкий предел. Скорость матча не меняется."},
-            {"settings-shadows","Тени от солнца у техники, зданий и окружения. Выключение уменьшает работу GPU, особенно при нескольких видах, но сцена становится более плоской."},
-            {"settings-graphics-aa","Смягчает ступеньки на краях объектов. MSAA4× увеличивает расход памяти и GPU; SMAA обрабатывает готовый кадр. Выключение помогает FPS, но края становятся зубчатыми."},
-            {"settings-graphics-render-scale","Разрешение только 3D-сцены всех локальных видов. 75% означает примерно на 44% меньше пикселей. Ниже — легче GPU и мягче картинка; интерфейс, окно и скорость матча не меняются."},
+            {"settings-resolution","Размер изображения в пикселях. Меньшее разрешение разгружает GPU, но снижает чёткость сцены и интерфейса. Новый режим нужно подтвердить."},
+            {"settings-fullscreen","Разворачивает игру на весь дисплей. Новый режим нужно подтвердить."},
+            {"settings-vsync","Убирает разрывы изображения. FPS зависит от частоты экрана, а задержка ввода может вырасти."},
+            {"settings-fps-limit","Снижает нагрузку на GPU за счёт ограничения частоты кадров. При включённом VSync может действовать частота экрана."},
+            {"settings-shadows","Тени от солнца у техники, зданий и окружения. Отключение разгружает GPU, особенно на разделённом экране."},
+            {"settings-graphics-aa","Сглаживает края объектов. MSAA 4× требует больше памяти GPU, а SMAA обрабатывает готовый кадр."},
+            {"settings-graphics-render-scale","Снизьте масштаб при низком FPS. На 75% GPU рисует примерно на 44% меньше пикселей сцены. Интерфейс остаётся чётким."},
             {"settings-graphics-ssao","Затемняет стыки и области под объектами, добавляя объём. Дополнительная обработка каждого вида нагружает GPU; выключение может увеличить FPS."},
             {"settings-graphics-bloom","Добавляет ореолы вокруг ярких огней. Выключение убирает свечение и уменьшает постобработку GPU, не выключая сами огни."},
             {"settings-graphics-materials","Меняет освещение поверхностей на всех картах. Лёд, мокрые дороги, окрашенная броня и открытый металл по-разному отражают свет."},
@@ -246,7 +285,7 @@ namespace Spacewars.Presentation
             {"settings-graphics-trails","Показывает отпечатки колёс и гусениц. Выключение скрывает старые и новые следы и пропускает их отрисовку; движение и физические препятствия не меняются."},
             {"settings-graphics-battle-marks","Ограничивает показ следов попаданий и разрушений. При лимите первыми отбираются последние события, которые произошли в вашем обзоре."},
             {"settings-graphics-wrecks","Скрывает модели остовов, дым и обломки на этом устройстве. После включения снова видны уцелевшие остовы в пределах обзора."},
-            {"settings-volume","Общая громкость всех игровых звуков. Не меняет громкость других приложений и параметры производительности."},
+            {"settings-volume","Регулирует всю громкость Spacewars."},
             {"settings-audio-music","Громкость фоновой музыки относительно общей громкости."},
             {"settings-audio-weather","Громкость дождя и ветра. На нуле погодные эффекты остаются видны."},
             {"settings-audio-effects","Громкость оружия, взрывов, движения и других игровых эффектов."},
@@ -270,7 +309,7 @@ namespace Spacewars.Presentation
             {"settings-show-fps","Показывает текущую частоту отрисовки. Помогает сравнивать настройки, но не показывает скорость симуляции в TPS."},
             {"settings-show-tps","Показывает фактические тики симуляции в секунду. На обычной скорости ожидаемый темп — 30 TPS."},
             {"settings-show-ping","Показывает задержку до хоста сетевого матча и обратно в миллисекундах."},
-            {"settings-ui-scale","Масштаб элементов интерфейса. Больше — легче читать, но меньше свободного места для меню; разрешение 3D-сцены не меняется."}
+            {"settings-ui-scale","Увеличивает текст и элементы меню. Разрешение 3D-сцены сохраняется."}
         };
         private void Toggle(VisualElement parent,string label,string name,bool value,Action<bool> changed){var field=new Toggle(label){name=name,value=value};field.RegisterValueChangedCallback(e=>Run(()=>changed(e.newValue)));parent.Add(field);}
         private void Slider(VisualElement parent,string title,string name,float min,float max,float current,string unit,Action<float> changed,float factor=1)

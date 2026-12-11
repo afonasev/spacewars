@@ -10,6 +10,7 @@ namespace Spacewars.Presentation
 {
     internal static class PlayableMapOverheadCapture
     {
+        const string EnhancedSurfaces = "SPACEWARS_ENHANCED_SURFACES";
         static readonly int FogMask = Shader.PropertyToID("_FogMask");
         static readonly int MatchAnimationTime = Shader.PropertyToID("_MatchAnimationTime");
 
@@ -25,12 +26,15 @@ namespace Spacewars.Presentation
             var suspendedDetailHooks = new List<Behaviour>();
             var hidden = new List<Renderer>();
             var lights = new List<Light>();
+            var probes = new List<ReflectionProbe>();
             var masks = new Dictionary<Material, Texture>();
             var animationTimes = new Dictionary<Material, float>();
             var ambient = RenderSettings.ambientMode;
             var ambientLight = RenderSettings.ambientLight;
             var previousSun = RenderSettings.sun;
             var pipeline = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            bool enhancedSurfaces = Shader.IsKeywordEnabled(EnhancedSurfaces);
+            float previousRenderScale = pipeline ? pipeline.renderScale : 1;
             float previousShadowDistance = pipeline ? pipeline.shadowDistance : 0;
             // URP can update these legacy settings during a camera render in EditMode.
             bool previousLinearLights = GraphicsSettings.lightsUseLinearIntensity;
@@ -43,6 +47,16 @@ namespace Spacewars.Presentation
             Texture2D image = null;
             try
             {
+                // Use the same static material variant in the baker and in a live
+                // match. The battle camera can have its own probes and render scale.
+                Shader.DisableKeyword(EnhancedSurfaces);
+                if (pipeline) pipeline.renderScale = 1;
+                foreach (var probe in Object.FindObjectsByType<ReflectionProbe>(FindObjectsSortMode.None))
+                {
+                    if (!probe.enabled) continue;
+                    probes.Add(probe);
+                    probe.enabled = false;
+                }
                 for (int i = 0; i < details.Length; i++)
                     previousDetail[i] = details[i].Level;
                 foreach (var hook in root.GetComponentsInChildren<CrossingSceneryDetail>())
@@ -133,7 +147,13 @@ namespace Spacewars.Presentation
                 RenderSettings.sun = previousSun;
                 RenderSettings.ambientMode = ambient;
                 RenderSettings.ambientLight = ambientLight;
-                if (pipeline) pipeline.shadowDistance = previousShadowDistance;
+                foreach (var probe in probes) probe.enabled = true;
+                if (enhancedSurfaces) Shader.EnableKeyword(EnhancedSurfaces);
+                if (pipeline)
+                {
+                    pipeline.shadowDistance = previousShadowDistance;
+                    pipeline.renderScale = previousRenderScale;
+                }
                 Release(image);
                 rig.SetActive(false);
                 Release(rig);

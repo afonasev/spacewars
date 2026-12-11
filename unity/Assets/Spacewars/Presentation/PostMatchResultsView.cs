@@ -8,6 +8,55 @@ using UnityEngine.UIElements;
 
 namespace Spacewars.Presentation
 {
+    // Draws the statistics veil as vertex-tinted UI geometry so no texture is needed.
+    internal sealed class PostMatchStatisticsBackdrop : VisualElement
+    {
+        private bool logView;
+        public bool LogView
+        {
+            get => logView;
+            set { if (logView == value) return; logView = value; MarkDirtyRepaint(); }
+        }
+
+        public PostMatchStatisticsBackdrop()
+        {
+            pickingMode = PickingMode.Ignore;
+            style.position = Position.Absolute;
+            style.left = style.right = style.top = style.bottom = 0;
+            generateVisualContent += Draw;
+        }
+
+        private void Draw(MeshGenerationContext context)
+        {
+            float width = layout.width, height = layout.height;
+            if (width <= 0 || height <= 0) return;
+            Color veil(float alpha) => new Color(8f / 255f, 15f / 255f, 21f / 255f, alpha);
+            Quad(context, 0, 0, width, height, veil(.72f), veil(.72f));
+
+            if (logView)
+            {
+                Quad(context, 0, 0, width, height * .53f, veil(.38f), veil(.38f));
+                Quad(context, 0, height * .53f, width, height * .71f, veil(.38f), veil(0));
+                return;
+            }
+
+            Quad(context, 0, 0, width, height * .26f, veil(.42f), veil(.42f));
+            Quad(context, 0, height * .26f, width, height * .42f, veil(.42f), veil(0));
+            Quad(context, 0, height * .78f, width, height, veil(0), veil(.28f));
+        }
+
+        private static void Quad(MeshGenerationContext context, float left, float top, float right, float bottom, Color topColor, Color bottomColor)
+        {
+            var mesh = context.Allocate(4, 6);
+            mesh.SetNextVertex(new Vertex { position = new Vector3(left, top, Vertex.nearZ), tint = topColor });
+            mesh.SetNextVertex(new Vertex { position = new Vector3(right, top, Vertex.nearZ), tint = topColor });
+            mesh.SetNextVertex(new Vertex { position = new Vector3(right, bottom, Vertex.nearZ), tint = bottomColor });
+            mesh.SetNextVertex(new Vertex { position = new Vector3(left, bottom, Vertex.nearZ), tint = bottomColor });
+            mesh.SetNextIndex(0); mesh.SetNextIndex(1); mesh.SetNextIndex(2);
+            mesh.SetNextIndex(0); mesh.SetNextIndex(2); mesh.SetNextIndex(3);
+        }
+    }
+
     // UI consumes only a frozen publication. It never calculates gameplay contributions.
     public sealed partial class PostMatchResultsView : INativeMenuScope
     {
@@ -30,6 +79,7 @@ namespace Spacewars.Presentation
         private readonly Button menuButton;
         private readonly Action menuExit;
         private readonly int[] logSlots={0,1};private readonly bool[] aiLogs={false,false};
+        private readonly PostMatchStatisticsBackdrop backdrop;
         public Button FirstTab=>tabs[0];
         public PostMatchResultsView(MatchResult result,Action overview,Action menu,Action repeat,
             Func<MatchResultPlayer,string> playerName=null,Func<MatchResultPlayer,Color> playerColor=null,
@@ -39,7 +89,8 @@ namespace Spacewars.Presentation
             this.playerName=playerName??(p=>p.Name!=p.Id?p.Name:(p.IsAi?"ИИ ":"Игрок ")+(p.Slot+1));this.playerColor=playerColor??(p=>Palette[p.Slot%Palette.Length]);
             this.factName=factName??FactLabel;this.factIcon=factIcon??(f=>f.Kind==MatchFactKind.AiDecision?"◆":f.Kind==MatchFactKind.ResearchOrdered||f.Kind==MatchFactKind.RefineryUpgradeOrdered?"◆":f.Kind==MatchFactKind.BuildingOrdered?"⬡":f.EntityKind==(int)PlayableEntityKind.Explorer?"◇":f.EntityKind==(int)PlayableEntityKind.Shkval?"△":"▣");
             visible=new HashSet<PlayableOwner>(result.Players.Select(p=>p.Owner));logSlots[1]=Math.Min(1,result.Players.Count-1);
-            Root=new VisualElement{name="post-match-results"};Root.style.position=Position.Absolute;Root.style.left=0;Root.style.right=0;Root.style.top=0;Root.style.bottom=0;Root.style.backgroundColor=OrbitalTheme.Background;Root.style.paddingLeft=22;Root.style.paddingRight=22;Root.style.paddingTop=14;Root.style.paddingBottom=14;
+            Root=new VisualElement{name="post-match-results"};Root.style.position=Position.Absolute;Root.style.left=0;Root.style.right=0;Root.style.top=0;Root.style.bottom=0;Root.style.backgroundColor=Color.clear;Root.style.paddingLeft=22;Root.style.paddingRight=22;Root.style.paddingTop=14;Root.style.paddingBottom=14;
+            backdrop=new PostMatchStatisticsBackdrop{name="result-field-veil"};Root.Add(backdrop);
             var header=Row();header.style.flexShrink=0;header.style.justifyContent=Justify.SpaceBetween;header.style.alignItems=Align.Center;Root.Add(header);
             var heading=new VisualElement();header.Add(heading);
             var title=Text(result.Manual?"МАТЧ ЗАВЕРШЁН":result.WinnerTeam.HasValue?"ПОБЕДА · КОМАНДА "+(result.WinnerTeam.Value+ (result.Players.Any(p=>p.Team==0)?1:0)):"РЕЗУЛЬТАТЫ МАТЧА",22,OrbitalTheme.Ink);title.name="result-title";heading.Add(title);
@@ -151,7 +202,7 @@ namespace Spacewars.Presentation
         public static string TimeLabel(double seconds){int n=(int)Math.Floor(seconds+1e-8);return (n/60).ToString("00")+":"+(n%60).ToString("00");}
         public void ShowTab(int index)
         {
-            RememberFocus();CloseDetails(false);graphTip.style.display=DisplayStyle.None;inspecting=false;SelectedTab=index;content.Clear();graphs.Clear();activeGraphIndex=-1;for(int i=0;i<tabs.Length;i++)tabs[i].EnableInClassList("orbital-primary",i==index);
+            RememberFocus();CloseDetails(false);graphTip.style.display=DisplayStyle.None;inspecting=false;SelectedTab=index;backdrop.LogView=index==2;content.Clear();graphs.Clear();activeGraphIndex=-1;for(int i=0;i<tabs.Length;i++)tabs[i].EnableInClassList("orbital-primary",i==index);
             if(index==0)ShowTable();else if(index==1)ShowGraphs();else ShowLogs();
         }
         private void ShowLogs()
@@ -182,7 +233,7 @@ namespace Spacewars.Presentation
                 case MatchAiDecisionKind.Opening:return "Стартовый план: "+((PlayableAiOpening)(int)fact.Value switch {
                     PlayableAiOpening.Safe=>"безопасное развитие",PlayableAiOpening.GreedySafe=>"экономическое развитие",
                     PlayableAiOpening.GreedyMine=>"захват шахты",PlayableAiOpening.BlindRush=>"атака Вепрей",
-                    PlayableAiOpening.FastTech=>"быстрый Т2",PlayableAiOpening.ExplorerAllIn=>"ва-банк",PlayableAiOpening.DoubleMineExplorerRush=>"две шахты и исследователи",
+                    PlayableAiOpening.FastTech=>"ранний научный центр",PlayableAiOpening.ExplorerAllIn=>"ва-банк",PlayableAiOpening.DoubleMineExplorerRush=>"две шахты и исследователи",
                     PlayableAiOpening.Air=>"воздушная атака",_=>"неизвестный план ("+fact.Value.ToString("0")+")"});
                 case MatchAiDecisionKind.OpeningCompleted:return "Стартовый план завершён";
                 case MatchAiDecisionKind.OpeningAborted:return "Стартовый план прерван";
